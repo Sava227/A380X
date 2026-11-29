@@ -883,6 +883,7 @@
     "a380x/xp12/adirs/ir1_heading_valid",
     "a380x/xp12/adirs/ir1_nav_locked",
     "a380x/xp12/adirs/ir1_aligning",
+    "a380x/xp12/adirs/ir1_excess_motion",
     "a380x/xp12/adirs/ir1_alignment_remaining",
     "a380x/xp12/adirs/ir1_heading_required",
     "a380x/xp12/adirs/ir1_heading_reminder",
@@ -907,6 +908,7 @@
     "a380x/xp12/adirs/ir2_heading_valid",
     "a380x/xp12/adirs/ir2_nav_locked",
     "a380x/xp12/adirs/ir2_aligning",
+    "a380x/xp12/adirs/ir2_excess_motion",
     "a380x/xp12/adirs/ir2_alignment_remaining",
     "a380x/xp12/adirs/ir2_heading_required",
     "a380x/xp12/adirs/ir2_heading_reminder",
@@ -931,6 +933,7 @@
     "a380x/xp12/adirs/ir3_heading_valid",
     "a380x/xp12/adirs/ir3_nav_locked",
     "a380x/xp12/adirs/ir3_aligning",
+    "a380x/xp12/adirs/ir3_excess_motion",
     "a380x/xp12/adirs/ir3_alignment_remaining",
     "a380x/xp12/adirs/ir3_heading_required",
     "a380x/xp12/adirs/ir3_heading_reminder",
@@ -981,6 +984,7 @@
     "a380x/xp12/adirs/adr3_tat_c",
     "a380x/xp12/adirs/adr3_overspeed",
     "a380x/xp12/adirs/on_batt",
+    "a380x/xp12/adirs/quick_align_status",
     "a380x/xp12/adirs/captain_ir_source",
     "a380x/xp12/adirs/captain_adr_source",
     "a380x/xp12/adirs/first_officer_ir_source",
@@ -2020,11 +2024,11 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "89981ee27dcbb382bf7d877b9770475c6cd6ea938b1bbe8e48d1534a6ffedd56"
+      "sha256": "3fd47ab00d6d4b28ace0fd4548a288af7eeabace9c0b00d62edf52b2ffc691da"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "13b060379e1bb5bbd5e6e8bb700afab0993e3258f4755075f247bc247fb0904b"
+      "sha256": "1a5e478e082f5db88b59ce5f199659409b3c2566c0e91fd6a91469060c3a97a7"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -2196,7 +2200,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "8fc0c59f94330f8b0dfc230653aa4c9d895b190d8ce9da6e6b3a05886a7beb38"
+      "sha256": "0eaf0893e21ecad000e1cf34921bf984831b41cca2827e95a7615a4c9eedd929"
     }
   ],
   "runtime_tested": false,
