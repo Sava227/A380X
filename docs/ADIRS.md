@@ -15,11 +15,25 @@ and heading timers follow simulator time and stop in pause/replay.
 For a cold start, supply electrical power and select IR 1, 2, then 3 to NAV.
 The order is a procedure, not an artificial interlock. All three units align
 independently while stationary (at most 0.5 kt). Movement restarts unfinished
-alignment; taxiing after completion does not lose alignment. ON BATT self-test
-illuminates for five seconds at IR startup. It remains illuminated when an
-active unit uses the native battery-fed bus without observed generator/APU/GPU
-supply. Engine-running or airborne aircraft loads initialize all three units
-aligned in NAV; cold loads initialize OFF.
+alignment; taxiing after completion does not lose alignment. Engine-running or
+airborne aircraft loads initialize all three units aligned in NAV; cold loads
+initialize OFF.
+
+What a cold alignment looks like (FlyByWire `adirs.rs` timings, 2026-11-25):
+
+| Time after the selector leaves OFF (unit powered) | What happens |
+| --- | --- |
+| 0 s | IR in alignment: PFD ATT and HDG flags, no ADR data, `IR IN ALIGN > 7 MN` memo |
+| 10.5 s to 16 s | ON BAT lit (power-up self-test), then out unless the unit really runs on its battery backup |
+| 18 s | ADR initialised: speed and altitude on the PFD |
+| 28 s | Attitude available on the PFD (NAV or ATT) |
+| last 2 minutes | Magnetic heading available (NAV) |
+| 300/cos(latitude) s (about 7 min at 45°, 10 min at 60°, 17 min above 73°) | Fully aligned: track, ground speed, position, FPV, NAV for the FMS |
+
+A unit that was aligned and is taken out of NAV and back within 5 s (on the
+ground) does a **quick re-alignment** of 3 minutes. Switching NAV to ATT
+restarts the 28 s attitude erection (keep the aircraft level; FlyByWire keeps
+its timer running).
 
 The IR pushbutton inhibits IR outputs without disabling the ADR or clearing an
 otherwise running internal alignment. The ADR pushbutton inhibits ADR outputs
@@ -48,9 +62,10 @@ with healthy powered units already selected to NAV.
 
 NAV alignment uses the pinned FBW latitude schedule: 300/cos(latitude) seconds
 through 60°, 600 seconds through 73°, and 1020 seconds above 73°. Initial NAV
-alignment is unavailable beyond 82°. The five-second immediate battery test
-follows this task's requested behavior. ADR measurements become available
-without a separate ADR startup delay.
+alignment is unavailable beyond 82°. The ADR initialises in 18 s, the IR attitude
+in 28 s, heading is valid in the last 120 s of a NAV alignment and the ON BAT
+test lamp is lit from 10.5 s to 16 s, all as in FBW (`A380X_ADIRS_*` constants in
+`a380x_adirs.h`).
 
 This is a native simulator model, not proprietary ToLiss code or a complete
 port of the FBW ADIRS/electrical network. X-Plane provides three pitot/static
