@@ -1,0 +1,29 @@
+#include <windows.h>
+1 ICON "app.ico"
+2 ICON "logo.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "FlightCore Simulations"
+      VALUE "FileDescription", "A380X Installer for X-Plane 12 (FlightCore Simulations)"
+      VALUE "FileVersion", "1.0.0"
+      VALUE "InternalName", "A380X Installer"
+      VALUE "OriginalFilename", "A380X Installer.exe"
+      VALUE "ProductName", "A380X for X-Plane 12"
+      VALUE "ProductVersion", "1.0.0"
+      VALUE "LegalCopyright", "GPL-3.0-or-later"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
