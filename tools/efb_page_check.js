@@ -17,7 +17,7 @@ function attrs(html) {
 function text(html) { return html.replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/g, ' '); }
 var allKeys = {}, rendered = 0;
 var expected = {
-  'home': ['Dashboard', 'of 20 doors open', 'of 16 slides armed', 'Next checklist', 'Quick presets', 'OFP IMPORT PLANNED'],
+  'home': ['Dashboard', 'of 20 doors open', 'of 16 slides armed', 'Next checklist', 'Quick presets', 'OFP IMPORT PLANNED', 'ADIRS', 'Quick align'],
   'ofp': ['SimBrief OFP', 'PLANNED · NOT ACTIVE YET', 'No OFP loaded'],
   'ground/doors': ['Doors &amp; slides', 'MAIN DECK', 'UPPER DECK', 'M1L', 'U3R', 'BULK', 'Cockpit', 'NO SLIDE', 'ARMED', 'Arm all slides'],
   'ground/services': ['Ground power (EXT)', 'Wheel chocks', 'NOT MODELLED'],

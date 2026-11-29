@@ -18,10 +18,7 @@ static double heading_delta(double a, double b) {
 static double nav_duration(const A380XAdirsInputs *i) {
     if (isfinite(i->nav_alignment_seconds) && i->nav_alignment_seconds > 0.0)
         return bounded(i->nav_alignment_seconds, .01, 86400.0);
-    double latitude = isfinite(i->latitude_deg) ? fabs(i->latitude_deg) : 0.0;
-    if (latitude > 73.0) return 1020.0;
-    if (latitude > 60.0) return 600.0;
-    return 300.0 / cos(latitude * .017453292519943295);
+    return A380X_ADIRS_NAV_ALIGN_S;
 }
 static double att_duration(const A380XAdirsInputs *i) {
     if (isfinite(i->att_alignment_seconds) && i->att_alignment_seconds > 0.0)
@@ -33,11 +30,14 @@ static double adr_duration(const A380XAdirsInputs *i) {
         return bounded(i->adr_init_seconds, .01, 86400.0);
     return A380X_ADIRS_ADR_INIT_S;
 }
-static int stationary(const A380XAdirsInputs *i) {
-    return i->on_ground && isfinite(i->ground_speed_knots) &&
-        fabs(i->ground_speed_knots) <= .5 && isfinite(i->latitude_deg) &&
-        fabs(i->latitude_deg) <= 82.0;
+static int moving(const A380XAdirsInputs *i) {
+    return !i->on_ground || !isfinite(i->ground_speed_knots) ||
+        fabs(i->ground_speed_knots) > A380X_ADIRS_MAX_ALIGN_GS_KT;
 }
+static int latitude_ok(const A380XAdirsInputs *i) {
+    return isfinite(i->latitude_deg) && fabs(i->latitude_deg) <= A380X_ADIRS_MAX_ALIGN_LAT_DEG;
+}
+static int stationary(const A380XAdirsInputs *i) { return !moving(i) && latitude_ok(i); }
 static void reset_alignment(A380XAdirsUnitState *u) {
     u->aligned = u->att_ready = u->aligning = 0;
     u->alignment_elapsed = u->alignment_remaining = u->alignment_progress = 0.0;
@@ -57,7 +57,7 @@ void a380x_adirs_init(A380XAdirsState *s, const A380XAdirsInputs *i, int hot_sta
         if (hot_start) {
             u->aligned = u->att_ready = 1;
             u->alignment_progress = 1.0;
-            u->alignment_elapsed = i ? nav_duration(i) : 300.0;
+            u->alignment_elapsed = i ? nav_duration(i) : A380X_ADIRS_NAV_ALIGN_S;
             u->previous_ir_running = i && i->unit[n].ir_powered && !i->unit[n].ir_fault;
             u->ir_run_s = u->adr_run_s = u->att_init_s = 3600.0;   /* past every initialisation / ON BAT window */
         }
@@ -95,6 +95,7 @@ void a380x_adirs_update(A380XAdirsState *s, const A380XAdirsInputs *i, double dt
 
         if (!ir_running) {
             reset_alignment(u);
+            u->excess_motion = 0;
             u->ir_run_s = u->att_init_s = 0.0;
             u->attitude_initialised = 0;
             u->on_batt_test_remaining = 0.0;
@@ -115,13 +116,18 @@ void a380x_adirs_update(A380XAdirsState *s, const A380XAdirsInputs *i, double dt
                  * takeoff must not invalidate a previously aligned unit. */
                 if (!u->aligned && (!stationary(i) || u->nav_locked))
                     u->alignment_elapsed = 0.0;
+                /* FBW: movement during the alignment restarts it and flags EXCESS MOTION until the
+                 * unit is aligned (or leaves NAV). */
+                if (!u->aligned && !u->nav_locked && moving(i)) u->excess_motion = 1;
                 if (!u->aligned && stationary(i) && !u->nav_locked) {
                     u->alignment_elapsed = fmin(duration, u->alignment_elapsed + dt);
                     u->aligned = u->alignment_elapsed >= duration;
                 }
-                if (u->aligned) u->alignment_elapsed = duration;
+                if (u->aligned) { u->alignment_elapsed = duration; u->excess_motion = 0; }
                 u->att_ready = u->aligned || u->attitude_initialised;
-                u->aligning = !u->aligned && !u->nav_locked && stationary(i);
+                /* Still "in align" while taxiing (FBW: the alignment keeps restarting), but only
+                 * on the ground below 82 degrees. */
+                u->aligning = !u->aligned && !u->nav_locked && i->on_ground && latitude_ok(i);
                 /* FBW: attitude once initialised (28 s), magnetic heading in the last two
                  * minutes of the alignment, navigation data only when fully aligned. */
                 u->attitude_valid = !u->ir_off && u->att_ready && !u->nav_locked &&
@@ -134,6 +140,7 @@ void a380x_adirs_update(A380XAdirsState *s, const A380XAdirsInputs *i, double dt
                 if (raw_heading_valid) u->heading_deg = heading(v->heading_deg);
                 u->att_heading_required = u->att_heading_reminder = 0;
             } else if (u->mode == A380X_ADIRS_ATT) {
+                u->excess_motion = 0;
                 u->alignment_elapsed = fmin(duration, u->att_init_s);
                 u->att_ready = u->attitude_initialised;
                 u->aligning = !u->att_ready;
@@ -171,6 +178,7 @@ int a380x_adirs_set_mode(A380XAdirsState *s, const A380XAdirsInputs *i, int n, i
     }
     u->mode = mode;
     reset_alignment(u);
+    u->excess_motion = 0;
     u->att_init_s = 0.0;
     /* FBW quick re-alignment: an aligned unit taken out of NAV and back within 5 s
      * re-aligns in 3 minutes (at most the full alignment time). */
@@ -218,15 +226,36 @@ int a380x_adirs_enter_heading(A380XAdirsState *s, const A380XAdirsInputs *i, int
     a380x_adirs_update(s, i, 0.0);
     return 1;
 }
+static int quick_alignable(const A380XAdirsUnitState *u, const A380XAdirsUnitInputs *v) {
+    return u->mode == A380X_ADIRS_NAV && !u->nav_locked && v->ir_powered && !v->ir_fault;
+}
+int a380x_adirs_quick_align_check(const A380XAdirsState *s, const A380XAdirsInputs *i) {
+    int nav = 0, usable = 0, pending = 0;
+    if (!s || !i) return A380X_ADIRS_QUICK_NO_NAV;
+    for (int n = 0; n < A380X_ADIRS_UNITS; ++n) {
+        const A380XAdirsUnitState *u = &s->unit[n];
+        if (u->mode != A380X_ADIRS_NAV) continue;
+        ++nav;
+        if (!quick_alignable(u, &i->unit[n])) continue;
+        ++usable;
+        if (!u->aligned) ++pending;
+    }
+    if (!i->on_ground) return A380X_ADIRS_QUICK_AIRBORNE;
+    if (moving(i)) return A380X_ADIRS_QUICK_MOVING;
+    if (!latitude_ok(i)) return A380X_ADIRS_QUICK_LATITUDE;
+    if (!nav) return A380X_ADIRS_QUICK_NO_NAV;
+    if (!usable) return A380X_ADIRS_QUICK_NO_POWER;
+    return pending ? A380X_ADIRS_QUICK_OK : A380X_ADIRS_QUICK_ALIGNED;
+}
 int a380x_adirs_align_now(A380XAdirsState *s, const A380XAdirsInputs *i) {
     if (!s || !i || !stationary(i)) return 0;
     int count = 0;
     for (int n = 0; n < A380X_ADIRS_UNITS; ++n) {
         A380XAdirsUnitState *u = &s->unit[n];
-        if (u->mode != A380X_ADIRS_NAV || u->nav_locked || !i->unit[n].ir_powered ||
-            i->unit[n].ir_fault) continue;
+        if (!quick_alignable(u, &i->unit[n])) continue;
         u->alignment_elapsed = nav_duration(i);
         u->aligned = u->att_ready = 1;
+        u->excess_motion = 0;
         u->att_init_s = fmax(u->att_init_s, att_duration(i));
         u->adr_run_s = fmax(u->adr_run_s, adr_duration(i));
         ++count;

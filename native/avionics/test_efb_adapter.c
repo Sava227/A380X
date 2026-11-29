@@ -707,6 +707,52 @@ static void test_presets(void)
     doors[4] = 0;
 }
 
+/* Home > ADIRS > Quick align: refused (with the reason) unless the native ADIRS reports a stopped
+ * aircraft with IRs aligning in NAV; then a380x/xp12/adirs/align_now and the aligned IRs named. */
+static MockData *adirs_aligning[3], *adirs_status;
+static int mock_align_now(XPLMCommandRef c, XPLMCommandPhase phase, void *refcon)
+{
+    int i;
+    (void)c; (void)refcon;
+    if (phase != xplm_CommandBegin) return 1;
+    for (i = 0; i < 3; ++i) adirs_aligning[i]->value = 0;
+    adirs_status->value = 6;
+    return 1;
+}
+static void test_adirs_quick_align(void)
+{
+    char name[64];
+    MockCommand *align;
+    int i;
+    web(0, "adirsalign");
+    CHECK(strstr(status_message, "Cannot align: ADIRS unavailable"));
+    CHECK(tablet_frame(0) > 0 && json_ok(frame) && strstr(frame, "\"adirs\":{\"status\":null,\"ir\":[[null,null,null,null,null,null],"));
+    adirs_status = foreign("a380x/xp12/adirs/quick_align_status");
+    for (i = 0; i < 3; ++i) {
+        snprintf(name, sizeof(name), "a380x/xp12/adirs/ir%d_mode", i + 1); foreign(name)->value = 1;
+        snprintf(name, sizeof(name), "a380x/xp12/adirs/ir%d_aligning", i + 1); adirs_aligning[i] = foreign(name);
+        adirs_aligning[i]->value = 1;
+        snprintf(name, sizeof(name), "a380x/xp12/adirs/ir%d_alignment_remaining", i + 1); foreign(name)->value = 300.4;
+    }
+    align = XPLMCreateCommand("a380x/xp12/adirs/align_now", "");
+    XPLMRegisterCommandHandler(align, mock_align_now, 1, NULL);
+    adirs_status->value = 1;
+    ((MockData *)refs.ground_speed)->value = 4.2;
+    web(0, "adirsalign");
+    CHECK(align->calls == 0 && strstr(status_message, "Cannot align: the aircraft is moving (4 kt)"));
+    CHECK(tablet_frame(0) > 0 && json_ok(frame) && strstr(frame, "\"adirs\":{\"status\":1,\"ir\":[[1,1,301,null,null,null],"));
+    adirs_status->value = 4;
+    web(0, "adirsalign");
+    CHECK(align->calls == 0 && strstr(status_message, "set the IR 1, 2 and 3 selectors to NAV"));
+    adirs_status->value = 0;
+    ((MockData *)refs.ground_speed)->value = 0;
+    web(0, "adirsalign");
+    CHECK(align->calls == 1 && strstr(status_message, "Quick align: IR 1, 2, 3 aligned in NAV"));
+    web(0, "adirsalign");
+    CHECK(align->calls == 1 && strstr(status_message, "The IRs in NAV are already aligned"));
+    XPLMUnregisterCommandHandler(align, mock_align_now, 1, NULL);
+}
+
 static void test_reload(void)
 {
     int i;
@@ -780,6 +826,7 @@ int main(int argc, char **argv)
     test_navigation_and_frame();
     test_touch_and_devices();
     test_presets();
+    test_adirs_quick_align();
     test_reload();
     if (failures) { fprintf(stderr, "%d EFB adapter check(s) failed\n", failures); return 1; }
     printf("EFB adapter: two 1440x1000 cockpit devices, ordered touch with positionless release, web/native "

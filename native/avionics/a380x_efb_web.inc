@@ -171,6 +171,67 @@ static void efb_emergency_ops_set(int on)
     efb_changed();
 }
 
+/* ---- ADIRS quick align (Home page), through the native ADIRS datarefs / align_now command -------- */
+enum { EFB_IR_MODE, EFB_IR_ALIGNING, EFB_IR_REMAINING, EFB_IR_EXCESS, EFB_IR_NAV, EFB_IR_FAULT, EFB_IR_FIELDS };
+static const char *const efb_ir_fields[EFB_IR_FIELDS] = {
+    "mode", "aligning", "alignment_remaining", "excess_motion", "nav_valid", "fault"
+};
+static XPLMDataRef efb_ir_refs[3][EFB_IR_FIELDS], efb_adirs_status_ref;
+
+static double efb_ir_value(int unit, int field)
+{
+    if (efb_ir_refs[unit][field] == NULL) {
+        char name[64];
+        snprintf(name, sizeof(name), "a380x/xp12/adirs/ir%d_%s", unit + 1, efb_ir_fields[field]);
+        efb_ir_refs[unit][field] = XPLMFindDataRef(name);
+        if (efb_ir_refs[unit][field] == NULL) return NAN;
+    }
+    return field == EFB_IR_REMAINING ? (double)XPLMGetDataf(efb_ir_refs[unit][field])
+                                     : (double)XPLMGetDatai(efb_ir_refs[unit][field]);
+}
+/* A380XAdirsQuickAlign (a380x_adirs.h), -1 without the native ADIRS. */
+static int efb_adirs_status(void)
+{
+    XPLMDataRef ref = native_lookup(&efb_adirs_status_ref, "a380x/xp12/adirs/quick_align_status");
+    return ref != NULL ? XPLMGetDatai(ref) : -1;
+}
+static const char *efb_adirs_refusal(int status)
+{
+    switch (status) {
+    case 1: return "Cannot align: the aircraft is moving. Stop the aircraft, then select Quick align";
+    case 2: return "Cannot align in flight: the IRs align on the ground only";
+    case 3: return "Cannot align above 82 degrees of latitude";
+    case 4: return "Cannot align: set the IR 1, 2 and 3 selectors to NAV first";
+    case 5: return "Cannot align: the IRs in NAV have no power (switch the batteries on)";
+    case 6: return "The IRs in NAV are already aligned";
+    default: return "Cannot align: ADIRS unavailable";
+    }
+}
+/* Skips the 8 minute alignment of every powered IR in NAV, only with the aircraft stopped. */
+static void efb_adirs_quick_align(void)
+{
+    int status = efb_adirs_status(), before[3], i, n = 0;
+    char list[16] = "";
+    if (status != 0) {
+        if (status == 1 && refs.ground_speed != NULL)
+            set_status("Cannot align: the aircraft is moving (%.0f kt). Stop the aircraft, then select Quick align",
+                       fabs(get_float(refs.ground_speed)));
+        else set_status("%s", efb_adirs_refusal(status));
+        efb_changed();
+        return;
+    }
+    for (i = 0; i < 3; ++i) before[i] = efb_ir_value(i, EFB_IR_ALIGNING) > 0.5;
+    run_command("a380x/xp12/adirs/align_now");
+    for (i = 0; i < 3; ++i) {
+        size_t used = strlen(list);
+        if (!before[i] || efb_ir_value(i, EFB_IR_ALIGNING) > 0.5) continue;
+        snprintf(list + used, sizeof(list) - used, "%s%d", n++ ? ", " : "", i + 1);
+    }
+    if (n) set_status("Quick align: IR %s aligned in NAV", list);
+    else set_status("%s", efb_adirs_refusal(efb_adirs_status()));
+    efb_changed();
+}
+
 /* After an aircraft-state preset: parked states disarm, departure states arm every closed door. */
 static void efb_preset_slides(int preset)
 {
@@ -365,6 +426,8 @@ static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
         int door = a->argc > 0 ? a380x_efb_door_find(a->arg[0]) : -1;
         if (door < 0) return 0;
         efb_door_toggle(door);
+    } else if (!strcmp(v, "adirsalign")) {
+        efb_adirs_quick_align();
     } else if (!strcmp(v, "emerops")) {
         if (a->argc > 0) { if (!efb_arg_int(a, 0, 0, 1, &n)) return 0; }
         else n = !emergency_ops;
@@ -734,6 +797,24 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_int(j, "open", a380x_efb_doors_open(doors));
     a380x_efbj_int(j, "armed", a380x_efb_slides_armed(slide_armed));
     a380x_efbj_bool(j, "emerOps", emergency_ops);
+    a380x_efbj_end(j, '}');
+
+    a380x_efbj_object(j, "adirs");
+    {
+        int status = efb_adirs_status();
+        if (status >= 0) a380x_efbj_int(j, "status", status); else a380x_efbj_null(j, "status");
+    }
+    /* per IR: [mode 0 OFF / 1 NAV / 2 ATT, aligning, remaining s, excess motion, NAV valid, fault] */
+    a380x_efbj_array(j, "ir");
+    for (i = 0; i < 3; ++i) {
+        a380x_efbj_array(j, NULL);
+        for (k = 0; k < EFB_IR_FIELDS; ++k) {
+            double value = efb_ir_value(i, k);
+            a380x_efbj_number(j, NULL, k == EFB_IR_REMAINING && isfinite(value) ? ceil(value) : value, 0);
+        }
+        a380x_efbj_end(j, ']');
+    }
+    a380x_efbj_end(j, ']');
     a380x_efbj_end(j, '}');
 
     a380x_efbj_object(j, "ground");
