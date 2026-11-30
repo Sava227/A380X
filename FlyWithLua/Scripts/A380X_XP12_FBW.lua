@@ -24,6 +24,17 @@ end
 
 if not is_a380x() then return end
 
+-- The A380XAvionics plugin's native FBW laws (a380x_fctl.inc) publish a380x/xp12/fbw/nz_command, which
+-- this script never creates. They load before FlyWithLua scripts, so stand down instead of overriding
+-- the surfaces under them (two control laws fighting = pitch/roll oscillation, AP commands lost).
+do
+    local found, reference = pcall(XPLMFindDataRef, "a380x/xp12/fbw/nz_command")
+    if found and reference ~= nil and reference ~= false and reference ~= 0 then
+        logMsg("A380X XP12: native FBW laws are running in the A380XAvionics plugin; A380X_XP12_FBW.lua stands down")
+        return
+    end
+end
+
 -- Pilot inputs and aircraft state.
 dataref("a380_pitch_input", "sim/joystick/yoke_pitch_ratio", "readonly")
 dataref("a380_roll_input", "sim/joystick/yoke_roll_ratio", "readonly")
