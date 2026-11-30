@@ -427,6 +427,29 @@ static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
                 set_status("Block fuel target %d kg; press Start", fuel_target_kg);
             }
         } else return 0;
+    } else if (!strcmp(v, "simbrief")) {
+        /* OFP page: pilot ID (keypad), fetch, payload + fuel, FMS company F-PLN (a380x_simbrief_uplink.inc) */
+        const A380XOfp *o = a380x_simbrief_ofp();
+        if (a->argc < 1) return 0;
+        if (!strcmp(a->arg[0], "id")) {
+            if (a->argc < 2 || !a380x_simbrief_set_pilot_id(a->arg[1])) { set_status("SimBrief pilot ID: digits only"); return 1; }
+            set_status("SimBrief pilot ID %s saved", a380x_simbrief_pilot_id());
+        } else if (!strcmp(a->arg[0], "fetch")) {
+            if (!a380x_simbrief_pilot_id()[0]) set_status("Enter your SimBrief pilot ID first");
+            else if (a380x_simbrief_fetch()) set_status("Fetching the latest SimBrief OFP...");
+        } else if (!strcmp(a->arg[0], "load")) {
+            if (!o) { set_status("Fetch an OFP first"); return 1; }
+            if (!loading_allowed()) { efb_changed(); return 1; }
+            a380x_efb_load_distribute(o->pax, o->freight, &load_plan);
+            efb_load_apply();
+            fuel_target_kg = (int)lround(o->block > MAX_FUEL_KG ? MAX_FUEL_KG : o->block > 0 ? o->block : 0);
+            efb_refuel_start();
+            set_status("SimBrief: %d passengers, %.0f kg freight, block fuel %d kg", o->pax, o->freight, fuel_target_kg);
+        } else if (!strcmp(a->arg[0], "fms")) {
+            if (!o) { set_status("Fetch an OFP first"); return 1; }
+            a380x_simbrief_post_uplink();
+            set_status("Sent to the FMS: MFD INIT shows RECEIVED CPNY F-PLN (INSERT*) while no F-PLN is active");
+        } else return 0;
     } else if (!strcmp(v, "service")) {
         if (a->argc < 1) return 0;
         if (!on_ground()) { set_status("Ground services are ground-only"); }
@@ -635,6 +658,51 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_bool(j, "autoCheck", automatic_checklists);
     a380x_efbj_int(j, "brightness", brightness);
     a380x_efbj_end(j, '}');
+
+    {   /* OFP page (SimBrief): masses in kg, the page converts */
+        static const char *const sb_status[] = {"idle", "busy", "done", "failed"};
+        const A380XOfp *o = a380x_simbrief_ofp();
+        a380x_efbj_object(j, "ofp");
+        a380x_efbj_string(j, "id", a380x_simbrief_pilot_id());
+        a380x_efbj_string(j, "status", sb_status[a380x_simbrief_status()]);
+        a380x_efbj_string(j, "message", a380x_simbrief_message());
+        if (o) {
+            char flight[24], steps[A380X_OFP_STEPS * 16 + 1];
+            int s;
+            snprintf(flight, sizeof flight, "%s%s", o->airline, o->flight_number);
+            steps[0] = 0;
+            for (s = 0; s < o->nsteps; ++s)
+                snprintf(steps + strlen(steps), sizeof steps - strlen(steps), "%s%s/FL%03.0f", s ? " " : "", o->step[s].ident,
+                         o->step[s].alt_ft / 100.0);
+            a380x_efbj_string(j, "flight", flight);
+            a380x_efbj_string(j, "callsign", o->callsign);
+            a380x_efbj_string(j, "aircraft", o->aircraft);
+            a380x_efbj_string(j, "origin", o->origin);
+            a380x_efbj_string(j, "originRwy", o->origin_rwy);
+            a380x_efbj_string(j, "dest", o->dest);
+            a380x_efbj_string(j, "destRwy", o->dest_rwy);
+            a380x_efbj_string(j, "altn", o->altn);
+            a380x_efbj_number(j, "crzFl", o->crz_ft / 100.0, 0);
+            a380x_efbj_int(j, "ci", o->ci);
+            a380x_efbj_number(j, "airNm", o->air_nm, 0);
+            a380x_efbj_number(j, "eteMin", o->ete_s / 60.0, 0);
+            a380x_efbj_string(j, "route", o->route);
+            a380x_efbj_string(j, "steps", steps);
+            a380x_efbj_number(j, "taxi", o->taxi, 0);
+            a380x_efbj_number(j, "trip", o->trip, 0);
+            a380x_efbj_number(j, "cont", o->cont, 0);
+            a380x_efbj_number(j, "altnFuel", o->altn_fuel, 0);
+            a380x_efbj_number(j, "final", o->final_fuel, 0);
+            a380x_efbj_number(j, "extra", o->extra, 0);
+            a380x_efbj_number(j, "block", o->block, 0);
+            a380x_efbj_number(j, "zfw", o->zfw, 0);
+            a380x_efbj_number(j, "tow", o->tow, 0);
+            a380x_efbj_number(j, "ldw", o->ldw, 0);
+            a380x_efbj_int(j, "pax", o->pax);
+            a380x_efbj_number(j, "freight", o->freight, 0);
+        }
+        a380x_efbj_end(j, '}');
+    }
 
     a380x_efbj_object(j, "clock");
     a380x_efbj_number(j, "zulu", refs.zulu ? efb_round(fmod(fmod(zulu, 86400.0) + 86400.0, 86400.0) / 60.0 - 0.5, 1) : NAN, 0);
@@ -874,6 +942,18 @@ static void efb_web_update(float dt)
         efb_preset_seen_active = active;
     }
     efb_refuel_update(dt);
+    {   /* a SimBrief fetch finished or started elsewhere (MFD request): republish the OFP page */
+        static unsigned seen_rev;
+        static int seen_status = -1;
+        int st = (int)a380x_simbrief_status();
+        if (st != seen_status || a380x_simbrief_revision() != seen_rev) {
+            if (seen_status == A380X_SB_BUSY && st == A380X_SB_FAILED) set_status("SimBrief: %s", a380x_simbrief_message());
+            else if (seen_status == A380X_SB_BUSY && st == A380X_SB_DONE) set_status("SimBrief OFP loaded");
+            seen_status = st;
+            seen_rev = a380x_simbrief_revision();
+            efb_changed();
+        }
+    }
 }
 
 static void efb_web_init(void)

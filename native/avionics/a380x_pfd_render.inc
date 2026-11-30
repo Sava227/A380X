@@ -1368,8 +1368,17 @@ static void nd_draw_fpln_plan(const EfisNdCanvas *map,int side,int plan_index)
     int i,labels=0,start=from>0?from:0;
     for (i=start+1;i<r->count;++i) {
         A380XFplnLegPath path;
+        double olat[4],olon[4];
+        int on;
         if (!a380x_fpln_leg_path(fmsa_fpln,plan_index,0,i,&path)) continue;
-        nd_draw_leg_path(map,&path,tmpy?YELLOW:path.is_missed?CYAN:GREEN,tmpy);
+        on=a380x_fpln_offset_polyline(p,i,olat,olon);
+        /* OFFSET: the offset path solid, the original leg dashed (FCOM DSC-22-FMS-10-40-50) */
+        nd_draw_leg_path(map,&path,tmpy?YELLOW:path.is_missed?CYAN:GREEN,tmpy||on>=2);
+        for (int q=1;q<on;++q) {
+            float ax,ay,bx,by;
+            if (nd_map_point(map,olat[q-1],olon[q-1],&ax,&ay)&&nd_map_point(map,olat[q],olon[q],&bx,&by))
+                nd_map_path_segment(map,ax,ay,bx,by,tmpy?YELLOW:GREEN,tmpy);
+        }
     }
     for (i=start;i<r->count;++i) {
         const A380XFplnLeg *leg=&r->el[i];

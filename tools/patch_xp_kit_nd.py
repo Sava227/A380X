@@ -6,7 +6,7 @@ The ND page is FlyByWire's ND/OANS bundle compiled through xp-kit plus the aircr
 in one nd.html (tools/package_xp_kit_cockpit.py package_nd). The JS build workspace no longer exists,
 so - as tools/patch_xp_kit_sd.py does for the SD - this tool makes one anchored, verified insertion
 into the verified page: the repository's layer scripts (LAYERS, in that order: native/avionics/xp-kit-nd/
-terrain-layer.js, fmgc-pwp-layer.js), each as its own inline <script>, right after the native-bridge.js
+terrain-layer.js, fmgc-pwp-layer.js, fmgc-offset-layer.js), each as its own inline <script>, right after the native-bridge.js
 block (they wrap that bridge's apply / onUpdate / needsSnapshot). Nothing of the FBW bundle or the
 bridges is changed.
 
@@ -26,8 +26,9 @@ LAYER_DIR = ROOT / 'native/avionics/xp-kit-nd'
 LAYERS = (
     ('terrain-layer.js', '// A380X-ND-TERRAIN v1'),
     ('fmgc-pwp-layer.js', '// A380X-ND-PWP v1'),
+    ('fmgc-offset-layer.js', '// A380X-ND-OFFSET v1'),
 )
-VERSION = 2
+VERSION = 3
 LAYER = LAYER_DIR / LAYERS[0][0]   # the TERRAIN layer (first)
 MARKER = LAYERS[0][1]
 # nd.html of the verified native ND build installed in the aircraft (nd-source-manifest bundle_sha256 e171d9a6...).

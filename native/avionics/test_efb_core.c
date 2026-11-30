@@ -73,6 +73,16 @@ static void test_payload(void)
     CHECK(a380x_efb_hold_max_kg[0] + a380x_efb_hold_max_kg[1] + a380x_efb_hold_max_kg[2] == 51400);
     CHECK(a380x_efb_load_pax(&load) == 484 && fabs(a380x_efb_load_kg(&load) - (484 * 104.0 + 51400)) < 1e-9);
     CHECK(a380x_efb_load_kg(&load) <= A380X_EFB_MAX_PAYLOAD_KG);
+    {   /* SimBrief load split: exact totals, seat / hold limits, proportional */
+        A380XEfbLoad sb;
+        a380x_efb_load_distribute(279, 6960.0, &sb);
+        CHECK(a380x_efb_load_pax(&sb) == 279 && sb.cargo_kg[0] + sb.cargo_kg[1] + sb.cargo_kg[2] == 6960);
+        CHECK(sb.pax[3] > sb.pax[1] && sb.pax[1] > sb.pax[0] && sb.cargo_kg[0] > sb.cargo_kg[1] && sb.cargo_kg[1] > sb.cargo_kg[2]);
+        a380x_efb_load_distribute(600, 99999.0, &sb);
+        CHECK(a380x_efb_load_pax(&sb) == 484 && sb.pax[0] == 14 && sb.pax[3] == 338 && sb.cargo_kg[2] == 2513);
+        a380x_efb_load_distribute(0, 0.0, &sb);
+        CHECK(a380x_efb_load_kg(&sb) == 0.0);
+    }
     CHECK(a380x_efb_parse_count("338", 338, &value) == A380X_EFB_ENTRY_OK && value == 338);
     CHECK(a380x_efb_parse_count("0", 14, &value) == A380X_EFB_ENTRY_OK && value == 0);
     CHECK(a380x_efb_parse_count("339", 338, &value) == A380X_EFB_ENTRY_TOO_LARGE);

@@ -7,6 +7,7 @@
  */
 #include "a380x_mfd_page_fuel.h"
 #include "a380x_mfd_page_init.h"
+#include "a380x_mfd_page_fpln.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -110,13 +111,22 @@ static void fuel_block_lines(const FuelCtx *f)
     fuel_label_right(ui, 175.0f, 266.0f, "BLOCK");
     fuel_field(f, 3, A380X_FMS_F_BLOCK, 190.0f, 257.5f, 150.0f, MFD_ANCHOR_RIGHT);
 
-    /* FUEL PLANNING *: [FBW-PH] always disabled. Two centred lines + '*' 10 px to the right,
-     * right padding 2: 151.8 x 62 centred in 340..768. */
+    /* FUEL PLANNING * (FCOM DSC-22-FMS-20-30): BLOCK = TAXI + TRIP + RTE RSV + ALTN + FINAL, once a TRIP is
+     * predicted. Two centred lines + '*' 10 px to the right, right padding 2: 151.8 x 62 centred in 340..768. */
     r = mfd_rect(478.1f, 245.0f + FUEL_DY, 151.8f, 62.0f);
     mfd_button_desc_init(&bd, "");
-    bd.flags = MFD_BTN_DISABLED;
-    bd.pad_right = 2.0f;
-    mfd_button_ex(ui, FUEL_ID(4), r, &bd);
+    {
+        A380XFmsValue tr = fuel_get(f, A380X_FMS_F_TRIP), tx = fuel_get(f, A380X_FMS_F_TAXI), rs = fuel_get(f, A380X_FMS_F_RTE_RSV);
+        A380XFmsValue al = fuel_get(f, A380X_FMS_F_ALTN_FUEL), fi = fuel_get(f, A380X_FMS_F_FINAL_FUEL);
+        int ok = tr.has && isfinite(tr.v) && tr.v > 0;
+        bd.flags = ok ? 0u : MFD_BTN_DISABLED;
+        bd.pad_right = 2.0f;
+        if (mfd_button_ex(ui, FUEL_ID(4), r, &bd) == MFD_BUTTON_CLICKED && ok) {
+            MfdFmsError e;
+            double block = tr.v + (tx.has ? tx.v : 0) + (rs.has ? rs.v : 0) + (al.has ? al.v : 0) + (fi.has ? fi.v : 0);
+            a380x_fms_enter(f->fms, f->plan, A380X_FMS_F_BLOCK, block, &e);
+        }
+    }
     cx = r.x + 14.0f + mfd_text_width("PLANNING", 22.0f) * 0.5f;
     top = r.y + 11.0f;
     mfd_text(ui, cx, mfd_baseline(top, 22.0f), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_DARK_GREY, "FUEL");
@@ -155,7 +165,21 @@ static void fuel_middle(const FuelCtx *f)
 
     fuel_label_right(ui, 110.0f, 524.5f, "ALTN");
     fuel_field(f, 13, A380X_FMS_F_ALTN_FUEL, 125.0f, 516.0f, 150.0f, MFD_ANCHOR_RIGHT);
-    mfd_label(ui, MFD_TXT_VALUE, c, MFD_ANCHOR_CENTER, 352.5f, 522.0f + dy, "--:--"); /* [FBW-PH] ALTN time */
+    {   /* ALTN time: direct flight from the destination (FL220 below 200 NM, else FL310) */
+        char at[16] = "--:--", altn[8] = "", dest[8] = "";
+        A380XFlightPlans *fpl = a380x_mfd_fpln_store(f->ctx);
+        const A380XFmgcInputs *gi = a380x_mfd_fpln_fmgc_in();
+        A380XNavAirportInfo a1, a2;
+        a380x_fms_get_text(f->fms, f->plan, A380X_FMS_T_ALTN, altn, sizeof altn);
+        a380x_fms_get_text(f->fms, f->plan, A380X_FMS_T_TO, dest, sizeof dest);
+        if (fpl && gi && altn[0] && strcmp(altn, "NONE") && a380x_nav_airport_info(fpl->nav, altn, &a2) &&
+            a380x_nav_airport_info(fpl->nav, dest, &a1) && isfinite(a1.lat) && isfinite(a2.lat)) {
+            double d = a380x_geo_distance_nm(a1.lat, a1.lon, a2.lat, a2.lon), secs, fuel;
+            a380x_fmgc_direct_prediction(gi, d < 200.0 ? 22000.0 : 31000.0, d, 0.0, isfinite(a2.elev_ft) ? a2.elev_ft : 0.0, &secs, &fuel);
+            snprintf(at, sizeof at, "%02d:%02d", (int)(secs / 3600.0), (int)fmod(secs / 60.0, 60.0));
+        }
+        mfd_label(ui, MFD_TXT_VALUE, c, MFD_ANCHOR_CENTER, 352.5f, 522.0f + dy, at);
+    }
 
     fuel_label_right(ui, 110.0f, 581.5f, "FINAL");
     fuel_field(f, 14, A380X_FMS_F_FINAL_FUEL, 125.0f, 573.0f, 150.0f, MFD_ANCHOR_RIGHT);

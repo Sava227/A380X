@@ -74,6 +74,8 @@ typedef struct {
     int managed_path_idle, managed_before_tod;
     int fms_phase_valid, fms_phase;     /* FMGC flight phase (A380XFmsPhase numbering) */
     double fms_v2_knots;                /* takeoff V2 for SRS, 0 = none */
+    double thr_red_alt_ft;              /* FMS thrust-reduction altitude (T.O or GA), 0 = none: LVR CLB */
+    double noise_end_ft, noise_n1_pct;  /* NADP (FMS NOISE): noise end altitude and noise N1, 0 = no NADP */
     /* Landing (a380x_autoland.inc). Missing data keeps LAND/GA unavailable: radio_height_ft is 0
      * when invalid, so LAND requires radio_height_valid; GA requires a flap handle index >= 1. */
     int radio_height_valid, flap_handle_index;
@@ -146,12 +148,24 @@ typedef struct {
      * been riding through a guidance fault (2026-11-15: a law hiccup no longer drops the AP at once). */
     int drop_reason;
     double guidance_fault_seconds;
+    /* FCOM DSC-22-FG additions (docs/AUTOPILOT_DEVELOPMENT.md "FCOM mode logic"). Public: the FMA column 1
+     * line 3 message (THR LK / LVR CLB / LVR ASYM), the thrust lock after an involuntary A/THR disconnect
+     * (throttle_command holds the frozen thrust), the RWY TRK track target and the FD bars hidden at
+     * excessive attitude. */
+    A380XA3Message a3_message;
+    int thrust_locked, fd_bars_hidden;
+    double rwy_track_deg;
+    /* private */
+    double thrust_lock_command, thrust_lock_levers[4];
+    double runway_track_error_seconds, vapp_700_knots;
+    double noise_limit;                 /* NADP thrust fraction of climb thrust (ramps to 1 after the noise end) */
+    int guidance_engaged_prev;
 } A380XGuidanceState;
 
 enum {
     A380X_DROP_NONE = 0, A380X_DROP_TIME_STEP, A380X_DROP_FLIGHT_DATA, A380X_DROP_GS_BELOW_100,
     A380X_DROP_LAW_OUTPUT, A380X_DROP_NO_VERTICAL_MODE, A380X_DROP_NO_FD_AP, A380X_DROP_LAND_NO_RA,
-    A380X_DROP_GROUND_GA
+    A380X_DROP_GROUND_GA, A380X_DROP_ATTITUDE, A380X_DROP_OVERSPEED, A380X_DROP_RUNWAY_TRACK
 };
 /* Text for A380XGuidanceState.drop_reason. */
 const char *a380x_guidance_drop_text(int reason);

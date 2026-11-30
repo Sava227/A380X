@@ -173,6 +173,7 @@ static struct {
     } side[2];
 } refs;
 #include "a380x_clock.inc"
+static void afs_log(const char *format, ...) { (void)format; }   /* a380x_fcu_adapter.inc in the plugin */
 #include "a380x_center_right.inc"
 static int mock_ground_spoilers;
 static int mock_ground_spoilers_out(void) { return mock_ground_spoilers; }

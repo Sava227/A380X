@@ -24,12 +24,17 @@
  *   LOC / APPR       X-Plane NAV (LOC) / approach (LOC + G/S) on NAV1
  *   SPD/MACH, TRK/FPA  X-Plane knots/Mach and TRK/FPA toggles
  *
- * a380x/xp12/afs/xplane_autopilot (int, writable): 1 (default) X-Plane AP/A/THR, 0 the native guidance.
+ * a380x/xp12/afs/xplane_autopilot (int, writable): 1 X-Plane AP/A/THR, 0 the native FCOM / FBW guidance (the default
+ * since 2026-11-30, at the user's request; before that this bridge was the default).
  * Unity-build include of a380x_fcu_adapter.inc (after a380x_fcu_authority.inc).
  */
-/* The plugin build sets A380X_XPAP_DEFAULT=1 (build.py); the unit tests keep the native guidance. */
+/* A380X_XPAP_DEFAULT: the AP at start (build.py: 0, native guidance). A380X_XPAP_DATAREF: the plugin build registers
+ * the switch dataref (the adapter tests forbid writable refs and keep the native guidance). */
 #ifndef A380X_XPAP_DEFAULT
 #define A380X_XPAP_DEFAULT 0
+#endif
+#ifndef A380X_XPAP_DATAREF
+#define A380X_XPAP_DATAREF 0
 #endif
 static int xpap_enabled = A380X_XPAP_DEFAULT;
 #define A380X_HAVE_XPAP 1
@@ -118,7 +123,7 @@ static void xpap_init(void)
     for (k = 0; k < XPC_COUNT; ++k) xpap.c[k] = XPLMFindCommand(xpap_command_names[k]);
     xpap.ready = xpap.d[XPD_SERVOS] && xpap.d[XPD_AT_ENABLED] && xpap.c[XPC_SERVOS] && xpap.c[XPC_AT_ARM];
     xpap.initialized = 0;
-    if (A380X_XPAP_DEFAULT && !xpap_enable_ref)   /* plugin build only (the adapter tests forbid writable refs) */
+    if (A380X_XPAP_DATAREF && !xpap_enable_ref)   /* plugin build only (the adapter tests forbid writable refs) */
         xpap_enable_ref = XPLMRegisterDataAccessor("a380x/xp12/afs/xplane_autopilot", xplmType_Int, 1, xpap_get_enable,
                                                    xpap_set_enable, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                                                    NULL, NULL, NULL, NULL);
@@ -151,6 +156,15 @@ static int xpap_command(A380XFcuCommand c, double amount)
     switch (c) {
     case A380X_FCU_AP1: case A380X_FCU_AP2: {
         int engaged = c == A380X_FCU_AP1 ? xpap_geti(XPD_SERVOS) : xpap_geti(XPD_SERVOS2);
+        /* FCOM DSC-22-FG-40-20 engagement limits apply to X-Plane's autopilot too: not on the ground, 5 s
+         * after liftoff, pitch -11..22.5, bank below 40, VLS..VMAX (the native guidance's checks). */
+        if (!engaged) {
+            char why[220];
+            if (a380x_guidance_engage_problems(&guidance, &guidance_inputs, why, sizeof why) > 0) {
+                afs_notice("AP%d not engaged: %s", c == A380X_FCU_AP1 ? 1 : 2, why);
+                return 1;
+            }
+        }
         xpap_cmd(c == A380X_FCU_AP1 ? XPC_SERVOS : XPC_SERVOS2);
         if (engaged) { xpap.crew_off = 1; afs_log("AP%d off (pushbutton, X-Plane servos)", c == A380X_FCU_AP1 ? 1 : 2); }
         else {
@@ -278,6 +292,14 @@ static void xpap_update(float dt)
         if (!guidance_inputs.on_ground) xpap.athr_wanted = xpap_geti(XPD_AT_ENABLED) >= 0;
     }
     servos = xpap_geti(XPD_SERVOS); servos2 = xpap_geti(XPD_SERVOS2);
+    /* FCOM DSC-22-FG-40-30 automatic disconnection: pitch < -13 / > 25, bank > 45, VMO+15 / MMO+0.04 */
+    if ((servos || servos2) && !guidance_inputs.on_ground && guidance_inputs.attitude_valid &&
+        (guidance_inputs.pitch_deg < -13.0 || guidance_inputs.pitch_deg > 25.0 || fabs(guidance_inputs.roll_deg) > 45.0 ||
+         guidance_inputs.ias_knots > 355.0 || guidance_inputs.mach > 0.93)) {
+        xpap_cmd(XPC_SERVOS_OFF);
+        afs_notice("AP disconnected: attitude or speed beyond the A380 autopilot limits");
+        servos = servos2 = 0;
+    }
     at_en = xpap_geti(XPD_AT_ENABLED); at_on = xpap_geti(XPD_AT_ON); mach = xpap_geti(XPD_IS_MACH);
     /* ---- A/THR, A330 style: armed with the pushbutton; active in flight with the levers in the A/THR range */
     if (guidance_inputs.athr_inhibited && at_en >= 0) { xpap_cmd(XPC_AT_HARD_OFF); xpap.athr_wanted = 0; }
@@ -321,7 +343,13 @@ static void xpap_update(float dt)
             xpap.nav_active = 0; xpap_setf(XPD_HDG_DIAL, xpap.own_heading);
             afs_notice("NAV lost (no FMS route): HDG");
         } else {
-            xpap_setf(XPD_HDG_DIAL, normalized_heading((float)guidance_inputs.managed_heading_deg));
+            /* the FMS desired track, flown as a heading with the current drift, plus a cross-track correction
+             * (15 deg per NM, 30 deg max) towards the path - or the OFFSET path, which the FMGC xtk includes */
+            double drift = isfinite(guidance_inputs.heading_deg) && isfinite(guidance_inputs.track_deg)
+                ? fmod(guidance_inputs.heading_deg - guidance_inputs.track_deg + 540.0, 360.0) - 180.0 : 0.0;
+            double xtk = isfinite(guidance_inputs.route_xtk_nm) ? guidance_inputs.route_xtk_nm : 0.0;
+            xpap_setf(XPD_HDG_DIAL, normalized_heading((float)(guidance_inputs.managed_heading_deg + drift +
+                                                               fmax(-30.0, fmin(30.0, 15.0 * xtk)))));
             if (xpap_geti(XPD_HDG_STATUS) != 2 && (servos || servos2 || xpap.fd_on) && !xpap_geti(XPD_NAV_STATUS))
                 xpap_cmd(XPC_HEADING);
         }

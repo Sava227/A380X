@@ -119,6 +119,19 @@ class Png2Dds(unittest.TestCase):
             self.assertLess(abs(coverage(kept[level], 0.5) - target), abs(coverage(plain[level], 0.5) - target) + 1e-9)
             self.assertLess(abs(coverage(kept[level], 0.5) - target), 0.06)
 
+    def test_alpha_test_leaves_opaque_texture_opaque(self):
+        """An opaque texture drawn alpha-tested keeps alpha 255 in every mip (the coverage scale closest to 1);
+        image-129's mips came out at 128, on the cutoff, and the glareshield lenses drew see-through."""
+        png = Path(self.tmp.name) / 'opaque.png'
+        rows = [[(40, 40, 40, 0 if x < 8 and y < 8 else 255) for x in range(SIZE)] for y in range(SIZE)]
+        write_png(png, rows)                     # one transparent corner: DXT5 like image-129
+        out = Path(self.tmp.name) / 'opaque.dds'
+        run = subprocess.run([str(self.tool), '--alpha-test', '0.5', str(png), str(out)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for level in dds_levels(out)[:4]:
+            n = len(level)
+            self.assertEqual(level[n // 2][n // 2][3], 255)       # the opaque body stays opaque
+
     def test_verify_weights_colour_by_alpha(self):
         out = self.convert('verify.dds')
         run = subprocess.run([str(self.tool), '--verify', str(self.png), str(out)], capture_output=True, text=True)

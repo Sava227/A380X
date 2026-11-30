@@ -128,6 +128,7 @@ static struct {
     double engine_command[A380X_THRUST_ENGINES];
     int lease, ready, replay;
     XPLMCommandRef key[THR_KEY_COUNT];
+    XPLMCommandRef rev_toggle;          /* sim/engines/thrust_reverse_toggle, handled here */
     int key_held, key_grace;
     double key_hold[A380X_THRUST_ENGINES];   /* detent ratio a held key command stopped at, < 0 none */
     float bind_timer;
@@ -531,9 +532,20 @@ static void thrust_plane_loaded(void)
     thr_publish_link();
 }
 
+/* sim/engines/thrust_reverse_toggle: one press deploys the inner reversers at IDLE REV, the next stows
+ * them (X-Plane's own toggle flips per engine and cannot know that engines 1 and 4 have no reverser). */
+static int thr_reverse_toggle(XPLMCommandRef c, XPLMCommandPhase phase, void *refcon)
+{
+    (void)c; (void)refcon;
+    if (!thr.ready || !plugin_enabled) return 1;
+    if (phase == xplm_CommandBegin) a380x_thrust_toggle_reverse(&thr.core);
+    return 0;
+}
+
 static void thrust_shutdown(void)
 {
     int i;
+    if (thr.rev_toggle) { XPLMUnregisterCommandHandler(thr.rev_toggle, thr_reverse_toggle, 1, NULL); thr.rev_toggle = NULL; }
     thrust_release_controls();
     thr.ready = 0;
     if (thr.disc_tapped && thr.fcu_disconnect) XPLMUnregisterCommandHandler(thr.fcu_disconnect, thr_disconnect_tap, 1, NULL);
@@ -593,6 +605,8 @@ static int thrust_init(void)
     for (i = 0; i < A380X_THRUST_ENGINES; ++i) thr.key_hold[i] = -1.0;
     for (i = 0; i < THR_KEY_COUNT; ++i)
         if ((thr.key[i] = XPLMFindCommand(thr_key_names[i]))) XPLMRegisterCommandHandler(thr.key[i], thr_key_tap, 1, NULL);
+    if ((thr.rev_toggle = XPLMFindCommand("sim/engines/thrust_reverse_toggle")))
+        XPLMRegisterCommandHandler(thr.rev_toggle, thr_reverse_toggle, 1, NULL);
     thr.fcu_disconnect = XPLMFindCommand(THR_FCU_DISCONNECT);
     if (thr.fcu_disconnect) {
         XPLMRegisterCommandHandler(thr.fcu_disconnect, thr_disconnect_tap, 1, NULL);

@@ -605,9 +605,13 @@ static void perf_tab_to(PerfCtx *p)
         perf_field_init(&pf, A380X_FMS_F_NOISE_END, 186.4f, 708.0f, 150.0f, MFD_ANCHOR_RIGHT);
         perf_field(p, PERF_ID_TO + 55, &pf);
     } else if (!to_inactive) {
-        /* NOISE: always disabled [FBW-PH] */
-        mfd_button(ui, PID(PERF_ID_TO + 56), mfd_rect(175.6f, 708.0f, mfd_button_auto_width("NOISE"), 40.0f), "NOISE",
-                   MFD_BTN_DISABLED);
+        /* NOISE (FCOM DSC-22-FMS-10-50-40): enables the NADP parameters, before takeoff */
+        unsigned nfl = a380x_fms_field_flags(p->fms, p->plan, A380X_FMS_F_NOISE, A380X_FMS_PAGE_PERF_TO);
+        if (mfd_button(ui, PID(PERF_ID_TO + 56), mfd_rect(175.6f, 708.0f, mfd_button_auto_width("NOISE"), 40.0f), "NOISE",
+                       (nfl & A380X_FMS_FF_DISABLED) ? MFD_BTN_DISABLED : 0u)) {
+            MfdFmsError e;
+            a380x_fms_enter(p->fms, p->plan, A380X_FMS_F_NOISE, 1.0, &e);
+        }
     }
 
     /* ---- F: TRANS / EO ACCEL / CPNY T.O REQUEST (x 16..752, y 795..868, centre 837) ---- */
@@ -730,7 +734,11 @@ static void perf_dest_row(PerfCtx *p, int des)
         }
     } else {
         float wc = mfd_button_auto_width("CMS");
-        mfd_button(p->ui, PID(PERF_ID_CRZ + 90), mfd_rect(x, yc - 20.0f, wc, 40.0f), "CMS", MFD_BTN_DISABLED);
+        if (mfd_button(p->ui, PID(PERF_ID_CRZ + 90), mfd_rect(x, yc - 20.0f, wc, 40.0f), "CMS", 0)) {
+            char uri[MFD_URI_LEN];   /* FCOM DSC-22-FMS-20-30: PERF CRZ CMS button -> VERT REV CMS panel */
+            snprintf(uri, sizeof(uri), "fms/%s/f-pln-vert-rev/cms", p->ctx->uri->category);
+            mfd_navigate(p->ctx, uri);
+        }
         mfd_button_desc_init(&bd, "STEP ALTs");
         bd.flags = (p->aoc && p->phase > A380X_FMS_PHASE_CRUISE) ? MFD_BTN_DISABLED : 0u;
         if (mfd_button_ex(p->ui, PID(PERF_ID_CRZ + 91), mfd_rect(x + wc + 10.0f, yc - 20.0f, 752.0f - (x + wc + 10.0f), 40.0f),
@@ -947,6 +955,13 @@ static void perf_tab_crz(PerfCtx *p)
     int fcu_mach = isfinite(fcu) && fcu < 1.0;
 
     perf_ci_row(p, PERF_ID_CRZ + 1, 277.0f, 0);
+    /* EO: DRIFT DOWN TO FL xxx (the EO MAX FL; FCOM DSC-22-FMS-10-60) */
+    if (p->eo) {
+        A380XFmsValue eo = perf_get(p, A380X_FMS_F_EO_MAX_FL);
+        char t[32];
+        snprintf(t, sizeof t, "DRIFT DOWN TO FL %03.0f", eo.has ? eo.v : 0.0);
+        if (eo.has) perf_txt(p, 500.0f, 277.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_GREEN, t);
+    }
 
     /* ---- table: H 306..401, L1 401..470, L2 470..531, L3 531..581, LRC 581..630, MAX TURB 630..679 ---- */
     perf_table_header(p, 353.0f, "MACH", PERF_CRZ_CX_MACH, "SPD", PERF_CRZ_CX_SPD);
@@ -1020,9 +1035,15 @@ static void perf_tab_crz(PerfCtx *p)
     perf_cell_value(p, PERF_CRZ_CX_SPD, 500.5f, tb.spd[1], "KT", vc);
     perf_cell_value(p, PERF_CX_PRED, 500.5f, tb.pred[1], "NM", vc);
 
-    /* LRC / MAX TURB rows: FBW hard-coded strings [FBW-PH] */
+    /* LRC (port: from the weight, M.80 at 300 t to M.85 at 560 t) / MAX TURB (M.85, FCOM PERF CRZ panel) */
     perf_mode_label(p, 170.5f, 605.5f, "LRC", MFD_COL_WHITE, 20.0f);
-    perf_cell_value(p, PERF_CRZ_CX_MACH, 605.5f, ".84", NULL, vc);
+    {
+        char lrc[8] = ".84";
+        A380XFmsValue gw = p->fms && p->plan >= 0 ? a380x_fms_get(p->fms, p->plan, A380X_FMS_F_GW) : (A380XFmsValue){0};
+        if (gw.has && gw.v > 200000.0)
+            snprintf(lrc, sizeof lrc, ".%02.0f", 100.0 * fmin(0.85, fmax(0.80, 0.80 + 0.05 * (gw.v - 300000.0) / 260000.0)));
+        perf_cell_value(p, PERF_CRZ_CX_MACH, 605.5f, lrc, NULL, vc);
+    }
     perf_cell_value(p, PERF_CRZ_CX_SPD, 605.5f, "---", NULL, vc);
     perf_mode_label(p, 170.5f, 654.5f, "MAX TURB", MFD_COL_WHITE, 20.0f);
     perf_cell_value(p, PERF_CRZ_CX_MACH, 654.5f, ".85", NULL, vc);
