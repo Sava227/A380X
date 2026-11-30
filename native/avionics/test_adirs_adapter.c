@@ -177,7 +177,9 @@ static void test_controls_sources_and_failures(void) {
     assert(published("ir1_mode") == 0 && !refs.side[0].air_valid && !refs.side[0].attitude_valid);
     once("ir1_mode_down"); assert(published("ir1_mode") == 0);
     once("ir1_mode_up"); once("ir2_mode_up"); once("ir3_mode_up");
-    assert(published("on_batt") && refs.side[0].air_valid && !refs.side[0].attitude_valid);
+    /* ADR initialising (FBW 18 s), attitude after 28 s; ON BAT from the battery backup here. */
+    assert(published("on_batt") && !refs.side[0].air_valid && !refs.side[0].attitude_valid);
+    adirs_update(18.1f); assert(refs.side[0].air_valid && !refs.side[0].attitude_valid);
     once("align_now"); assert(refs.side[0].attitude_valid && refs.side[1].navigation_valid);
     command("ir1_toggle", xplm_CommandBegin); adirs_update(.05f);
     assert(published("ir1_off") && adirs_sample[0].ir_press > 0 && refs.side[0].air_valid);
@@ -257,7 +259,11 @@ static void test_power_timing_disabled_and_reload(void) {
     raw("sim/cockpit2/electrical/bus_volts")->vf[0] = 0; adirs_update(0);
     assert(!refs.side[0].air_valid && !refs.side[0].attitude_valid && !published("on_batt"));
     raw("sim/cockpit2/electrical/bus_volts")->vf[0] = 28; adirs_update(0);
-    assert(refs.side[0].air_valid && !refs.side[0].attitude_valid && published("on_batt"));
+    /* Power back: the unit restarts (FBW): ON BAT test 10.5-16 s, ADR at 18 s, attitude at 28 s. */
+    assert(!refs.side[0].air_valid && !refs.side[0].attitude_valid && !published("on_batt"));
+    adirs_update(5.5f); assert(published("on_batt") && !refs.side[0].air_valid);  /* 2x sim speed: 11 s */
+    adirs_update(3.6f);                                                             /* 18.2 s */
+    assert(refs.side[0].air_valid && !refs.side[0].attitude_valid && !published("on_batt"));
     command("ir1_toggle", xplm_CommandBegin); adirs_update(.1f); assert(adirs_sample[0].ir_press > 0);
     plugin_enabled = 0; once("ir1_mode_up"); inject("adr1_failure", 1);
     assert(published("ir1_mode") == 1 && !adirs_sample[0].adr_failure);

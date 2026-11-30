@@ -7,6 +7,7 @@
 #include "a380x_elec_power.h"
 static A380XAdirsState adirs;
 static A380XAdirsInputs adirs_inputs;
+static int adirs_quick_status;   /* A380XAdirsQuickAlign, refreshed every update (flyPad quick align) */
 typedef struct {
     double knob, ir_press, adr_press;
     double ias, altitude, mach, alpha, sat, tat, pitch, roll, vertical_speed;
@@ -157,6 +158,7 @@ static void adirs_update(float dt)
         u->ir_press_ratio=ir_press[i]+(u->ir_pressed-ir_press[i])*anim;
         u->adr_press_ratio=adr_press[i]+(u->adr_pressed-adr_press[i])*anim;
     }
+    adirs_quick_status=a380x_adirs_quick_align_check(&adirs,&adirs_inputs);
     adirs_route();
 }
 static int adirs_set_mode(int unit,int mode)
@@ -211,6 +213,7 @@ typedef struct { const char *name; void *value; int integer, write, unit; XPLMDa
     AD_I("ir" n "_nav_valid",adirs.unit[i].nav_valid), AD_I("adr" n "_valid",adirs.unit[i].adr_valid), \
     AD_I("ir" n "_attitude_valid",adirs.unit[i].attitude_valid), AD_I("ir" n "_heading_valid",adirs.unit[i].heading_valid), \
     AD_I("ir" n "_nav_locked",adirs.unit[i].nav_locked), AD_I("ir" n "_aligning",adirs.unit[i].aligning), \
+    AD_I("ir" n "_excess_motion",adirs.unit[i].excess_motion), \
     AD_D("ir" n "_alignment_remaining",adirs.unit[i].alignment_remaining), \
     AD_I("ir" n "_heading_required",adirs.unit[i].att_heading_required), \
     AD_I("ir" n "_heading_reminder",adirs.unit[i].att_heading_reminder), \
@@ -226,6 +229,7 @@ typedef struct { const char *name; void *value; int integer, write, unit; XPLMDa
     AD_I("adr" n "_overspeed",adirs_sample[i].overspeed)
 static AdirsRef adirs_refs[]={
     AD_UNIT("1",0), AD_UNIT("2",1), AD_UNIT("3",2), AD_I("on_batt",adirs.on_batt),
+    AD_I("quick_align_status",adirs_quick_status),
     AD_I("captain_ir_source",adirs.ir_source[0]), AD_I("captain_adr_source",adirs.adr_source[0]),
     AD_I("first_officer_ir_source",adirs.ir_source[1]), AD_I("first_officer_adr_source",adirs.adr_source[1])
 };

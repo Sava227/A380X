@@ -96,21 +96,26 @@ typedef enum { A380X_ELN_SPAWN_COLD_DARK = 0, A380X_ELN_SPAWN_TURNAROUND = 1, A3
 /* ---------------------------------------------------------------- named constants
  * H: from FBW; M: FBW simplification / public data; L: assumption (spec section 12). */
 #define A380X_ELN_VFG_STABLE_S 0.5          /* H EGEN */
-#define A380X_ELN_VFG_HZ_MIN 360.0          /* H */
-#define A380X_ELN_VFG_HZ_MAX 800.0          /* H */
-/* VFG frequency = gearbox rpm * 1.95 * 4 / 120 (EGEN DirectDrive). FBW's Trent 900 gearbox runs on
- * the HP spool, 100 % = 12200 rpm (trent_engine.rs); X-Plane's N2 is that spool, so 7.93 Hz per %
- * (H) and 793 Hz at 100 %. X-Plane's spool model overshoots 100 % slightly at TOGA, which a real
- * Trent does not: the N2 used here is capped at 100 % (L), or all four VFGs left 360-800 Hz together
- * during the take-off roll. */
-#define A380X_ELN_VFG_HZ_PER_N2_PCT (12200.0 / 100.0 * 1.95 * 4.0 / 120.0)
-#define A380X_ELN_VFG_N2_CAP_PCT 100.0     /* L */
+/* A380 TTM ATA 24 p.28: VFG 150 kVA, 115 VAC, 3-phase, 370-770 Hz (FBW: 360-800 Hz). */
+#define A380X_ELN_VFG_HZ_MIN 370.0          /* TTM */
+#define A380X_ELN_VFG_HZ_MAX 770.0          /* TTM */
+/* VFG frequency from the HP spool (X-Plane's N2): the gearbox maps 100 % to the top of the TTM
+ * band, 770 Hz (7.7 Hz per %; FBW's Trent 900 gearbox gives 7.93 Hz per %), so the VFG is on line
+ * from 48 % N2 (L). X-Plane's spool model overshoots 100 % slightly at TOGA, which a real Trent does
+ * not: the N2 used here is capped at 100 % (L), or all four VFGs left the band together during the
+ * take-off roll. */
+#define A380X_ELN_VFG_HZ_AT_100_PCT 770.0   /* L */
+#define A380X_ELN_VFG_HZ_PER_N2_PCT (A380X_ELN_VFG_HZ_AT_100_PCT / 100.0)
+#define A380X_ELN_VFG_N2_CAP_PCT 100.0      /* L */
 #define A380X_ELN_APU_GEN_MIN_N 77.0        /* H PW980 */
 #define A380X_ELN_BCRU_LINE_HOLD_S 3.0      /* H */
 #define A380X_ELN_BCRU_BAT_OPEN_S 5.0       /* H */
 #define A380X_ELN_INFLT_HOLD_S 10.0         /* H sply2 delayed false */
-#define A380X_ELN_BAT_CAPACITY_AH 23.0      /* H FBW (real A380 not verified, spec 12.1) */
-#define A380X_ELN_BAT_NEEDS_CHARGE_AH 20.0  /* H */
+/* TTM ATA 24 p.42-45: BAT 1, BAT 2, ESS BAT and APU BAT are 50 Ah, 28 VDC (FBW models 23 Ah).
+ * FBW's open-circuit voltage curve is kept and applied to the state of charge. */
+#define A380X_ELN_BAT_CAPACITY_AH 50.0      /* TTM */
+#define A380X_ELN_BAT_FBW_CURVE_AH 23.0     /* H: capacity of FBW's voltage polynomial */
+#define A380X_ELN_BAT_NEEDS_CHARGE_AH (A380X_ELN_BAT_CAPACITY_AH * 20.0 / 23.0) /* H 20 of 23 Ah */
 #define A380X_ELN_BAT_SOC_LOW_V 24.5        /* H BCRU "SOC < 20 %" */
 #define A380X_ELN_BAT_CHARGE_OHM 0.15       /* H */
 #define A380X_ELN_BAT_CHARGE_MAX_A 10.0     /* H */
@@ -131,7 +136,8 @@ typedef enum { A380X_ELN_SPAWN_COLD_DARK = 0, A380X_ELN_SPAWN_TURNAROUND = 1, A3
 #define A380X_ELN_EMER_GEN_RATIO 2.4286     /* H gen rpm / turbine rpm */
 #define A380X_ELN_DU_BOOT_MIN_S 0.25        /* H CDS Thales boot */
 #define A380X_ELN_DU_BOOT_SPAN_S 0.20       /* H */
-#define A380X_ELN_DU_SELFTEST_S 15.0        /* H CONFIG_SELF_TEST_TIME default */
+#define A380X_ELN_DU_SELFTEST_S 40.0        /* user: 40 s before a DU shows its page (FBW default 15 s) */
+#define A380X_ELN_DU_SELFTEST_MAX_S 60.0    /* settings/du_selftest_s upper limit */
 #define A380X_ELN_DU_STANDBY_S 10.0         /* H */
 #define A380X_ELN_APU_FLAP_S 8.0            /* M: FBW opens in 6-12 s (random per unit) */
 #define A380X_ELN_APU_STARTER_CUTOUT_N 55.0 /* H */
@@ -271,7 +277,8 @@ static inline int a380x_eln_fcu_powered(const A380XElnState *s)
     return a380x_eln_powered(s, A380X_ELN_DC_ESS_INFLT) || a380x_eln_powered(s, A380X_ELN_DC2);
 }
 
-/* FBW battery open-circuit voltage for a charge in Ah (BAT:98-120). */
+/* Battery open-circuit voltage for a charge in Ah: FBW's curve (BAT:98-120) at the same state of
+ * charge (charge scaled from the 50 Ah TTM battery to FBW's 23 Ah polynomial). */
 double a380x_eln_battery_potential(double ah);
 
 #ifdef __cplusplus

@@ -304,6 +304,7 @@ static double sys_ir_field(int u, int f)
     case A380X_POS_IR_LON: return s->nav_valid ? fmsa_in.lon_deg : fmsa_nan();
     case A380X_POS_IR_GS_KT: return s->nav_valid ? fmsa_in.ground_speed_kt : fmsa_nan();
     case A380X_POS_IR_HDG_MAG: return s->heading_valid ? s->heading_deg : fmsa_nan();
+    case A380X_POS_IR_EXCESS_MOTION: return s->excess_motion;
     default: return fmsa_nan();
     }
 }

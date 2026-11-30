@@ -61,6 +61,7 @@ enum {
     A380X_POS_IR_LON,             /* ir{n}_longitude_deg */
     A380X_POS_IR_GS_KT,           /* ir{n}_ground_speed_knots */
     A380X_POS_IR_HDG_MAG,         /* ir{n}_heading_deg (magnetic) */
+    A380X_POS_IR_EXCESS_MOTION,   /* ir{n}_excess_motion */
     A380X_POS_IR_FIELD_COUNT
 };
 #define A380X_POS_K_IR(u, field) (A380X_POS_K_IR_BASE + 16u * (unsigned int)(u) + (unsigned int)(field))

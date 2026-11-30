@@ -263,6 +263,7 @@ static void fwsa_read_inputs(FwsInputs *in)
             in->ir_pb_on[k] = (unsigned char)!u->ir_off;
             in->ir_fault[k] = (unsigned char)(u->ir_fault_lit != 0);
             in->ir_in_align[k] = (unsigned char)(u->aligning != 0);
+            in->ir_excess_motion[k] = (unsigned char)(u->excess_motion != 0);
             in->ir_mode[k] = (unsigned char)(u->mode < 0 ? 0 : u->mode > 2 ? 2 : u->mode);
             if (u->aligning && u->alignment_remaining > remaining) remaining = u->alignment_remaining;
             in->ir_gs_valid[k] = (unsigned char)(have_gs && u->nav_valid);
