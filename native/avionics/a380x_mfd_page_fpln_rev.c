@@ -11,6 +11,7 @@
 #include "a380x_fms.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +33,20 @@
 #define VREV_ID(n) MFD_ID(MFD_PAGE_ID_FPLN_VERT_REV, (n))
 #define FIX_ID(n) MFD_ID(MFD_PAGE_ID_FPLN_FIX_INFO, (n))
 #define DUP_ID(n) MFD_ID(MFD_PAGE_ID_FPLN_DUPLICATE, (n))
+#define OFS_ID(n) MFD_ID(MFD_PAGE_ID_FPLN_OFFSET, (n))
+#define LLX_ID(n) MFD_ID(MFD_PAGE_ID_FPLN_LL_XING, (n))
+#define WND_ID(n) MFD_ID(MFD_PAGE_ID_WIND, (n))
+#define CLA_ID(n) MFD_ID(MFD_PAGE_ID_CLOSEST, (n))
+#define ALT_ID(n) MFD_ID(MFD_PAGE_ID_ALTERNATE, (n))
+#define ETP_ID(n) MFD_ID(MFD_PAGE_ID_ETP, (n))
+#define PWP_ID(n) MFD_ID(MFD_PAGE_ID_DATA_WPT, (n))
+#define PNV_ID(n) MFD_ID(MFD_PAGE_ID_DATA_NAVAID, (n))
+#define PRT_ID(n) MFD_ID(MFD_PAGE_ID_DATA_ROUTE, (n))
+#define RSL_ID(n) MFD_ID(MFD_PAGE_ID_RTE_SEL, (n))
+#define GNS_ID(n) MFD_ID(MFD_PAGE_ID_POSITION_GNSS, (n))
+#define REP_ID(n) MFD_ID(MFD_PAGE_ID_POSITION_REPORT, (n))
+#define PRN_ID(n) MFD_ID(MFD_PAGE_ID_DATA_PRINTER, (n))
+#define AIDR(n) MFD_ID(MFD_PAGE_ID_DATA_AIRPORT, 200 + (n))
 
 /* ======================================================================================== */
 /* Common                                                                                   */
@@ -1240,25 +1255,214 @@ static void vrev_alt_tab(MfdPageContext *ctx, MfdFplnVrevState *st, const FprevC
     mfd_draw_fill_rect(ctx->dl, mfd_rect(14.0f, tt + 320.0f, 740.0f, 2.0f), MFD_COL_LIGHT_GREY);
 }
 
-static void vrev_rta_tab(MfdPageContext *ctx, float tt)
+static void vrev_rta_tab(MfdPageContext *ctx, MfdFplnVrevState *st, const FprevCtx *c, float tt)
 {
+    /* RTA panel (FCOM DSC-22-FMS-20-30 VERT REV RTA; not in FBW) */
+    MfdUi *ui = ctx->ui;
+    const A380XFplnPlan *p = c->plan;
+    const A380XFplnPredFeed *feed = a380x_mfd_fpln_feed();
+    const char *vals[FPREV_MAX_ITEMS];
+    int map[FPREV_MAX_ITEMS], n = 0, i, sel = -1, k, cur = a380x_fpln_rta_leg(p), wl;
+    static const char *const types[3] = {"AT", "AT OR BEFORE", "AT OR AFTER"};
+    double now = a380x_mfd_fpln_utc(ctx), eta = NAN;
+    int preflight = a380x_mfd_fpln_phase(ctx) == A380X_FMS_PHASE_PREFLIGHT;
+    MfdDropdownDesc dd;
     MfdFieldDesc fd;
     MfdFieldValue fv;
     MfdValue out;
-    float lw = mfd_text_width("ETT", 20.0f), x;
-    fprev_text_top(ctx->ui, 384.0f, tt + 40.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "NOT IMPLEMENTED");
-    x = 384.0f - (lw + 15.0f + 175.0f) * 0.5f;
-    fprev_text_c(ctx->ui, x, tt + 98.5f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "ETT");
+    char typed[8], t[48];
+    float x;
+    for (i = 0; i < p->pri.count && n < FPREV_MAX_ITEMS; ++i)
+        if (a380x_fpln_rta_leg_ok(p, i)) { vals[n] = p->pri.el[i].ident; map[n++] = i; }
+    if (st->wpt < 0 || st->tab_init != 1) {
+        st->tab_init = 1;
+        st->wpt = cur >= 0 ? cur : (c->rev.valid && !c->rev.altn && a380x_fpln_rta_leg_ok(p, c->rev.leg) ? c->rev.leg : -1);
+        if (c->rev.valid && !c->rev.altn && c->rev.leg >= 0 && !a380x_fpln_rta_leg_ok(p, c->rev.leg) && c->route) {
+            snprintf(t, sizeof t, "RTA NOT ALLOWED AT %s", c->route->el[c->rev.leg].ident);
+            fprev_text_c(ui, 384.0f, tt + 25.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_AMBER, t);
+        }
+    }
+    for (i = 0; i < n; ++i) if (map[i] == st->wpt) sel = i;
+    wl = sel >= 0 ? map[sel] : -1;
+    if (cur >= 0 && wl >= 0 && wl != cur) {
+        snprintf(t, sizeof t, "EXISTING RTA AT %s", p->pri.el[cur].ident);
+        fprev_text_c(ui, 384.0f, tt + 25.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_AMBER, t);
+    }
+    fprev_text_c(ui, 60.0f, tt + 80.0f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_WHITE, "RTA AT");
+    memset(&dd, 0, sizeof dd);
+    dd.values = vals; dd.count = n; dd.selected = sel; dd.digits = 7; dd.tmpy = c->tmpy;
+    k = -1;
+    if (mfd_dropdown(ui, VREV_ID(90), mfd_rect(160.0f, tt + 60.0f, 190.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) && k >= 0 && k < n)
+        st->wpt = map[k];
+    if (wl >= 0 && feed && feed->leg_pred && wl < feed->leg_pred_count && feed->leg_pred[wl].valid) {
+        snprintf(t, sizeof t, "%.0f", feed->leg_pred[wl].dist_from_aircraft_nm);
+        fprev_label_value(ui, 420.0f, tt + 50.0f, "DIST", t, c->vcol, "NM");
+        if (isfinite(now)) eta = fmod(now + feed->leg_pred[wl].seconds_from_present, 86400.0);
+    }
+    /* UTC (in flight) or the ETT entry (preflight) */
+    if (preflight) {
+        fprev_text_c(ui, 60.0f, tt + 160.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "ETT");
+        mfd_field_desc_init(&fd, MFD_FMT_TIME_HHMMSS);
+        memset(&fv, 0, sizeof fv);
+        fv.has_value = isfinite(fprev_ett_s); fv.num = fv.has_value ? fprev_ett_s : 0.0;
+        switch (mfd_input_field(ui, VREV_ID(40), 130.0f, tt + 140.0f, &fd, &fv, &out)) {
+        case MFD_FIELD_COMMITTED: fprev_ett_s = out.num; break;
+        case MFD_FIELD_CLEARED: fprev_ett_s = NAN; break;
+        default: break;
+        }
+    } else if (isfinite(now)) {
+        snprintf(t, sizeof t, "%02d:%02d:%02d", (int)(now / 3600) % 24, (int)(now / 60) % 60, (int)now % 60);
+        fprev_label_value(ui, 60.0f, tt + 130.0f, "UTC", t, c->vcol, NULL);
+    }
+    if (isfinite(eta)) {
+        snprintf(t, sizeof t, "%02d:%02d:%02d", (int)(eta / 3600) % 24, (int)(eta / 60) % 60, (int)eta % 60);
+        fprev_label_value(ui, 420.0f, tt + 130.0f, "ETA", t, c->vcol, NULL);
+    }
+    /* RTA type + time */
+    k = mfd_radio_group(ui, VREV_ID(91), 60.0f, tt + 230.0f, 260.0f, types, 3, cur >= 0 && wl == cur ? p->rta.type : st->alt_option,
+                        wl < 0 ? 7u : 0u, c->tmpy ? MFD_COL_YELLOW : MFD_COL_CYAN, 0.0f);
+    if (k >= 0) {
+        st->alt_option = k;
+        if (cur >= 0 && wl == cur) {
+            A380XFplnRta r = p->rta; r.type = k;
+            a380x_mfd_fpln_result(ctx, a380x_fpln_set_rta(c->fp, c->edit, &r));
+        }
+    }
     mfd_field_desc_init(&fd, MFD_FMT_TIME_HHMMSS);
-    fd.width = 175.0f;
-    memset(&fv, 0, sizeof(fv));
-    fv.has_value = isfinite(fprev_ett_s);
-    fv.num = fv.has_value ? fprev_ett_s : 0.0;
-    switch (mfd_input_field(ctx->ui, VREV_ID(40), x + lw + 15.0f, tt + 80.0f, &fd, &fv, &out)) {
-    case MFD_FIELD_COMMITTED: fprev_ett_s = out.num; break;
-    case MFD_FIELD_CLEARED: fprev_ett_s = NAN; break;
+    fd.flags = (c->tmpy ? MFD_FIELD_TMPY : 0u) | (wl < 0 ? MFD_FIELD_DISABLED : 0u);
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = (cur >= 0 && wl == cur) || isfinite(eta);
+    fv.num = cur >= 0 && wl == cur ? p->rta.utc_s : (isfinite(eta) ? eta : 0.0);
+    fv.is_computed = !(cur >= 0 && wl == cur);
+    if (mfd_input_field(ui, VREV_ID(92), 400.0f, tt + 270.0f, &fd, &fv, &out) == MFD_FIELD_COMMITTED && wl >= 0) {
+        A380XFplnRta r;
+        memset(&r, 0, sizeof r);
+        r.valid = 1; r.utc_s = out.num;
+        r.type = cur >= 0 && wl == cur ? p->rta.type : (st->alt_option >= 0 && st->alt_option <= 2 ? st->alt_option : 0);
+        snprintf(r.ident, sizeof r.ident, "%s", p->pri.el[wl].ident);
+        a380x_mfd_fpln_result(ctx, a380x_fpln_set_rta(c->fp, c->edit, &r));
+    }
+    /* RTA SPD and TIME ERROR (the active RTA) */
+    if (cur >= 0 && wl == cur && ctx->in && isfinite(ctx->in->rta_mach)) {
+        double e = ctx->in->rta_error_s, ae = fabs(e);
+        snprintf(t, sizeof t, ".%02.0f", ctx->in->rta_mach * 100.0);
+        fprev_label_value(ui, 60.0f, tt + 380.0f, "RTA SPD", t, c->vcol, NULL);
+        if (isfinite(e) && ae >= 7.0) {
+            x = 420.0f;
+            snprintf(t, sizeof t, "%02d:%02d %s", (int)(ae / 60), (int)ae % 60, e > 0 ? "LATE" : "EARLY");
+            fprev_label_value(ui, x, tt + 380.0f, "TIME ERROR", t, ctx->in->rta_missed ? MFD_COL_AMBER : c->vcol, NULL);
+        }
+    }
+    vrev_delete_button(ctx, VREV_ID(93), 299.0f, tt + 470.0f, "RTA", cur >= 0, &k);
+    if (k && cur >= 0) a380x_mfd_fpln_result(ctx, a380x_fpln_set_rta(c->fp, c->edit, NULL));
+}
+
+/* CMS panel (FCOM DSC-22-FMS-20-30 VERT REV CMS; not in FBW) ------------------------------------ */
+
+static int cms_start_list(const A380XFplnPlan *p, const char **vals, int *map, int max)
+{
+    const A380XFplnRoute *r = &p->pri;
+    int i, n = 0;
+    for (i = p->active_leg_index < 0 ? 0 : p->active_leg_index; i < r->count && n < max; ++i)
+        if (a380x_fpln_cms_leg_ok(r, i) && a380x_fpln_cms_leg_ok(r, i + 1)) { vals[n] = r->el[i].ident; map[n++] = i; }
+    return n;
+}
+
+static int cms_end_list(const A380XFplnPlan *p, int start, const char **vals, int *map, int max)
+{
+    const A380XFplnRoute *r = &p->pri;
+    int i, n = 0;
+    for (i = start + 1; start >= 0 && i < r->count && n < max; ++i) {
+        if (!a380x_fpln_cms_leg_ok(r, i)) break;
+        vals[n] = r->el[i].ident; map[n++] = i;
+    }
+    return n;
+}
+
+static void vrev_cms_tab(MfdPageContext *ctx, MfdFplnVrevState *st, const FprevCtx *c, float tt)
+{
+    MfdUi *ui = ctx->ui;
+    const A380XFplnPlan *p = c->plan;
+    const char *sv[FPREV_MAX_ITEMS], *ev[FPREV_MAX_ITEMS];
+    int sm[FPREV_MAX_ITEMS], em[FPREV_MAX_ITEMS], sn, en, i, k, sel, s0 = -1, e0 = -1, del = 0;
+    MfdDropdownDesc dd;
+    MfdFieldDesc fd;
+    MfdFieldValue fv;
+    MfdValue out;
+    char typed[8], msg[48];
+    A380XFplnCms want;
+    int has = a380x_fpln_cms_range(p, &s0, &e0);
+    /* CMS NOT ALLOWED ... (message area) */
+    msg[0] = 0;
+    if (ctx->in && ctx->in->engine_out) snprintf(msg, sizeof msg, "CMS NOT ALLOWED IN EO");
+    else if (c->altn) snprintf(msg, sizeof msg, "CMS NOT ALLOWED IN ALTN F-PLN");
+    if (msg[0]) { fprev_text_c(ui, 384.0f, tt + 40.0f, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_AMBER, msg); return; }
+    sn = cms_start_list(p, sv, sm, FPREV_MAX_ITEMS);
+    if (st->cms_start == -2) {
+        st->cms_start = has ? s0 : -1;
+        if (!has && c->rev.valid && !c->rev.altn) {
+            for (i = 0; i < sn; ++i) if (sm[i] == c->rev.leg) st->cms_start = sm[i];
+            if (st->cms_start < 0 && c->route && c->rev.leg >= 0 && c->rev.leg < c->route->count) {
+                snprintf(msg, sizeof msg, "CMS NOT ALLOWED AT %s", c->route->el[c->rev.leg].ident);
+                fprev_text_c(ui, 384.0f, tt + 40.0f, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_AMBER, msg);
+            }
+        }
+        if (st->cms_start < 0 && sn) st->cms_start = sm[0];
+        en = cms_end_list(p, st->cms_start, ev, em, FPREV_MAX_ITEMS);
+        st->cms_end = has ? e0 : (en ? em[en - 1] : -1);
+    }
+    en = cms_end_list(p, st->cms_start, ev, em, FPREV_MAX_ITEMS);
+    fprev_text_top(ui, 150.0f, tt + 80.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "START WPT");
+    fprev_text_top(ui, 384.0f, tt + 80.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "MACH");
+    fprev_text_top(ui, 618.0f, tt + 80.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "END WPT");
+    memset(&want, 0, sizeof want);
+    want.valid = has;
+    if (has) want = p->cms;
+    /* START */
+    memset(&dd, 0, sizeof dd);
+    for (sel = -1, i = 0; i < sn; ++i) if (sm[i] == st->cms_start) sel = i;
+    dd.values = sv; dd.count = sn; dd.selected = sel; dd.digits = 7; dd.tmpy = c->tmpy;
+    k = -1;
+    if (mfd_dropdown(ui, VREV_ID(80), mfd_rect(62.5f, tt + 115.0f, 175.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) &&
+        k >= 0 && k < sn && sm[k] != st->cms_start) {
+        st->cms_start = sm[k];
+        en = cms_end_list(p, st->cms_start, ev, em, FPREV_MAX_ITEMS);
+        for (sel = -1, i = 0; i < en; ++i) if (em[i] == st->cms_end) sel = i;
+        if (sel < 0) st->cms_end = en ? em[en - 1] : -1;
+        if (has) want.valid = 2;   /* re-insert with the new waypoints */
+    }
+    /* END */
+    memset(&dd, 0, sizeof dd);
+    for (sel = -1, i = 0; i < en; ++i) if (em[i] == st->cms_end) sel = i;
+    dd.values = ev; dd.count = en; dd.selected = sel; dd.digits = 7; dd.tmpy = c->tmpy;
+    k = -1;
+    if (mfd_dropdown(ui, VREV_ID(81), mfd_rect(530.5f, tt + 115.0f, 175.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) &&
+        k >= 0 && k < en && em[k] != st->cms_end) {
+        st->cms_end = em[k];
+        if (has) want.valid = 2;
+    }
+    /* MACH (0.30 .. MMO - dMMO) */
+    mfd_field_desc_init(&fd, MFD_FMT_SPEED_MACH);
+    fd.fmt.min = 0.30;
+    fd.fmt.max = 0.86;
+    fd.flags = c->tmpy ? MFD_FIELD_TMPY : 0u;
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = has;
+    fv.num = has ? p->cms.mach : 0.0;
+    switch (mfd_input_field(ui, VREV_ID(82), 330.0f, tt + 115.0f, &fd, &fv, &out)) {
+    case MFD_FIELD_COMMITTED: want.mach = (float)out.num; want.valid = 2; break;
+    case MFD_FIELD_CLEARED: del = 1; break;
     default: break;
     }
+    if (want.valid == 2 && st->cms_start >= 0 && st->cms_end >= 0) {
+        want.valid = 1;
+        snprintf(want.start_ident, sizeof want.start_ident, "%s", p->pri.el[st->cms_start].ident);
+        snprintf(want.end_ident, sizeof want.end_ident, "%s", p->pri.el[st->cms_end].ident);
+        a380x_mfd_fpln_result(ctx, a380x_fpln_set_cms(c->fp, c->edit, &want));
+    }
+    /* DELETE CMS* */
+    vrev_delete_button(ctx, VREV_ID(83), 299.0f, tt + 220.0f, "CMS", has, &k);
+    if ((k || del) && has) a380x_mfd_fpln_result(ctx, a380x_fpln_set_cms(c->fp, c->edit, NULL));
 }
 
 /* STEP ALTs ---------------------------------------------------------------------------------- */
@@ -1446,16 +1650,54 @@ static void vrev_step_tab(MfdPageContext *ctx, MfdFplnVrevState *st, const Fprev
     if (mfd_icon_button(ui, VREV_ID(51), mfd_rect(394.0f, tt + 465.0f, 50.0f, 50.0f), MFD_ICON_DOUBLE_UP,
                         st->step_start == 0))
         st->step_start--;
-    /* OPTIMUM STEP POINT (static [FBW-NA]) */
+    /* OPTIMUM STEP POINT (FCOM DSC-22-FMS-20-30 STEP ALTs panel; not in FBW): for the next step climb, or for
+     * the altitude entered here when the plan has no step */
     mfd_draw_bevel(ctx->dl, mfd_rect(14.0f, tt + 545.0f, 740.0f, 90.0f), 1.0f, MFD_COL_LIGHT_GREY, MFD_BEVEL_SOLID);
     mfd_draw_fill_rect(ctx->dl, mfd_rect(36.0f, tt + 533.0f, mfd_text_width("OPTIMUM STEP POINT", 20.0f) + 8.0f, 24.0f),
                        MFD_COL_BLACK);
     fprev_text_c(ui, 40.0f, tt + 545.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "OPTIMUM STEP POINT");
     fprev_text_c(ui, 40.0f, tt + 580.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "TO" NBSP);
-    fprev_text_c(ui, 40.0f + mfd_text_width("TO" NBSP, 20.0f), tt + 580.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_DARK_BLUE, "FL");
-    fprev_text_c(ui, 40.0f + mfd_text_width("TO" NBSP "FL", 20.0f) + 4.0f, tt + 580.0f, MFD_ANCHOR_LEFT, 25.0f, c->vcol,
-                 "---");
-    fprev_text_c(ui, 384.0f, tt + 612.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "NO OPTIMUM STEP FOUND");
+    {
+        const A380XFmgcInputs *in = a380x_mfd_fpln_fmgc_in();
+        const A380XFplnPredFeed *feed = a380x_mfd_fpln_feed();
+        double step_alt = 0.0, saving;
+        int opt_leg, i2, found = 0;
+        for (i2 = 0; i2 < nsteps; ++i2)
+            if (!steps[i2].ignored && in && steps[i2].alt > in->cruise_alt_ft + 50.0) { step_alt = steps[i2].alt; break; }
+        if (nsteps == 0) {
+            MfdFieldDesc fd2;
+            MfdFieldValue fv2;
+            MfdValue out2;
+            mfd_field_desc_init(&fd2, MFD_FMT_FLIGHT_LEVEL);
+            memset(&fv2, 0, sizeof fv2);
+            fv2.has_value = st->opt_alt_ft > 0.0f; fv2.num = st->opt_alt_ft / 100.0;
+            if (mfd_input_field(ui, VREV_ID(52), 40.0f + mfd_text_width("TO" NBSP, 20.0f), tt + 560.0f, &fd2, &fv2, &out2) ==
+                MFD_FIELD_COMMITTED) { st->opt_alt_ft = (float)out2.num * 100.0f; st->opt_selected = 0; }
+            step_alt = st->opt_alt_ft;
+        } else {
+            snprintf(t, sizeof(t), "FL%03.0f", step_alt / 100.0);
+            fprev_text_c(ui, 40.0f + mfd_text_width("TO" NBSP, 20.0f), tt + 580.0f, MFD_ANCHOR_LEFT, 25.0f, c->vcol,
+                         step_alt > 0.0 ? t : "---");
+        }
+        if (in && feed && feed->leg_pred && step_alt > 0.0 && !c->sec)
+            found = a380x_fmgc_optimum_step(c->fp, in, feed->leg_pred, step_alt, &opt_leg, &saving);
+        if (st->opt_selected) fprev_text_c(ui, 384.0f, tt + 612.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "OPTIMUM SELECTED");
+        else if (!found) fprev_text_c(ui, 384.0f, tt + 612.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "NO OPTIMUM STEP FOUND");
+        else {
+            const A380XFplnWptPred *lp = &feed->leg_pred[opt_leg];
+            double now = a380x_mfd_fpln_utc(ctx), eta = isfinite(now) ? fmod(now + lp->seconds_from_present, 86400.0) : NAN;
+            int metric = ctx->in ? ctx->in->metric_units : 1;
+            snprintf(t, sizeof(t), "%s %.0f NM", c->plan->pri.el[opt_leg].ident, lp->dist_from_aircraft_nm);
+            fprev_text_c(ui, 270.0f, tt + 580.0f, MFD_ANCHOR_LEFT, 22.0f, c->vcol, t);
+            if (isfinite(eta)) { snprintf(t, sizeof(t), "%02d:%02d", (int)(eta / 3600), (int)fmod(eta / 60, 60)); fprev_text_c(ui, 500.0f, tt + 580.0f, MFD_ANCHOR_LEFT, 22.0f, c->vcol, t); }
+            snprintf(t, sizeof(t), "FUEL %+.1f %s", -(metric ? saving / 1000.0 : saving / MFD_KG_PER_LB / 1000.0), metric ? "T" : "KLB");
+            fprev_text_c(ui, 40.0f, tt + 612.0f, MFD_ANCHOR_LEFT, 22.0f, c->vcol, t);
+            if (a380x_mfd_fpln_star_button(ui, VREV_ID(53), mfd_rect(590.0f, tt + 590.0f, 150.0f, 0.0f), "SELECT", NULL,
+                                           MFD_COL_AMBER, 0) &&
+                a380x_mfd_fpln_result(ctx, a380x_fpln_add_cruise_step(c->fp, c->edit, opt_leg, (float)step_alt)))
+                st->opt_selected = 1;
+        }
+    }
 }
 
 static void vrev_page(MfdPageContext *ctx)
@@ -1477,6 +1719,8 @@ static void vrev_page(MfdPageContext *ctx)
         st->alt_option = -1;
         st->step_new_wpt = -1;
         st->step_reject_leg = -1;
+        st->cms_start = st->cms_end = -2;   /* defaults taken by the CMS panel */
+        st->tab_init = 0;
     }
     if (c.plan) {
         /* selection no longer available -> first entry, reset the unsaved states */
@@ -1504,12 +1748,11 @@ static void vrev_page(MfdPageContext *ctx)
     if (!c.plan) {
         /* nothing to revise */
     } else if (st->tab == 0) {
-        vrev_rta_tab(ctx, tt);
+        vrev_rta_tab(ctx, st, &c, tt);
     } else if (st->tab == 1) {
         vrev_spd_tab(ctx, st, &c, tt);
     } else if (st->tab == 2) {
-        fprev_text_c(ctx->ui, 384.0f, content.y + content.h * 0.5f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE,
-                     "NOT IMPLEMENTED");
+        vrev_cms_tab(ctx, st, &c, tt);
     } else if (st->tab == 3) {
         vrev_alt_tab(ctx, st, &c, tt);
     } else {
@@ -1659,6 +1902,1430 @@ static void fix_page(MfdPageContext *ctx)
 }
 
 /* ======================================================================================== */
+/* OFFSET (FCOM DSC-22-FMS-20-30 OFFSET page, FMS-10-40-50 OFFSET revision; not in FBW)      */
+/* ======================================================================================== */
+
+/* "15", "L15", "15L" (0..50 nm). Returns 1 and the distance / side (-1 none, 0 L, 1 R). */
+static int ofs_parse_dist(const char *in, float *dist, int *side)
+{
+    char b[8];
+    size_t n = strlen(in), i;
+    int sd = -1;
+    if (n == 0 || n >= sizeof b) return 0;
+    memcpy(b, in, n + 1);
+    if (b[0] == 'L' || b[0] == 'R') { sd = b[0] == 'R'; memmove(b, b + 1, n--); }
+    else if (b[n - 1] == 'L' || b[n - 1] == 'R') { sd = b[n - 1] == 'R'; b[--n] = 0; }
+    if (n == 0 || n > 2) return 0;
+    for (i = 0; i < n; ++i) if (b[i] < '0' || b[i] > '9') return 0;
+    *dist = (float)atoi(b);
+    *side = sd;
+    return 1;
+}
+
+/* Start list: P.POS then the waypoints from the TO waypoint up to the destination that can start
+ * an offset (the next leg must be a valid offset leg). End list: the waypoints after the start up
+ * to the first one that cannot be part of an offset. */
+static int ofs_start_list(const A380XFplnPlan *p, const char **vals, int *map, int max)
+{
+    const A380XFplnRoute *r = &p->pri;
+    int i, n = 0, a = p->active_leg_index < 0 ? 0 : p->active_leg_index;
+    vals[n] = "P.POS"; map[n++] = -1;
+    for (i = a; i < r->count && n < max; ++i)
+        if (a380x_fpln_offset_leg_ok(r, i) && a380x_fpln_offset_leg_ok(r, i + 1)) { vals[n] = r->el[i].ident; map[n++] = i; }
+    return n;
+}
+
+static int ofs_end_list(const A380XFplnPlan *p, int start, const char **vals, int *map, int max)
+{
+    const A380XFplnRoute *r = &p->pri;
+    int i, n = 0;
+    for (i = start + 1; i < r->count && n < max; ++i) {
+        if (!a380x_fpln_offset_leg_ok(r, i)) break;
+        vals[n] = r->el[i].ident; map[n++] = i;
+    }
+    return n;
+}
+
+static void offset_page(MfdPageContext *ctx)
+{
+    MfdFplnOffsetState *st = MFD_PAGE_STATE(ctx, MfdFplnOffsetState);
+    MfdUi *ui = ctx->ui;
+    FprevCtx c;
+    const A380XFplnPlan *p;
+    const A380XFplnOffset *cur;
+    const char *svals[FPREV_MAX_ITEMS], *evals[FPREV_MAX_ITEMS];
+    int smap[FPREV_MAX_ITEMS], emap[FPREV_MAX_ITEMS], sn, en, i, k, sel, from, flying = 0, s0 = -1, e0 = -1;
+    int changed = 0;
+    float dist = 0.0f;
+    MfdDropdownDesc dd;
+    MfdFieldDesc fd;
+    MfdFieldValue fv;
+    MfdValue out;
+    char typed[8], dtxt[8];
+    static const char *const sides[2] = {"LEFT", "RIGHT"};
+    MfdColor rc;
+
+    fprev_ctx(ctx, &c);
+    p = c.plan;
+    rc = c.tmpy ? MFD_COL_YELLOW : MFD_COL_CYAN;
+    if (!p) { fprev_footer_nav(ctx, fprev_footer(ctx, OFS_ID(20), OFS_ID(21), c.tmpy)); return; }
+    cur = &p->offset;
+    from = a380x_fpln_from_leg_index(p);
+    if (cur->valid && a380x_fpln_offset_range(p, &s0, &e0)) {
+        dist = cur->dist_nm;
+        flying = p->active_leg_index > s0 && s0 == from;
+    }
+    if (ctx->entered || !st->init) {
+        /* defaults: the offset in the plan, else the revised waypoint (P.POS for the FROM waypoint,
+         * the next valid waypoint for a hold fix) and the last valid waypoint before the destination */
+        memset(st, 0, sizeof *st);
+        st->init = 1;
+        st->angle_deg = A380X_FPLN_OFFSET_DEFAULT_ANGLE;
+        st->start_leg = -1;
+        if (s0 >= 0) {
+            st->start_leg = flying ? -1 : s0;
+            st->end_leg = e0;
+            st->right = cur->right;
+            st->angle_deg = cur->intercept_deg;
+        } else {
+            int rv = c.rev.valid && !c.altn ? c.rev.leg : from;
+            if (rv > from) {
+                for (i = rv; i < p->pri.count && !(a380x_fpln_offset_leg_ok(&p->pri, i) && a380x_fpln_offset_leg_ok(&p->pri, i + 1)); ++i) {}
+                if (i < p->pri.count) st->start_leg = i;
+            }
+            en = ofs_end_list(p, st->start_leg < 0 ? from : st->start_leg, evals, emap, FPREV_MAX_ITEMS);
+            st->end_leg = en ? emap[en - 1] : -1;
+        }
+    }
+    sn = ofs_start_list(p, svals, smap, FPREV_MAX_ITEMS);
+    en = ofs_end_list(p, st->start_leg < 0 ? from : st->start_leg, evals, emap, FPREV_MAX_ITEMS);
+
+    fprev_labelled_box(ctx, mfd_rect(0.0f, R(20), 766.0f, 520.0f), "OFFSET", NULL, MFD_COL_WHITE);
+    /* START WPT */
+    fprev_text_top(ui, 40.0f, R(60), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "START WPT");
+    memset(&dd, 0, sizeof dd);
+    for (sel = -1, i = 0; i < sn; ++i) if (smap[i] == st->start_leg) sel = i;
+    dd.values = svals; dd.count = sn; dd.selected = sel; dd.digits = 7; dd.tmpy = c.tmpy;
+    dd.disabled = flying;   /* flying the offset: the start is P.POS */
+    k = -1;
+    if (mfd_dropdown(ui, OFS_ID(1), mfd_rect(40.0f, R(95), 190.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) &&
+        k >= 0 && k < sn && smap[k] != st->start_leg) {
+        st->start_leg = smap[k];
+        en = ofs_end_list(p, st->start_leg < 0 ? from : st->start_leg, evals, emap, FPREV_MAX_ITEMS);
+        for (sel = -1, i = 0; i < en; ++i) if (emap[i] == st->end_leg) sel = i;
+        if (sel < 0) st->end_leg = en ? emap[en - 1] : -1;
+        changed = 1;
+    }
+    /* END WPT */
+    fprev_text_top(ui, 420.0f, R(60), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "END WPT");
+    memset(&dd, 0, sizeof dd);
+    for (sel = -1, i = 0; i < en; ++i) if (emap[i] == st->end_leg) sel = i;
+    dd.values = evals; dd.count = en; dd.selected = sel; dd.digits = 7; dd.tmpy = c.tmpy;
+    k = -1;
+    if (mfd_dropdown(ui, OFS_ID(2), mfd_rect(420.0f, R(95), 190.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) &&
+        k >= 0 && k < en && emap[k] != st->end_leg) {
+        st->end_leg = emap[k];
+        changed = 1;
+    }
+    mfd_hrule(ui, 1.0f, 765.0f, R(200), 1.0f, MFD_COL_LIGHT_GREY);
+    /* OFFSET DIST + side */
+    fprev_text_top(ui, 40.0f, R(240), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "OFFSET DIST");
+    mfd_field_desc_init(&fd, MFD_FMT_TXT_DROPDOWN);
+    fd.fmt.max_digits = 3;
+    fd.fmt.placeholder = "--";
+    fd.width = 110.0f;
+    fd.flags = c.tmpy ? MFD_FIELD_TMPY : 0u;
+    memset(&fv, 0, sizeof fv);
+    snprintf(dtxt, sizeof dtxt, "%.0f", dist);
+    fv.has_value = dist > 0.0f;
+    fv.text = fv.has_value ? dtxt : NULL;
+    switch (mfd_input_field(ui, OFS_ID(3), 40.0f, R(275), &fd, &fv, &out)) {
+    case MFD_FIELD_COMMITTED: {
+        float d; int sd;
+        if (!ofs_parse_dist(out.str, &d, &sd)) {
+            MfdFmsError e; mfd_err_set_format(&e, "NN OR ANN OR NNA", "NM"); mfd_ui_error(ui, &e, 1);
+        } else if (d > A380X_FPLN_OFFSET_MAX_NM) {
+            MfdFmsError e; mfd_err_set_range(&e, "0", "50", "NM"); mfd_ui_error(ui, &e, 1);
+        } else {
+            dist = d;
+            if (sd >= 0) st->right = sd;
+            changed = 1;
+        }
+        break;
+    }
+    case MFD_FIELD_CLEARED: dist = 0.0f; changed = 1; break;
+    default: break;
+    }
+    fprev_text_top(ui, 158.0f, R(283), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_DARK_BLUE, "NM");
+    k = mfd_radio_group(ui, OFS_ID(4), 40.0f, R(345), 160.0f, sides, 2, st->right ? 1 : 0, 0u, rc, 0.0f);
+    if (k >= 0 && k != st->right) { st->right = k; changed = 1; }
+    /* INTERCEPT ANGLE (10..50 deg) */
+    fprev_text_top(ui, 420.0f, R(240), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "INTERCEPT ANGLE");
+    mfd_field_desc_init(&fd, MFD_FMT_INBOUND_COURSE);
+    fd.fmt.min = 10.0;
+    fd.fmt.max = 50.0;
+    fd.flags = (c.tmpy ? MFD_FIELD_TMPY : 0u) | MFD_FIELD_NOT_CLEARABLE;
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = 1;
+    fv.num = st->angle_deg;
+    if (mfd_input_field(ui, OFS_ID(5), 420.0f, R(275), &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
+        st->angle_deg = (float)out.num;
+        changed = 1;
+    }
+
+    /* an entry inserts / changes the offset in the TMPY (0 or a cleared distance deletes it) */
+    if (changed && (dist > 0.0f || cur->valid)) {
+        A380XFplnOffset o;
+        memset(&o, 0, sizeof o);
+        o.valid = dist > 0.0f && st->end_leg >= 0;
+        if (st->start_leg >= 0) snprintf(o.start_ident, sizeof o.start_ident, "%s", p->pri.el[st->start_leg].ident);
+        if (st->end_leg >= 0) snprintf(o.end_ident, sizeof o.end_ident, "%s", p->pri.el[st->end_leg].ident);
+        o.dist_nm = dist;
+        o.right = st->right;
+        o.intercept_deg = st->angle_deg;
+        a380x_mfd_fpln_result(ctx, a380x_fpln_set_offset(c.fp, c.edit, o.valid ? &o : NULL));
+    }
+    /* CANCEL OFFSET* (deletes the offset in the TMPY, back to the F-PLN) */
+    if (a380x_mfd_fpln_star_button(ui, OFS_ID(6), mfd_rect(284.0f, 832.0f, 200.0f, 0.0f), "CANCEL",
+                                   "OFFSET", MFD_COL_AMBER, !cur->valid)) {
+        if (a380x_mfd_fpln_result(ctx, a380x_fpln_set_offset(c.fp, c.edit, NULL))) {
+            char uri[MFD_URI_LEN];
+            fprev_uri(ctx, "f-pln", uri, sizeof uri);
+            mfd_navigate(ctx, uri);
+            return;
+        }
+    }
+    fprev_footer_nav(ctx, fprev_footer(ctx, OFS_ID(20), OFS_ID(21), c.tmpy));
+}
+
+/* ======================================================================================== */
+/* LL XING - TIME MKR (FCOM DSC-22-FMS-20-30; not in FBW)                                     */
+/* ======================================================================================== */
+
+/* "45N", "N45", "010W", "W010" (lat 0..90 / long 0..180); the letter selects LAT / LONG. */
+static int llx_parse_coord(const char *in, int *lon, double *deg)
+{
+    char b[8], h = 0;
+    size_t n = strlen(in), i;
+    if (n < 2 || n >= sizeof b) return 0;
+    memcpy(b, in, n + 1);
+    if (strchr("NSEW", b[0])) { h = b[0]; memmove(b, b + 1, n--); }
+    else if (strchr("NSEW", b[n - 1])) { h = b[n - 1]; b[--n] = 0; }
+    if (!h || n == 0 || n > 3) return 0;
+    for (i = 0; i < n; ++i) if (b[i] < '0' || b[i] > '9') return 0;
+    *lon = h == 'E' || h == 'W';
+    *deg = atof(b) * (h == 'S' || h == 'W' ? -1.0 : 1.0);
+    return *lon ? fabs(*deg) <= 180.0 : fabs(*deg) <= 90.0;
+}
+
+static void llx_ident(int lon, double v, char *out, size_t n)
+{
+    long d = lround(fabs(v));
+    if (lon) snprintf(out, n, "%c%03ld", v < 0 ? 'W' : 'E', d % 1000);
+    else snprintf(out, n, "%c%02ld", v < 0 ? 'S' : 'N', d % 100);
+}
+
+/* start list: from the FROM waypoint up to the last en-route waypoint (excluded) */
+static int llx_start_list(const A380XFplnPlan *p, const char **vals, int *map, int max, int *last_out)
+{
+    const A380XFplnRoute *r = &p->pri;
+    int i, n = 0, last = -1, from = a380x_fpln_from_leg_index(p);
+    for (i = 0; i < r->count; ++i)
+        if (!a380x_fpln_is_disco(&r->el[i]) && a380x_fpln_segment_class(r->el[i].segment) == A380X_SEGCLASS_ENROUTE &&
+            (r->destination_leg_index < 0 || i < r->destination_leg_index))
+            last = i;
+    for (i = from < 0 ? 0 : from; i < last && n < max; ++i)
+        if (!a380x_fpln_is_disco(&r->el[i]) && isfinite(r->el[i].term_lat)) { vals[n] = r->el[i].ident; map[n++] = i; }
+    if (last_out) *last_out = last;
+    return n;
+}
+
+static void llx_check(MfdPageContext *ctx, MfdId id, float x, float y, int on)
+{
+    MfdRect r = mfd_rect(x, y, 32.0f, 32.0f);
+    mfd_draw_bevel(ctx->dl, r, 2.0f, MFD_COL_LIGHT_GREY, MFD_BEVEL_SOLID);
+    if (on) {
+        mfd_draw_line(ctx->dl, x + 7.0f, y + 16.0f, x + 14.0f, y + 24.0f, 3.0f, MFD_COL_CYAN);
+        mfd_draw_line(ctx->dl, x + 14.0f, y + 24.0f, x + 26.0f, y + 8.0f, 3.0f, MFD_COL_CYAN);
+    }
+    mfd_ui_hit(ctx->ui, id, MFD_PART_MAIN, r);
+    if (mfd_ui_is_hovered(ctx->ui, id)) mfd_draw_bevel(ctx->dl, r, 2.0f, MFD_COL_CYAN, MFD_BEVEL_SOLID);
+}
+
+static void llx_page(MfdPageContext *ctx)
+{
+    MfdFplnLlState *st = MFD_PAGE_STATE(ctx, MfdFplnLlState);
+    MfdUi *ui = ctx->ui;
+    FprevCtx c;
+    const A380XFplnPlan *p;
+    const char *sv[FPREV_MAX_ITEMS];
+    int sm[FPREV_MAX_ITEMS], sn, i, k, sel, last = -1;
+    MfdDropdownDesc dd;
+    MfdFieldDesc fd;
+    MfdFieldValue fv;
+    MfdValue out;
+    char typed[8], otxt[8];
+    static const char *const kinds[2] = {"LAT", "LONG"};
+    MfdColor rc;
+    double now = a380x_mfd_fpln_utc(ctx);
+
+    fprev_ctx(ctx, &c);
+    p = c.plan;
+    rc = c.tmpy ? MFD_COL_YELLOW : MFD_COL_CYAN;
+    if (!p) { fprev_footer_nav(ctx, fprev_footer(ctx, LLX_ID(40), LLX_ID(41), c.tmpy)); return; }
+    sn = llx_start_list(p, sv, sm, FPREV_MAX_ITEMS, &last);
+    if (ctx->entered || !st->init || (st->start_leg >= 0 && st->start_leg >= p->pri.count)) {
+        /* defaults: first waypoint of the list, LAT, origin = rounded latitude of the next waypoint, 1 deg, 1 */
+        memset(st, 0, sizeof *st);
+        st->init = 1;
+        st->start_leg = sn ? sm[0] : -1;
+        st->inc_deg = 1.0;
+        st->number = 1;
+        if (st->start_leg >= 0) {
+            const A380XFplnLeg *nx = st->start_leg + 1 < p->pri.count ? &p->pri.el[st->start_leg + 1] : NULL;
+            const A380XFplnLeg *ref = nx && isfinite(nx->term_lat) ? nx : &p->pri.el[st->start_leg];
+            st->origin_deg = round(ref->term_lat);
+        }
+    }
+    fprev_labelled_box(ctx, mfd_rect(0.0f, R(20), 766.0f, 340.0f), "LAT/LONG XING", NULL, MFD_COL_WHITE);
+    fprev_text_top(ui, 30.0f, R(55), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "START WPT");
+    memset(&dd, 0, sizeof dd);
+    for (sel = -1, i = 0; i < sn; ++i) if (sm[i] == st->start_leg) sel = i;
+    dd.values = sv; dd.count = sn; dd.selected = sel; dd.digits = 7; dd.tmpy = c.tmpy;
+    k = -1;
+    if (mfd_dropdown(ui, LLX_ID(1), mfd_rect(30.0f, R(85), 190.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) &&
+        k >= 0 && k < sn)
+        st->start_leg = sm[k];
+    k = mfd_radio_group(ui, LLX_ID(2), 270.0f, R(55), 130.0f, kinds, 2, st->lon, 0u, rc, 0.0f);
+    if (k >= 0 && k != st->lon) {
+        st->lon = k;
+        if (st->start_leg >= 0) st->origin_deg = round(k ? p->pri.el[st->start_leg].term_lon : p->pri.el[st->start_leg].term_lat);
+    }
+    /* origin latitude / longitude */
+    mfd_field_desc_init(&fd, MFD_FMT_TXT_DROPDOWN);
+    fd.fmt.max_digits = 4;
+    fd.fmt.placeholder = "----";
+    fd.width = 120.0f;
+    fd.flags = MFD_FIELD_NOT_CLEARABLE | (c.tmpy ? MFD_FIELD_TMPY : 0u);
+    llx_ident(st->lon, st->origin_deg, otxt, sizeof otxt);
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = 1;
+    fv.text = otxt;
+    if (mfd_input_field(ui, LLX_ID(3), 430.0f, R(60), &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
+        int lon; double deg;
+        if (!llx_parse_coord(out.str, &lon, &deg)) {
+            MfdFmsError e; mfd_err_set_format(&e, "NNA OR ANN", ""); mfd_ui_error(ui, &e, 1);
+        } else { st->lon = lon; st->origin_deg = deg; }
+    }
+    fprev_text_top(ui, 30.0f, R(170), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "INCREMENT");
+    mfd_field_desc_init(&fd, MFD_FMT_INBOUND_COURSE);
+    fd.fmt.min = 1.0; fd.fmt.max = 20.0;
+    fd.flags = MFD_FIELD_NOT_CLEARABLE | (c.tmpy ? MFD_FIELD_TMPY : 0u);
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = 1; fv.num = st->inc_deg;
+    if (mfd_input_field(ui, LLX_ID(4), 30.0f, R(200), &fd, &fv, &out) == MFD_FIELD_COMMITTED) st->inc_deg = out.num;
+    fprev_text_top(ui, 270.0f, R(170), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "NUMBER");
+    mfd_field_desc_init(&fd, MFD_FMT_PAX_NBR);
+    fd.flags = MFD_FIELD_NOT_CLEARABLE | (c.tmpy ? MFD_FIELD_TMPY : 0u);
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = 1; fv.num = st->number;
+    if (mfd_input_field(ui, LLX_ID(5), 270.0f, R(200), &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
+        if (out.num < 1 || out.num > 99) { MfdFmsError e; mfd_err_set_range(&e, "1", "99", ""); mfd_ui_error(ui, &e, 1); }
+        else st->number = (int)out.num;
+    }
+    /* INSERT AS WPT*: the crossings go into the TMPY, on the path (last first: indices stay valid) */
+    if (a380x_mfd_fpln_star_button(ui, LLX_ID(6), mfd_rect(520.0f, R(270), 230.0f, 0.0f), "INSERT", "AS WPT", MFD_COL_AMBER,
+                                   st->start_leg < 0)) {
+        int leg[99], n;
+        double la[99], lo[99];
+        n = a380x_fpln_ll_crossings(p, st->start_leg, st->lon, st->origin_deg, st->inc_deg, st->number, leg, la, lo, 99);
+        if (n <= 0) a380x_mfd_fpln_result(ctx, A380X_FPLN_E_NO_INTERSECTION);
+        for (i = n - 1; i >= 0; --i) {
+            A380XNavFix f;
+            char id[A380X_NAV_IDENT_LEN];
+            int j = i;
+            /* points on the same leg go in together, in flight order */
+            while (j > 0 && leg[j - 1] == leg[i]) --j;
+            {
+                A380XNavFix pts[99];
+                int q;
+                for (q = j; q <= i; ++q) {
+                    llx_ident(st->lon, st->lon ? lo[q] : la[q], id, sizeof id);
+                    a380x_nav_make_latlon(la[q], lo[q], id, &f);
+                    pts[q - j] = f;
+                }
+                if (!a380x_mfd_fpln_result(ctx, a380x_fpln_insert_on_path(c.fp, c.edit, leg[i], pts, i - j + 1))) break;
+            }
+            i = j;
+        }
+    }
+    /* TIME MKR (active plan only): UTC / remaining time / aural */
+    if (!c.sec) {
+        A380XFlightPlans *fp = c.fp;
+        fprev_labelled_box(ctx, mfd_rect(0.0f, R(395), 766.0f, 330.0f), "TIME MKR", NULL, MFD_COL_WHITE);
+        fprev_text_top(ui, 130.0f, R(425), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "UTC");
+        fprev_text_top(ui, 384.0f, R(425), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "REMAINING TIME");
+        fprev_text_top(ui, 640.0f, R(425), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "AURAL ALERT");
+        for (i = 0; i < 4; ++i) {
+            float y = R(460) + 62.0f * (float)i;
+            double t = fp->time_marker_utc[i];
+            int has = isfinite(t);
+            MfdFieldResult fr;
+            mfd_field_desc_init(&fd, MFD_FMT_TIME_HHMMSS);
+            memset(&fv, 0, sizeof fv);
+            fv.has_value = has; fv.num = has ? t : 0.0;
+            fr = mfd_input_field(ui, LLX_ID(10 + i * 3), 45.0f, y, &fd, &fv, &out);
+            if (fr == MFD_FIELD_COMMITTED) fp->time_marker_utc[i] = out.num;
+            else if (fr == MFD_FIELD_CLEARED) fp->time_marker_utc[i] = NAN;
+            mfd_field_desc_init(&fd, MFD_FMT_TIME_HHMMSS);
+            memset(&fv, 0, sizeof fv);
+            fv.has_value = has && isfinite(now);
+            fv.num = fv.has_value ? fmax(0.0, fmod(t - now + 86400.0, 86400.0)) : 0.0;
+            fv.is_computed = 1;
+            fr = mfd_input_field(ui, LLX_ID(11 + i * 3), 299.0f, y, &fd, &fv, &out);
+            if (fr == MFD_FIELD_COMMITTED && isfinite(now)) fp->time_marker_utc[i] = fmod(now + out.num, 86400.0);
+            else if (fr == MFD_FIELD_CLEARED) fp->time_marker_utc[i] = NAN;
+            llx_check(ctx, LLX_ID(12 + i * 3), 624.0f, y + 2.0f, fp->time_marker_aural[i]);
+            if (mfd_ui_was_clicked(ui, LLX_ID(12 + i * 3))) fp->time_marker_aural[i] = !fp->time_marker_aural[i];
+        }
+    }
+    fprev_footer_nav(ctx, fprev_footer(ctx, LLX_ID(40), LLX_ID(41), c.tmpy));
+}
+
+/* ======================================================================================== */
+/* WIND (FCOM DSC-22-FMS-20-30 WIND page, FMS-10-40-60 wind revision; not in pinned FBW)       */
+/* ======================================================================================== */
+
+/* "GND" or < 400 ft = ground; 1..3 digits / FLnnn = flight level; else feet. */
+static int wnd_parse_alt(const char *in, float *ft)
+{
+    char b[8];
+    size_t n = strlen(in), i;
+    if (!strcmp(in, "GND")) { *ft = 0.0f; return 1; }
+    if (n >= sizeof b || n == 0) return 0;
+    memcpy(b, in, n + 1);
+    if (n > 2 && b[0] == 'F' && b[1] == 'L') { memmove(b, b + 2, n - 1); n -= 2; if (n == 0 || n > 3) return 0; }
+    for (i = 0; i < n; ++i) if (b[i] < '0' || b[i] > '9') return 0;
+    *ft = (float)atof(b) * (n <= 3 || in[0] == 'F' ? 100.0f : 1.0f);
+    if (*ft < 400.0f) *ft = 0.0f;
+    return *ft <= 45000.0f;
+}
+
+static void wnd_fmt_alt(float ft, float ta_ft, char *out, size_t n)
+{
+    if (ft < 400.0f) snprintf(out, n, "GND");
+    else if (ft >= ta_ft) snprintf(out, n, "FL%03.0f", ft / 100.0f);
+    else snprintf(out, n, "%.0f", ft);
+}
+
+/* one [ALT][DIR][SPD] row; e is the draft entry when editing is allowed (else the shown values) */
+static int wnd_row(MfdPageContext *ctx, MfdId id, float y, A380XFplnWindEntry *e, float ta_ft, int enabled, int alt_enabled,
+                   int computed)
+{
+    MfdFieldDesc fd;
+    MfdFieldValue fv;
+    MfdValue out;
+    MfdFieldResult fr;
+    char at[12];
+    int changed = 0;
+    float ft;
+    mfd_field_desc_init(&fd, MFD_FMT_TXT_DROPDOWN);
+    fd.fmt.max_digits = 5;
+    fd.fmt.placeholder = "-----";
+    fd.width = 130.0f;
+    fd.flags = alt_enabled ? 0u : MFD_FIELD_DISABLED;
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = e->valid;
+    if (e->valid) { wnd_fmt_alt(e->alt_ft, ta_ft, at, sizeof at); fv.text = at; }
+    fr = mfd_input_field(ctx->ui, id, 120.0f, y, &fd, &fv, &out);
+    if (fr == MFD_FIELD_COMMITTED) {
+        if (wnd_parse_alt(out.str, &ft)) {
+            if (!e->valid) { e->dir_true = NAN; e->spd_kt = NAN; }
+            e->valid = 1; e->alt_ft = ft; changed = 1;
+        } else { MfdFmsError er; mfd_err_set_format(&er, "XXXXX OR FLXXX OR GND", ""); mfd_ui_error(ctx->ui, &er, 1); }
+    } else if (fr == MFD_FIELD_CLEARED) { memset(e, 0, sizeof *e); changed = 1; }
+    mfd_field_desc_init(&fd, MFD_FMT_WIND_DIR);
+    fd.flags = enabled && e->valid ? 0u : MFD_FIELD_DISABLED;
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = e->valid && isfinite(e->dir_true);
+    fv.num = fv.has_value ? e->dir_true : 0.0;
+    fv.is_computed = computed;
+    if (mfd_input_field(ctx->ui, id + 1, 320.0f, y, &fd, &fv, &out) == MFD_FIELD_COMMITTED) { e->dir_true = (float)out.num; changed = 1; }
+    mfd_field_desc_init(&fd, MFD_FMT_WIND_SPEED);
+    fd.flags = enabled && e->valid ? 0u : MFD_FIELD_DISABLED;
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = e->valid && isfinite(e->spd_kt);
+    fv.num = fv.has_value ? e->spd_kt : 0.0;
+    fv.is_computed = computed;
+    if (mfd_input_field(ctx->ui, id + 2, 470.0f, y, &fd, &fv, &out) == MFD_FIELD_COMMITTED) { e->spd_kt = (float)out.num; changed = 1; }
+    return changed;
+}
+
+/* cruise wind of a waypoint at level j from the draft (propagated down-path like the plan's) */
+static int wnd_crz_get(const A380XFlightPlans *fp, const A380XFplnPlan *p, int draft, int leg, int j, float *d, float *sp, int *here)
+{
+    int i;
+    *here = 0;
+    if (!draft) return a380x_fpln_crz_wind(p, leg, j, d, sp, here);
+    for (i = leg; i >= 0; --i) {
+        if (!a380x_fpln_cms_leg_ok(&p->pri, i)) continue;
+        if (fp->wind_draft.leg[i][j].entered) {
+            *d = fp->wind_draft.leg[i][j].dir_true; *sp = fp->wind_draft.leg[i][j].spd_kt; *here = i == leg;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void wind_page(MfdPageContext *ctx)
+{
+    MfdWindState *st = MFD_PAGE_STATE(ctx, MfdWindState);
+    static const char *const titles[4] = {"HISTORY", "CLB", "CRZ", "DES"};
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    int plan = ctx->plan >= A380X_PLAN_SEC1 ? ctx->plan : A380X_PLAN_ACTIVE, k, i, draft, tmpy, phase;
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, plan) : NULL;
+    A380XFplnWinds w;
+    MfdTabsDesc td;
+    MfdRect content, clip;
+    float tt, ta = 18000.0f;
+    char lbl[32];
+
+    if (ctx->entered) { memset(st, 0, sizeof *st); st->tab = 1; st->crz_leg = -1; }
+    if (!p) { fprev_footer_nav(ctx, fprev_footer(ctx, WND_ID(90), WND_ID(91), 0)); return; }
+    if (p->pri.db_trans_alt_ft > 0) ta = (float)p->pri.db_trans_alt_ft;
+    tmpy = plan == A380X_PLAN_ACTIVE && a380x_fpln_has_tmpy(fp);
+    phase = a380x_mfd_fpln_phase(ctx);
+    draft = fp->wind_draft.active && fp->wind_draft.plan == plan;
+    w = draft ? fp->wind_draft.w : p->winds;
+    mfd_tabs_desc_init(&td);
+    td.content_h = 700.0f;
+    k = mfd_top_tabs(ui, WND_ID(1), mfd_rect(0.0f, R(15), 768.0f, 740.0f), titles, plan == A380X_PLAN_ACTIVE ? 4 : 4,
+                     st->tab, &td, &content, &clip);
+    if (k >= 0) st->tab = k;
+    tt = content.y;
+    mfd_draw_clip_push(ctx->dl, clip);
+    if (tmpy) fprev_text_c(ui, 384.0f, tt + 30.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_AMBER, "WIND ENTRY NOT ALLOWED: TMPY F-PLN EXISTING");
+    if (draft) fprev_text_c(ui, 680.0f, tt + 30.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_CYAN, "DRAFT WIND");
+    if (st->tab == 0) {
+        /* HISTORY: the descent winds of the previous flight; INSERT HISTORY WIND -> climb winds */
+        fprev_text_top(ui, 150.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "ALT");
+        fprev_text_top(ui, 420.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "T.WIND");
+        for (i = 0; i < 4; ++i) {
+            const A380XFplnWindEntry *h = &fp->history_wind[i];
+            char a[12], v[24];
+            float y = tt + 110.0f + 55.0f * (float)i;
+            if (h->valid) { wnd_fmt_alt(h->alt_ft, ta, a, sizeof a); snprintf(v, sizeof v, "%03.0f\xC2\xB0/%03.0f KT", h->dir_true, h->spd_kt); }
+            else { snprintf(a, sizeof a, i == 0 ? "CRZ FL" : i == 1 ? "FL250" : i == 2 ? "FL150" : "FL050"); snprintf(v, sizeof v, "---\xC2\xB0/--- KT"); }
+            fprev_text_c(ui, 150.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, a);
+            fprev_text_c(ui, 420.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, v);
+        }
+        if (a380x_mfd_fpln_star_button(ui, WND_ID(5), mfd_rect(470.0f, tt + 360.0f, 280.0f, 0.0f), "INSERT", "HISTORY WIND",
+                                       MFD_COL_AMBER, plan != A380X_PLAN_ACTIVE || phase != A380X_FMS_PHASE_PREFLIGHT || tmpy || draft ||
+                                       !fp->history_wind[0].valid)) {
+            A380XFplnPlan *ap = &fp->plan[A380X_PLAN_ACTIVE];
+            for (i = 0; i < 4; ++i) ap->winds.clb[i] = fp->history_wind[i];
+            ap->version++;
+            st->tab = 1;
+        }
+    } else if (st->tab == 1 || st->tab == 3) {
+        int clb = st->tab == 1;
+        int en = !tmpy && (clb ? phase == A380X_FMS_PHASE_PREFLIGHT : phase < A380X_FMS_PHASE_DESCENT);
+        A380XFplnWindEntry *rows = clb ? w.clb : w.des;
+        fprev_text_top(ui, 185.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, clb ? "CLB WIND" : "DES WIND");
+        for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i)
+            if (wnd_row(ctx, WND_ID(10 + i * 3), tt + 100.0f + 55.0f * (float)i, &rows[i], ta, en, en, 0)) {
+                a380x_fpln_wind_draft_begin(fp, plan);
+                if (clb) fp->wind_draft.w.clb[i] = rows[i]; else fp->wind_draft.w.des[i] = rows[i];
+            }
+        if (!clb) {   /* alternate trip wind at the alternate cruise FL (FL220 below 200 NM, else FL310) */
+            A380XFplnWindEntry a;
+            float fl = p->alt.count > 1 && isfinite(p->alt.el[p->alt.count - 1].cum_dist_nm) && p->alt.el[p->alt.count - 1].cum_dist_nm >= 200.0f ? 310.0f : 220.0f;
+            memset(&a, 0, sizeof a);
+            a.valid = 1; a.alt_ft = fl * 100.0f;
+            a.dir_true = w.altn_valid ? w.altn_dir_true : NAN; a.spd_kt = w.altn_valid ? w.altn_spd_kt : NAN;
+            fprev_text_top(ui, 30.0f, tt + 400.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "ALTN");
+            if (wnd_row(ctx, WND_ID(40), tt + 430.0f, &a, ta, !tmpy, 0, 0) && isfinite(a.dir_true) && isfinite(a.spd_kt)) {
+                a380x_fpln_wind_draft_begin(fp, plan);
+                fp->wind_draft.w.altn_valid = 1; fp->wind_draft.w.altn_dir_true = a.dir_true; fp->wind_draft.w.altn_spd_kt = a.spd_kt;
+            }
+        }
+    } else {
+        /* CRZ: cruise waypoints (en-route, from the active leg); 4 levels + SAT, propagated down-path */
+        const char *vals[FPREV_MAX_ITEMS];
+        int map[FPREV_MAX_ITEMS], n = 0, sel = -1, leg;
+        MfdDropdownDesc dd;
+        char typed[8];
+        for (i = p->active_leg_index < 0 ? 0 : p->active_leg_index; i < p->pri.count && n < FPREV_MAX_ITEMS; ++i)
+            if (a380x_fpln_cms_leg_ok(&p->pri, i)) { vals[n] = p->pri.el[i].ident; map[n++] = i; }
+        for (i = 0; i < n; ++i) if (map[i] == st->crz_leg) sel = i;
+        if (sel < 0 && n) { sel = 0; st->crz_leg = map[0]; }
+        leg = sel >= 0 ? map[sel] : -1;
+        fprev_text_c(ui, 120.0f, tt + 100.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "CRZ WIND AT");
+        memset(&dd, 0, sizeof dd);
+        dd.values = vals; dd.count = n; dd.selected = sel; dd.digits = 7;
+        k = -1;
+        if (mfd_dropdown(ui, WND_ID(50), mfd_rect(290.0f, tt + 80.0f, 190.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) && k >= 0 && k < n)
+            st->crz_leg = map[k];
+        if (mfd_icon_button(ui, WND_ID(51), mfd_rect(500.0f, tt + 75.0f, 50.0f, 50.0f), MFD_ICON_SINGLE_DOWN, sel < 0 || sel + 1 >= n))
+            st->crz_leg = map[sel + 1];
+        if (mfd_icon_button(ui, WND_ID(52), mfd_rect(560.0f, tt + 75.0f, 50.0f, 50.0f), MFD_ICON_SINGLE_UP, sel <= 0))
+            st->crz_leg = map[sel - 1];
+        if (leg >= 0) {
+            for (i = 0; i < 4; ++i) {
+                A380XFplnWindEntry e;
+                float d = NAN, sp = NAN;
+                int here = 0, has = wnd_crz_get(fp, p, draft, leg, i, &d, &sp, &here);
+                /* the level can be changed only at the waypoint it was entered at (or the first one left) */
+                int own = !w.crz_level_valid[i] || !strcmp(w.crz_level_owner[i], p->pri.el[leg].ident) ||
+                          (a380x_fpln_from_leg_index(p) >= 0 && leg == map[0]);
+                memset(&e, 0, sizeof e);
+                e.valid = w.crz_level_valid[i]; e.alt_ft = w.crz_level_ft[i];
+                e.dir_true = has ? d : NAN; e.spd_kt = has ? sp : NAN;
+                if (wnd_row(ctx, WND_ID(60 + i * 3), tt + 160.0f + 55.0f * (float)i, &e, 0.0f, !tmpy, !tmpy && own, has && !here)) {
+                    a380x_fpln_wind_draft_begin(fp, plan);
+                    fp->wind_draft.w.crz_level_valid[i] = e.valid;
+                    fp->wind_draft.w.crz_level_ft[i] = e.alt_ft;
+                    snprintf(fp->wind_draft.w.crz_level_owner[i], sizeof fp->wind_draft.w.crz_level_owner[i], "%s", p->pri.el[leg].ident);
+                    if (isfinite(e.dir_true) && isfinite(e.spd_kt) && (!has || e.dir_true != d || e.spd_kt != sp)) {
+                        fp->wind_draft.leg[leg][i].entered = 1;
+                        fp->wind_draft.leg[leg][i].dir_true = e.dir_true;
+                        fp->wind_draft.leg[leg][i].spd_kt = e.spd_kt;
+                    }
+                }
+            }
+            /* SAT */
+            {
+                MfdFieldDesc fd;
+                MfdFieldValue fv;
+                MfdValue out;
+                int here = 0;
+                float sat = draft ? NAN : a380x_fpln_crz_sat(p, leg, &here);
+                if (draft) for (i = leg; i >= 0; --i) if (a380x_fpln_cms_leg_ok(&p->pri, i) && fp->wind_draft.sat_e[i]) { sat = fp->wind_draft.sat_c[i]; here = i == leg; break; }
+                fprev_text_c(ui, 30.0f, tt + 420.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "SAT");
+                mfd_field_desc_init(&fd, MFD_FMT_FLIGHT_LEVEL);
+                fd.flags = tmpy ? MFD_FIELD_DISABLED : 0u;
+                memset(&fv, 0, sizeof fv);
+                fv.has_value = w.sat_level_valid; fv.num = w.sat_level_ft / 100.0;
+                if (mfd_input_field(ui, WND_ID(80), 120.0f, tt + 400.0f, &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
+                    a380x_fpln_wind_draft_begin(fp, plan);
+                    fp->wind_draft.w.sat_level_valid = 1; fp->wind_draft.w.sat_level_ft = (float)out.num * 100.0f;
+                }
+                mfd_field_desc_init(&fd, MFD_FMT_CRZ_TEMP);
+                fd.flags = tmpy || !w.sat_level_valid ? MFD_FIELD_DISABLED : 0u;
+                memset(&fv, 0, sizeof fv);
+                fv.has_value = isfinite(sat); fv.num = isfinite(sat) ? sat : 0.0; fv.is_computed = isfinite(sat) && !here;
+                if (mfd_input_field(ui, WND_ID(81), 320.0f, tt + 400.0f, &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
+                    a380x_fpln_wind_draft_begin(fp, plan);
+                    fp->wind_draft.sat_e[leg] = 1; fp->wind_draft.sat_c[leg] = (float)out.num;
+                }
+            }
+        } else fprev_text_c(ui, 384.0f, tt + 200.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "NO CRUISE WAYPOINT");
+    }
+    mfd_draw_clip_pop(ctx->dl);
+    /* INSERT WIND / CANCEL WIND (draft) and CPNY WIND REQUEST (no company link in the port) */
+    if (fp->wind_draft.active && fp->wind_draft.plan == plan) {
+        if (a380x_mfd_fpln_star_button(ui, WND_ID(92), mfd_rect(20.0f, 840.0f, 220.0f, 0.0f), "CANCEL", "WIND", MFD_COL_AMBER, 0))
+            a380x_fpln_wind_draft_cancel(fp);
+        if (a380x_mfd_fpln_star_button(ui, WND_ID(93), mfd_rect(528.0f, 840.0f, 220.0f, 0.0f), "INSERT", "WIND", MFD_COL_AMBER, 0))
+            a380x_fpln_wind_draft_insert(fp);
+    }
+    snprintf(lbl, sizeof lbl, "CPNY WIND\nREQUEST");
+    mfd_button(ui, WND_ID(94), mfd_rect(578.0f, FPREV_BOTTOM_Y, 188.0f, MFD_BUTTON_H), lbl, MFD_BTN_DISABLED);
+    if (mfd_button(ui, WND_ID(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+}
+
+/* ======================================================================================== */
+/* CLOSEST AIRPORTS / ALTERNATE / EQUI-TIME POINT (FCOM DSC-22-FMS-10-40-80, FMS-20-30)        */
+/* ======================================================================================== */
+
+/* Airports an A380 can use near a position (longest runway >= 8000 ft), nearest first. */
+static int div_airports(A380XNavdata *nav, double lat, double lon, double radius, A380XNavFix *out, int max)
+{
+    A380XNavFix all[60];
+    int n = a380x_nav_nearby(nav, lat, lon, radius, A380X_NAVMASK(A380X_NAV_AIRPORT), all, 60), i, k = 0;
+    if (n > 60) n = 60;
+    for (i = 0; i < n && k < max; ++i) {
+        A380XNavAirportInfo ai;
+        if (a380x_nav_airport_info(nav, all[i].ident, &ai) && isfinite(ai.longest_rwy_ft) && ai.longest_rwy_ft >= 8000.0f)
+            out[k++] = all[i];
+    }
+    return k;
+}
+
+static void div_hhmm(double utc, char *out, size_t n)
+{
+    if (!isfinite(utc)) { snprintf(out, n, "--:--"); return; }
+    utc = fmod(utc + 86400.0, 86400.0);
+    snprintf(out, n, "%02d:%02d", (int)(utc / 3600.0), (int)fmod(utc / 60.0, 60.0));
+}
+
+static void div_weight(const MfdPageContext *ctx, double kg, char *out, size_t n)
+{
+    int metric = ctx->in ? ctx->in->metric_units : 1;
+    if (!isfinite(kg)) snprintf(out, n, "---.-");
+    else snprintf(out, n, "%.1f", metric ? kg / 1000.0 : kg / MFD_KG_PER_LB / 1000.0);
+}
+
+/* one airport row: ident, DIST, BRG (MAG), UTC, EFOB, EFF WIND (computed or entered) */
+static void cla_row(MfdPageContext *ctx, MfdClosestState *st, int slot, float y, const char *icao, A380XNavdata *nav,
+                    const A380XFmgcInputs *in, int cruise, double now)
+{
+    MfdUi *ui = ctx->ui;
+    A380XNavAirportInfo ai;
+    char t[24];
+    double dist, brg, tail, secs, fuel;
+    MfdFieldDesc fd;
+    MfdFieldValue fv;
+    MfdValue out;
+    MfdFieldResult fr;
+    int metric = ctx->in ? ctx->in->metric_units : 1;
+    if (!icao[0] || !a380x_nav_airport_info(nav, icao, &ai) || !isfinite(ai.lat) || !in || !in->position_valid) return;
+    dist = a380x_geo_distance_nm(in->lat_deg, in->lon_deg, ai.lat, ai.lon);
+    brg = a380x_geo_bearing_deg(in->lat_deg, in->lon_deg, ai.lat, ai.lon);
+    tail = isfinite(st->eff_wind[slot]) ? st->eff_wind[slot]
+         : (in->wind_valid ? -in->wind_kt * cos((in->wind_dir_true_deg - brg) * 0.017453292519943295) : 0.0);
+    a380x_fmgc_direct_prediction(in, in->cruise_alt_ft > 0 ? in->cruise_alt_ft : in->alt_ft, dist, tail,
+                                 isfinite(ai.elev_ft) ? ai.elev_ft : 0.0, &secs, &fuel);
+    fprev_text_c(ui, 20.0f, y, MFD_ANCHOR_LEFT, 26.0f, MFD_COL_GREEN, icao);
+    snprintf(t, sizeof t, "%.0f", dist);
+    fprev_text_c(ui, 215.0f, y, MFD_ANCHOR_RIGHT, 24.0f, MFD_COL_GREEN, t);
+    snprintf(t, sizeof t, "%03.0f\xC2\xB0", a380x_geo_norm360(brg - in->magvar_deg));
+    fprev_text_c(ui, 300.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, t);
+    /* UTC / EFOB are computed in the cruise phase only */
+    div_hhmm(cruise && isfinite(now) ? now + secs : NAN, t, sizeof t);
+    fprev_text_c(ui, 400.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, t);
+    div_weight(ctx, cruise && in->pred_fob_kg > 0 ? in->pred_fob_kg - fuel : NAN, t, sizeof t);
+    fprev_text_c(ui, 530.0f, y, MFD_ANCHOR_RIGHT, 24.0f, MFD_COL_GREEN, t);
+    fprev_text_c(ui, 535.0f, y + 3.0f, MFD_ANCHOR_LEFT, 18.0f, MFD_COL_DARK_BLUE, metric ? "T" : "KLB");
+    mfd_field_desc_init(&fd, MFD_FMT_TRIP_WIND);
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = 1; fv.num = round(tail); fv.is_computed = !isfinite(st->eff_wind[slot]);
+    fr = mfd_input_field(ui, CLA_ID(20 + slot), 610.0f, y - 20.0f, &fd, &fv, &out);
+    if (fr == MFD_FIELD_COMMITTED) st->eff_wind[slot] = (float)out.num;
+    else if (fr == MFD_FIELD_CLEARED) st->eff_wind[slot] = NAN;
+}
+
+static void closest_page(MfdPageContext *ctx)
+{
+    MfdClosestState *st = MFD_PAGE_STATE(ctx, MfdClosestState);
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const A380XFmgcInputs *in = a380x_mfd_fpln_fmgc_in();
+    static A380XNavFix near[4];
+    static int near_n;
+    static double near_lat = NAN, near_lon = NAN;
+    int i, cruise = a380x_mfd_fpln_phase(ctx) == A380X_FMS_PHASE_CRUISE;
+    double now = a380x_mfd_fpln_utc(ctx);
+    if (ctx->entered) { memset(st, 0, sizeof *st); for (i = 0; i < 7; ++i) st->eff_wind[i] = NAN; near_lat = NAN; }
+    fprev_text_top(ui, 384.0f, R(10), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "DATA FROM P.POS TO ARPTs");
+    fprev_text_top(ui, 190.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "DIST");
+    fprev_text_top(ui, 300.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "BRG");
+    fprev_text_top(ui, 400.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "UTC");
+    fprev_text_top(ui, 500.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "EFOB");
+    fprev_text_top(ui, 670.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "EFF WIND");
+    if (fp && in && in->position_valid) {
+        /* the four closest airports, recomputed when the aircraft has moved 5 NM */
+        if (!isfinite(near_lat) || a380x_geo_distance_nm(near_lat, near_lon, in->lat_deg, in->lon_deg) > 5.0) {
+            near_n = div_airports(fp->nav, in->lat_deg, in->lon_deg, 600.0, near, 4);
+            near_lat = in->lat_deg; near_lon = in->lon_deg;
+        }
+        fprev_labelled_box(ctx, mfd_rect(0.0f, R(90), 766.0f, 300.0f), "CLOSEST ARPTs", NULL, MFD_COL_WHITE);
+        for (i = 0; i < near_n; ++i) cla_row(ctx, st, i, R(140) + 65.0f * (float)i, near[i].ident, fp->nav, in, cruise, now);
+    }
+    fprev_labelled_box(ctx, mfd_rect(0.0f, R(420), 766.0f, 230.0f), "OTHER ARPT", NULL, MFD_COL_WHITE);
+    for (i = 0; i < 3; ++i) {
+        float y = R(470) + 65.0f * (float)i;
+        if (!st->other[i][0]) {
+            MfdFieldDesc fd;
+            MfdFieldValue fv;
+            MfdValue out;
+            mfd_field_desc_init(&fd, MFD_FMT_TXT_AIRPORT);
+            memset(&fv, 0, sizeof fv);
+            if (mfd_input_field(ui, CLA_ID(40 + i), 20.0f, y - 20.0f, &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
+                A380XNavAirportInfo ai;
+                if (fp && a380x_nav_airport_info(fp->nav, out.str, &ai)) snprintf(st->other[i], sizeof st->other[i], "%.7s", out.str);
+                else a380x_mfd_fpln_result(ctx, A380X_FPLN_E_NOT_IN_DB);
+            }
+        } else {
+            if (mfd_button(ui, CLA_ID(50 + i), mfd_rect(0.0f, y - 22.0f, 118.0f, 44.0f), "", 0)) st->other[i][0] = 0;   /* delete */
+            if (fp && in) cla_row(ctx, st, 4 + i, y, st->other[i], fp->nav, in, cruise, now);
+        }
+    }
+    fprev_footer_nav(ctx, fprev_footer(ctx, CLA_ID(90), CLA_ID(91), 0));
+}
+
+/* ALTERNATE page: the selected alternate, NO ALTN and alternates near the destination; EXTRA = EFOB at the
+ * destination - fuel to the alternate - FINAL. Selecting one makes it the alternate (INIT ALTN). */
+static void alternate_page(MfdPageContext *ctx)
+{
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    const A380XFmgcInputs *in = a380x_mfd_fpln_fmgc_in();
+    const A380XFplnPredFeed *feed = a380x_mfd_fpln_feed();
+    A380XNavAirportInfo dest;
+    static A380XNavFix cand[5];
+    static int cand_n;
+    static char cand_for[8];
+    double efob = feed ? feed->dest_efob_kg : NAN, final_kg = NAN;
+    char t[48];
+    int i;
+    if (ctx->fms) { A380XFmsValue f = a380x_fms_get(ctx->fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_FINAL_FUEL); if (f.has) final_kg = f.v; }
+    if (!p || !p->pri.dest_icao[0] || !a380x_nav_airport_info(fp->nav, p->pri.dest_icao, &dest) || !isfinite(dest.lat)) {
+        fprev_text_c(ui, 384.0f, R(200), MFD_ANCHOR_CENTER, 24.0f, MFD_COL_WHITE, "NO DESTINATION");
+        fprev_footer_nav(ctx, fprev_footer(ctx, ALT_ID(90), ALT_ID(91), 0));
+        return;
+    }
+    snprintf(t, sizeof t, "DATA FROM %s TO ALTN", p->pri.dest_icao);
+    fprev_text_top(ui, 384.0f, R(10), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, t);
+    fprev_text_top(ui, 260.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "CO RTE");
+    fprev_text_top(ui, 400.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "DIR TRK");
+    fprev_text_top(ui, 520.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "DIST");
+    fprev_text_top(ui, 660.0f, R(50), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "EXTRA");
+    if (strcmp(cand_for, p->pri.dest_icao) != 0) {
+        A380XNavFix all[6];
+        int n = div_airports(fp->nav, dest.lat, dest.lon, 400.0, all, 6), k;
+        cand_n = 0;
+        for (k = 0; k < n && cand_n < 5; ++k) if (strcmp(all[k].ident, p->pri.dest_icao) != 0) cand[cand_n++] = all[k];
+        snprintf(cand_for, sizeof cand_for, "%s", p->pri.dest_icao);
+    }
+    for (i = -2; i < cand_n; ++i) {   /* -2 SELECTED, -1 NO ALTN, then the database alternates */
+        float y = i == -2 ? R(120) : i == -1 ? R(230) : R(330) + 62.0f * (float)i;
+        const char *icao = i == -2 ? p->alt.dest_icao : i >= 0 ? cand[i].ident : "";
+        A380XNavAirportInfo ai;
+        double dist = 0.0, extra = NAN, secs, fuel = 0.0;
+        if (i == -2 && !icao[0]) continue;
+        if (i == -2) fprev_labelled_box(ctx, mfd_rect(0.0f, y - 40.0f, 766.0f, 80.0f), "SELECTED", NULL, MFD_COL_WHITE);
+        if (i == 0) fprev_labelled_box(ctx, mfd_rect(0.0f, y - 40.0f, 766.0f, 62.0f * (float)cand_n + 20.0f), "DATABASE", NULL, MFD_COL_WHITE);
+        if (icao[0] && a380x_nav_airport_info(fp->nav, icao, &ai) && isfinite(ai.lat)) {
+            A380XFmgcInputs lw;
+            dist = a380x_geo_distance_nm(dest.lat, dest.lon, ai.lat, ai.lon);
+            snprintf(t, sizeof t, "%03.0f\xC2\xB0", a380x_geo_norm360(a380x_geo_bearing_deg(dest.lat, dest.lon, ai.lat, ai.lon) -
+                                                                      (in ? in->magvar_deg : 0.0)));
+            fprev_text_c(ui, 400.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, t);
+            snprintf(t, sizeof t, "%.0f", dist);
+            fprev_text_c(ui, 520.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, t);
+            if (in) {   /* at the landing weight, alternate FL220 (< 200 NM) / FL310 */
+                lw = *in;
+                if (isfinite(efob) && lw.pred_gw_kg > 0) lw.pred_gw_kg -= lw.pred_fob_kg - efob;
+                a380x_fmgc_direct_prediction(&lw, dist < 200.0 ? 22000.0 : 31000.0, dist, 0.0, isfinite(ai.elev_ft) ? ai.elev_ft : 0.0,
+                                             &secs, &fuel);
+            }
+        }
+        if (isfinite(efob)) extra = efob - (isfinite(fuel) ? fuel : 0.0) - (isfinite(final_kg) ? final_kg : 0.0);
+        div_weight(ctx, extra, t, sizeof t);
+        fprev_text_c(ui, 680.0f, y, MFD_ANCHOR_RIGHT, 24.0f, isfinite(extra) && extra < 0 ? MFD_COL_AMBER : MFD_COL_GREEN, t);
+        fprev_text_c(ui, 260.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, i == -1 ? "" : "NONE");
+        if (i == -2) { fprev_text_c(ui, 30.0f, y, MFD_ANCHOR_LEFT, 26.0f, MFD_COL_GREEN, icao); continue; }
+        if (mfd_button(ui, ALT_ID(10 + i + 2), mfd_rect(14.0f, y - 22.0f, 150.0f, 44.0f), i == -1 ? "NO ALTN" : icao, 0) && ctx->fms) {
+            MfdFmsError e;
+            a380x_fms_enter_text(ctx->fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_T_ALTN, i == -1 ? "NONE" : icao, &e);
+        }
+    }
+    fprev_footer_nav(ctx, fprev_footer(ctx, ALT_ID(90), ALT_ID(91), 0));
+}
+
+/* EQUI-TIME POINT page: REF1 / REF2 (default origin / destination) with their CRZ FL winds; from P.POS to each
+ * reference BRG / DIST / UTC (direct), to the ETP DIST / UTC (along the plan) and its place/distance. */
+static void etp_page(MfdPageContext *ctx)
+{
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    const A380XFmgcInputs *in = a380x_mfd_fpln_fmgc_in();
+    double now = a380x_mfd_fpln_utc(ctx), rl[2] = {NAN, NAN}, ro[2] = {NAN, NAN};
+    char t[48], ref[2][8];
+    int r, ok = 0;
+    if (!p) { fprev_footer_nav(ctx, fprev_footer(ctx, ETP_ID(90), ETP_ID(91), 0)); return; }
+    for (r = 0; r < 2; ++r) {
+        MfdFieldDesc fd;
+        MfdFieldValue fv;
+        MfdValue out;
+        A380XNavAirportInfo ai;
+        float x = r ? 400.0f : 20.0f;
+        snprintf(ref[r], sizeof ref[r], "%s", fp->etp.ref[r][0] ? fp->etp.ref[r] : (r ? p->pri.dest_icao : p->pri.origin_icao));
+        fprev_text_top(ui, x, R(30), MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, r ? "REF2" : "REF1");
+        mfd_field_desc_init(&fd, MFD_FMT_TXT_AIRPORT);
+        memset(&fv, 0, sizeof fv);
+        fv.has_value = ref[r][0] != 0; fv.text = ref[r]; fv.is_computed = !fp->etp.ref[r][0];
+        switch (mfd_input_field(ui, ETP_ID(1 + r * 5), x + 80.0f, R(20), &fd, &fv, &out)) {
+        case MFD_FIELD_COMMITTED:
+            if (a380x_nav_airport_info(fp->nav, out.str, &ai)) snprintf(fp->etp.ref[r], sizeof fp->etp.ref[r], "%.7s", out.str);
+            else a380x_mfd_fpln_result(ctx, A380X_FPLN_E_NOT_IN_DB);
+            break;
+        case MFD_FIELD_CLEARED: fp->etp.ref[r][0] = 0; break;
+        default: break;
+        }
+        fprev_text_top(ui, x, R(90), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "CRZ FL WIND");
+        mfd_field_desc_init(&fd, MFD_FMT_WIND_DIR);
+        memset(&fv, 0, sizeof fv);
+        fv.has_value = isfinite(fp->etp.wdir[r]); fv.num = fv.has_value ? fp->etp.wdir[r] : 0.0;
+        if (mfd_input_field(ui, ETP_ID(2 + r * 5), x, R(120), &fd, &fv, &out) == MFD_FIELD_COMMITTED) fp->etp.wdir[r] = (float)out.num;
+        mfd_field_desc_init(&fd, MFD_FMT_WIND_SPEED);
+        memset(&fv, 0, sizeof fv);
+        fv.has_value = isfinite(fp->etp.wspd[r]); fv.num = fv.has_value ? fp->etp.wspd[r] : 0.0;
+        if (mfd_input_field(ui, ETP_ID(3 + r * 5), x + 150.0f, R(120), &fd, &fv, &out) == MFD_FIELD_COMMITTED) fp->etp.wspd[r] = (float)out.num;
+        if (ref[r][0] && a380x_nav_airport_info(fp->nav, ref[r], &ai) && isfinite(ai.lat)) { rl[r] = ai.lat; ro[r] = ai.lon; }
+        if (in && in->position_valid && isfinite(rl[r])) {
+            double d = a380x_geo_distance_nm(in->lat_deg, in->lon_deg, rl[r], ro[r]), secs, fuel;
+            double b = a380x_geo_bearing_deg(in->lat_deg, in->lon_deg, rl[r], ro[r]);
+            double tail = isfinite(fp->etp.wspd[r]) ? -fp->etp.wspd[r] * cos((fp->etp.wdir[r] - b) * 0.017453292519943295) : 0.0;
+            a380x_fmgc_direct_prediction(in, in->cruise_alt_ft > 0 ? in->cruise_alt_ft : in->alt_ft, d, tail, 0.0, &secs, &fuel);
+            snprintf(t, sizeof t, "BRG %03.0f\xC2\xB0  DIST %.0f NM", a380x_geo_norm360(b - in->magvar_deg), d);
+            fprev_text_top(ui, x, R(200), MFD_ANCHOR_LEFT, 22.0f, MFD_COL_GREEN, t);
+            div_hhmm(isfinite(now) ? now + secs : NAN, t, sizeof t);
+            fprev_text_top(ui, x, R(235), MFD_ANCHOR_LEFT, 22.0f, MFD_COL_GREEN, t);
+        }
+    }
+    fprev_labelled_box(ctx, mfd_rect(0.0f, R(300), 766.0f, 220.0f), "ETP", NULL, MFD_COL_WHITE);
+    if (in && isfinite(rl[0]) && isfinite(rl[1])) {
+        double lat, lon, along, before;
+        int leg;
+        ok = a380x_fmgc_etp(fp, in, rl[0], ro[0], isfinite(fp->etp.wdir[0]) ? fp->etp.wdir[0] : 0.0,
+                            isfinite(fp->etp.wspd[0]) ? fp->etp.wspd[0] : 0.0, rl[1], ro[1],
+                            isfinite(fp->etp.wdir[1]) ? fp->etp.wdir[1] : 0.0, isfinite(fp->etp.wspd[1]) ? fp->etp.wspd[1] : 0.0,
+                            &lat, &lon, &along, &leg, &before);
+        if (ok) {
+            double secs = NAN, fuel;
+            a380x_fmgc_direct_prediction(in, in->cruise_alt_ft > 0 ? in->cruise_alt_ft : in->alt_ft, along, 0.0, in->cruise_alt_ft, &secs, &fuel);
+            snprintf(t, sizeof t, "%s/-%.1fNM", p->pri.el[leg].ident, before);
+            fprev_text_top(ui, 384.0f, R(340), MFD_ANCHOR_CENTER, 26.0f, MFD_COL_GREEN, t);
+            snprintf(t, sizeof t, "DIST %.0f NM", along);
+            fprev_text_top(ui, 200.0f, R(400), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_GREEN, t);
+            div_hhmm(isfinite(now) ? now + secs : NAN, t, sizeof t);
+            fprev_text_top(ui, 560.0f, R(400), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_GREEN, t);
+            for (r = 0; r < 2; ++r) {
+                snprintf(t, sizeof t, "TRK %03.0f\xC2\xB0 %.0f NM", a380x_geo_norm360(a380x_geo_bearing_deg(lat, lon, rl[r], ro[r]) - in->magvar_deg),
+                         a380x_geo_distance_nm(lat, lon, rl[r], ro[r]));
+                fprev_text_top(ui, r ? 400.0f : 20.0f, R(460), MFD_ANCHOR_LEFT, 22.0f, MFD_COL_GREEN, t);
+            }
+        }
+    }
+    if (!ok) fprev_text_top(ui, 384.0f, R(380), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "NO ETP");
+    fprev_footer_nav(ctx, fprev_footer(ctx, ETP_ID(90), ETP_ID(91), 0));
+}
+
+/* ======================================================================================== */
+/* DATA WAYPOINT / NAVAID / ROUTE, pilot runways, ROUTE SELECTION (FCOM DSC-22-FMS-20-30)      */
+/* ======================================================================================== */
+
+static void pil_latlon(double lat, double lon, char *out, size_t n)
+{
+    a380x_mfd_fpln_format_latlon(lat, lon, out, n);
+}
+
+/* text field helper: returns 1 with the entered text */
+static int pil_text(MfdPageContext *ctx, MfdId id, float x, float y, MfdFmtKind kind, int digits, const char *val, char *out, size_t n)
+{
+    MfdFieldDesc fd;
+    MfdFieldValue fv;
+    MfdValue v;
+    mfd_field_desc_init(&fd, kind);
+    if (digits) fd.fmt.max_digits = digits;
+    memset(&fv, 0, sizeof fv);
+    fv.has_value = val && val[0];
+    fv.text = val;
+    if (mfd_input_field(ctx->ui, id, x, y, &fd, &fv, &v) == MFD_FIELD_COMMITTED) { snprintf(out, n, "%s", v.str); return 1; }
+    return 0;
+}
+
+/* LAT/LONG entry through the F-PLN place resolver (LL format) */
+static int pil_latlon_entry(MfdPageContext *ctx, MfdId id, float x, float y, MfdPilotState *st)
+{
+    char txt[32], shown[48] = "";
+    A380XNavFix f;
+    if (isfinite(st->lat)) pil_latlon(st->lat, st->lon, shown, sizeof shown);
+    if (pil_text(ctx, id, x, y, MFD_FMT_TXT_LONG_ALNUM, 20, shown, txt, sizeof txt) && a380x_mfd_fpln_resolve_place(ctx, txt, &f, 1) == 1) {
+        st->lat = f.lat; st->lon = f.lon;
+        return 1;
+    }
+    return 0;
+}
+
+static void pil_reset(MfdPilotState *st) { memset(st, 0, sizeof *st); st->lat = st->lon = NAN; st->elev = st->freq = st->len = st->crs = NAN; }
+
+/* WAYPOINT (kind 0) and NAVAID (kind 1) pages: DATABASE lookup tab and PILOT STORED tab */
+static void pil_point_page(MfdPageContext *ctx, int navaid)
+{
+    MfdPilotState *st = MFD_PAGE_STATE(ctx, MfdPilotState);
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    static const char *const wt[2] = {"DATABASE WPTs", "PILOT STORED WPTs"}, *const nt[2] = {"DATABASE NAVAIDs", "PILOT STORED NAVAIDs"};
+    static const char *const cls[4] = {"VOR", "VOR/DME", "DME", "NDB"};
+    MfdTabsDesc td;
+    MfdRect content, clip;
+    MfdId (*ID)(int);
+    int k, n, i;
+    char t[64];
+    const char *vals[A380X_PILOT_NAVAIDS];
+    MfdDropdownDesc dd;
+    char typed[8];
+    unsigned base = navaid ? MFD_PAGE_ID_DATA_NAVAID : MFD_PAGE_ID_DATA_WPT;
+    (void)ID;
+#define PID_(n) MFD_ID(base, (n))
+    if (ctx->entered) pil_reset(st);
+    if (!fp) return;
+    mfd_tabs_desc_init(&td);
+    td.content_h = 700.0f;
+    k = mfd_top_tabs(ui, PID_(1), mfd_rect(0.0f, R(15), 768.0f, 740.0f), navaid ? nt : wt, 2, st->tab, &td, &content, &clip);
+    if (k >= 0 && k != st->tab) { int tb = k; pil_reset(st); st->tab = tb; }
+    mfd_draw_clip_push(ctx->dl, clip);
+    if (st->tab == 0) {
+        A380XNavFix f[1];
+        fprev_text_c(ui, 60.0f, content.y + 60.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, navaid ? "NAVAID IDENT" : "WPT IDENT");
+        if (pil_text(ctx, PID_(2), 260.0f, content.y + 40.0f, MFD_FMT_TXT_FIX, 7, st->ident, st->ident, sizeof st->ident)) {
+            st->found[0] = 0;
+            if (a380x_nav_find(fp->nav, st->ident, navaid ? A380X_NAVMASK_NAVAIDS : A380X_NAVMASK_PLACE, f, 1) > 0)
+                pil_latlon(f[0].lat, f[0].lon, st->found, sizeof st->found);
+            else a380x_mfd_fpln_result(ctx, A380X_FPLN_E_NOT_IN_DB);
+        }
+        if (st->found[0]) fprev_text_c(ui, 260.0f, content.y + 130.0f, MFD_ANCHOR_LEFT, 26.0f, MFD_COL_GREEN, st->found);
+    } else if (!st->newform) {
+        int cnt = navaid ? fp->pilot.n_navaid : fp->pilot.n_wpt;
+        if (!cnt) fprev_text_c(ui, 384.0f, content.y + 80.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, navaid ? "NO PILOT STORED NAVAID" : "NO PILOT STORED WPT");
+        else {
+            if (st->sel >= cnt) st->sel = cnt - 1;
+            for (n = 0; n < cnt; ++n) vals[n] = navaid ? fp->pilot.navaid[n].ident : fp->pilot.wpt[n].ident;
+            memset(&dd, 0, sizeof dd);
+            dd.values = vals; dd.count = cnt; dd.selected = st->sel; dd.digits = 7;
+            k = -1;
+            if (mfd_dropdown(ui, PID_(3), mfd_rect(60.0f, content.y + 40.0f, 200.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) && k >= 0)
+                st->sel = k;
+            if (navaid) {
+                const A380XPilotNavaid *v = &fp->pilot.navaid[st->sel];
+                snprintf(t, sizeof t, "CLASS %s", cls[v->cls & 3]);
+                fprev_text_c(ui, 60.0f, content.y + 130.0f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+                pil_latlon(v->lat, v->lon, t, sizeof t);
+                fprev_text_c(ui, 60.0f, content.y + 175.0f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+                snprintf(t, sizeof t, "FREQ %.2f  ELEV %.0f FT", v->freq, v->elev_ft);
+                fprev_text_c(ui, 60.0f, content.y + 220.0f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+            } else {
+                pil_latlon(fp->pilot.wpt[st->sel].lat, fp->pilot.wpt[st->sel].lon, t, sizeof t);
+                fprev_text_c(ui, 60.0f, content.y + 130.0f, MFD_ANCHOR_LEFT, 26.0f, MFD_COL_GREEN, t);
+            }
+            if (a380x_mfd_fpln_star_button(ui, PID_(4), mfd_rect(40.0f, content.y + 560.0f, 200.0f, 0.0f), "DELETE", NULL, MFD_COL_AMBER, 0)) {
+                if (navaid) { memmove(&fp->pilot.navaid[st->sel], &fp->pilot.navaid[st->sel + 1], sizeof fp->pilot.navaid[0] * (size_t)(cnt - st->sel - 1)); fp->pilot.n_navaid--; }
+                else { memmove(&fp->pilot.wpt[st->sel], &fp->pilot.wpt[st->sel + 1], sizeof fp->pilot.wpt[0] * (size_t)(cnt - st->sel - 1)); fp->pilot.n_wpt--; }
+                st->sel = 0;
+            }
+        }
+        if (mfd_button(ui, PID_(5), mfd_rect(560.0f, content.y + 560.0f, 190.0f, 50.0f), navaid ? "NEW NAVAID" : "NEW WPT",
+                       (navaid ? fp->pilot.n_navaid >= A380X_PILOT_NAVAIDS : fp->pilot.n_wpt >= A380X_PILOT_WPTS) ? MFD_BTN_DISABLED : 0u))
+            { pil_reset(st); st->tab = 1; st->newform = 1; }
+    } else {
+        /* NEW WPT / NEW NAVAID */
+        fprev_text_c(ui, 60.0f, content.y + 60.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, navaid ? "NAVAID IDENT" : "WPT IDENT");
+        pil_text(ctx, PID_(10), 300.0f, content.y + 40.0f, MFD_FMT_TXT_FIX, 7, st->ident, st->ident, sizeof st->ident);
+        fprev_text_c(ui, 60.0f, content.y + 130.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "LAT/LONG");
+        pil_latlon_entry(ctx, PID_(11), 300.0f, content.y + 110.0f, st);
+        if (navaid) {
+            MfdFieldDesc fd;
+            MfdFieldValue fv;
+            MfdValue v;
+            fprev_text_c(ui, 60.0f, content.y + 200.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "CLASS");
+            k = mfd_radio_group(ui, PID_(12), 300.0f, content.y + 180.0f, 220.0f, cls, 4, st->cls, 0u, MFD_COL_CYAN, 0.0f);
+            if (k >= 0) st->cls = k;
+            fprev_text_c(ui, 60.0f, content.y + 380.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "FREQ");
+            mfd_field_desc_init(&fd, st->cls == 3 ? MFD_FMT_FREQ_ADF : MFD_FMT_FREQ_VOR);
+            memset(&fv, 0, sizeof fv); fv.has_value = isfinite(st->freq); fv.num = fv.has_value ? st->freq : 0.0;
+            if (mfd_input_field(ui, PID_(13), 300.0f, content.y + 360.0f, &fd, &fv, &v) == MFD_FIELD_COMMITTED) st->freq = (float)v.num;
+            fprev_text_c(ui, 60.0f, content.y + 450.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "ELEVATION");
+            mfd_field_desc_init(&fd, MFD_FMT_ALTITUDE);
+            fd.fmt.min = -2000; fd.fmt.max = 20000;
+            memset(&fv, 0, sizeof fv); fv.has_value = isfinite(st->elev); fv.num = fv.has_value ? st->elev : 0.0;
+            if (mfd_input_field(ui, PID_(14), 300.0f, content.y + 430.0f, &fd, &fv, &v) == MFD_FIELD_COMMITTED) st->elev = (float)v.num;
+        }
+        if (mfd_button(ui, PID_(15), mfd_rect(40.0f, content.y + 560.0f, 150.0f, 50.0f), "CANCEL", 0)) { pil_reset(st); st->tab = 1; }
+        if (a380x_mfd_fpln_star_button(ui, PID_(16), mfd_rect(560.0f, content.y + 560.0f, 190.0f, 0.0f), "STORE", NULL, MFD_COL_AMBER,
+                                       !st->ident[0] || !isfinite(st->lat) || (navaid && !isfinite(st->freq)))) {
+            if (navaid) {
+                A380XPilotNavaid *v = &fp->pilot.navaid[fp->pilot.n_navaid++];
+                memset(v, 0, sizeof *v);
+                snprintf(v->ident, sizeof v->ident, "%.7s", st->ident);
+                v->cls = st->cls; v->lat = st->lat; v->lon = st->lon; v->freq = st->freq; v->elev_ft = isfinite(st->elev) ? st->elev : 0.0f;
+            } else {
+                A380XPilotWpt *w = &fp->pilot.wpt[fp->pilot.n_wpt++];
+                snprintf(w->ident, sizeof w->ident, "%.7s", st->ident);
+                w->lat = st->lat; w->lon = st->lon;
+            }
+            pil_reset(st); st->tab = 1;
+        }
+    }
+    mfd_draw_clip_pop(ctx->dl);
+    if (mfd_button(ui, PID_(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+    (void)i;
+#undef PID_
+}
+static void data_wpt_page(MfdPageContext *ctx) { pil_point_page(ctx, 0); }
+static void data_navaid_page(MfdPageContext *ctx) { pil_point_page(ctx, 1); }
+
+void a380x_mfd_pilot_rwy_panel(MfdPageContext *ctx, float top)
+{
+    static MfdPilotState sts;
+    MfdPilotState *st = &sts;
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    MfdFieldDesc fd;
+    MfdFieldValue fv;
+    MfdValue v;
+    int i;
+    char t[64];
+    if (!fp) return;
+    if (ctx->entered) pil_reset(st);
+    if (!st->newform) {
+        if (!fp->pilot.n_rwy) fprev_text_c(ui, 384.0f, top + 60.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "NO PILOT STORED RWY");
+        for (i = 0; i < fp->pilot.n_rwy; ++i) {
+            const A380XPilotRwy *r = &fp->pilot.rwy[i];
+            float y = top + 60.0f + 60.0f * (float)i;
+            snprintf(t, sizeof t, "%s%s  %.0f FT  CRS %03.0f", r->apt, r->rwy, r->length_ft, r->crs_mag);
+            fprev_text_c(ui, 60.0f, y, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+            if (mfd_button(ui, AIDR(40 + i), mfd_rect(600.0f, y - 22.0f, 140.0f, 44.0f), "DELETE*", 0)) {
+                memmove(&fp->pilot.rwy[i], &fp->pilot.rwy[i + 1], sizeof fp->pilot.rwy[0] * (size_t)(fp->pilot.n_rwy - i - 1));
+                fp->pilot.n_rwy--;
+                break;
+            }
+        }
+        if (mfd_button(ui, AIDR(3), mfd_rect(584.0f, 798.0f, 170.0f, 60.0f), "NEW RWY", fp->pilot.n_rwy >= A380X_PILOT_RWYS ? MFD_BTN_DISABLED : 0u)) {
+            pil_reset(st); st->newform = 1;
+        }
+        return;
+    }
+    fprev_text_c(ui, 40.0f, top + 50.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "ARPT IDENT");
+    pil_text(ctx, AIDR(10), 260.0f, top + 30.0f, MFD_FMT_TXT_AIRPORT, 0, st->apt, st->apt, sizeof st->apt);
+    fprev_text_c(ui, 420.0f, top + 50.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "RWY");
+    pil_text(ctx, AIDR(11), 500.0f, top + 30.0f, MFD_FMT_TXT_DROPDOWN, 3, st->rwy, st->rwy, sizeof st->rwy);
+    fprev_text_c(ui, 40.0f, top + 120.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "LAT/LONG");
+    pil_latlon_entry(ctx, AIDR(12), 260.0f, top + 100.0f, st);
+    fprev_text_c(ui, 40.0f, top + 190.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "ELEVATION");
+    mfd_field_desc_init(&fd, MFD_FMT_ALTITUDE); fd.fmt.min = -2000; fd.fmt.max = 20000;
+    memset(&fv, 0, sizeof fv); fv.has_value = isfinite(st->elev); fv.num = fv.has_value ? st->elev : 0.0;
+    if (mfd_input_field(ui, AIDR(13), 260.0f, top + 170.0f, &fd, &fv, &v) == MFD_FIELD_COMMITTED) st->elev = (float)v.num;
+    fprev_text_c(ui, 40.0f, top + 260.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "LENGTH");
+    mfd_field_desc_init(&fd, MFD_FMT_ALTITUDE); fd.fmt.min = 3000; fd.fmt.max = 20000;
+    memset(&fv, 0, sizeof fv); fv.has_value = isfinite(st->len); fv.num = fv.has_value ? st->len : 0.0;
+    if (mfd_input_field(ui, AIDR(14), 260.0f, top + 240.0f, &fd, &fv, &v) == MFD_FIELD_COMMITTED) st->len = (float)v.num;
+    fprev_text_c(ui, 40.0f, top + 330.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "CRS");
+    mfd_field_desc_init(&fd, MFD_FMT_INBOUND_COURSE);
+    memset(&fv, 0, sizeof fv); fv.has_value = isfinite(st->crs); fv.num = fv.has_value ? st->crs : 0.0;
+    if (mfd_input_field(ui, AIDR(15), 260.0f, top + 310.0f, &fd, &fv, &v) == MFD_FIELD_COMMITTED) st->crs = (float)v.num;
+    if (mfd_button(ui, AIDR(16), mfd_rect(14.0f, 798.0f, 150.0f, 60.0f), "CANCEL", 0)) pil_reset(st);
+    if (a380x_mfd_fpln_star_button(ui, AIDR(17), mfd_rect(584.0f, 798.0f, 170.0f, 0.0f), "STORE", NULL, MFD_COL_AMBER,
+                                   !st->apt[0] || !st->rwy[0] || !isfinite(st->lat) || !isfinite(st->len) || !isfinite(st->crs))) {
+        A380XPilotRwy *r = &fp->pilot.rwy[fp->pilot.n_rwy++];
+        memset(r, 0, sizeof *r);
+        snprintf(r->apt, sizeof r->apt, "%.7s", st->apt); snprintf(r->rwy, sizeof r->rwy, "%.7s", st->rwy);
+        r->lat = st->lat; r->lon = st->lon; r->elev_ft = isfinite(st->elev) ? st->elev : 0.0f; r->length_ft = st->len; r->crs_mag = st->crs;
+        pil_reset(st);
+    }
+}
+
+static void pil_route_summary(MfdUi *ui, const A380XPilotRte *r, float y)
+{
+    char line[64];
+    int i, row = 0;
+    size_t len = 0;
+    line[0] = 0;
+    snprintf(line, sizeof line, "%s / %s", r->from, r->to);
+    fprev_text_c(ui, 384.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, line);
+    line[0] = 0;
+    for (i = 0; i <= r->n; ++i) {
+        if (i == r->n || len + strlen(r->wpt[i]) + 1 > 40) {
+            fprev_text_c(ui, 40.0f, y + 45.0f + 35.0f * (float)row++, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_GREEN, line);
+            line[0] = 0; len = 0;
+            if (i == r->n || row >= 10) break;
+        }
+        len += (size_t)snprintf(line + len, sizeof line - len, "%s ", r->wpt[i]);
+    }
+}
+
+/* DATA/ROUTE: pilot stored routes (summary, DELETE) and NEW RTE (stores the active plan's en-route waypoints) */
+static void data_route_page(MfdPageContext *ctx)
+{
+    MfdPilotState *st = MFD_PAGE_STATE(ctx, MfdPilotState);
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const char *vals[A380X_PILOT_RTES];
+    MfdDropdownDesc dd;
+    char typed[12];
+    int k, n;
+    if (ctx->entered) pil_reset(st);
+    if (!fp) return;
+    fprev_text_top(ui, 384.0f, R(15), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "PILOT STORED RTEs");
+    n = fp->pilot.n_rte;
+    if (!n) fprev_text_c(ui, 384.0f, R(120), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "NO PILOT STORED RTEs");
+    else {
+        if (st->sel >= n) st->sel = n - 1;
+        for (k = 0; k < n; ++k) vals[k] = fp->pilot.rte[k].ident;
+        memset(&dd, 0, sizeof dd);
+        dd.values = vals; dd.count = n; dd.selected = st->sel; dd.digits = 10;
+        k = -1;
+        if (mfd_dropdown(ui, PRT_ID(1), mfd_rect(250.0f, R(60), 260.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) && k >= 0) st->sel = k;
+        pil_route_summary(ui, &fp->pilot.rte[st->sel], R(150));
+        if (a380x_mfd_fpln_star_button(ui, PRT_ID(2), mfd_rect(14.0f, 830.0f, 200.0f, 0.0f), "DELETE", NULL, MFD_COL_AMBER, 0)) {
+            memmove(&fp->pilot.rte[st->sel], &fp->pilot.rte[st->sel + 1], sizeof fp->pilot.rte[0] * (size_t)(n - st->sel - 1));
+            fp->pilot.n_rte--;
+            st->sel = 0;
+        }
+    }
+    /* NEW RTE: ident of the active plan's route */
+    fprev_text_c(ui, 300.0f, 790.0f, MFD_ANCHOR_RIGHT, 22.0f, MFD_COL_WHITE, "NEW RTE IDENT");
+    pil_text(ctx, PRT_ID(3), 320.0f, 770.0f, MFD_FMT_TXT_LONG_ALNUM, 10, st->ident, st->ident, sizeof st->ident);
+    if (a380x_mfd_fpln_star_button(ui, PRT_ID(4), mfd_rect(560.0f, 830.0f, 190.0f, 0.0f), "STORE", "ACTIVE RTE", MFD_COL_AMBER,
+                                   !st->ident[0] || n >= A380X_PILOT_RTES) &&
+        a380x_pilot_store_active_route(fp, st->ident)) { st->ident[0] = 0; st->sel = fp->pilot.n_rte - 1; }
+    if (mfd_button(ui, PRT_ID(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+}
+
+/* INIT RTE SEL: the pilot routes (FCOM ROUTE SELECTION page); INSERT* builds the active plan from one */
+static void rte_sel_page(MfdPageContext *ctx)
+{
+    MfdPilotState *st = MFD_PAGE_STATE(ctx, MfdPilotState);
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const char *vals[A380X_PILOT_RTES];
+    MfdDropdownDesc dd;
+    char typed[12];
+    int k, n;
+    if (ctx->entered) pil_reset(st);
+    if (!fp) return;
+    n = fp->pilot.n_rte;
+    fprev_text_top(ui, 384.0f, R(15), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "ROUTE SELECTION");
+    if (!n) { fprev_text_c(ui, 384.0f, R(120), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "NO PILOT STORED RTEs"); }
+    else {
+        if (st->sel >= n) st->sel = 0;
+        for (k = 0; k < n; ++k) vals[k] = fp->pilot.rte[k].ident;
+        memset(&dd, 0, sizeof dd);
+        dd.values = vals; dd.count = n; dd.selected = st->sel; dd.digits = 10;
+        k = -1;
+        if (mfd_dropdown(ui, RSL_ID(1), mfd_rect(250.0f, R(60), 260.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) && k >= 0) st->sel = k;
+        pil_route_summary(ui, &fp->pilot.rte[st->sel], R(150));
+        if (a380x_mfd_fpln_star_button(ui, RSL_ID(2), mfd_rect(560.0f, 830.0f, 190.0f, 0.0f), "INSERT", NULL, MFD_COL_AMBER, 0)) {
+            int rc = a380x_pilot_load_route(fp, A380X_PLAN_ACTIVE, st->sel);
+            if (rc == 0 && a380x_fpln_has_tmpy(fp)) {
+                A380XFplnAircraft ac;
+                a380x_mfd_fpln_aircraft(ctx, &ac);
+                rc = a380x_fpln_tmpy_insert(fp, &ac);
+            }
+            if (a380x_mfd_fpln_result(ctx, rc)) mfd_navigate(ctx, "fms/active/init");
+        }
+    }
+    if (mfd_button(ui, RSL_ID(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+}
+
+/* ======================================================================================== */
+/* POSITION/GNSS and POSITION/REPORT (FCOM DSC-22-FMS-20-30; not in FBW)                       */
+/* ======================================================================================== */
+
+/* GPS 1 / GPS 2: position, MODE, NBR OF SAT, ACCURACY, TRK, UTC, ALT, GND SPD. The simulator gives one
+ * perfect position: both receivers show it. shortcut: fixed 10 satellites / 30 ft accuracy. */
+static void pos_gnss_page(MfdPageContext *ctx)
+{
+    MfdUi *ui = ctx->ui;
+    const A380XFmgcInputs *in = a380x_mfd_fpln_fmgc_in();
+    double now = a380x_mfd_fpln_utc(ctx);
+    static const char *const rows[7] = {"MODE", "NBR OF SAT", "ACCURACY", "TRK", "UTC", "ALT", "GND SPD"};
+    char t[48];
+    int g, r;
+    for (g = 0; g < 2; ++g) fprev_text_top(ui, g ? 600.0f : 168.0f, R(20), MFD_ANCHOR_CENTER, 24.0f, MFD_COL_WHITE, g ? "GPS 2" : "GPS 1");
+    for (g = 0; g < 2; ++g) {
+        float x = g ? 600.0f : 168.0f;
+        if (!in || !in->position_valid) { fprev_text_top(ui, x, R(70), MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, "--------"); continue; }
+        a380x_mfd_fpln_format_latlon(in->lat_deg, in->lon_deg, t, sizeof t);
+        fprev_text_top(ui, x, R(70), MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, t);
+        for (r = 0; r < 7; ++r) {
+            float y = R(140) + 60.0f * (float)r;
+            switch (r) {
+            case 0: snprintf(t, sizeof t, "NAV"); break;
+            case 1: snprintf(t, sizeof t, "10"); break;
+            case 2: snprintf(t, sizeof t, "30 FT"); break;
+            case 3: snprintf(t, sizeof t, "%.1f\xC2\xB0T", in->true_track_deg); break;
+            case 4:
+                if (isfinite(now)) snprintf(t, sizeof t, "%02d:%02d:%02d", (int)(now / 3600) % 24, (int)(now / 60) % 60, (int)now % 60);
+                else snprintf(t, sizeof t, "--:--:--");
+                break;
+            case 5: snprintf(t, sizeof t, "%.0f FT", in->alt_ft); break;
+            default: snprintf(t, sizeof t, "%.0f KT", in->gs_kt); break;
+            }
+            fprev_text_top(ui, x, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, t);
+        }
+    }
+    for (r = 0; r < 7; ++r) fprev_text_top(ui, 384.0f, R(140) + 60.0f * (float)r, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, rows[r]);
+    if (mfd_button(ui, GNS_ID(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+}
+
+/* POSITION REPORT: last sequenced / TO / NEXT waypoints (UTC, ALT), SAT / T.WIND / FOB, next cruise profile
+ * change, destination UTC / DIST / EFOB. SEND REPORT TO CPNY needs the company link (not in the port). */
+static void pos_report_page(MfdPageContext *ctx)
+{
+    MfdUi *ui = ctx->ui;
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    const A380XFmgcInputs *in = a380x_mfd_fpln_fmgc_in();
+    const A380XFplnPredFeed *feed = a380x_mfd_fpln_feed();
+    double now = a380x_mfd_fpln_utc(ctx);
+    static const char *const lbl[3] = {"LAST SEQD WPT", "TO WPT", "NEXT WPT"};
+    char t[64], u[16];
+    int r, k, metric = ctx->in ? ctx->in->metric_units : 1;
+    fprev_text_top(ui, 420.0f, R(15), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "UTC");
+    fprev_text_top(ui, 600.0f, R(15), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "ALT");
+    for (r = 0; r < 3 && p; ++r) {
+        float y = R(55) + 50.0f * (float)r;
+        int leg = r == 0 ? a380x_fpln_from_leg_index(p) : p->active_leg_index + (r - 1);
+        fprev_text_top(ui, 20.0f, y, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, lbl[r]);
+        if (leg < 0 || leg >= p->pri.count || a380x_fpln_is_disco(&p->pri.el[leg])) continue;
+        fprev_text_top(ui, 210.0f, y - 3.0f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, p->pri.el[leg].ident);
+        if (r > 0 && feed && feed->leg_pred && leg < feed->leg_pred_count && feed->leg_pred[leg].valid) {
+            div_hhmm(isfinite(now) ? now + feed->leg_pred[leg].seconds_from_present : NAN, u, sizeof u);
+            fprev_text_top(ui, 420.0f, y - 3.0f, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, u);
+            snprintf(t, sizeof t, "FL%03.0f", feed->leg_pred[leg].altitude_ft / 100.0);
+            fprev_text_top(ui, 600.0f, y - 3.0f, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, t);
+        }
+    }
+    if (in) {
+        snprintf(t, sizeof t, "T.WIND %03.0f\xC2\xB0/%03.0f KT", in->wind_valid ? in->wind_dir_true_deg : 0.0, in->wind_valid ? in->wind_kt : 0.0);
+        fprev_text_top(ui, 20.0f, R(220), MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+        if (in->pred_fob_kg > 0) {
+            div_weight(ctx, in->pred_fob_kg, u, sizeof u);
+            snprintf(t, sizeof t, "FOB %s %s", u, metric ? "T" : "KLB");
+            fprev_text_top(ui, 420.0f, R(220), MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+        }
+    }
+    /* next cruise profile change: the next step (S/C or S/D) */
+    fprev_text_top(ui, 20.0f, R(290), MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "NEXT CRZ PROFILE CHANGE");
+    for (k = p ? (p->active_leg_index < 0 ? 0 : p->active_leg_index) : 0; p && k < p->pri.count; ++k)
+        if (p->pri.el[k].cruise_step.valid && !p->pri.el[k].cruise_step.ignored) {
+            snprintf(t, sizeof t, "STEP AT %s TO FL%03.0f", p->pri.el[k].ident, p->pri.el[k].cruise_step.to_alt_ft / 100.0f);
+            fprev_text_top(ui, 20.0f, R(325), MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+            break;
+        }
+    /* destination */
+    if (p && p->pri.dest_icao[0] && feed && isfinite(feed->dest_seconds)) {
+        div_hhmm(isfinite(now) ? now + feed->dest_seconds : NAN, u, sizeof u);
+        snprintf(t, sizeof t, "DEST %s  UTC %s  DIST %.0f NM", p->pri.dest_icao, u, feed->dest_dist_nm);
+        fprev_text_top(ui, 20.0f, R(400), MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+        div_weight(ctx, feed->dest_efob_kg, u, sizeof u);
+        snprintf(t, sizeof t, "EFOB %s %s", u, metric ? "T" : "KLB");
+        fprev_text_top(ui, 20.0f, R(440), MFD_ANCHOR_LEFT, 24.0f, MFD_COL_GREEN, t);
+    }
+    mfd_button(ui, REP_ID(5), mfd_rect(500.0f, 840.0f, 250.0f, 62.0f), "SEND REPORT\nTO CPNY*", MFD_BTN_DISABLED);
+    if (mfd_button(ui, REP_ID(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+}
+
+/* ======================================================================================== */
+/* DATA/PRINTER (FCOM DSC-22-FMS-10-70): the reports go to text files (the simulator has no printer)   */
+/* ======================================================================================== */
+
+static size_t prn_cat(char *buf, size_t cap, size_t len, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+    if (len >= cap) return len;
+    va_start(ap, fmt);
+    n = vsnprintf(buf + len, cap - len, fmt, ap);
+    va_end(ap);
+    return n > 0 ? (len + (size_t)n < cap ? len + (size_t)n : cap - 1) : len;
+}
+
+/* FM ACTIVE PREFLIGHT / INFLIGHT REPORT: flight plan with the predictions */
+static void prn_fpln_report(MfdPageContext *ctx, const char *title, char *buf, size_t cap)
+{
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    const A380XFplnPredFeed *feed = a380x_mfd_fpln_feed();
+    double now = a380x_mfd_fpln_utc(ctx);
+    size_t len = 0;
+    int i;
+    char u[16];
+    len = prn_cat(buf, cap, len, "%s\nA/C TYPE A380-800   ENG TRENT 972\n", title);
+    if (!p) { prn_cat(buf, cap, len, "NO ACTIVE F-PLN\n"); return; }
+    len = prn_cat(buf, cap, len, "FROM %s  TO %s  ALTN %s\n\nWPT       UTC     ALT     SPD    EFOB(T)\n", p->pri.origin_icao,
+                  p->pri.dest_icao, p->alt.dest_icao[0] ? p->alt.dest_icao : "NONE");
+    for (i = 0; i < p->pri.count; ++i) {
+        const A380XFplnLeg *l = &p->pri.el[i];
+        const A380XFplnWptPred *w = feed && feed->leg_pred && i < feed->leg_pred_count ? &feed->leg_pred[i] : NULL;
+        if (a380x_fpln_is_disco(l)) { len = prn_cat(buf, cap, len, "- - DISCONTINUITY - -\n"); continue; }
+        div_hhmm(w && w->valid && isfinite(now) ? now + w->seconds_from_present : NAN, u, sizeof u);
+        len = prn_cat(buf, cap, len, "%-9s %-7s %-7.0f %-6.0f %.1f\n", l->ident, u, w && w->valid ? w->altitude_ft : NAN,
+                      w && w->valid ? (w->speed < 2.0f ? w->speed * 100.0f : w->speed) : NAN,
+                      w && w->valid && isfinite(w->efob_kg) ? w->efob_kg / 1000.0f : NAN);
+    }
+    if (feed && isfinite(feed->dest_seconds))
+        prn_cat(buf, cap, len, "\nDEST %s  DIST %.0f NM  EFOB %.1f T\n", p->pri.dest_icao, feed->dest_dist_nm,
+                isfinite(feed->dest_efob_kg) ? feed->dest_efob_kg / 1000.0 : NAN);
+}
+
+static void prn_wind_report(MfdPageContext *ctx, char *buf, size_t cap)
+{
+    A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    size_t len = prn_cat(buf, cap, 0, "FM ACTIVE WIND DATA\n");
+    int i, j;
+    if (!p) return;
+    len = prn_cat(buf, cap, len, "CLIMB WINDS\n");
+    for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i) if (p->winds.clb[i].valid)
+        len = prn_cat(buf, cap, len, "  %6.0f FT  %03.0f/%03.0f\n", p->winds.clb[i].alt_ft, p->winds.clb[i].dir_true, p->winds.clb[i].spd_kt);
+    len = prn_cat(buf, cap, len, "CRUISE WINDS\n");
+    for (i = 0; i < p->pri.count; ++i) {
+        if (!a380x_fpln_cms_leg_ok(&p->pri, i)) continue;
+        len = prn_cat(buf, cap, len, "  %-8s", p->pri.el[i].ident);
+        for (j = 0; j < 4; ++j) {
+            float d, sp;
+            int here;
+            if (a380x_fpln_crz_wind(p, i, j, &d, &sp, &here))
+                len = prn_cat(buf, cap, len, " FL%03.0f %03.0f/%03.0f", p->winds.crz_level_ft[j] / 100.0f, d, sp);
+        }
+        len = prn_cat(buf, cap, len, "\n");
+    }
+    len = prn_cat(buf, cap, len, "DESCENT WINDS\n");
+    for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i) if (p->winds.des[i].valid)
+        len = prn_cat(buf, cap, len, "  %6.0f FT  %03.0f/%03.0f\n", p->winds.des[i].alt_ft, p->winds.des[i].dir_true, p->winds.des[i].spd_kt);
+    if (p->winds.altn_valid) prn_cat(buf, cap, len, "ALTERNATE WIND %03.0f/%03.0f\n", p->winds.altn_dir_true, p->winds.altn_spd_kt);
+}
+
+static void prn_to_report(MfdPageContext *ctx, char *buf, size_t cap)
+{
+    static const struct { A380XFmsField f; const char *n; double scale; } F[] = {
+        {A380X_FMS_F_V1, "V1", 1}, {A380X_FMS_F_VR, "VR", 1}, {A380X_FMS_F_V2, "V2", 1}, {A380X_FMS_F_THR_RED, "THR RED ALT", 1},
+        {A380X_FMS_F_ACC, "ACC ALT", 1}, {A380X_FMS_F_EO_ACC, "EO ACC ALT", 1}, {A380X_FMS_F_FLEX_TEMP, "FLEX TEMP", 1},
+        {A380X_FMS_F_NOISE_END, "NOISE END ALT", 1}, {A380X_FMS_F_NOISE_SPD, "NOISE SPD", 1}, {A380X_FMS_F_NOISE_N1, "NOISE THR N1", 1}};
+    size_t len = prn_cat(buf, cap, 0, "FM ACTIVE TAKE-OFF DATA\n");
+    unsigned i;
+    for (i = 0; i < sizeof F / sizeof F[0] && ctx->fms; ++i) {
+        A380XFmsValue v = a380x_fms_get(ctx->fms, A380X_FMS_PLAN_ACTIVE, F[i].f);
+        if (v.has && isfinite(v.v)) len = prn_cat(buf, cap, len, "%-14s %.0f\n", F[i].n, v.v * F[i].scale);
+        else len = prn_cat(buf, cap, len, "%-14s ---\n", F[i].n);
+    }
+}
+
+static void data_printer_page(MfdPageContext *ctx)
+{
+    static const char *const names[4] = {"PREFLIGHT REPORT", "INFLIGHT REPORT", "T.O DATA", "WIND DATA"};
+    static const char *const files[4] = {"preflight_report", "inflight_report", "takeoff_data", "wind_data"};
+    static char buf[16384];
+    static char last[64];
+    MfdUi *ui = ctx->ui;
+    int i;
+    fprev_text_top(ui, 384.0f, R(15), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "FM ACTIVE PRINT");
+    for (i = 0; i < 4; ++i) {
+        float y = R(80) + 90.0f * (float)i;
+        fprev_text_c(ui, 60.0f, y + 25.0f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_WHITE, names[i]);
+        if (a380x_mfd_fpln_star_button(ui, PRN_ID(1 + i), mfd_rect(540.0f, y, 200.0f, 0.0f), "PRINT", NULL, MFD_COL_AMBER, 0)) {
+            buf[0] = 0;
+            if (i == 0) prn_fpln_report(ctx, "FM ACTIVE PREFLIGHT REPORT", buf, sizeof buf);
+            else if (i == 1) prn_fpln_report(ctx, "FM ACTIVE INFLIGHT REPORT", buf, sizeof buf);
+            else if (i == 2) prn_to_report(ctx, buf, sizeof buf);
+            else prn_wind_report(ctx, buf, sizeof buf);
+            if (a380x_mfd_fpln_print(files[i], buf)) snprintf(last, sizeof last, "%s PRINTED", names[i]);
+            else snprintf(last, sizeof last, "PRINTER NOT AVAIL");
+        }
+    }
+    if (last[0]) fprev_text_top(ui, 384.0f, R(470), MFD_ANCHOR_CENTER, 22.0f, MFD_COL_GREEN, last);
+    fprev_text_top(ui, 384.0f, R(520), MFD_ANCHOR_CENTER, 18.0f, MFD_COL_WHITE, "OUTPUT FOLDER: A380X-XP12_FMS_<REPORT>.TXT");
+    if (mfd_button(ui, PRN_ID(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+}
+
+/* ======================================================================================== */
 /* Registration                                                                             */
 /* ======================================================================================== */
 
@@ -1669,6 +3336,19 @@ void a380x_mfd_page_fpln_rev_register(void)
     mfd_register_page("fms/*/f-pln-arrival", MFD_PAGE_ID_FPLN_ARRIVAL, "F-PLN/ARRIVAL", arr_page, f);
     mfd_register_page("fms/*/f-pln-airways", MFD_PAGE_ID_FPLN_AIRWAYS, "F-PLN/AIRWAYS", awy_page, f);
     mfd_register_page("fms/*/f-pln-hold", MFD_PAGE_ID_FPLN_HOLD, "F-PLN/HOLD", hold_page, f);
+    mfd_register_page("fms/*/f-pln-offset", MFD_PAGE_ID_FPLN_OFFSET, "F-PLN/OFFSET", offset_page, f);
+    mfd_register_page("fms/*/f-pln-ll-xing", MFD_PAGE_ID_FPLN_LL_XING, "F-PLN/LL XING-TIME MKR", llx_page, f);
+    mfd_register_page("fms/*/wind", MFD_PAGE_ID_WIND, "WIND", wind_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/active/f-pln-closest-airports", MFD_PAGE_ID_CLOSEST, "F-PLN/CLOSEST AIRPORTS", closest_page, f);
+    mfd_register_page("fms/active/f-pln-alternate", MFD_PAGE_ID_ALTERNATE, "F-PLN/ALTERNATE", alternate_page, f);
+    mfd_register_page("fms/active/f-pln-equi-time-point", MFD_PAGE_ID_ETP, "F-PLN/EQUI-TIME POINT", etp_page, f);
+    mfd_register_page("fms/data/waypoint", MFD_PAGE_ID_DATA_WPT, "WAYPOINT", data_wpt_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/data/navaid", MFD_PAGE_ID_DATA_NAVAID, "NAVAID", data_navaid_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/data/route", MFD_PAGE_ID_DATA_ROUTE, "ROUTE", data_route_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/active/route-selection", MFD_PAGE_ID_RTE_SEL, "ROUTE SELECTION", rte_sel_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/position/gnss", MFD_PAGE_ID_POSITION_GNSS, "GNSS", pos_gnss_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/position/report", MFD_PAGE_ID_POSITION_REPORT, "REPORT", pos_report_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/data/printer", MFD_PAGE_ID_DATA_PRINTER, "PRINTER", data_printer_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
     mfd_register_page("fms/*/f-pln-vert-rev", MFD_PAGE_ID_FPLN_VERT_REV, "F-PLN/VERT REV", vrev_page, f);
     mfd_register_page("fms/active/f-pln-direct-to", MFD_PAGE_ID_FPLN_DIRECT_TO, "F-PLN/DIRECT-TO", dir_page, f);
     mfd_register_page("fms/active/f-pln-fix-info", MFD_PAGE_ID_FPLN_FIX_INFO, "F-PLN/FIX INFO", fix_page, f);

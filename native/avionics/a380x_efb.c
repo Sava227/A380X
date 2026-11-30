@@ -32,6 +32,7 @@
 #include "a380x_avionics_core.h"
 #include "a380x_efb.h"
 #include "a380x_efb_core.h"
+#include "a380x_simbrief_net.h"
 
 #define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define EFB_LEFT 152.0f

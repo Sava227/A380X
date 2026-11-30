@@ -713,6 +713,19 @@ static void atis_update(void)
 /* ---- Lifecycle and per-frame work ------------------------------------------------------------ */
 
 static MfdMsgQueue sys_atc_queue;
+/* DATA/PRINTER: Output/A380X-XP12_FMS_<report>.txt (the simulator has no printer) */
+static int sys_print(const char *name, const char *text)
+{
+    char root[512], path[768];
+    FILE *f;
+    XPLMGetSystemPath(root);
+    if (!root[0] || snprintf(path, sizeof path, "%sOutput/A380X-XP12_FMS_%s.txt", root, name) >= (int)sizeof path) return 0;
+    f = fopen(path, "w");
+    if (!f) return 0;
+    fputs(text, f);
+    fclose(f);
+    return 1;
+}
 static A380XMfdFplnEnv sys_fpln_env;
 
 static int sys_init(void)
@@ -771,6 +784,8 @@ static void sys_update(double dt, int powered)
     sys_fpln_env.aircraft_valid = 1;
     sys_fpln_env.aircraft = fmsa_aircraft;
     sys_fpln_env.feed = fmsa_pred_valid ? &fmsa_pred_feed : NULL;   /* FMGC basic predictions */
+    sys_fpln_env.fmgc_in = &fmsa_fmgc_in;
+    sys_fpln_env.print = sys_print;
     a380x_mfd_fpln_set_env(&sys_fpln_env);
     atis_update();
     a380x_mfd_atccom_update((double)XPLMGetElapsedTime(), fmsa_in.utc_seconds, &sys_atc_queue);

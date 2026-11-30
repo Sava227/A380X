@@ -785,6 +785,264 @@ static void test_predictions(void)
     for (k = 0; k < feed.pwp_count; ++k) if (!strcmp(feed.pwp[k].ident, "(T/D)")) has_td = 1;
     CHECK(has_td && feed.leg_pred == legs && legs[1].valid && legs[3].valid);
     CHECK(legs[3].altitude_ft < 100 && legs[2].seconds_from_present > legs[1].seconds_from_present);
+    /* fuel and time to the destination (~300 NM at 30000 ft then the descent), and a 50 kt headwind */
+    in.pred_gw_kg = 500000.0; in.pred_fob_kg = 150000.0; in.trip_wind_kt = NAN;
+    a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    printf("predictions: dest %.0f NM, %.1f min, burn %.1f t\n", feed.dest_dist_nm, feed.dest_seconds / 60.0,
+           (150000.0 - feed.dest_efob_kg) / 1000.0);
+    CHECK(isfinite(feed.dest_seconds) && feed.dest_seconds > 30 * 60 && feed.dest_seconds < 60 * 60);
+    CHECK(feed.dest_efob_kg < 150000.0 - 1500.0 && feed.dest_efob_kg > 150000.0 - 12000.0);
+    CHECK(legs[2].efob_kg > legs[3].efob_kg && legs[1].speed > 0.0f);
+    {
+        double t0 = feed.dest_seconds;
+        in.trip_wind_kt = -50.0;
+        a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+        CHECK(feed.dest_seconds > t0 * 1.05);
+    }
+}
+
+/* OFFSET (FCOM DSC-22-FMS-10-40-50): BBB -> DDD 5 NM right at 30 deg. The aircraft leaves the plan at
+ * BBB, is on the offset 5/tan30 = 8.7 NM later, rejoins at DDD; the offset is deleted once DDD is
+ * sequenced. Plan rules: end before start / a hold leg in the segment are refused. */
+static void test_offset(void)
+{
+    A380XFmgc g; A380XFmgcInputs in; Ac a = {0.0, 0.2, 90.0, 300.0, 0, 30000, 0};
+    A380XFplnOffset o;
+    A380XFplnAircraft ac;
+    double lat_mid = NAN, lat_end = NAN, olat[4], olon[4];
+    int t, s, e, flying_seen = 0, n;
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0);
+    add(A380X_LEG_TF, "BBB", 0.0, 1.0);
+    add(A380X_LEG_TF, "CCC", 0.0, 2.0);
+    add(A380X_LEG_TF, "DDD", 0.0, 3.0);
+    add(A380X_LEG_TF, "EEE", 0.0, 4.0);
+    plan_end(1);
+    memset(&o, 0, sizeof o);
+    o.valid = 1; o.dist_nm = 5; o.right = 1; o.intercept_deg = 30;
+    snprintf(o.start_ident, sizeof o.start_ident, "DDD"); snprintf(o.end_ident, sizeof o.end_ident, "BBB");
+    CHECK(a380x_fpln_set_offset(fp, A380X_PLAN_ACTIVE, &o) == A380X_FPLN_E_NOT_ALLOWED);
+    snprintf(o.start_ident, sizeof o.start_ident, "BBB"); snprintf(o.end_ident, sizeof o.end_ident, "DDD");
+    CHECK(a380x_fpln_set_offset(fp, A380X_PLAN_ACTIVE, &o) == 0 && a380x_fpln_has_tmpy(fp));
+    memset(&ac, 0, sizeof ac); ac.valid = 1; ac.lat = a.lat; ac.lon = a.lon;
+    CHECK(a380x_fpln_tmpy_insert(fp, &ac) == 0);
+    CHECK(a380x_fpln_offset_range(&fp->plan[0], &s, &e) && s == 1 && e == 3);
+    n = a380x_fpln_offset_polyline(&fp->plan[0], 2, olat, olon);
+    CHECK(n == 3 && fabs(olat[0]) < 1e-9 && fabs(olat[2] + 5.0 / 60.0) < 1e-3);
+    CHECK(a380x_fpln_offset_polyline(&fp->plan[0], 4, olat, olon) == 0);
+    a380x_fmgc_init(&g);
+    for (t = 0; t < 20000; ++t) {
+        inputs(&in, &a, 1);
+        a380x_fmgc_update(&g, fp, &in, 0.5);
+        if (g.out.offset_flying) flying_seen = 1;
+        if (a.lon < 0.98) CHECK(fabs(g.out.offset_bias_nm) < 1e-9);
+        if (isnan(lat_mid) && a.lon >= 2.0) lat_mid = a.lat;
+        if (isnan(lat_end) && a.lon >= 3.0) lat_end = a.lat;
+        fly(&a, &g.out, 0.5);
+        if (a.lon > 3.5) break;
+    }
+    printf("offset 5R/30deg: at CCC %.2f NM right, at DDD %.2f NM, offset kept %d\n", -lat_mid * 60.0, -lat_end * 60.0,
+           fp->plan[0].offset.valid);
+    CHECK(flying_seen && fabs(-lat_mid * 60.0 - 5.0) < 0.3);
+    CHECK(fabs(lat_end * 60.0) < 0.5);
+    CHECK(!fp->plan[0].offset.valid);   /* end waypoint sequenced */
+    /* a hold in the segment makes the offset impossible */
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0);
+    add(A380X_LEG_TF, "BBB", 0.0, 1.0);
+    add(A380X_LEG_HM, "BBB", 0.0, 1.0);
+    add(A380X_LEG_TF, "DDD", 0.0, 3.0);
+    plan_end(1);
+    CHECK(a380x_fpln_set_offset(fp, A380X_PLAN_ACTIVE, &o) == A380X_FPLN_E_NOT_ALLOWED);
+}
+
+/* CMS (FCOM DSC-22-FMS-10-40-60): Mach .80 from BBB to DDD in CRUISE: the managed target in the
+ * segment, not before it; refused on a departure procedure waypoint; deleted on request. */
+static void test_cms(void)
+{
+    A380XFmgc g; A380XFmgcInputs in; Ac a = {0.0, 0.2, 90.0, 450.0, 0, 37000, 0};
+    A380XFplnCms c;
+    A380XFplnAircraft ac;
+    A380XFplnLeg *l;
+    plan_begin();
+    l = add(A380X_LEG_IF, "AAA", 0.0, 0.0); l->segment = A380X_SEG_SID;
+    add(A380X_LEG_TF, "BBB", 0.0, 1.0);
+    add(A380X_LEG_TF, "CCC", 0.0, 2.0);
+    add(A380X_LEG_TF, "DDD", 0.0, 3.0);
+    add(A380X_LEG_TF, "EEE", 0.0, 4.0);
+    plan_end(1);
+    memset(&c, 0, sizeof c);
+    c.valid = 1; c.mach = 0.80f;
+    snprintf(c.start_ident, sizeof c.start_ident, "AAA"); snprintf(c.end_ident, sizeof c.end_ident, "CCC");
+    CHECK(a380x_fpln_set_cms(fp, A380X_PLAN_ACTIVE, &c) == A380X_FPLN_E_NOT_ALLOWED);   /* SID waypoint */
+    snprintf(c.start_ident, sizeof c.start_ident, "BBB"); snprintf(c.end_ident, sizeof c.end_ident, "DDD");
+    c.mach = 0.95f;
+    CHECK(a380x_fpln_set_cms(fp, A380X_PLAN_ACTIVE, &c) < 0);
+    c.mach = 0.80f;
+    CHECK(a380x_fpln_set_cms(fp, A380X_PLAN_ACTIVE, &c) == 0);
+    memset(&ac, 0, sizeof ac); ac.valid = 1;
+    CHECK(a380x_fpln_tmpy_insert(fp, &ac) == 0 && fp->plan[0].cms.valid);
+    a380x_fmgc_init(&g);
+    inputs(&in, &a, 1);
+    a380x_fmgc_update(&g, fp, &in, 0.5);
+    CHECK(!g.out.cms_active);   /* the TO waypoint is BBB: before the segment */
+    fp->plan[0].active_leg_index = 2;
+    a380x_fmgc_update(&g, fp, &in, 0.5);
+    CHECK(g.out.cms_active && g.out.speed_valid && g.out.speed_is_mach && fabs(g.out.speed_mach - 0.80) < 1e-6 &&
+          g.out.speed_kt > 230.0 && g.out.speed_kt < 270.0);
+    in.phase = 4;   /* DESCENT: not flown (the FMS deletes it on leaving CRUISE) */
+    a380x_fmgc_update(&g, fp, &in, 0.5);
+    CHECK(!g.out.cms_active);
+    CHECK(a380x_fpln_delete_active_cms(fp) == 1 && !fp->plan[0].cms.valid);
+}
+
+/* LAT/LONG CROSSING (FCOM DSC-22-FMS-10-40-50): longitudes W029..W026 crossed on the AAA-BBB leg of a
+ * north-east route, in flight order, then inserted on the path (no discontinuity). */
+static void test_ll_crossing(void)
+{
+    int leg[8], n, i, count0;
+    double la[8], lo[8];
+    A380XNavFix pts[8];
+    A380XFplnAircraft ac;
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 40.0, -30.0);
+    add(A380X_LEG_TF, "BBB", 45.0, -20.0);
+    add(A380X_LEG_TF, "CCC", 50.0, -10.0);
+    add(A380X_LEG_TF, "DDD", 51.0, -5.0);
+    plan_end(1);
+    n = a380x_fpln_ll_crossings(&fp->plan[0], 0, 1, -29.0, 1.0, 4, leg, la, lo, 8);
+    CHECK(n == 4);
+    for (i = 0; i < n; ++i) CHECK(leg[i] == 1 && fabs(lo[i] - (-29.0 + i)) < 1e-6 && la[i] > 40.0 && la[i] < 45.0);
+    CHECK(n == 4 && la[1] > la[0]);
+    /* latitudes N46, N48 (increment 2): on BBB-CCC, not beyond the last en-route waypoint */
+    n = a380x_fpln_ll_crossings(&fp->plan[0], 0, 0, 46.0, 2.0, 10, leg, la, lo, 8);
+    CHECK(n >= 2 && leg[0] == 2 && fabs(la[0] - 46.0) < 1e-6 && fabs(la[1] - 48.0) < 1e-6);
+    n = a380x_fpln_ll_crossings(&fp->plan[0], 0, 1, -29.0, 1.0, 2, leg, la, lo, 8);
+    for (i = 0; i < n; ++i) a380x_nav_make_latlon(la[i], lo[i], i ? "W028" : "W029", &pts[i]);
+    count0 = fp->plan[0].pri.count;
+    CHECK(a380x_fpln_insert_on_path(fp, A380X_PLAN_ACTIVE, 1, pts, n) == 0);
+    memset(&ac, 0, sizeof ac); ac.valid = 1;
+    CHECK(a380x_fpln_tmpy_insert(fp, &ac) == 0);
+    CHECK(fp->plan[0].pri.count == count0 + 2 && !strcmp(fp->plan[0].pri.el[1].ident, "W029") &&
+          !strcmp(fp->plan[0].pri.el[2].ident, "W028") && !strcmp(fp->plan[0].pri.el[3].ident, "BBB") &&
+          !a380x_fpln_is_disco(&fp->plan[0].pri.el[3]));
+}
+
+/* WINDS (FCOM DSC-22-FMS-10-40-30/-60): climb winds interpolated (zero at the ground), cruise winds
+ * propagated down-path from the waypoint they were entered at, draft INSERT; forecast used by the
+ * predictions (a headwind lengthens the trip). */
+static void test_winds(void)
+{
+    A380XFplnPlan *p;
+    double d, sp;
+    float fd, fs;
+    int here;
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0);
+    add(A380X_LEG_TF, "BBB", 0.0, 1.0);
+    add(A380X_LEG_TF, "CCC", 0.0, 2.0);
+    add(A380X_LEG_TF, "DDD", 0.0, 3.0);
+    plan_end(1);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    fp->wind_draft.w.clb[0] = (A380XFplnWindEntry){1, 10000.0f, 270.0f, 40.0f};
+    fp->wind_draft.w.clb[1] = (A380XFplnWindEntry){1, 30000.0f, 270.0f, 80.0f};
+    fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+    fp->wind_draft.leg[1][0].entered = 1; fp->wind_draft.leg[1][0].dir_true = 300.0f; fp->wind_draft.leg[1][0].spd_kt = 50.0f;
+    CHECK(!a380x_fpln_wind_forecast(&fp->plan[0], 1, 20000.0, 0, &d, &sp));   /* draft: not used yet */
+    CHECK(a380x_fpln_wind_draft_insert(fp) && !fp->wind_draft.active);
+    p = &fp->plan[0];
+    CHECK(a380x_fpln_wind_forecast(p, 1, 20000.0, 0, &d, &sp) && fabs(sp - 60.0) < 0.5 && fabs(d - 270.0) < 0.5);
+    CHECK(a380x_fpln_wind_forecast(p, 1, 5000.0, 0, &d, &sp) && fabs(sp - 20.0) < 0.5);
+    CHECK(a380x_fpln_wind_forecast(p, 1, 40000.0, 0, &d, &sp) && fabs(sp - 80.0) < 0.5);
+    CHECK(a380x_fpln_crz_wind(p, 3, 0, &fd, &fs, &here) && !here && fabs(fs - 50.0f) < 0.1f);   /* propagated */
+    CHECK(a380x_fpln_crz_wind(p, 1, 0, &fd, &fs, &here) && here);
+    CHECK(a380x_fpln_wind_forecast(p, 2, 37000.0, 1, &d, &sp) && fabs(d - 300.0) < 0.5);
+    CHECK(!a380x_fpln_wind_forecast(p, 1, 20000.0, 2, &d, &sp));   /* no descent winds */
+}
+
+/* RTA (FCOM DSC-22-FMS-10-40-60): one per plan (a second replaces it), not on the origin / FROM waypoint;
+ * the RTA Mach is the managed cruise target and slows the predictions down. */
+static void test_rta(void)
+{
+    A380XFmgc g; A380XFmgcInputs in; Ac a = {0.0, 0.2, 90.0, 480.0, 0, 37000, 0};
+    A380XFplnRta r;
+    A380XFplnAircraft ac;
+    A380XFplnPredFeed feed; static A380XFplnWptPred legs[A380X_FPLN_MAX_ELEMENTS];
+    double t_econ;
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0);
+    add(A380X_LEG_TF, "BBB", 0.0, 1.0);
+    add(A380X_LEG_TF, "CCC", 0.0, 3.0);
+    add(A380X_LEG_TF, "DDD", 0.0, 6.0);
+    plan_end(1);
+    memset(&r, 0, sizeof r);
+    r.valid = 1; r.utc_s = 36000.0;
+    snprintf(r.ident, sizeof r.ident, "AAA");
+    CHECK(a380x_fpln_set_rta(fp, A380X_PLAN_ACTIVE, &r) == A380X_FPLN_E_NOT_ALLOWED);   /* origin / FROM */
+    snprintf(r.ident, sizeof r.ident, "CCC");
+    CHECK(a380x_fpln_set_rta(fp, A380X_PLAN_ACTIVE, &r) == 0);
+    snprintf(r.ident, sizeof r.ident, "DDD");
+    CHECK(a380x_fpln_set_rta(fp, A380X_PLAN_ACTIVE, &r) == 0);
+    memset(&ac, 0, sizeof ac); ac.valid = 1;
+    CHECK(a380x_fpln_tmpy_insert(fp, &ac) == 0 && a380x_fpln_rta_leg(&fp->plan[0]) == 3);
+    a380x_fmgc_init(&g);
+    inputs(&in, &a, 1);
+    in.cruise_alt_ft = 37000; in.managed_speed_kt = 270; in.managed_is_mach = 1; in.managed_mach = 0.85; in.econ_mach = 0.85;
+    a380x_fmgc_update(&g, fp, &in, 0.5);
+    a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    t_econ = legs[3].seconds_from_present;
+    in.rta_active = 1; in.rta_mach = 0.80;
+    a380x_fmgc_update(&g, fp, &in, 0.5);
+    CHECK(g.out.speed_valid && g.out.speed_is_mach && fabs(g.out.speed_mach - 0.80) < 1e-6);
+    a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(legs[3].seconds_from_present > t_econ * 1.03);
+    CHECK(a380x_fpln_delete_active_rta(fp) == 1 && !fp->plan[0].rta.valid);
+}
+
+/* EQUI-TIME POINT and direct-flight predictions (FCOM DSC-22-FMS-10-40-80): halfway between two references
+ * on the route in still air; a wind from REF2 moves it towards REF2. */
+static void test_etp(void)
+{
+    A380XFmgcInputs in; Ac a = {0.0, 0.5, 90.0, 480.0, 0, 37000, 0};
+    double lat, lon, along, before, lon0, secs, fuel;
+    int leg;
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0);
+    add(A380X_LEG_TF, "BBB", 0.0, 4.0);
+    add(A380X_LEG_TF, "CCC", 0.0, 10.0);
+    plan_end(1);
+    inputs(&in, &a, 1);
+    in.cruise_alt_ft = 37000;
+    CHECK(a380x_fmgc_etp(fp, &in, 0.0, 0.0, 0, 0, 0.0, 10.0, 0, 0, &lat, &lon, &along, &leg, &before));
+    CHECK(fabs(lon - 5.0) < 0.05 && leg == 2 && fabs(along - 4.5 * 60.0) < 3.0 && fabs(before - 300.0) < 3.0);
+    lon0 = lon;
+    CHECK(a380x_fmgc_etp(fp, &in, 0.0, 0.0, 90, 60, 0.0, 10.0, 90, 60, &lat, &lon, &along, &leg, &before) && lon > lon0 + 0.2);
+    in.pred_gw_kg = 450000; in.pred_fob_kg = 100000;
+    a380x_fmgc_direct_prediction(&in, 37000, 400, 0, 0, &secs, &fuel);
+    CHECK(secs > 45 * 60 && secs < 65 * 60 && fuel > 4000 && fuel < 12000);
+}
+
+/* OPTIMUM STEP POINT (FCOM DSC-22-FMS-10-40-60): on a long cruise at 520 t, FL350 -> FL360 becomes optimum
+ * once enough fuel is burnt; stepping there saves fuel. */
+static void test_optimum_step(void)
+{
+    A380XFmgc g; A380XFmgcInputs in; Ac a = {0.0, 0.1, 90.0, 480.0, 0, 35000, 0};
+    A380XFplnPredFeed feed; static A380XFplnWptPred legs[A380X_FPLN_MAX_ELEMENTS];
+    double saving;
+    int k, leg;
+    char id[8];
+    plan_begin();
+    add(A380X_LEG_IF, "W00", 0.0, 0.0);
+    for (k = 1; k <= 40; ++k) { snprintf(id, sizeof id, "W%02d", k); add(A380X_LEG_TF, id, 0.0, k); }
+    plan_end(1);
+    a380x_fmgc_init(&g);
+    inputs(&in, &a, 1);
+    in.cruise_alt_ft = 35000; in.pred_gw_kg = 520000; in.pred_fob_kg = 200000; in.econ_mach = 0.85;
+    a380x_fmgc_update(&g, fp, &in, 0.5);
+    a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(a380x_fmgc_optimum_step(fp, &in, legs, 36000.0, &leg, &saving) && leg > 2 && leg < 40 && saving > 0.0);
+    printf("optimum step FL360 at %s, saving %.0f kg\n", fp->plan[0].pri.el[leg].ident, saving);
+    CHECK(!a380x_fmgc_optimum_step(fp, &in, legs, 43000.0, &leg, &saving));   /* never optimum on this route */
 }
 
 int main(void)
@@ -809,6 +1067,13 @@ int main(void)
     test_holding_speed();
     test_hold_speed_target();
     test_direct_to();
+    test_offset();
+    test_cms();
+    test_ll_crossing();
+    test_winds();
+    test_rta();
+    test_etp();
+    test_optimum_step();
     test_capture();
     test_profile();
     test_managed_altitude_and_speed();

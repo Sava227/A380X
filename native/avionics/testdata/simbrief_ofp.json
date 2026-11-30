@@ -1,0 +1,2855 @@
+{
+ "fetch": {
+  "status": "Success"
+ },
+ "params": {
+  "units": "kgs",
+  "time_generated": "1795983670"
+ },
+ "general": {
+  "icao_airline": "QTR",
+  "flight_number": "321",
+  "initial_altitude": "28000",
+  "stepclimb_string": "YPAD/0280/LANOP/0300/IPKON/0320/LALAT/0340/BUTOP/0360/MARAL/0380/KOZLI/0400",
+  "costindex": "170",
+  "avg_tropopause": "47908",
+  "air_distance": "9218",
+  "route": "AREPA1 AREPA A585 HLM B469 SJ G579 VJB Y342 AROSO Y513 KALIL Y501 VIH R325 RINBA Y502 DUBAX R325 UPSAB L515 OBMOG M770 KAKID M875 JHANG A466 SITAX M875 TAPIS P173 DAVET A845 BEDEV R226 MARAL M23 BISNA B491 MKL B494 OLGIN M991 NIROV L984 PADKA DCT KOZLI DCT OKG N869 ANELA Z715 COSJE T892 RIDSU Z114 DONAB Y180 DIK UN857 RAPOR UZ157 VEDUS VEDU9J"
+ },
+ "origin": {
+  "icao_code": "YPAD",
+  "plan_rwy": "23",
+  "name": "ADELAIDE INTL",
+  "trans_alt": "10000",
+  "trans_level": "11000"
+ },
+ "destination": {
+  "icao_code": "LFPG",
+  "plan_rwy": "26L",
+  "name": "CHARLES-DE-GAULLE",
+  "trans_alt": "05000",
+  "trans_level": "06000"
+ },
+ "alternate": {
+  "icao_code": "EBBR",
+  "cruise_altitude": "24000",
+  "avg_wind_dir": "307",
+  "avg_wind_spd": "025"
+ },
+ "navlog": {
+  "fix": [
+   {
+    "ident": "BOVPU",
+    "type": "wpt",
+    "pos_lat": "-35.057611",
+    "pos_long": "138.372611",
+    "stage": "CLB",
+    "via_airway": "AREPA1",
+    "is_sid_star": "1",
+    "altitude_feet": "5200",
+    "oat": "4",
+    "wind_dir": "192",
+    "wind_spd": "10",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "171",
+       "wind_spd": "13",
+       "oat": "13"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "190",
+       "wind_spd": "10",
+       "oat": "4"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "215",
+       "wind_spd": "23",
+       "oat": "5"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "217",
+       "wind_spd": "27",
+       "oat": "-1"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "219",
+       "wind_spd": "36",
+       "oat": "-10"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "219",
+       "wind_spd": "46",
+       "oat": "-24"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "214",
+       "wind_spd": "61",
+       "oat": "-38"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "212",
+       "wind_spd": "67",
+       "oat": "-47"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "224",
+       "wind_spd": "62",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "229",
+       "wind_spd": "64",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "KEEFO",
+    "type": "wpt",
+    "pos_lat": "-34.966917",
+    "pos_long": "138.280528",
+    "stage": "CLB",
+    "via_airway": "AREPA1",
+    "is_sid_star": "1",
+    "altitude_feet": "8800",
+    "oat": "6",
+    "wind_dir": "211",
+    "wind_spd": "22",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "171",
+       "wind_spd": "13",
+       "oat": "13"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "190",
+       "wind_spd": "10",
+       "oat": "4"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "215",
+       "wind_spd": "23",
+       "oat": "5"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "217",
+       "wind_spd": "27",
+       "oat": "-1"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "220",
+       "wind_spd": "36",
+       "oat": "-10"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "219",
+       "wind_spd": "46",
+       "oat": "-24"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "214",
+       "wind_spd": "61",
+       "oat": "-38"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "212",
+       "wind_spd": "67",
+       "oat": "-47"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "224",
+       "wind_spd": "62",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "229",
+       "wind_spd": "64",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "RUPEL",
+    "type": "wpt",
+    "pos_lat": "-34.761139",
+    "pos_long": "138.188028",
+    "stage": "CLB",
+    "via_airway": "AREPA1",
+    "is_sid_star": "1",
+    "altitude_feet": "13700",
+    "oat": "0",
+    "wind_dir": "217",
+    "wind_spd": "26",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "171",
+       "wind_spd": "13",
+       "oat": "13"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "189",
+       "wind_spd": "10",
+       "oat": "4"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "215",
+       "wind_spd": "23",
+       "oat": "5"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "217",
+       "wind_spd": "27",
+       "oat": "-1"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "220",
+       "wind_spd": "36",
+       "oat": "-10"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "219",
+       "wind_spd": "45",
+       "oat": "-24"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "213",
+       "wind_spd": "61",
+       "oat": "-38"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "212",
+       "wind_spd": "67",
+       "oat": "-47"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "224",
+       "wind_spd": "62",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "229",
+       "wind_spd": "64",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "AREPA",
+    "type": "wpt",
+    "pos_lat": "-34.574361",
+    "pos_long": "137.853056",
+    "stage": "CLB",
+    "via_airway": "AREPA1",
+    "is_sid_star": "0",
+    "altitude_feet": "19700",
+    "oat": "-14",
+    "wind_dir": "222",
+    "wind_spd": "38",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "170",
+       "wind_spd": "13",
+       "oat": "13"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "189",
+       "wind_spd": "10",
+       "oat": "4"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "215",
+       "wind_spd": "23",
+       "oat": "5"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "217",
+       "wind_spd": "27",
+       "oat": "-1"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "220",
+       "wind_spd": "36",
+       "oat": "-10"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "219",
+       "wind_spd": "45",
+       "oat": "-24"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "213",
+       "wind_spd": "61",
+       "oat": "-38"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "212",
+       "wind_spd": "67",
+       "oat": "-47"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "224",
+       "wind_spd": "62",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "229",
+       "wind_spd": "64",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "TOC",
+    "type": "ltlg",
+    "pos_lat": "-34.112576",
+    "pos_long": "137.038071",
+    "stage": "CLB",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-33",
+    "wind_dir": "214",
+    "wind_spd": "49",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "170",
+       "wind_spd": "13",
+       "oat": "13"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "178",
+       "wind_spd": "11",
+       "oat": "6"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "206",
+       "wind_spd": "19",
+       "oat": "6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "210",
+       "wind_spd": "25",
+       "oat": "-0"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "214",
+       "wind_spd": "34",
+       "oat": "-10"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "214",
+       "wind_spd": "41",
+       "oat": "-23"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "212",
+       "wind_spd": "55",
+       "oat": "-37"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "208",
+       "wind_spd": "63",
+       "oat": "-47"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "220",
+       "wind_spd": "59",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "230",
+       "wind_spd": "54",
+       "oat": "-60"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "VEPOK",
+    "type": "wpt",
+    "pos_lat": "-34.103444",
+    "pos_long": "137.022139",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-33",
+    "wind_dir": "213",
+    "wind_spd": "49",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "170",
+       "wind_spd": "13",
+       "oat": "13"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "178",
+       "wind_spd": "11",
+       "oat": "6"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "206",
+       "wind_spd": "19",
+       "oat": "6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "210",
+       "wind_spd": "25",
+       "oat": "-0"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "214",
+       "wind_spd": "34",
+       "oat": "-10"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "214",
+       "wind_spd": "41",
+       "oat": "-23"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "212",
+       "wind_spd": "55",
+       "oat": "-37"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "208",
+       "wind_spd": "63",
+       "oat": "-47"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "220",
+       "wind_spd": "59",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "230",
+       "wind_spd": "54",
+       "oat": "-60"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "FRAZA",
+    "type": "wpt",
+    "pos_lat": "-33.434781",
+    "pos_long": "135.874272",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-32",
+    "wind_dir": "212",
+    "wind_spd": "42",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "164",
+       "wind_spd": "7",
+       "oat": "14"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "177",
+       "wind_spd": "10",
+       "oat": "6"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "199",
+       "wind_spd": "17",
+       "oat": "7"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "208",
+       "wind_spd": "25",
+       "oat": "1"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "209",
+       "wind_spd": "33",
+       "oat": "-9"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "210",
+       "wind_spd": "39",
+       "oat": "-23"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "209",
+       "wind_spd": "46",
+       "oat": "-37"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "204",
+       "wind_spd": "55",
+       "oat": "-46"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "215",
+       "wind_spd": "53",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "235",
+       "wind_spd": "42",
+       "oat": "-60"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "ABTOD",
+    "type": "wpt",
+    "pos_lat": "-32.995000",
+    "pos_long": "135.133333",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-32",
+    "wind_dir": "208",
+    "wind_spd": "43",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "147",
+       "wind_spd": "10",
+       "oat": "14"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "182",
+       "wind_spd": "10",
+       "oat": "7"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "196",
+       "wind_spd": "18",
+       "oat": "7"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "205",
+       "wind_spd": "27",
+       "oat": "2"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "209",
+       "wind_spd": "31",
+       "oat": "-9"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "209",
+       "wind_spd": "38",
+       "oat": "-23"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "208",
+       "wind_spd": "44",
+       "oat": "-37"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "208",
+       "wind_spd": "53",
+       "oat": "-46"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "216",
+       "wind_spd": "51",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "238",
+       "wind_spd": "37",
+       "oat": "-60"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "CDU",
+    "type": "ndb",
+    "pos_lat": "-32.126542",
+    "pos_long": "133.726947",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-31",
+    "wind_dir": "207",
+    "wind_spd": "38",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "143",
+       "wind_spd": "10",
+       "oat": "15"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "191",
+       "wind_spd": "12",
+       "oat": "8"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "187",
+       "wind_spd": "19",
+       "oat": "8"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "199",
+       "wind_spd": "25",
+       "oat": "2"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "205",
+       "wind_spd": "30",
+       "oat": "-8"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "206",
+       "wind_spd": "36",
+       "oat": "-22"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "206",
+       "wind_spd": "39",
+       "oat": "-36"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "204",
+       "wind_spd": "46",
+       "oat": "-46"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "214",
+       "wind_spd": "42",
+       "oat": "-56"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "241",
+       "wind_spd": "33",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "BEZZA",
+    "type": "wpt",
+    "pos_lat": "-30.858333",
+    "pos_long": "131.808333",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-31",
+    "wind_dir": "204",
+    "wind_spd": "33",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "146",
+       "wind_spd": "8",
+       "oat": "18"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "173",
+       "wind_spd": "9",
+       "oat": "7"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "176",
+       "wind_spd": "19",
+       "oat": "9"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "187",
+       "wind_spd": "20",
+       "oat": "3"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "200",
+       "wind_spd": "21",
+       "oat": "-7"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "202",
+       "wind_spd": "29",
+       "oat": "-22"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "204",
+       "wind_spd": "28",
+       "oat": "-36"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "201",
+       "wind_spd": "35",
+       "oat": "-46"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "218",
+       "wind_spd": "34",
+       "oat": "-56"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "238",
+       "wind_spd": "27",
+       "oat": "-63"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "PINAV",
+    "type": "wpt",
+    "pos_lat": "-28.881667",
+    "pos_long": "129.000000",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-31",
+    "wind_dir": "201",
+    "wind_spd": "20",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "109",
+       "wind_spd": "12",
+       "oat": "19"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "136",
+       "wind_spd": "9",
+       "oat": "11"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "156",
+       "wind_spd": "14",
+       "oat": "10"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "165",
+       "wind_spd": "12",
+       "oat": "4"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "173",
+       "wind_spd": "11",
+       "oat": "-7"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "179",
+       "wind_spd": "11",
+       "oat": "-21"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "194",
+       "wind_spd": "12",
+       "oat": "-35"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "199",
+       "wind_spd": "13",
+       "oat": "-45"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "245",
+       "wind_spd": "18",
+       "oat": "-56"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "259",
+       "wind_spd": "19",
+       "oat": "-63"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "LANOP",
+    "type": "wpt",
+    "pos_lat": "-27.314811",
+    "pos_long": "126.898983",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "28000",
+    "oat": "-30",
+    "wind_dir": "207",
+    "wind_spd": "11",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "102",
+       "wind_spd": "14",
+       "oat": "23"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "101",
+       "wind_spd": "16",
+       "oat": "12"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "131",
+       "wind_spd": "13",
+       "oat": "11"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "136",
+       "wind_spd": "11",
+       "oat": "4"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "171",
+       "wind_spd": "11",
+       "oat": "-6"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "186",
+       "wind_spd": "12",
+       "oat": "-21"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "246",
+       "wind_spd": "9",
+       "oat": "-35"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "216",
+       "wind_spd": "6",
+       "oat": "-45"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "252",
+       "wind_spd": "17",
+       "oat": "-55"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "255",
+       "wind_spd": "35",
+       "oat": "-63"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "BIDAP",
+    "type": "wpt",
+    "pos_lat": "-24.401278",
+    "pos_long": "123.245639",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "30000",
+    "oat": "-35",
+    "wind_dir": "229",
+    "wind_spd": "15",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "106",
+       "wind_spd": "17",
+       "oat": "28"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "104",
+       "wind_spd": "16",
+       "oat": "18"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "160",
+       "wind_spd": "11",
+       "oat": "11"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "161",
+       "wind_spd": "12",
+       "oat": "4"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "117",
+       "wind_spd": "10",
+       "oat": "-7"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "215",
+       "wind_spd": "8",
+       "oat": "-19"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "227",
+       "wind_spd": "27",
+       "oat": "-34"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "246",
+       "wind_spd": "37",
+       "oat": "-43"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "262",
+       "wind_spd": "73",
+       "oat": "-53"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "271",
+       "wind_spd": "60",
+       "oat": "-66"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "GUKON",
+    "type": "wpt",
+    "pos_lat": "-22.939258",
+    "pos_long": "121.515117",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "30000",
+    "oat": "-34",
+    "wind_dir": "240",
+    "wind_spd": "35",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "108",
+       "wind_spd": "17",
+       "oat": "29"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "106",
+       "wind_spd": "18",
+       "oat": "19"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "184",
+       "wind_spd": "18",
+       "oat": "11"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "176",
+       "wind_spd": "16",
+       "oat": "4"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "169",
+       "wind_spd": "12",
+       "oat": "-7"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "209",
+       "wind_spd": "20",
+       "oat": "-17"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "253",
+       "wind_spd": "41",
+       "oat": "-34"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "252",
+       "wind_spd": "48",
+       "oat": "-42"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "268",
+       "wind_spd": "66",
+       "oat": "-53"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "272",
+       "wind_spd": "56",
+       "oat": "-66"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "PD",
+    "type": "vor",
+    "pos_lat": "-20.378472",
+    "pos_long": "118.622722",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "30000",
+    "oat": "-33",
+    "wind_dir": "262",
+    "wind_spd": "31",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "106",
+       "wind_spd": "24",
+       "oat": "33"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "83",
+       "wind_spd": "21",
+       "oat": "24"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "113",
+       "wind_spd": "4",
+       "oat": "12"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "166",
+       "wind_spd": "13",
+       "oat": "2"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "189",
+       "wind_spd": "12",
+       "oat": "-5"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "247",
+       "wind_spd": "9",
+       "oat": "-18"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "273",
+       "wind_spd": "25",
+       "oat": "-33"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "274",
+       "wind_spd": "56",
+       "oat": "-39"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "279",
+       "wind_spd": "57",
+       "oat": "-52"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "281",
+       "wind_spd": "48",
+       "oat": "-66"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "OSOTO",
+    "type": "wpt",
+    "pos_lat": "-18.120956",
+    "pos_long": "116.598300",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "30000",
+    "oat": "-32",
+    "wind_dir": "275",
+    "wind_spd": "27",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "197",
+       "wind_spd": "17",
+       "oat": "26"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "108",
+       "wind_spd": "19",
+       "oat": "25"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "59",
+       "wind_spd": "12",
+       "oat": "12"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "73",
+       "wind_spd": "7",
+       "oat": "2"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "183",
+       "wind_spd": "8",
+       "oat": "-5"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "314",
+       "wind_spd": "8",
+       "oat": "-17"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "275",
+       "wind_spd": "30",
+       "oat": "-32"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "269",
+       "wind_spd": "49",
+       "oat": "-40"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "284",
+       "wind_spd": "49",
+       "oat": "-52"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "298",
+       "wind_spd": "40",
+       "oat": "-67"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "IPKON",
+    "type": "wpt",
+    "pos_lat": "-8.062222",
+    "pos_long": "108.269167",
+    "stage": "CRZ",
+    "via_airway": "A585",
+    "is_sid_star": "0",
+    "altitude_feet": "30000",
+    "oat": "-29",
+    "wind_dir": "240",
+    "wind_spd": "04",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "104",
+       "wind_spd": "11",
+       "oat": "26"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "76",
+       "wind_spd": "8",
+       "oat": "19"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "68",
+       "wind_spd": "17",
+       "oat": "11"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "70",
+       "wind_spd": "27",
+       "oat": "4"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "76",
+       "wind_spd": "15",
+       "oat": "-4"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "110",
+       "wind_spd": "5",
+       "oat": "-15"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "215",
+       "wind_spd": "1",
+       "oat": "-29"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "272",
+       "wind_spd": "3",
+       "oat": "-39"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "344",
+       "wind_spd": "7",
+       "oat": "-53"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "34",
+       "wind_spd": "10",
+       "oat": "-69"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "NOMIX",
+    "type": "wpt",
+    "pos_lat": "49.939722",
+    "pos_long": "18.923056",
+    "stage": "CRZ",
+    "via_airway": "L984",
+    "is_sid_star": "0",
+    "altitude_feet": "38000",
+    "oat": "-64",
+    "wind_dir": "310",
+    "wind_spd": "13",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "134",
+       "wind_spd": "1",
+       "oat": "-3"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "191",
+       "wind_spd": "9",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "170",
+       "wind_spd": "17",
+       "oat": "-6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "170",
+       "wind_spd": "12",
+       "oat": "-12"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "177",
+       "wind_spd": "5",
+       "oat": "-21"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "182",
+       "wind_spd": "2",
+       "oat": "-35"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "323",
+       "wind_spd": "7",
+       "oat": "-51"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "300",
+       "wind_spd": "10",
+       "oat": "-61"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "312",
+       "wind_spd": "14",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "327",
+       "wind_spd": "15",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "LAVPI",
+    "type": "wpt",
+    "pos_lat": "49.935556",
+    "pos_long": "18.450833",
+    "stage": "CRZ",
+    "via_airway": "L984",
+    "is_sid_star": "0",
+    "altitude_feet": "38000",
+    "oat": "-63",
+    "wind_dir": "306",
+    "wind_spd": "10",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "212",
+       "wind_spd": "8",
+       "oat": "-2"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "192",
+       "wind_spd": "22",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "177",
+       "wind_spd": "15",
+       "oat": "-5"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "180",
+       "wind_spd": "13",
+       "oat": "-12"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "183",
+       "wind_spd": "9",
+       "oat": "-20"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "192",
+       "wind_spd": "8",
+       "oat": "-36"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "237",
+       "wind_spd": "6",
+       "oat": "-50"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "259",
+       "wind_spd": "11",
+       "oat": "-62"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "315",
+       "wind_spd": "11",
+       "oat": "-63"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "327",
+       "wind_spd": "15",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "PADKA",
+    "type": "wpt",
+    "pos_lat": "49.933883",
+    "pos_long": "18.283269",
+    "stage": "CRZ",
+    "via_airway": "L984",
+    "is_sid_star": "0",
+    "altitude_feet": "38000",
+    "oat": "-63",
+    "wind_dir": "306",
+    "wind_spd": "10",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "212",
+       "wind_spd": "8",
+       "oat": "-2"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "192",
+       "wind_spd": "22",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "177",
+       "wind_spd": "15",
+       "oat": "-5"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "180",
+       "wind_spd": "13",
+       "oat": "-12"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "183",
+       "wind_spd": "9",
+       "oat": "-20"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "192",
+       "wind_spd": "8",
+       "oat": "-36"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "237",
+       "wind_spd": "6",
+       "oat": "-50"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "259",
+       "wind_spd": "11",
+       "oat": "-62"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "315",
+       "wind_spd": "11",
+       "oat": "-63"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "327",
+       "wind_spd": "15",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "KOZLI",
+    "type": "wpt",
+    "pos_lat": "50.059444",
+    "pos_long": "15.353611",
+    "stage": "CRZ",
+    "via_airway": "DCT",
+    "is_sid_star": "0",
+    "altitude_feet": "38000",
+    "oat": "-61",
+    "wind_dir": "299",
+    "wind_spd": "08",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "159",
+       "wind_spd": "6",
+       "oat": "-0"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "223",
+       "wind_spd": "5",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "210",
+       "wind_spd": "4",
+       "oat": "-5"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "180",
+       "wind_spd": "8",
+       "oat": "-12"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "182",
+       "wind_spd": "24",
+       "oat": "-21"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "194",
+       "wind_spd": "12",
+       "oat": "-35"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "184",
+       "wind_spd": "21",
+       "oat": "-51"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "199",
+       "wind_spd": "21",
+       "oat": "-61"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "320",
+       "wind_spd": "8",
+       "oat": "-60"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "332",
+       "wind_spd": "14",
+       "oat": "-60"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "OKG",
+    "type": "vor",
+    "pos_lat": "50.065147",
+    "pos_long": "12.405739",
+    "stage": "CRZ",
+    "via_airway": "DCT",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-59",
+    "wind_dir": "347",
+    "wind_spd": "13",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "151",
+       "wind_spd": "1",
+       "oat": "0"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "11",
+       "wind_spd": "5",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "25",
+       "wind_spd": "5",
+       "oat": "-6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "107",
+       "wind_spd": "5",
+       "oat": "-13"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "77",
+       "wind_spd": "10",
+       "oat": "-22"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "134",
+       "wind_spd": "19",
+       "oat": "-36"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "99",
+       "wind_spd": "11",
+       "oat": "-51"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "39",
+       "wind_spd": "26",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "5",
+       "wind_spd": "21",
+       "oat": "-58"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "343",
+       "wind_spd": "18",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "RONIG",
+    "type": "wpt",
+    "pos_lat": "49.946111",
+    "pos_long": "11.932500",
+    "stage": "CRZ",
+    "via_airway": "N869",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-58",
+    "wind_dir": "002",
+    "wind_spd": "20",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "151",
+       "wind_spd": "1",
+       "oat": "0"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "11",
+       "wind_spd": "5",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "26",
+       "wind_spd": "5",
+       "oat": "-6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "107",
+       "wind_spd": "5",
+       "oat": "-13"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "77",
+       "wind_spd": "10",
+       "oat": "-22"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "133",
+       "wind_spd": "19",
+       "oat": "-36"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "98",
+       "wind_spd": "11",
+       "oat": "-51"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "39",
+       "wind_spd": "26",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "5",
+       "wind_spd": "21",
+       "oat": "-58"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "343",
+       "wind_spd": "18",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "NOGRA",
+    "type": "wpt",
+    "pos_lat": "49.881667",
+    "pos_long": "11.676389",
+    "stage": "CRZ",
+    "via_airway": "N869",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-58",
+    "wind_dir": "002",
+    "wind_spd": "20",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "151",
+       "wind_spd": "1",
+       "oat": "0"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "11",
+       "wind_spd": "5",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "26",
+       "wind_spd": "5",
+       "oat": "-6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "107",
+       "wind_spd": "5",
+       "oat": "-13"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "77",
+       "wind_spd": "10",
+       "oat": "-22"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "133",
+       "wind_spd": "19",
+       "oat": "-36"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "98",
+       "wind_spd": "11",
+       "oat": "-51"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "39",
+       "wind_spd": "26",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "5",
+       "wind_spd": "21",
+       "oat": "-58"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "343",
+       "wind_spd": "18",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "NIBIL",
+    "type": "wpt",
+    "pos_lat": "49.850556",
+    "pos_long": "11.543611",
+    "stage": "CRZ",
+    "via_airway": "N869",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-58",
+    "wind_dir": "002",
+    "wind_spd": "20",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "151",
+       "wind_spd": "1",
+       "oat": "0"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "11",
+       "wind_spd": "5",
+       "oat": "-2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "26",
+       "wind_spd": "5",
+       "oat": "-6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "107",
+       "wind_spd": "5",
+       "oat": "-13"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "77",
+       "wind_spd": "10",
+       "oat": "-22"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "133",
+       "wind_spd": "19",
+       "oat": "-36"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "97",
+       "wind_spd": "11",
+       "oat": "-51"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "39",
+       "wind_spd": "26",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "5",
+       "wind_spd": "21",
+       "oat": "-58"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "343",
+       "wind_spd": "18",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "KEPOM",
+    "type": "wpt",
+    "pos_lat": "49.808056",
+    "pos_long": "11.382778",
+    "stage": "CRZ",
+    "via_airway": "N869",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-59",
+    "wind_dir": "002",
+    "wind_spd": "29",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "114",
+       "wind_spd": "1",
+       "oat": "1"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "0",
+       "wind_spd": "7",
+       "oat": "-1"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "2",
+       "wind_spd": "10",
+       "oat": "-6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "31",
+       "wind_spd": "11",
+       "oat": "-13"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "61",
+       "wind_spd": "16",
+       "oat": "-22"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "39",
+       "wind_spd": "20",
+       "oat": "-37"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "23",
+       "wind_spd": "42",
+       "oat": "-48"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "21",
+       "wind_spd": "45",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "4",
+       "wind_spd": "31",
+       "oat": "-59"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "348",
+       "wind_spd": "21",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "ANELA",
+    "type": "wpt",
+    "pos_lat": "49.768764",
+    "pos_long": "11.224603",
+    "stage": "CRZ",
+    "via_airway": "N869",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-59",
+    "wind_dir": "002",
+    "wind_spd": "29",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "114",
+       "wind_spd": "1",
+       "oat": "1"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "0",
+       "wind_spd": "7",
+       "oat": "-1"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "2",
+       "wind_spd": "10",
+       "oat": "-6"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "31",
+       "wind_spd": "11",
+       "oat": "-13"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "61",
+       "wind_spd": "16",
+       "oat": "-22"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "39",
+       "wind_spd": "20",
+       "oat": "-37"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "23",
+       "wind_spd": "42",
+       "oat": "-48"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "21",
+       "wind_spd": "45",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "4",
+       "wind_spd": "31",
+       "oat": "-59"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "348",
+       "wind_spd": "21",
+       "oat": "-59"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "DIK",
+    "type": "vor",
+    "pos_lat": "49.861306",
+    "pos_long": "6.129750",
+    "stage": "CRZ",
+    "via_airway": "Y180",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-64",
+    "wind_dir": "348",
+    "wind_spd": "45",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "174",
+       "wind_spd": "3",
+       "oat": "4"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "248",
+       "wind_spd": "6",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "304",
+       "wind_spd": "7",
+       "oat": "-4"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "311",
+       "wind_spd": "9",
+       "oat": "-10"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "357",
+       "wind_spd": "17",
+       "oat": "-19"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "3",
+       "wind_spd": "30",
+       "oat": "-32"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "4",
+       "wind_spd": "39",
+       "oat": "-47"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "1",
+       "wind_spd": "49",
+       "oat": "-56"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "348",
+       "wind_spd": "49",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "341",
+       "wind_spd": "28",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "IDOSA",
+    "type": "wpt",
+    "pos_lat": "49.741667",
+    "pos_long": "5.869722",
+    "stage": "CRZ",
+    "via_airway": "UN857",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-64",
+    "wind_dir": "348",
+    "wind_spd": "45",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "173",
+       "wind_spd": "3",
+       "oat": "4"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "248",
+       "wind_spd": "6",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "304",
+       "wind_spd": "7",
+       "oat": "-4"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "311",
+       "wind_spd": "9",
+       "oat": "-10"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "357",
+       "wind_spd": "17",
+       "oat": "-19"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "3",
+       "wind_spd": "30",
+       "oat": "-32"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "4",
+       "wind_spd": "39",
+       "oat": "-47"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "0",
+       "wind_spd": "49",
+       "oat": "-56"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "348",
+       "wind_spd": "49",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "341",
+       "wind_spd": "28",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "TOD",
+    "type": "ltlg",
+    "pos_lat": "49.730445",
+    "pos_long": "5.821195",
+    "stage": "CRZ",
+    "via_airway": "UN857",
+    "is_sid_star": "0",
+    "altitude_feet": "40000",
+    "oat": "-64",
+    "wind_dir": "348",
+    "wind_spd": "45",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "173",
+       "wind_spd": "3",
+       "oat": "4"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "248",
+       "wind_spd": "6",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "304",
+       "wind_spd": "7",
+       "oat": "-4"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "311",
+       "wind_spd": "9",
+       "oat": "-10"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "357",
+       "wind_spd": "17",
+       "oat": "-19"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "3",
+       "wind_spd": "30",
+       "oat": "-32"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "4",
+       "wind_spd": "39",
+       "oat": "-47"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "0",
+       "wind_spd": "49",
+       "oat": "-56"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "348",
+       "wind_spd": "49",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "341",
+       "wind_spd": "28",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "TOLVU",
+    "type": "wpt",
+    "pos_lat": "49.625278",
+    "pos_long": "5.371667",
+    "stage": "DSC",
+    "via_airway": "UN857",
+    "is_sid_star": "0",
+    "altitude_feet": "33000",
+    "oat": "-53",
+    "wind_dir": "359",
+    "wind_spd": "48",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "180",
+       "wind_spd": "4",
+       "oat": "4"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "246",
+       "wind_spd": "8",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "291",
+       "wind_spd": "8",
+       "oat": "-4"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "307",
+       "wind_spd": "9",
+       "oat": "-9"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "343",
+       "wind_spd": "14",
+       "oat": "-18"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "5",
+       "wind_spd": "28",
+       "oat": "-31"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "7",
+       "wind_spd": "44",
+       "oat": "-45"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "356",
+       "wind_spd": "49",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "342",
+       "wind_spd": "47",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "343",
+       "wind_spd": "27",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "RAPOR",
+    "type": "wpt",
+    "pos_lat": "49.591389",
+    "pos_long": "5.213056",
+    "stage": "DSC",
+    "via_airway": "UN857",
+    "is_sid_star": "0",
+    "altitude_feet": "30800",
+    "oat": "-47",
+    "wind_dir": "005",
+    "wind_spd": "45",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "180",
+       "wind_spd": "4",
+       "oat": "4"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "246",
+       "wind_spd": "8",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "291",
+       "wind_spd": "8",
+       "oat": "-4"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "307",
+       "wind_spd": "9",
+       "oat": "-9"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "344",
+       "wind_spd": "14",
+       "oat": "-18"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "5",
+       "wind_spd": "28",
+       "oat": "-31"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "7",
+       "wind_spd": "44",
+       "oat": "-45"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "356",
+       "wind_spd": "49",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "342",
+       "wind_spd": "47",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "343",
+       "wind_spd": "27",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "VEDUS",
+    "type": "wpt",
+    "pos_lat": "49.594722",
+    "pos_long": "4.781389",
+    "stage": "DSC",
+    "via_airway": "UZ157",
+    "is_sid_star": "0",
+    "altitude_feet": "26000",
+    "oat": "-37",
+    "wind_dir": "002",
+    "wind_spd": "30",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "179",
+       "wind_spd": "4",
+       "oat": "4"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "246",
+       "wind_spd": "8",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "291",
+       "wind_spd": "8",
+       "oat": "-3"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "307",
+       "wind_spd": "9",
+       "oat": "-9"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "344",
+       "wind_spd": "14",
+       "oat": "-18"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "5",
+       "wind_spd": "28",
+       "oat": "-31"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "7",
+       "wind_spd": "44",
+       "oat": "-45"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "356",
+       "wind_spd": "50",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "343",
+       "wind_spd": "47",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "344",
+       "wind_spd": "27",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "XERAM",
+    "type": "wpt",
+    "pos_lat": "49.596667",
+    "pos_long": "4.067222",
+    "stage": "DSC",
+    "via_airway": "VEDU9J",
+    "is_sid_star": "1",
+    "altitude_feet": "18000",
+    "oat": "-17",
+    "wind_dir": "344",
+    "wind_spd": "14",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "174",
+       "wind_spd": "11",
+       "oat": "4"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "241",
+       "wind_spd": "12",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "270",
+       "wind_spd": "10",
+       "oat": "-3"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "296",
+       "wind_spd": "9",
+       "oat": "-9"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "344",
+       "wind_spd": "14",
+       "oat": "-17"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "356",
+       "wind_spd": "22",
+       "oat": "-31"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "0",
+       "wind_spd": "37",
+       "oat": "-45"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "355",
+       "wind_spd": "48",
+       "oat": "-56"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "336",
+       "wind_spd": "52",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "338",
+       "wind_spd": "26",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "VEBEK",
+    "type": "wpt",
+    "pos_lat": "49.268611",
+    "pos_long": "3.683056",
+    "stage": "DSC",
+    "via_airway": "VEDU9J",
+    "is_sid_star": "1",
+    "altitude_feet": "11000",
+    "oat": "-4",
+    "wind_dir": "305",
+    "wind_spd": "07",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "169",
+       "wind_spd": "5",
+       "oat": "5"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "239",
+       "wind_spd": "3",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "302",
+       "wind_spd": "5",
+       "oat": "-3"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "311",
+       "wind_spd": "9",
+       "oat": "-9"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "352",
+       "wind_spd": "15",
+       "oat": "-18"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "7",
+       "wind_spd": "27",
+       "oat": "-31"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "8",
+       "wind_spd": "41",
+       "oat": "-45"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "358",
+       "wind_spd": "51",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "344",
+       "wind_spd": "55",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "346",
+       "wind_spd": "25",
+       "oat": "-62"
+      }
+     ]
+    }
+   },
+   {
+    "ident": "LFPG",
+    "type": "apt",
+    "pos_lat": "49.009722",
+    "pos_long": "2.547778",
+    "stage": "DSC",
+    "via_airway": "VEDU9J",
+    "is_sid_star": "1",
+    "altitude_feet": "2900",
+    "oat": "5",
+    "wind_dir": "215",
+    "wind_spd": "09",
+    "wind_data": {
+     "level": [
+      {
+       "altitude": "0",
+       "wind_dir": "179",
+       "wind_spd": "9",
+       "oat": "6"
+      },
+      {
+       "altitude": "5000",
+       "wind_dir": "225",
+       "wind_spd": "7",
+       "oat": "2"
+      },
+      {
+       "altitude": "10000",
+       "wind_dir": "266",
+       "wind_spd": "6",
+       "oat": "-3"
+      },
+      {
+       "altitude": "14000",
+       "wind_dir": "311",
+       "wind_spd": "9",
+       "oat": "-9"
+      },
+      {
+       "altitude": "18000",
+       "wind_dir": "344",
+       "wind_spd": "15",
+       "oat": "-17"
+      },
+      {
+       "altitude": "24000",
+       "wind_dir": "2",
+       "wind_spd": "22",
+       "oat": "-31"
+      },
+      {
+       "altitude": "30000",
+       "wind_dir": "1",
+       "wind_spd": "37",
+       "oat": "-45"
+      },
+      {
+       "altitude": "34000",
+       "wind_dir": "355",
+       "wind_spd": "46",
+       "oat": "-55"
+      },
+      {
+       "altitude": "39000",
+       "wind_dir": "341",
+       "wind_spd": "57",
+       "oat": "-64"
+      },
+      {
+       "altitude": "45000",
+       "wind_dir": "340",
+       "wind_spd": "27",
+       "oat": "-62"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "atc": {
+  "callsign": "QTR321"
+ },
+ "aircraft": {
+  "icaocode": "B77L",
+  "reg": "TEST1"
+ },
+ "fuel": {
+  "taxi": "635",
+  "enroute_burn": "146952",
+  "contingency": "7348",
+  "alternate_burn": "4259",
+  "reserve": "2718",
+  "extra": "0",
+  "plan_ramp": "161912",
+  "plan_takeoff": "161277",
+  "plan_landing": "14325"
+ },
+ "times": {
+  "est_time_enroute": "68621",
+  "sched_out": "1795985400",
+  "est_out": "1795985400"
+ },
+ "weights": {
+  "pax_count": "279",
+  "pax_count_actual": "279",
+  "bag_count_actual": "279",
+  "cargo": "6960",
+  "freight_added": "0",
+  "payload": "29107",
+  "est_zfw": "185245",
+  "est_tow": "346522",
+  "est_ldw": "199570",
+  "oew": "156138",
+  "pax_weight": "79.379",
+  "bag_weight": "24.948",
+  "max_zfw": "209106",
+  "max_tow": "347452",
+  "max_ldw": "223168"
+ }
+}

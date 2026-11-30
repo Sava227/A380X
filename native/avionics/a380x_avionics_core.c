@@ -227,7 +227,7 @@ int a380x_flight_phase_update(A380XFlightPhaseState *state,
 TEXT_FUNCTION(a380x_a1a2_text, A380XA1A2Message,
     "", "MAN TOGA", "MAN GA SOFT", "MAN FLEX", "MAN MCT", "MAN THR",
     "SPEED", "MACH", "THR MCT", "THR CLB", "THR LVR", "THR IDLE",
-    "A.FLOOR", "TOGA LK", "BTV", "BRK LO", "BRK 2", "BRK 3", "BRK HI", "BRK RTO")
+    "A.FLOOR", "TOGA LK", "BTV", "BRK LO", "BRK 2", "BRK 3", "BRK HI", "BRK RTO", "NOISE")
 TEXT_FUNCTION(a380x_a3_text, A380XA3Message,
     "", "THR LK", "LVR TOGA", "LVR CLB", "LVR MCT", "LVR ASYM", "BRK RTO")
 TEXT_FUNCTION(a380x_b1_text, A380XB1Message,

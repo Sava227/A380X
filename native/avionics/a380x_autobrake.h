@@ -191,6 +191,15 @@ static void a380x_ab_step(A380XAutobrake *a, const A380XAutobrakeInputs *in, dou
     }
 }
 
+/* Crew pedal from X-Plane's pedal dataref: X-Plane reports the plugin's own brake_add on it (seen in the sim:
+ * 1.00/1.00 pedals the frame after RTO braking began, no input), so a reading equal to the brake we wrote is
+ * ours. Crew input shows as a different value; shortcut: pedals held exactly at the autobrake's level go unseen. */
+static double a380x_ab_crew_pedal(double reading, double brake_written)
+{
+    if (!isfinite(reading)) return 0.0;
+    return brake_written > 0.0 && fabs(reading - brake_written) < 0.02 ? 0.0 : reading;
+}
+
 /* Braking demanded (FBW AUTOBRAKES_ACTIVE): the FMA shows the mode green. */
 static int a380x_ab_active(const A380XAutobrake *a) { return a->engaged && a->target < 0.0; }
 

@@ -171,3 +171,30 @@ Actual 3D cockpit dropdown operation still needs a run with this tracing build.
 - D-ATIS is synthesised from the simulator weather at the airport (`XPLMGetWeatherAtLocation`);
   it is not an internet ATIS. TERR SYS OFF does not yet gate the ND terrain layer.
 - `pc_keyboard_capture` is not persisted between sessions.
+
+## FCOM FMS functions beyond the pinned FBW MFD (2026-11-30)
+
+Added from the A380 FCOM DSC-22-FMS chapter (not in the pinned FBW MFD); each has unit tests in
+`test_fmgc_guidance.c` / `test_mfd_page_fpln.c`:
+
+- **OFFSET** (F-PLN revision menu): parallel path 1..50 NM L/R, intercept 10..50 deg; NAV flies it
+  (FMGC cross-track bias), F-PLN title `OFFSET NNX` and leg arrows, ND solid offset / dashed plan
+  (`xp-kit-nd/fmgc-offset-layer.js`, inserted by `tools/patch_xp_kit_nd.py`), `OFST XNN` label.
+- **P/D waypoints** (`PLACE/DIST`, `PLACE/-DIST`) along the plan.
+- **CMS** (VERT REV CMS panel, PERF CRZ CMS button): managed Mach in the segment; `MACH SEGMENT DELETED`.
+- **LL XING - TIME MKR** page: lat/long crossings inserted on the path; 4 time markers (ND symbol,
+  `TIME MARKER REACHED`, optional chime).
+- **Predictions**: speed schedule, ISA TAS, winds, weight-scaled fuel flow; destination TRIP / EFOB / ETA
+  now fed to the FMS. Port fuel model, not the FBW performance database.
+- **WIND** page (HISTORY / CLB / CRZ / DES / ALTN), draft winds, cruise propagation, SAT; used by the predictions.
+- **RTA** (VERT REV RTA panel): RTA SPD (cruise Mach on the predicted ETA), time error, `TIME ERROR AT`, `RTA DELETED`.
+- **ALTERNATE / CLOSEST AIRPORTS / EQUI-TIME POINT** pages (F-PLN INFO).
+- **OPTIMUM STEP POINT** (STEP ALTs panel), LRC Mach from weight.
+- **NOISE** (PERF T.O): NADP noise thrust (FMA `NOISE`, the web PFD shows THR CLB) and noise speed.
+- **EO**: cruise drift-down at green dot, `DRIFT DOWN TO FL`, `CHECK EO SPD SETTING`.
+- **DATA WAYPOINT / NAVAID / ROUTE**, pilot stored runways, INIT RTE SEL / RTE SUMMARY.
+- **POSITION GNSS / REPORT**, FUEL PLANNING, ALTN time, more FCOM messages, **DATA/PRINTER** (text files in
+  `Output/A380X-XP12_FMS_<report>.txt`).
+
+Not done: company datalink (CPNY F-PLN / WIND / T.O requests need an AOC source), EOSID strategy (no EOSIDs
+in X-Plane navdata), POSITION UPDATE (the simulated navigation is always GPS primary).

@@ -48,8 +48,54 @@ typedef struct {
     int step_new_wpt;          /* leg index chosen in the empty row, -1 */
     int step_reject_leg;       /* STEP NOT ALLOWED AT <ident> (-1 none) */
     uint32_t last_version;
+    int cms_start, cms_end;    /* CMS panel selections (leg indices, -1 none) */
+    int tab_init;              /* RTA panel defaults taken */
+    float opt_alt_ft;          /* OPTIMUM STEP POINT entry (no step in the plan), 0 none */
+    int opt_selected;
 } MfdFplnVrevState;
 MFD_PAGE_STATE_CHECK(MfdFplnVrevState);
+
+typedef struct {
+    int init;                  /* defaults taken */
+    int start_leg;             /* start waypoint leg index; -1 = P.POS */
+    int end_leg;
+    int right;
+    float angle_deg;
+} MfdFplnOffsetState;
+MFD_PAGE_STATE_CHECK(MfdFplnOffsetState);
+
+typedef struct {
+    int init;
+    int start_leg;             /* -1 none */
+    int lon;                   /* 0 LAT, 1 LONG */
+    double origin_deg, inc_deg;
+    int number;
+} MfdFplnLlState;
+MFD_PAGE_STATE_CHECK(MfdFplnLlState);
+
+typedef struct {
+    int tab;                   /* 0 HISTORY, 1 CLB, 2 CRZ, 3 DES */
+    int crz_leg;               /* cruise waypoint shown (-1 first) */
+} MfdWindState;
+MFD_PAGE_STATE_CHECK(MfdWindState);
+
+typedef struct {
+    char other[3][8];          /* OTHER ARPT idents */
+    float eff_wind[7];         /* entered EFF WIND (+ tail), NAN = computed */
+} MfdClosestState;
+MFD_PAGE_STATE_CHECK(MfdClosestState);
+
+typedef struct {
+    int tab, sel, newform, cls;
+    char ident[12], found[48];
+    double lat, lon;
+    float elev, freq, len, crs;
+    char apt[8], rwy[8];
+} MfdPilotState;
+MFD_PAGE_STATE_CHECK(MfdPilotState);
+
+/* DATA/AIRPORT PILOT STORED RWYs panel (drawn by the DATA AIRPORT page). */
+void a380x_mfd_pilot_rwy_panel(MfdPageContext *ctx, float top);
 
 typedef struct {
     int tab;                   /* FIX 1..4 -> 0..3 */

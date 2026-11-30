@@ -403,15 +403,15 @@ typedef struct {
 static const MfdMenuItem FMS_ACTIVE_ITEMS[] = {{"F-PLN", 0}, {"PERF", 0}, {"FUEL&LOAD", 0}, {"WIND", 1}, {"INIT", 0}};
 static const char *const FMS_ACTIVE_URIS[] = {"fms/active/f-pln", "fms/active/perf", "fms/active/fuel-load",
                                               "fms/active/wind", "fms/active/init"};
-static const MfdMenuItem FMS_POSITION_ITEMS[] = {{"MONITOR", 0}, {"REPORT", 1}, {"NAVAIDS", 0},
-                                                 {"IRS", 0}, {"GNSS", 1}, {"TIME", 1}};
+static const MfdMenuItem FMS_POSITION_ITEMS[] = {{"MONITOR", 0}, {"REPORT", 0}, {"NAVAIDS", 0},
+                                                 {"IRS", 0}, {"GNSS", 0}, {"TIME", 1}};
 static const char *const FMS_POSITION_URIS[] = {"fms/position/monitor", "fms/position/report",
                                                 "fms/position/navaids", "fms/position/irs",
                                                 "fms/position/gnss", "fms/position/time"};
 static const MfdMenuItem FMS_SEC_ITEMS[] = {{"SEC 1", 0}, {"SEC 2", 0}, {"SEC 3", 0}};
 static const char *const FMS_SEC_URIS[] = {"fms/sec/index/1", "fms/sec/index/2", "fms/sec/index/3"};
-static const MfdMenuItem FMS_DATA_ITEMS[] = {{"STATUS", 0}, {"WAYPOINT", 1}, {"NAVAID", 1},
-                                             {"ROUTE", 1}, {"AIRPORT", 0}, {"PRINTER", 1}};
+static const MfdMenuItem FMS_DATA_ITEMS[] = {{"STATUS", 0}, {"WAYPOINT", 0}, {"NAVAID", 0},
+                                             {"ROUTE", 0}, {"AIRPORT", 0}, {"PRINTER", 0}};
 static const char *const FMS_DATA_URIS[] = {"fms/data/status", "fms/data/waypoint", "fms/data/navaid",
                                             "fms/data/route", "fms/data/airport", "fms/data/printer"};
 

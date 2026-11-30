@@ -17,6 +17,7 @@
 
 #include "a380x_mfd.h"
 #include "a380x_fms_fpln.h"
+#include "a380x_fmgc_guidance.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,10 +54,16 @@ typedef struct {
     const A380XFplnPredFeed *feed;    /* VNAV prediction feed; NULL = phase 1 (dashes) */
     int aircraft_valid;               /* 1 = use `aircraft` instead of the FMS inputs */
     A380XFplnAircraft aircraft;
+    const A380XFmgcInputs *fmgc_in;   /* aircraft / weight state for the CLOSEST AIRPORTS, ALTERNATE, ETP pages */
+    int (*print)(const char *name, const char *text);   /* DATA/PRINTER: writes a printout, 1 = done (NULL = no printer) */
 } A380XMfdFplnEnv;
 
 /* Copies *env (NULL resets to the defaults). */
 void a380x_mfd_fpln_set_env(const A380XMfdFplnEnv *env);
+/* The prediction feed of the environment (NULL = none). */
+const A380XFplnPredFeed *a380x_mfd_fpln_feed(void);
+const A380XFmgcInputs *a380x_mfd_fpln_fmgc_in(void);
+int a380x_mfd_fpln_print(const char *name, const char *text);
 
 /* ---- Helpers shared by the F-PLN family (a380x_mfd_page_fpln_rev.c) -------------------------- */
 

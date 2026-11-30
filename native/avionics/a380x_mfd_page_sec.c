@@ -184,7 +184,11 @@ static void sec_tab(MfdPageContext *ctx, MfdSecIndexState *st, int n, MfdRect co
         snprintf(uri, sizeof(uri), "fms/sec%d/perf", n);
         mfd_navigate(ctx, uri);
     }
-    mfd_button(ui, SEC_ID(base_id + 5), mfd_rect(bx, y0 + 400.0f, 160.0f, 40.0f), "WIND", MFD_BTN_DISABLED);
+    if (mfd_button(ui, SEC_ID(base_id + 5), mfd_rect(bx, y0 + 400.0f, 160.0f, 40.0f), "WIND",
+                   exists ? 0u : MFD_BTN_DISABLED)) {
+        snprintf(uri, sizeof(uri), "fms/sec%d/wind", n);
+        mfd_navigate(ctx, uri);
+    }
     if (mfd_button(ui, SEC_ID(base_id + 6), mfd_rect(bx, y0 + 445.0f, 160.0f, 40.0f), "FUEL&LOAD",
                    exists ? 0u : MFD_BTN_DISABLED)) {
         snprintf(uri, sizeof(uri), "fms/sec%d/fuel-load", n);

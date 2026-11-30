@@ -147,8 +147,8 @@ Anything else is rejected and counted in `a380x/xp12/efb/actions_rejected`.
 
 | Section / tab | Real (from the aircraft) | Unavailable or planned |
 | --- | --- | --- |
-| Home | GW, FOB, ZFW, door and slide counts, next checklist, ZFW/GW limit bars, presets, FWS phase, altitude | Origin/destination (OFP), CG (Phase 2), LW (needs OFP trip fuel) |
-| OFP | — | The whole SimBrief page: **PLANNED · NOT ACTIVE YET**. Nothing is fetched and nothing is invented. |
+| Home | GW, FOB, ZFW, door and slide counts, next checklist, ZFW/GW limit bars, presets, FWS phase, altitude, OFP origin/destination, LW (GW − OFP trip fuel) | CG (Phase 2) |
+| OFP | SimBrief pilot ID (keypad, saved), latest OFP fetch, summary / fuel plan / planned weights / route / step climbs, Load payload & fuel, Load into FMS ([SIMBRIEF.md](SIMBRIEF.md)) | Take-off performance (TLR) |
 | Ground › Doors & slides | 20 doors, 16 slides, rules, open/close all, arm/disarm all | — |
 | Ground › Services | GPU (A380 EXT or X-Plane GPU), wheel chocks, jet bridge and service-truck requests | Jet-bridge state (X-Plane does not report it), PCA, ASU |
 | Ground › Pushback | Tug attached, steering choice, start/stop, before-pushback checks | Tug speed (fixed by X-Plane) |
@@ -345,7 +345,7 @@ there and are labelled unavailable. Simulator-configuration switches hold sessio
 
 * The MSFS React/Coherent flyPad does not run in X-Plane. The page is an original port of the
   approved design, on the FBW flyPad page model.
-* Navigraph, ChartFox, SimBrief, GSX, Hoppie/online ATC and account authentication are not emulated.
+* Navigraph, ChartFox, GSX, Hoppie/online ATC and account authentication are not emulated (SimBrief: [SIMBRIEF.md](SIMBRIEF.md)).
 * EFB state is session-local: slides, the payload plan, options, the cabin preview and settings
   reset on aircraft reload. Saving them is part of Phase 3.
 * Payload is X-Plane's single `m_fixed` value: the ACF has no payload stations. The per-class split

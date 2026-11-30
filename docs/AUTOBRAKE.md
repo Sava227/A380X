@@ -53,7 +53,7 @@ The autobrake used X-Plane's own autobrake, with its four levels set to 2.0/2.5/
 - **BTV:** doesn't arm without an OANS exit (not ported), so the selector springs back to DISARM, as in FlyByWire. The old code fell back to HI.
 
 **X-Plane side** (`a380x_center_right.inc`):
-- **Brakes:** the BCU brakes through `sim/flightmodel/controls/l_brake_add` / `r_brake_add`, so the crew's pedals stay readable for disarming.
+- **Brakes:** the BCU brakes through `sim/flightmodel/controls/l_brake_add` / `r_brake_add`, so the crew's pedals stay readable for disarming. X-Plane echoes that value on `sim/cockpit2/controls/left_brake_ratio` / `right_brake_ratio`, so a pedal reading equal to the brake last written is treated as no pedal (`a380x_ab_crew_pedal`); otherwise the autobrake disarmed itself one frame after braking began.
 - **X-Plane's own autobrake:** kept OFF. Its switch, from hardware, X-Plane commands or situations, is read as the selector or RTO pushbutton.
 - **Ground spoilers:** taken from the PRIM speed brake module.
 - **A/THR disconnect:** read from `a380x/xp12/fcu/athr_disconnect`.

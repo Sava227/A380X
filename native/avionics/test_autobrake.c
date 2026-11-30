@@ -55,7 +55,7 @@ static void landing(int knob, double expect, const char *name)
 
 int main(void)
 {
-    Sim s;
+    Sim s; int i;
     landing(A380X_AB_LO, -2.0, "LO");
     landing(A380X_AB_L2, -2.5, "2");
     landing(A380X_AB_L3, -3.0, "3");
@@ -128,6 +128,13 @@ int main(void)
     sim_init(&s, 1, 70.0); select_knob(&s, A380X_AB_HI); run(&s, 0.04, 0); s.in.arming_allowed = 0; run(&s, 0.04, 0);
     assert(s.ab.mode == A380X_AB_DISARM);
     printf("arming lost: disarmed\n");
+    /* X-Plane echoes brake_add on the pedal datarefs: that echo is not crew input, a different reading is. */
+    assert(a380x_ab_crew_pedal(1.0, 1.0) == 0.0 && a380x_ab_crew_pedal(0.6, 0.6) == 0.0);
+    assert(a380x_ab_crew_pedal(0.9, 0.4) == 0.9 && a380x_ab_crew_pedal(0.8, 0.0) == 0.8 && a380x_ab_crew_pedal(0.0, 0.0) == 0.0);
+    sim_init(&s, 0, 70.0); s.in.rto_pressed = 1; run(&s, 0.04, 1); s.in.ground_spoilers_out = 1;
+    for (i = 0; i < 100; ++i) { s.in.pedal_left = s.in.pedal_right = a380x_ab_crew_pedal(s.ab.brake, s.ab.brake); step(&s, 1); }
+    assert(s.ab.mode == A380X_AB_RTO && s.ab.engaged && s.ab.brake > 0.9);
+    printf("RTO: kept braking with X-Plane echoing the brake on the pedals\n");
     puts("autobrake core tests passed");
     return 0;
 }

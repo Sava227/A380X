@@ -33,9 +33,10 @@ CONTROLS_OBJ = "objects/interior/cockpit-controls/a380x_cockpit_controls.obj"
 DECAL_DIR = "objects/interior/cockpit-panels"
 MARKER = "# A380X LIT DECAL HIDE"
 GLOW = "# A380X LIT DECAL GLOW"     # lit in place by light_legends_in_place.py: leave alone
-# The EFIS control panel keys light a green bar above a printed word that stays (LS, TAXI, WX, ...):
-# their lamp quad is only the bar, so hiding the word left a bare bar. Never hidden; wrappers removed.
-BAR_LAMP_PREFIX = "PUSH_EFIS_"
+# The EFIS control panel keys and the FCU keys (AP1/2, FD, A/THR, LOC, ALT, APPR) light a green bar beside a
+# printed word or arrow that stays: their lamp quad is only the bar, so hiding the word left a bare bar
+# (in-sim 2026-11-26 EFIS, 2026-11-30 FCU). Never hidden; wrappers removed.
+BAR_LAMP_PREFIX = ("PUSH_EFIS_", "PUSH_FCU_")
 
 
 def unwrap_bar_lamps(text: str) -> tuple[str, int]:
@@ -45,7 +46,7 @@ def unwrap_bar_lamps(text: str) -> tuple[str, int]:
     out, i, n = [], 0, 0
     while i < len(lines):
         s = lines[i].strip()
-        if (s.startswith(f"{MARKER} {BAR_LAMP_PREFIX}") and i + 4 < len(lines) and lines[i + 1].strip() == "ANIM_begin"
+        if (s.startswith(tuple(f"{MARKER} {p}" for p in BAR_LAMP_PREFIX)) and i + 4 < len(lines) and lines[i + 1].strip() == "ANIM_begin"
                 and lines[i + 2].strip().startswith("ANIM_hide") and lines[i + 3].strip().startswith("TRIS")
                 and lines[i + 4].strip() == "ANIM_end"):
             out.append(lines[i + 3])
@@ -284,7 +285,7 @@ def run(aircraft: Path, source_path: Path, dry_run: bool):
     for path in sorted((aircraft / DECAL_DIR).glob("decal_*.obj")):     # earlier wrappers of bar-lamp faces
         text, unwrapped = unwrap_bar_lamps(path.read_bytes().decode("latin-1"))
         if unwrapped:
-            report[path.name + " (bar lamps unhidden)"] = {BAR_LAMP_PREFIX: unwrapped}
+            report[path.name + " (bar lamps unhidden)"] = {"/".join(BAR_LAMP_PREFIX): unwrapped}
             if not dry_run:
                 tmp = path.with_name(path.name + ".tmp-litdecal")
                 tmp.write_bytes(text.encode("latin-1"))

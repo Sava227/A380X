@@ -167,6 +167,10 @@ typedef struct {
     A380XFplnCstrType cstr_type;      /* leg.constraintType */
     A380XFplnHold hold_default, hold_modified;   /* HX legs */
     A380XFplnCruiseStep cruise_step;
+    /* cruise winds / SAT entered at this waypoint (FCOM WIND page CRZ; propagated down-path) */
+    struct { unsigned char entered; float dir_true, spd_kt; } crz_wind[4];
+    unsigned char sat_entered;
+    float sat_c;
     /* calculated geometry (straight segments between termination points; no turn transitions) */
     double term_lat, term_lon;        /* termination point (= fix for XF), NAN if indeterminate */
     double start_lat, start_lon;      /* path start (previous termination / F-type fix), NAN */
@@ -231,6 +235,56 @@ enum {                               /* A380XFplnPlan.flags (FlightPlanFlags) */
     A380X_PLANF_DIRTO_PENDING      = 1u << 2  /* TMPY created by DIR TO */
 };
 
+/* OFFSET revision (FCOM DSC-22-FMS-10-40-50): one parallel path per plan, from the start waypoint
+ * (where the aircraft leaves the plan; "" = present position) to the end waypoint (where it is back
+ * on the plan). Waypoints are kept by ident so leg insertions / deletions keep the offset; a plan
+ * edit that removes them deletes it. */
+#define A380X_FPLN_OFFSET_MAX_NM 50.0f
+#define A380X_FPLN_OFFSET_DEFAULT_ANGLE 30.0f   /* AMI default */
+typedef struct {
+    int   valid;
+    char  start_ident[A380X_NAV_IDENT_LEN];
+    char  end_ident[A380X_NAV_IDENT_LEN];
+    float dist_nm;                   /* 1..50 */
+    int   right;                     /* 1 right, 0 left */
+    float intercept_deg;             /* 10..50 */
+} A380XFplnOffset;
+
+/* WINDS (FCOM DSC-22-FMS-10-40-60 / -10-40-30 / FMS-20-30 WIND page): climb and descent winds at up to 5
+ * altitudes (alt_ft < 400 = GND), 4 cruise levels with per-waypoint winds (crz_wind of the legs), one SAT
+ * level, the alternate trip wind. */
+#define A380X_FPLN_WIND_LEVELS 5
+typedef struct { unsigned char valid; float alt_ft, dir_true, spd_kt; } A380XFplnWindEntry;
+typedef struct {
+    A380XFplnWindEntry clb[A380X_FPLN_WIND_LEVELS], des[A380X_FPLN_WIND_LEVELS];
+    unsigned char crz_level_valid[4];
+    float crz_level_ft[4];
+    char  crz_level_owner[4][A380X_NAV_IDENT_LEN];   /* waypoint the level was entered at */
+    unsigned char sat_level_valid;
+    float sat_level_ft;
+    unsigned char altn_valid;
+    float altn_dir_true, altn_spd_kt;
+} A380XFplnWinds;
+
+/* RTA (FCOM DSC-22-FMS-10-40-60 TIME CONSTRAINT): one per plan, on a primary waypoint (not the origin,
+ * the FROM waypoint or the missed approach); type 0 AT, 1 AT OR BEFORE, 2 AT OR AFTER. */
+typedef struct {
+    int    valid;
+    char   ident[A380X_NAV_IDENT_LEN];
+    int    type;
+    double utc_s;                    /* seconds of day */
+} A380XFplnRta;
+
+/* Constant Mach Segment (FCOM DSC-22-FMS-10-40-60): one per plan, on primary cruise waypoints
+ * (not departure / arrival procedure waypoints); flown at the Mach on the legs after the start
+ * waypoint up to the end waypoint. */
+typedef struct {
+    int   valid;
+    char  start_ident[A380X_NAV_IDENT_LEN];
+    char  end_ident[A380X_NAV_IDENT_LEN];
+    float mach;                      /* 0.30 .. MMO - dMMO */
+} A380XFplnCms;
+
 typedef struct {
     int      exists;
     uint32_t version;                /* increments on every structural / constraint change */
@@ -239,6 +293,10 @@ typedef struct {
     A380XFplnRoute pri, alt;
     A380XFplnAirwayEntry awy;
     A380XFplnFixInfo fix_info[A380X_FPLN_FIX_INFOS];
+    A380XFplnOffset offset;
+    A380XFplnCms cms;
+    A380XFplnWinds winds;
+    A380XFplnRta rta;
 } A380XFplnPlan;
 
 /* Aircraft state used by DIR TO, TMPY INSERT and sequencing. */
@@ -252,10 +310,49 @@ typedef struct {
     int    nav_mode;                 /* 1 = lateral NAV engaged (sequencing of manual legs) */
 } A380XFplnAircraft;
 
+/* PILOT STORED ELEMENTS (FCOM DSC-22-FMS-20-30 DATA pages): waypoints, navaids, runways, routes. They
+ * survive a flight plan reset (only DELETE / DELETE ALL remove them). */
+#define A380X_PILOT_WPTS 20
+#define A380X_PILOT_NAVAIDS 20
+#define A380X_PILOT_RWYS 10
+#define A380X_PILOT_RTES 5
+#define A380X_PILOT_RTE_WPTS 40
+typedef struct { char ident[A380X_NAV_IDENT_LEN]; double lat, lon; } A380XPilotWpt;
+typedef struct { char ident[A380X_NAV_IDENT_LEN]; int cls; double lat, lon; float elev_ft, freq; } A380XPilotNavaid; /* cls 0 VOR, 1 VOR/DME, 2 DME, 3 NDB */
+typedef struct { char apt[A380X_NAV_ICAO_LEN], rwy[8]; double lat, lon; float elev_ft, length_ft, crs_mag; } A380XPilotRwy;
+typedef struct {
+    char ident[12], from[A380X_NAV_ICAO_LEN], to[A380X_NAV_ICAO_LEN];
+    int  n;
+    char wpt[A380X_PILOT_RTE_WPTS][A380X_NAV_IDENT_LEN];
+    double lat[A380X_PILOT_RTE_WPTS], lon[A380X_PILOT_RTE_WPTS];
+} A380XPilotRte;
+typedef struct {
+    A380XPilotWpt wpt[A380X_PILOT_WPTS];          int n_wpt;
+    A380XPilotNavaid navaid[A380X_PILOT_NAVAIDS]; int n_navaid;
+    A380XPilotRwy rwy[A380X_PILOT_RWYS];          int n_rwy;
+    A380XPilotRte rte[A380X_PILOT_RTES];          int n_rte;
+} A380XPilotStore;
+
 typedef struct A380XFlightPlans {
     A380XNavdata *nav;
     A380XFplnPlan plan[A380X_PLAN_COUNT];
     int  pilot_wpt_seq;              /* numbering of LLxx / PBDxx / PBXxx */
+    /* TIME MARKERs (FCOM DSC-22-FMS-20-30 LL XING - TIME MKR): UTC s of day (NAN = none), aural option */
+    double time_marker_utc[4];
+    unsigned char time_marker_aural[4];
+    /* WIND page: history winds (descent winds of the previous flight: CRZ FL, FL250, FL150, FL050) and
+     * the draft winds (changes are drafts until INSERT WIND; plan = the plan they belong to) */
+    A380XFplnWindEntry history_wind[4];
+    A380XPilotStore pilot;
+    /* EQUI-TIME POINT references ("" = default origin / destination) and their CRZ FL winds (NAN none) */
+    struct { char ref[2][A380X_NAV_ICAO_LEN]; float wdir[2], wspd[2]; } etp;
+    struct {
+        int active, plan;
+        A380XFplnWinds w;
+        struct { unsigned char entered; float dir_true, spd_kt; } leg[A380X_FPLN_MAX_ELEMENTS][4];
+        unsigned char sat_e[A380X_FPLN_MAX_ELEMENTS];
+        float sat_c[A380X_FPLN_MAX_ELEMENTS];
+    } wind_draft;
     /* private work areas (transactional edit buffer, procedure building) */
     A380XFplnPlan  scratch;
     A380XFplnRoute work[4];
@@ -437,6 +534,63 @@ uint32_t a380x_fpln_update(A380XFlightPlans *fp, const A380XFplnAircraft *ac);
  * lockstep as a380x_fpln_update does. Used by the FMGC LNAV sequencer (a380x_fmgc_guidance.c),
  * which owns the leg termination logic consistent with the path it flies. Returns 1 if sequenced. */
 int a380x_fpln_sequence_to(A380XFlightPlans *fp, int idx);
+/* OFFSET. A waypoint can be part of an offset segment (not a hold, a manual leg, a discontinuity,
+ * the destination or the missed approach). */
+int a380x_fpln_offset_leg_ok(const A380XFplnRoute *r, int idx);
+/* Resolves the offset of a plan: *start = index of the start waypoint (the FROM leg for P.POS or a
+ * sequenced start), *end = end waypoint; the offset path covers the legs start+1 .. end. 0 = none. */
+int a380x_fpln_offset_range(const A380XFplnPlan *p, int *start, int *end);
+/* Inserts / changes (o valid, dist > 0) or deletes (NULL, !valid, dist 0) the offset of a plan;
+ * the ACTIVE plan is edited through the TMPY. */
+int a380x_fpln_set_offset(A380XFlightPlans *fp, int plan, const A380XFplnOffset *o);
+/* ND geometry of the offset path along primary leg idx (a straight leg with a start point): up to 4
+ * points (the transitions at the intercept angle on the first and last offset legs). Returns the
+ * point count, 0 when the leg is not offset. */
+int a380x_fpln_offset_polyline(const A380XFplnPlan *p, int idx, double lat[4], double lon[4]);
+
+/* CMS: cruise waypoint test, resolution (legs start+1 .. end) and insert / change / delete (NULL). */
+int a380x_fpln_cms_leg_ok(const A380XFplnRoute *r, int idx);
+int a380x_fpln_cms_range(const A380XFplnPlan *p, int *start, int *end);
+int a380x_fpln_set_cms(A380XFlightPlans *fp, int plan, const A380XFplnCms *c);
+/* Deletes the CMS of the active (and TMPY) plan; returns 1 when one was deleted. */
+int a380x_fpln_delete_active_cms(A380XFlightPlans *fp);
+
+/* Inserts n points ON the path of primary leg before_idx (a TF leg: the points lie on its great
+ * circle, in flight order), without a discontinuity (LL CROSSING, FIX INFO / ABEAM insertion). */
+int a380x_fpln_insert_on_path(A380XFlightPlans *fp, int plan, int before_idx, const A380XNavFix *pts, int n);
+/* LAT / LONG CROSSING (FCOM DSC-22-FMS-10-40-50): intersections of the primary path after the start
+ * waypoint with the latitudes (lon = 0) or longitudes (lon = 1) origin, origin +/- increment, ... in the
+ * direction of flight, up to number points, not beyond the last en-route waypoint. Writes the leg the
+ * point lies on and its position; returns the count. */
+int a380x_fpln_ll_crossings(const A380XFplnPlan *p, int start, int lon, double origin_deg, double inc_deg, int number,
+                            int *leg, double *lat_out, double *lon_out, int max);
+
+/* WINDS. Cruise waypoints: primary en-route waypoints from the active leg on. The propagated cruise wind of
+ * a waypoint at level j (entered here or at an earlier cruise waypoint), 0 when none. Forecast wind at a
+ * leg / altitude / regime (0 climb, 1 cruise, 2 descent) from the inserted winds: 1 and dir / speed, 0
+ * when the plan has none for that regime. */
+int a380x_fpln_crz_wind(const A380XFplnPlan *p, int leg, int level, float *dir, float *spd, int *entered_here);
+float a380x_fpln_crz_sat(const A380XFplnPlan *p, int leg, int *entered_here);
+int a380x_fpln_wind_forecast(const A380XFplnPlan *p, int leg, double alt_ft, int regime, double *dir, double *spd);
+/* Draft winds: begin (copy of the plan's winds), apply (INSERT WIND: to the plan, and its TMPY), cancel. */
+void a380x_fpln_wind_draft_begin(A380XFlightPlans *fp, int plan);
+int  a380x_fpln_wind_draft_insert(A380XFlightPlans *fp);
+void a380x_fpln_wind_draft_cancel(A380XFlightPlans *fp);
+
+/* RTA: allowed waypoint, resolution (leg index, -1) and insert / change / delete (NULL) in the TMPY. */
+int a380x_fpln_rta_leg_ok(const A380XFplnPlan *p, int idx);
+int a380x_fpln_rta_leg(const A380XFplnPlan *p);
+int a380x_fpln_set_rta(A380XFlightPlans *fp, int plan, const A380XFplnRta *r);
+/* Deletes the active (and TMPY) RTA; 1 when one was deleted. */
+int a380x_fpln_delete_active_rta(A380XFlightPlans *fp);
+
+/* Pilot stored elements: the position of a stored waypoint / navaid ident (1 = found). */
+int a380x_pilot_find(const A380XFlightPlans *fp, const char *ident, double *lat, double *lon);
+/* Saves the ACTIVE plan's en-route waypoints as a pilot route (FCOM NEW RTE); 0 = full / no plan. */
+int a380x_pilot_store_active_route(A380XFlightPlans *fp, const char *ident);
+/* Loads a pilot route into a plan: city pair, then its waypoints in order (RTE SEL INSERT). */
+int a380x_pilot_load_route(A380XFlightPlans *fp, int plan, int rte);
+
 /* Recomputes leg geometry/naming/indices of a plan (operations do this themselves). */
 void a380x_fpln_recompute(A380XFlightPlans *fp, int plan);
 /* Along-track distance from the aircraft to the destination leg of a plan's primary route, NAN
@@ -477,6 +631,7 @@ typedef struct {                     /* optional prediction feed; NULL = phase 1
     float hold_speed_kt;             /* NAN */
     int   hold_leg_index;            /* -1 */
     int   hold_decel_reached;
+    double dest_dist_nm, dest_seconds, dest_efob_kg;   /* destination predictions, NAN */
 } A380XFplnPredFeed;
 
 typedef enum { A380X_FLINE_WAYPOINT = 0, A380X_FLINE_HOLD_HM, A380X_FLINE_SPECIAL } A380XFplnLineKind;
