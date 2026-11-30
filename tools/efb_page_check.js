@@ -74,7 +74,7 @@ posted.length = 0;
 efb.apply(withOfp, true);
 core.activate('~kp sbid');
 check(core.keypad() && core.keypad().title === 'SimBrief pilot ID', 'pilot ID keypad');
-['9', '7', '3', '2', '1', '4'].forEach(function (k) { core.activate('~kp key ' + k); });
+['1', '2', '3', '4', '5', '6'].forEach(function (k) { core.activate('~kp key ' + k); });
 core.activate('~kp key enter');
 check(posted.length === 1 && posted[0].action === 'simbrief id 123456', 'pilot ID posted: ' + JSON.stringify(posted));
 
