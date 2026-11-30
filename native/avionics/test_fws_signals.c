@@ -942,6 +942,34 @@ static void test_adr(void)
     CHECK(conf(340800004u) && !conf(340800001u), "ADR 1+2 suppresses ADR 1");
 }
 
+/* NAV IR NOT ALIGNED (FwsAbnormalSensed 340800045): excess motion during the IR alignment, inhibited
+ * before the first engine start; the line names the IRs concerned. */
+static void test_ir_not_aligned(void)
+{
+    FwsAlertEval e;
+    printf("[IR NOT ALIGNED]\n");
+    reset_sim();
+    I.ir_excess_motion[1] = 1;
+    step(2.0);
+    CHECK(phase() == 1 && conf(340800045u) &&
+              (fws_signals_alert_desc(idx(340800045u))->phase_inhib & FWS_PHASE_BIT(1)),
+          "active but inhibited in phase 1 (phase %d)", phase());
+    engines(1);
+    step(40.0);
+    CHECK(phase() == 2 && conf(340800045u) &&
+              !(fws_signals_alert_desc(idx(340800045u))->phase_inhib & FWS_PHASE_BIT(2)),
+          "IR NOT ALIGNED shown in phase 2 (phase %d)", phase());
+    eval(340800045u, &e);
+    CHECK(e.n_items == 7 && e.items_to_show[1] && !e.items_to_show[0] && !e.items_to_show[5], "IR 2 IN ALIGN line");
+    I.ir_excess_motion[2] = 1;
+    step(DT);
+    eval(340800045u, &e);
+    CHECK(e.items_to_show[5] && !e.items_to_show[1] && !e.items_to_show[2], "IR 2+3 IN ALIGN line");
+    I.ir_excess_motion[1] = I.ir_excess_motion[2] = 0;
+    step(1.0);
+    CHECK(!act(340800045u), "clears once the IRs are aligned");
+}
+
 static void test_cab_press_eng(void)
 {
     FwsAlertEval e;
@@ -1032,6 +1060,7 @@ int main(void)
     test_to_config();
     test_inhibition();
     test_adr();
+    test_ir_not_aligned();
     test_cab_press_eng();
     test_memos_misc();
     printf("%d checks, %d failures\n", g_checks, g_fail);

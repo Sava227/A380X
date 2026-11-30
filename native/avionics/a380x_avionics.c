@@ -456,7 +456,7 @@ static int cds_overlay(int du, float x, float y, float w, float h)
         ewd_rect(&p, 89, 885, 35, 60, boot_blue);
     } else {
         ewd_text(&p, 384, 512, "SAFETY TEST IN PROGRESS", 28, GREEN, 1);
-        ewd_text(&p, 384, 553, "(MAX 30 SECONDS)", 28, GREEN, 1);
+        ewd_text(&p, 384, 553, "(MAX 40 SECONDS)", 28, GREEN, 1);
     }
     ewd_brightness = saved;
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);

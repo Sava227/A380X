@@ -27,7 +27,7 @@ lamps are dark. Only the hot buses are live, which run the clock.
 | # | Do this | You should see |
 | --- | --- | --- |
 | 1 | Overhead ELEC: press **BAT 1** (OFF light goes out) | Nothing else. BAT 1 alone powers nothing. |
-| 2 | Press **ESS BAT** | DC ESS comes alive on BAT 1 + ESS BAT. The static inverter feeds AC EMER. The **EWD** and the **CAPT MFD** show the Thales boot bar, then *SAFETY TEST IN PROGRESS* for 15 s, then their pages. The **ISIS** starts its 90 s INIT. The lamps on DC ESS light: **GEN 1/2 FAULT** (engines stopped, FBW behaviour), the OFF legends of the pbs still OFF, BUS TIE / AC ESS FEED (no FAULT, because AC EMER is live). The CAPT PFD stays dark, as on FBW: it is on the in-flight DC ESS sub-bus 108PH, which is shed on the ground on batteries. The CAPT EFIS control panel is powered (DC ESS); the FCU is not. |
+| 2 | Press **ESS BAT** | DC ESS comes alive on BAT 1 + ESS BAT. The static inverter feeds AC EMER. The **EWD** and the **CAPT MFD** show the Thales boot bar, then *SAFETY TEST IN PROGRESS* for 40 s, then their pages. The **ISIS** starts its 90 s INIT. The lamps on DC ESS light: **GEN 1/2 FAULT** (engines stopped, FBW behaviour), the OFF legends of the pbs still OFF, BUS TIE / AC ESS FEED (no FAULT, because AC EMER is live). The CAPT PFD stays dark, as on FBW: it is on the in-flight DC ESS sub-bus 108PH, which is shed on the ground on batteries. The CAPT EFIS control panel is powered (DC ESS); the FCU is not. |
 | 3 | Press **BAT 2** | No change. DC 2 needs AC. The BAT 2 OFF legend stays dark because its lamp is on DC 2. |
 | 4 | Press **APU BAT** | The DC APU bus is live (APU start bus). |
 | 5 | flyPad **GROUND → GROUND POWER** (or ISCS *EXTERNAL POWER*) | The ground power unit connects. **EXT 1-4 AVAIL** light green. |
@@ -37,7 +37,7 @@ lamps are dark. Only the hot buses are live, which run the clock.
 | 9 | **APU START** after the flap is open | The start contactors close on the DC APU bus and X-Plane's APU starter turns. The starter cuts out at 55 % N. **AVAIL** comes at 95 % N + 2 s, about 1 minute with X-Plane's 74 s APU spool-up. With EXT 2+3 on, the APU generators take only AC 1 and AC 4 (FBW priorities). Switch EXT 1-4 off before pushback and the APU feeds all four buses. |
 | 10 | **ADIRS 1, 2, 3 → NAV** | ADIRU 1 runs on AC EMER, ADIRU 2 on AC 2 and ADIRU 3 on AC 1/AC ESS. **ON BAT** lights when a unit runs from its hot-bus backup, for example IR 2/3 with batteries only. Alignment takes the usual ADIRS time. |
 | 11 | Continue the cockpit preparation: crew oxygen, lights, signs, fuel pumps, FCU/EFIS, MFD INIT | |
-| 12 | Engine start | Each generator joins its bus 0.5 s after its frequency is in range (360-800 Hz). The GEN FAULT lights go out. |
+| 12 | Engine start | Each generator joins its bus 0.5 s after its frequency is in range (370-770 Hz, from 48 % N2). The GEN FAULT lights go out. |
 
 Shutting down (spec 8.2): before the engine masters go OFF, put the APU or EXT power on. After
 the masters are OFF, switch the APU MASTER off and **wait for the APU to stop** before BAT OFF.
@@ -107,15 +107,36 @@ the ground, and no-smoking AUTO turns the sign on. Two port additions are not in
 connect/disconnect steps (FBW connects the GPU from its ground page), and the expedited-only
 ADIRS Align Now.
 
+## Cross-check with the A380 Technical Training Manual, ATA 24 (2026-11-25)
+
+The user supplied the Airbus A380 TTM Level I, ATA 24 Electrical Power (maintenance course T1 & T2,
+RR, March 2006), 57 pages, as screenshots. Notes on every page are kept outside the repository
+(`Output/A380X-XP12 backups/elec-20261125/manuals/`). The network was checked against it:
+
+| TTM | Model |
+| --- | --- |
+| 4 VFGs, 150 kVA, 115 VAC, 3-phase, **370-770 Hz**; GGPCU n controls VFG n and EXT n; VFG n feeds AC n | VFG band changed from FBW's 360-800 Hz to 370-770 Hz; one GEN feeds its own AC bus (normal table) |
+| AC 1 normally feeds AC ESS, AC 4 is the back-up | AC ESS FEED: 3XC1 from AC 1, 3XC2 from AC 4 (unchanged) |
+| 2 APU generators, 120 kVA, 400 Hz; APU GEN A feeds AC 1+2, B feeds AC 3+4, kept apart when both run | APU priority rows (unchanged); load % = 30 kVA per bus / 120 kVA |
+| 4 EXT plugs, 90 kVA each, 400 Hz; 4 × 90 kVA (or 2 × 180) power everything with the galleys, 2 × 90 kVA everything but the galleys; 3 VFGs are needed for the galleys | Main galley shed with two sources or fewer (unchanged) |
+| DC 28 V: BCRU 1 (from AC 2), BCRU 2 and the unregulated back-up TR 2 (from AC 3), BCRU ESS (from AC ESS), 300 A each | TR 1 ← AC 2, TR 2 ← AC 3 (or EXT 1 ground service), TR ESS ← AC ESS (unchanged). TR 2 stands for BCRU 2 and its back-up TR together |
+| BAT 1, BAT 2, ESS BAT, APU BAT: **50 Ah**, 28 V, in parallel with their BCRUs (no-break DC transfer); BAT 1 also feeds DC ESS on batteries only | Capacity changed from 23 Ah to 50 Ah; 6PC1 / 6PB3 logic unchanged |
+| APU start: APU TR (300 A, from AC 4) or the APU BAT, not connected to the main DC network | TR APU ← AC 4, 7PU / 5PB, DC APU bus (unchanged) |
+| Static inverter 2.5 kVA, 1-phase 115 VAC 400 Hz, from BAT 1 and ESS BAT, starts automatically with no AC, feeds part of AC ESS | 7XB from 6PC1 / 6PB3 → AC EMER (FBW's AC_ESS, see spec 0.3) (unchanged) |
+| RAT / EMER GEN 70 kVA, 370-800 Hz, GCU; auto deploy on total engine flame-out or loss of the main network; RAT MAN ON (guarded) | RAT above 100 kt with no AC, TEFO latch, RAT MAN ON (unchanged) |
+| GND SVCE CTL (door M1L): EXT 1 feeds the AC ground-service buses and BCRU 2 the DC ones, main networks unpowered | AC / DC GND SVC from EXT 1 with no AC (991PU6), without the door switch (unchanged) |
+| Cockpit: BAT selector (ESS / APU / OFF / 1 / 2) + voltmeter; EMER ELEC PWR panel; ELEC panel legends (BAT FAULT/OFF, GEN and APU GEN FAULT/OFF, DRIVE FAULT/DISC, EXT AVAIL/ON, ...) | As before (the BAT selector is a dataref, the cockpit has no knob for it) |
+
 ## Implemented network
 
 The network evaluates FBW's union-find graph in FBW statement order, in sub-steps of 50 ms or
 less. It freezes in pause/replay and runs in simulator time.
 
-* **Sources:** four VFGs. f = 12200 rpm × N2 % / 100 × 1.95 × 4 / 120 (FBW's Trent 900 HP-spool
-  gearbox, 7.93 Hz per %), with N2 capped at 100 % because X-Plane's spool model overshoots it at
-  TOGA (all four VFGs used to leave the band together during the take-off roll). A generator is
-  normal at 360-800 Hz once stable for 0.5 s. GEN pb ON, DRIVE connected and no failure are
+* **Sources:** four VFGs, 150 kVA (TTM). f = 7.7 Hz × N2 %: the gearbox maps 100 % of the HP
+  spool to the top of the TTM band (FBW's Trent 900 gearbox gives 7.93 Hz per %), with N2 capped
+  at 100 % because X-Plane's spool model overshoots it at TOGA (all four VFGs used to leave the
+  band together during the take-off roll). A generator is normal at 370-770 Hz (TTM; FBW 360-800)
+  once stable for 0.5 s. GEN pb ON, DRIVE connected and no failure are
   required. Also: APU GEN A/B (N ≥ 77 %), EXT 1-4 (connected and EXT pb ON), the emergency
   generator (RAT), the static inverter, BAT 1/2/ESS/APU, BCRU 1/2/ESS and TR APU.
 * **AC 1-4:** FBW's normal and special priority tables. One GEN or EXT feeds at most two buses,
@@ -136,12 +157,13 @@ less. It freezes in pause/replay and runs in simulator time.
   ESS AUTO. The DC ties 6PC2 / 980PC interlock on the previous frame's state. Also: TR APU
   7PU / APU BAT 5PB, the APU start contactors, the static inverter 7XB, DC EHA, DC GND SVC, and
   108PH (stays powered 10 s after AC loss, then shed on the ground on batteries).
-* **Batteries:** FBW's 23 Ah model with its verbatim voltage polynomial. A full battery reads
-  27.96 V; spec 3.10 says 28.96 V, but FBW's own polynomial gives 27.96 V. Charging is
+* **Batteries:** 50 Ah each (TTM; FBW models 23 Ah). FBW's voltage polynomial is kept and applied
+  at the same state of charge. A full battery reads 27.96 V; spec 3.10 says 28.96 V, but FBW's
+  own polynomial gives 27.96 V. Charging is
   (V_bus − V_bat) / 0.15 Ω, limited to 10 A. Discharge uses the spec's constant loads: DC ESS
   1 kW, AC EMER 0.9 kW, DC APU 0.1 kW (+9 kW while the starter runs), a DC main bus 0.8 kW,
   15 W per hot bus, and 120 W per ADIRU on its backup. On the ground on BAT 1 + ESS, DC ESS
-  lasts about 30 minutes. Below 24.5 V (SOC < 20 %, about 4.6 Ah) the ELC and the ESS BAT line
+  lasts about 64 minutes. Below 24.5 V (SOC < 20 %, about 10 Ah) the ELC and the ESS BAT line
   contactor open and DC ESS is lost.
 * **Shedding:** COMMERCIAL 1/2, GALLEY, PAX SYS and ELMU are **five independent pbs**. COMMERCIAL
   1 or 2 OFF counts as "commercial off", and GALLEY or PAX SYS OFF counts as "galley & cabin
@@ -181,8 +203,8 @@ less. It freezes in pause/replay and runs in simulator time.
 | ISIS | DC ESS, or HOT 1 above 50 kt (own 90 s INIT) |
 
 States: Off → Thales boot (0.25-0.45 s, white bar with a blue square) → self-test
-(*SAFETY TEST IN PROGRESS / (MAX 30 SECONDS)*, 15 s,
-`a380x/xp12/elec/settings/du_selftest_s` 0-30) → On. On → Standby (blank, 10 s) → Off. A unit
+(*SAFETY TEST IN PROGRESS / (MAX 40 SECONDS)*, **40 s** at the user's request (FBW's default is
+15 s), `a380x/xp12/elec/settings/du_selftest_s` 0-60) → On. On → Standby (blank, 10 s) → Off. A unit
 whose power comes back within 10 s returns without a self-test. A brightness knob at 0 counts
 as unpowered. The boot screens are drawn on the panel-atlas PFD/ND/EWD and on the PFD, ND, MFD
 and SD cockpit devices. The device brightness stays up while a unit boots.
@@ -243,7 +265,7 @@ removes the GPU. The GPU disconnects when airborne or above 1 m/s ground speed.
 3. **APU turbine** (12.7): X-Plane's turbine with a native ECB (option A). Spool-up is 74 s, not
    the PW980 curve.
 4. **COMMERCIAL 1 / 2, GALLEY, PAX SYS, ELMU** (12.9) are five independent pbs.
-5. Battery capacity is 23 Ah (FBW). The battery loads are the spec's constant table (L).
+5. Battery capacity is 50 Ah (A380 TTM ATA 24; FBW uses 23 Ah). The battery loads are the spec's constant table (L).
 6. ADIRU supplies follow the spec 6.4 proposal. The hot-bus backup needs DC ESS live, so an
    ADIRU left in NAV does not run a cold & dark aircraft (L).
 7. **BAT OFF with the APU turning** commands an APU emergency shutdown (spec 8.2, L).

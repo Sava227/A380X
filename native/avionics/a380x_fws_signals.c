@@ -323,6 +323,8 @@ static const FwsAlertDesc fwss_alerts[] = {
     STD(340800042u, "IR 1+2 FAULT", 2, B(4) | B(5) | B(6) | B(9) | B(10), FWS_SD_NONE, 5, 0),
     STD(340800043u, "IR 1+3 FAULT", 2, B(4) | B(5) | B(6) | B(9) | B(10), FWS_SD_NONE, 6, 0),
     STD(340800044u, "IR 2+3 FAULT", 2, B(4) | B(5) | B(6) | B(9) | B(10), FWS_SD_NONE, 5, 0),
+    STD(340800045u, "IR NOT ALIGNED", 2, B(1) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(12), FWS_SD_NONE, 7,
+        0),
     STD(340800053u, "RA SYS A FAULT", 1, B(2) | PH_LVL1, FWS_SD_NONE, 0, 340800059u, 340800060u, 340800062u),
     STD(340800054u, "RA SYS B FAULT", 1, B(2) | PH_LVL1, FWS_SD_NONE, 0, 340800059u, 340800061u, 340800062u),
     STD(340800055u, "RA SYS C FAULT", 1, B(2) | PH_LVL1, FWS_SD_NONE, 0, 340800060u, 340800061u, 340800062u),
@@ -2232,6 +2234,16 @@ static void fwss_eval(const FwsSignals *s, int index, FwsAlertEval *e)
         SH(1, 1, 1);
         CK(0, !in->adr_pb_on[0] && !in->adr_pb_on[1] && !in->adr_pb_on[2], 1);
         break;
+    case 340800045u: {
+        /* FwsAbnormalSensed 340800045: excess motion during the alignment; the line names the IRs
+         * concerned (FBW's IR 2+3 condition tests !IR 3, a slip: here IR 2 and 3). */
+        int m1 = in->ir_excess_motion[0] != 0, m2 = in->ir_excess_motion[1] != 0, m3 = in->ir_excess_motion[2] != 0;
+        ACTIVE(m1 || m2 || m3);
+        SH(m1 && !m2 && !m3, !m1 && m2 && !m3, !m1 && !m2 && m3, m1 && m2 && !m3, m1 && !m2 && m3, !m1 && m2 && m3,
+           m1 && m2 && m3);
+        CK(1, 1, 1, 1, 1, 1, 1);
+        break;
+    }
     case 340800040u: ACTIVE(s->ir_fault[0]); SH(1, 1); CK(in->att_hdg_knob == 0, !in->ir_pb_on[0]); break;
     case 340800041u: ACTIVE(s->ir_fault[1]); SH(1, 1); CK(in->att_hdg_knob == 2, !in->ir_pb_on[1]); break;
     case 340800072u: ACTIVE(s->ir_fault[2]); SH(1, 1); CK(in->att_hdg_knob == 1, !in->ir_pb_on[2]); break;

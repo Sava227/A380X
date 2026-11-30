@@ -494,7 +494,6 @@ static void pos_irs_update(MfdPageContext *ctx, MfdPosIrsState *s)
 {
     int u, all_aligned = 1;
     double lat, lon, gs_any = NAN;
-    int on_ground = pos_flag(ctx, A380X_POS_K_ON_GROUND);
     for (u = 0; u < 3; ++u) {
         int mode = (int)lround(isnan(pos_ir(ctx, u, A380X_POS_IR_MODE)) ? 0.0 : pos_ir(ctx, u, A380X_POS_IR_MODE));
         int aligning = pos_ir(ctx, u, A380X_POS_IR_ALIGNING) > 0.5;
@@ -525,8 +524,8 @@ static void pos_irs_update(MfdPageContext *ctx, MfdPosIrsState *s)
         }
         if (fault) snprintf(s->col4[u], sizeof(s->col4[u]), "IR FAULT");
         else if (hdg_req) snprintf(s->col4[u], sizeof(s->col4[u]), "ENTER HDG");
-        else if (mode == 1 && on_ground && !nav_valid && !locked && !isnan(gs) && gs > 0.5)
-            snprintf(s->col4[u], sizeof(s->col4[u]), "EXCESS MOTION");
+        else if (mode == 1 && !locked && pos_ir(ctx, u, A380X_POS_IR_EXCESS_MOTION) > 0.5)
+            snprintf(s->col4[u], sizeof(s->col4[u]), "EXCESS MOTION");   /* FBW maint word bit 13 */
     }
     (void)gs_any;
     s->aligned = all_aligned;

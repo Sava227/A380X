@@ -205,11 +205,48 @@
         '<div style="display:flex;align-items:center;gap:12px"><div style="flex:1">' + bar(done, c.items.length) + '</div><span class="mono muted">' + done + '/' + c.items.length + '</span></div>' +
         '<div>' + btn('openchecklist ' + g, 'Open checklist') + '</div>') +
       card('col', 'gap:12px', lbl('Weight limits') + limits()) +
+      adirsCard() +
       card('col', 'grid-column:span 3;gap:12px',
         '<div style="display:flex;justify-content:space-between;align-items:center">' + lbl('Quick presets') +
         '<span class="muted" style="font-size:13px">Ground only' + (F.presets.native ? '' : ' · 3 of 5 without the A380 electrical network') + '</span></div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap">' + presets + '</div>' + presetProgress()) +
       '</div>';
+  }
+  /* ADIRS: IR 1-3 state and the quick align (frame.adirs: status = A380XAdirsQuickAlign, ir = per IR
+   * [mode, aligning, remaining s, excess motion, NAV valid, fault]). Quick align stays pressable when it
+   * cannot align so the tablet says why. */
+  function mss(sec) { sec = Math.max(0, Math.ceil(sec)); return Math.floor(sec / 60) + ':' + pad(sec % 60); }
+  function adirsCard() {
+    var a = F.adirs || {}, st = isNum(a.status) ? a.status : null, irs = a.ir || [], left = 0, excess = false;
+    var tiles = [0, 1, 2].map(function (i) {
+      var r = irs[i] || [], mode = r[0], text, color = 'var(--muted)';
+      if (!isNum(mode)) text = '—';
+      else if (r[5]) { text = 'FAULT'; color = 'var(--amber-text)'; }
+      else if (mode === 0) text = 'OFF';
+      else if (mode === 2) { text = 'ATT'; color = 'var(--text)'; }
+      else if (r[3]) { text = 'EXCESS MOTION'; color = 'var(--amber-text)'; excess = true; }
+      else if (r[1]) { text = 'ALIGN ' + (isNum(r[2]) ? mss(r[2]) : ''); color = ACC; }
+      else if (r[4]) { text = 'NAV'; color = 'var(--green)'; }
+      else text = 'NOT ALIGNED';
+      if (isNum(mode) && mode === 1 && r[1] && isNum(r[2])) left = Math.max(left, r[2]);
+      return '<div style="display:flex;align-items:baseline;gap:8px;white-space:nowrap"><span class="lbl">IR ' + (i + 1) + '</span>' +
+        '<span class="mono" style="font-size:15px;font-weight:600;color:' + color + '">' + text + '</span></div>';
+    }).join('');
+    var CHIPS = [['live', 'ALIGNING · ' + mss(left) + ' LEFT'], ['warn', 'MOVING · CANNOT ALIGN'], ['warn', 'IN FLIGHT · CANNOT ALIGN'],
+      ['warn', 'ABOVE 82° · CANNOT ALIGN'], ['', 'NO IR IN NAV'], ['warn', 'NO POWER'], ['live', 'ALIGNED']];
+    var NOTES = ['Quick align skips the 8-minute alignment. Keep the aircraft stopped.',
+      'The IRs cannot align while the aircraft moves: the alignment restarts. Stop the aircraft, then align.',
+      'The IRs align on the ground only.', 'The IRs cannot align above 82° of latitude.',
+      'Set the IR 1, 2 and 3 selectors (overhead ADIRS panel) to NAV: a normal alignment takes 8 minutes.',
+      'The IRs need power: switch the batteries on.', 'Every IR in NAV is aligned.'];
+    var chip = st === null ? ['', 'UNAVAILABLE'] : CHIPS[st] || ['', ''];
+    var note = st === null ? 'ADIRS data unavailable.' : NOTES[st] || '';
+    if (excess && st !== 1) note = 'EXCESS MOTION: the aircraft moved during the alignment, so it restarted (ECAM NAV IR NOT ALIGNED).';
+    return card('col', 'grid-column:span 3;gap:8px;padding-top:14px;padding-bottom:14px',
+      '<div style="display:flex;align-items:center;gap:22px">' + lbl('ADIRS', 'margin:0') + tiles +
+      '<span style="flex:1"></span><span class="chip ' + chip[0] + '">' + esc(chip[1]) + '</span>' +
+      btn('adirsalign', 'Quick align', st === 0 ? 'primary' : '', st === null) + '</div>' +
+      '<div class="note">' + esc(note) + '</div>');
   }
   function limits() {
     var w = F.weights;

@@ -209,14 +209,14 @@ ADIRS_COMMANDS = (
 ADIRS_DATAREFS = (
     *(f"a380x/xp12/adirs/ir{unit}_{field}" for unit in range(1, 4)
       for field in ("mode", "knob", "pressed", "off", "fault", "failure",
-        "nav_valid", "attitude_valid", "heading_valid", "nav_locked", "aligning",
+        "nav_valid", "attitude_valid", "heading_valid", "nav_locked", "aligning", "excess_motion",
         "alignment_remaining", "heading_required", "heading_reminder", "heading_age",
         "heading_deg", "pitch_deg", "roll_deg", "vertical_speed_fpm", "track_deg",
         "ground_speed_knots", "latitude_deg", "longitude_deg", "flight_path_deg")),
     *(f"a380x/xp12/adirs/adr{unit}_{field}" for unit in range(1, 4)
       for field in ("pressed", "off", "fault", "failure", "valid", "ias_knots",
         "altitude_ft", "mach", "aoa_deg", "sat_c", "tat_c", "overspeed")),
-    "a380x/xp12/adirs/on_batt",
+    "a380x/xp12/adirs/on_batt", "a380x/xp12/adirs/quick_align_status",
     *(f"a380x/xp12/adirs/{side}_{kind}_source" for side in ("captain", "first_officer")
       for kind in ("ir", "adr")),
 )

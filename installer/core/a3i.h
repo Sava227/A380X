@@ -1,0 +1,127 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * A380X installer engine (Mac and Windows). Downloads output/A380X-XP12 of the GitHub repository
+ * Sava227/A380X (branch main, pinned to its current commit) into <X-Plane 12>/Aircraft/A380X-XP12:
+ *   - Git LFS files (objects/, textures/, liveries/, plugins/): the LFS pointer from raw.githubusercontent.com,
+ *     the content from media.githubusercontent.com, checked against the pointer's sha256 and size;
+ *   - other files from raw.githubusercontent.com, checked against the git blob sha1 of the tree.
+ * Files already installed with the right hash are skipped, so running it again updates the aircraft.
+ * Files a previous run installed that are no longer on GitHub are removed; nothing else is touched.
+ * Everything is UTF-8. The platform layer (a3i_platform.h) provides HTTP, files and locking.
+ */
+#ifndef A3I_H
+#define A3I_H
+#include <stddef.h>
+
+#define A3I_OWNER "Sava227"
+#define A3I_REPO "A380X"
+#define A3I_BRANCH "main"
+#define A3I_REPO_DIR "output/A380X-XP12"
+#define A3I_AIRCRAFT_DIR "A380X-XP12"
+#define A3I_MARKER "A380X-installer.txt"
+#define A3I_USER_AGENT "A380X-Installer/1.0"
+#define A3I_PATH_MAX 2048
+
+typedef enum {
+    A3I_IDLE, A3I_LISTING, A3I_CHECKING, A3I_DOWNLOADING, A3I_DONE, A3I_FAILED, A3I_CANCELLED
+} A3iPhase;
+
+#define A3I_LOG_LINES 64
+#define A3I_MAX_LIVERIES 64
+#define A3I_MAX_EXCLUDED 64
+
+/* Written by the worker under the platform lock; the UI copies it with a3i_progress_copy. */
+typedef struct {
+    int phase;
+    int files_total, files_checked, files_needed, files_done, files_skipped;
+    long long bytes_total, bytes_done;   /* of the files being downloaded */
+    char commit[48];
+    char current[256];                   /* file being checked / downloaded */
+    char message[600];                   /* status or error text */
+    char log[A3I_LOG_LINES][200];        /* activity log ring: line n is log[n % A3I_LOG_LINES] */
+    int log_count;
+    volatile int cancel;                 /* set by the UI */
+} A3iProgress;
+
+typedef enum {
+    A3I_MODE_UPDATE,     /* install, or update: only files that changed on GitHub or are missing */
+    A3I_MODE_REPAIR,     /* check every file's checksum, download the broken / missing ones */
+    A3I_MODE_REINSTALL,  /* download every file again */
+    A3I_MODE_UNINSTALL   /* remove every file this installer installed (the user's own files stay) */
+} A3iMode;
+
+typedef enum {
+    A3I_TARGET_NEW,      /* no Aircraft/A380X-XP12 yet */
+    A3I_TARGET_OURS,     /* installed by this installer: update */
+    A3I_TARGET_FOREIGN,  /* a folder of that name not made by this installer: ask before writing into it */
+    A3I_TARGET_LINK,     /* a symbolic link / junction: refused */
+    A3I_TARGET_BAD_XP    /* not an X-Plane 12 folder */
+} A3iTargetState;
+
+typedef struct {
+    int mode;                 /* A3iMode */
+    int set_exclusions;       /* 1: excluded[] replaces the liveries excluded by the last run */
+    int excluded_count;
+    char excluded[A3I_MAX_EXCLUDED][256];   /* livery folder names not to install (removed if installed) */
+    int max_files;            /* testing: 0 = all */
+    long long max_bytes;      /* testing: skip files above this size (0 = no limit) */
+    const char *only;         /* testing: only paths starting with this */
+} A3iOptions;
+
+/* A livery: a folder of liveries/ on GitHub and / or in the installed aircraft. */
+typedef struct {
+    char name[256];
+    int on_github, files;      /* files on GitHub */
+    int installed;             /* its folder exists in the aircraft */
+    int excluded;              /* the user chose not to install it */
+    long long size;            /* installed size on disk, or the GitHub size when known (else -1) */
+    char preview[A3I_PATH_MAX];/* local preview image, or "" */
+} A3iLivery;
+
+/* What a3i_check found: installed and latest version, liveries. */
+typedef struct {
+    int state;                 /* A3iTargetState */
+    int online;                /* GitHub answered */
+    char latest[41], installed[41], installed_date[32];
+    int installed_complete;    /* the last run finished (not a test / cancelled run) */
+    long long installed_bytes; /* size of the installed A380X files */
+    long long latest_bytes;    /* size of the latest version (-1 when not known yet) */
+    int livery_count;
+    A3iLivery liveries[A3I_MAX_LIVERIES];
+    char message[400];         /* why it is offline, etc. */
+} A3iInfo;
+
+/* Is dir an X-Plane folder (Aircraft and Resources inside)? */
+int a3i_is_xplane_dir(const char *dir);
+/* State of <xplane>/Aircraft/A380X-XP12; commit receives the installed commit when OURS. */
+A3iTargetState a3i_target_state(const char *xplane_dir, char *commit, size_t commit_size);
+void a3i_target_path(const char *xplane_dir, char *out, size_t size);
+/* Runs install / update / repair / reinstall / uninstall (options->mode; NULL = update with the liveries chosen
+ * last time); returns A3I_DONE, A3I_FAILED or A3I_CANCELLED. */
+int a3i_install(const char *xplane_dir, A3iProgress *p, const A3iOptions *options);
+/* Installed and latest version and the liveries (network: git refs, the GitHub file list once per version and
+ * computer, cached). Works offline with what is installed. */
+void a3i_check(const char *xplane_dir, A3iInfo *info);
+/* Copies a livery folder into the aircraft's liveries folder; 0 = done (err otherwise). */
+int a3i_import_livery(const char *xplane_dir, const char *folder, char *err, size_t err_size);
+void a3i_progress_copy(A3iProgress *to, const A3iProgress *from);
+/* Human readable size ("1.6 GB"). */
+void a3i_format_bytes(long long bytes, char *out, size_t size);
+
+/* Candidate X-Plane 12 folders: parsers shared by the platform detectors. Each returns the number of
+ * paths added to list (at most max entries of A3I_PATH_MAX). */
+int a3i_parse_install_txt(const char *text, char list[][A3I_PATH_MAX], int count, int max);
+int a3i_parse_steam_libraries(const char *vdf, char list[][A3I_PATH_MAX], int count, int max);
+/* Adds dir (trailing separators removed) when it is an X-Plane folder not yet listed. */
+int a3i_add_candidate(const char *dir, char list[][A3I_PATH_MAX], int count, int max);
+
+/* Hashes (a3i_sha.c) */
+typedef struct { unsigned int h[5]; unsigned long long n; unsigned char b[64]; size_t used; } A3iSha1;
+typedef struct { unsigned int h[8]; unsigned long long n; unsigned char b[64]; size_t used; } A3iSha256;
+void a3i_sha1_init(A3iSha1 *);
+void a3i_sha1_update(A3iSha1 *, const void *, size_t);
+void a3i_sha1_hex(A3iSha1 *, char out[41]);
+void a3i_sha256_init(A3iSha256 *);
+void a3i_sha256_update(A3iSha256 *, const void *, size_t);
+void a3i_sha256_hex(A3iSha256 *, char out[65]);
+
+#endif
