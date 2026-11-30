@@ -179,13 +179,14 @@ static void afs_athr_reason(void)
 #undef AFS_WHY
     afs_notice("A/THR armed but not active: %s",n?why:"conditions met, activation pending");
 }
+static float afs_dt;   /* last guidance time step: the update rejects > 1 s (AP off, A/THR inactive, timers frozen) */
 static void afs_status_log(void)
 {
     char line[600];
     snprintf(line,sizeof(line),
         "A380X AFS status: AP %d/%d FD %d/%d ATHR armed %d active %d thr %d lat %d vert %d | IAS %.0f VLS %.0f VMAX %.0f "
         "ALT %.0f V/S %.0f HDG %.0f | sel SPD %.0f HDG %.0f ALT %.0f V/S %.0f | levers %.3f/%.3f/%.3f/%.3f valid %d CL %.3f | "
-        "override J%d P%d R%d T%d own P%d R%d T%d lease %d | adr %d ir %d gnd %d\n",
+        "override J%d P%d R%d T%d own P%d R%d T%d lease %d | adr %d ir %d gnd %d | dt %.3f airborne %.0f s\n",
         guidance.ap1,guidance.ap2,guidance.fd1,guidance.fd2,guidance.athr_armed,guidance.athr_active,(int)guidance.thrust_mode,
         (int)guidance.lateral_mode,(int)guidance.vertical_mode,guidance_inputs.ias_knots,guidance_inputs.vls_knots,
         guidance_inputs.vmax_knots,guidance_inputs.altitude_ft,guidance_inputs.vertical_speed_fpm,guidance_inputs.heading_deg,
@@ -194,7 +195,7 @@ static void afs_status_log(void)
         guidance_inputs.throttle_lever_ratio[3],guidance_inputs.throttle_levers_valid,guidance_inputs.cl_detent_ratio,
         XPLMGetDatai(fcu.override_all),XPLMGetDatai(fcu.override_pitch),XPLMGetDatai(fcu.override_roll),
         XPLMGetDatai(fcu.override_throttle),fcu.own_pitch,fcu.own_roll,fcu.own_throttle,fcu_thrust_link.lease,
-        guidance_inputs.airdata_valid,guidance_inputs.attitude_valid,guidance_inputs.on_ground);
+        guidance_inputs.airdata_valid,guidance_inputs.attitude_valid,guidance_inputs.on_ground,afs_dt,guidance.airborne_seconds);
     XPLMDebugString(line); afs_file_write(line);
 }
 
@@ -538,6 +539,7 @@ static void publish_guidance(void)
 static void update_guidance(float dt)
 {
     float thrust[4]; int i;
+    afs_dt=dt;
     a380x_fcu_motion_update(&fcu_motion,dt,XPLMGetElapsedTime(),guidance.altitude_increment_1000);
     read_guidance_inputs(dt);
     if (xpap_on()) {   /* X-Plane AP/A/THR fly; the native guidance stands by */

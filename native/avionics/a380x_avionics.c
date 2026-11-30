@@ -317,7 +317,10 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
 {
     int i, running = 0, takeoff = 0;
     int powered;
-    float dt = elapsed_since_last_loop > 0.0f ? elapsed_since_last_loop : elapsed_since_last_call;
+    /* The time since THIS callback, as every other module here uses: the second value ("since any flight loop")
+     * fits the guidance freezing in flight (a dt > 1 s is rejected: AP never engaged, A/THR never active; the AFS
+     * status line now logs dt to confirm). */
+    float dt = elapsed_since_last_call > 0.0f ? elapsed_since_last_call : elapsed_since_last_loop;
     A380XFlightPhaseInputs phase_inputs;
     (void)counter;
     (void)refcon;
