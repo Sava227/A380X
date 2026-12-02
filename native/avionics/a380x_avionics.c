@@ -383,7 +383,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     published.first_officer_valid = refs.side[1].display_valid;
     update_guidance(dt);
     /* Flight-control laws after the AP decided (its own actuator path), before the next physics step. */
-    fctl_update(dt);
+    fctl_update(dt, phase_inputs.engines_at_takeoff_power && running >= 2);
     /* FADEC N1 command to the engines unless A/THR (just decided above) drives them. */
     thrust_engines_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
     efis_update(dt);
