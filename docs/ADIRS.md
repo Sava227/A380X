@@ -15,11 +15,41 @@ and heading timers follow simulator time and stop in pause/replay.
 For a cold start, supply electrical power and select IR 1, 2, then 3 to NAV.
 The order is a procedure, not an artificial interlock. All three units align
 independently while stationary (at most 0.5 kt). Movement restarts unfinished
-alignment; taxiing after completion does not lose alignment. ON BATT self-test
-illuminates for five seconds at IR startup. It remains illuminated when an
-active unit uses the native battery-fed bus without observed generator/APU/GPU
-supply. Engine-running or airborne aircraft loads initialize all three units
-aligned in NAV; cold loads initialize OFF.
+alignment; taxiing after completion does not lose alignment. Engine-running or
+airborne aircraft loads initialize all three units aligned in NAV; cold loads
+initialize OFF.
+
+What a cold alignment looks like (A380 NAV alignment 8 minutes, 2026-11-29; the other timings are FlyByWire `adirs.rs`, 2026-11-25):
+
+| Time after the selector leaves OFF (unit powered) | What happens |
+| --- | --- |
+| 0 s | IR in alignment: PFD ATT and HDG flags, no ADR data, `IR IN ALIGN > 7 MN` memo |
+| 10.5 s to 16 s | ON BAT lit (power-up self-test), then out unless the unit really runs on its battery backup |
+| 18 s | ADR initialised: speed and altitude on the PFD |
+| 28 s | Attitude available on the PFD (NAV or ATT) |
+| last 2 minutes | Magnetic heading available (NAV) |
+| 8 min | Fully aligned: track, ground speed, position, FPV, NAV for the FMS |
+
+A unit that was aligned and is taken out of NAV and back within 5 s (on the
+ground) does a **quick re-alignment** of 3 minutes. Switching NAV to ATT
+restarts the 28 s attitude erection (keep the aircraft level; FlyByWire keeps
+its timer running).
+
+**The aircraft must not move during a NAV alignment.** Above 0.5 kt on the ground
+(or airborne) the alignment of every IR in NAV that is not yet aligned restarts
+and stays at 8 minutes while it moves; it counts down again once the aircraft is
+stopped. The unit flags **EXCESS MOTION** (FBW maintenance word bit 13) until it
+is aligned or leaves NAV: MFD POSITION/IRS shows EXCESS MOTION, and after the first
+engine start the ECAM shows **NAV IR NOT ALIGNED** with the IRs concerned
+(`IR 1 IN ALIGN` … `IR 1+2+3 IN ALIGN`; FBW `FwsAbnormalSensed` 340800045,
+inhibited in phases 1, 4-10 and 12). An aligned IR is not affected by taxiing.
+
+**flyPad quick align** (Home → ADIRS): the card shows IR 1-3 (OFF, ALIGN m:ss,
+NAV, ATT, EXCESS MOTION, FAULT) and a **Quick align** button that skips the
+8-minute alignment of every powered IR in NAV (`align_now`). It aligns only with
+the aircraft stopped on the ground; otherwise the tablet says why it cannot:
+moving, in flight, above 82°, no IR in NAV, no power, or already aligned
+(`quick_align_status`).
 
 The IR pushbutton inhibits IR outputs without disabling the ADR or clearing an
 otherwise running internal alignment. The ADR pushbutton inhibits ADR outputs
@@ -41,16 +71,17 @@ requests a heading. The ADIRS window supports later heading updates as well.
 Leaving NAV for ATT or OFF airborne locks NAV for the rest of that loaded
 flight, including subsequent touchdown. Switching back to NAV or pressing
 ALIGN NOW cannot bypass that lock. Loading a new aircraft/flight resets it.
-**ALIGN NOW** is a simulator convenience available only stationary on ground,
-with healthy powered units already selected to NAV.
+**ALIGN NOW** (the flyPad's Quick align) is a simulator convenience available
+only stationary on ground, with healthy powered units already selected to NAV.
 
 ## Model boundary
 
-NAV alignment uses the pinned FBW latitude schedule: 300/cos(latitude) seconds
-through 60°, 600 seconds through 73°, and 1020 seconds above 73°. Initial NAV
-alignment is unavailable beyond 82°. The five-second immediate battery test
-follows this task's requested behavior. ADR measurements become available
-without a separate ADR startup delay.
+NAV alignment takes 8 minutes at every latitude it can align at
+(`A380X_ADIRS_NAV_ALIGN_S`); FBW's latitude schedule (300/cos(latitude) s, 600 s,
+1020 s) is no longer used. Initial NAV alignment is unavailable beyond 82°. The ADR initialises in 18 s, the IR attitude
+in 28 s, heading is valid in the last 120 s of a NAV alignment and the ON BAT
+test lamp is lit from 10.5 s to 16 s, all as in FBW (`A380X_ADIRS_*` constants in
+`a380x_adirs.h`).
 
 This is a native simulator model, not proprietary ToLiss code or a complete
 port of the FBW ADIRS/electrical network. X-Plane provides three pitot/static
@@ -87,8 +118,10 @@ All names start with `a380x/xp12/adirs/`. Unit numbers below are 1–3.
 - `irN_failure`, `adrN_failure`: writable independent simulated faults (0/1).
 - `irN_nav_valid`, `irN_attitude_valid`, `irN_heading_valid`, `adrN_valid`:
   validity required before consuming the corresponding published measurements.
-- `irN_nav_locked`, `irN_aligning`, `irN_alignment_remaining`,
+- `irN_nav_locked`, `irN_aligning`, `irN_alignment_remaining`, `irN_excess_motion`,
   `irN_heading_required`, `irN_heading_reminder`, `irN_heading_age`: status.
+- `quick_align_status`: 0 quick align possible, 1 moving, 2 airborne, 3 above
+  82°, 4 no IR in NAV, 5 IRs in NAV unpowered, 6 already aligned.
 - `captain_ir_source`, `captain_adr_source`, `first_officer_ir_source`,
   `first_officer_adr_source`: **zero-based** unit index 0, 1 or 2.
 

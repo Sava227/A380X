@@ -295,6 +295,7 @@ static int xpkit_draw_sd(void);
 #include "a380x_engine_indications.inc"
 #include "a380x_sd_adapter.inc"
 #include "a380x_fms_adapter.inc"
+#include "a380x_simbrief_uplink.inc"   /* SimBrief company F-PLN on MFD INIT (after the FMS adapter) */
 #include "a380x_hyd.inc"              /* A380 hydraulics (GREEN / YELLOW): after OVHD lamps, center right, FMS */
 #include "a380x_isis_adapter.inc"
 #include "a380x_rmp_adapter.inc"      /* RMP 1-3: FBW radio management panels, COM 1/2 and transponder */
@@ -316,7 +317,10 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
 {
     int i, running = 0, takeoff = 0;
     int powered;
-    float dt = elapsed_since_last_loop > 0.0f ? elapsed_since_last_loop : elapsed_since_last_call;
+    /* The time since THIS callback, as every other module here uses: the second value ("since any flight loop")
+     * fits the guidance freezing in flight (a dt > 1 s is rejected: AP never engaged, A/THR never active; the AFS
+     * status line now logs dt to confirm). */
+    float dt = elapsed_since_last_call > 0.0f ? elapsed_since_last_call : elapsed_since_last_loop;
     A380XFlightPhaseInputs phase_inputs;
     (void)counter;
     (void)refcon;
@@ -370,6 +374,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     /* FMC: any CDS supply (assumption, docs/ELEC_SYSTEM.md). */
     fmsa_update(dt, a380x_power_any(A380X_ELN_BIT(A380X_ELN_DC_ESS) | A380X_ELN_BIT(A380X_ELN_DC1) |
                                     A380X_ELN_BIT(A380X_ELN_DC2), powered)); /* native FMS, before guidance */
+    sbu_update();   /* SimBrief fetch / company F-PLN uplink */
     memset(&phase_inputs, 0, sizeof(phase_inputs));
     phase_inputs.on_ground = XPLMGetDatai(refs.on_ground) != 0;
     phase_inputs.running_engines = running;
@@ -454,7 +459,7 @@ static int cds_overlay(int du, float x, float y, float w, float h)
         ewd_rect(&p, 89, 885, 35, 60, boot_blue);
     } else {
         ewd_text(&p, 384, 512, "SAFETY TEST IN PROGRESS", 28, GREEN, 1);
-        ewd_text(&p, 384, 553, "(MAX 30 SECONDS)", 28, GREEN, 1);
+        ewd_text(&p, 384, 553, "(MAX 40 SECONDS)", 28, GREEN, 1);
     }
     ewd_brightness = saved;
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
@@ -632,8 +637,9 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         unregister_outputs();
         return 0;
     }
+    if (fmsa_init()) sbu_init();
     if (!fmsa_init() || !mfda_init(&fmsa_fms, &fmsa_fms.msgs, &fmsa_host)) {
-        mfda_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -698,7 +704,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         rmpa_shutdown();
         sda_shutdown();
         engi_shutdown();
-        mfda_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -744,7 +750,7 @@ PLUGIN_API void XPluginStop(void)
     rmpa_shutdown();
     sda_shutdown();
     engi_shutdown();
-    mfda_shutdown(); fmsa_shutdown();
+    mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
     adirs_window_shutdown(); adirs_shutdown();
     ewd_font_shutdown();
     terrain_gl_shutdown();

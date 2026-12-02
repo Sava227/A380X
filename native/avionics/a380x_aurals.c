@@ -267,6 +267,9 @@ void aurals_update(Aurals *a, const AurInputs *in, AurOutputs *out)
     if (((in->mode_reversion && !a->prev_reversion) || (in->capability_downgrade && !a->prev_downgrade)) &&
         a->seconds[AUR_TRIPLE_CLICK] > 0.0)
         out->start[AUR_TRIPLE_CLICK] = 1;
+    /* FCOM DSC-22-FMS-20-30 TIME MARKER aural option. shortcut: the port has no single-chime recording,
+     * the chime sample stands in for it; replace with a single chime when one is added. */
+    if (in->time_marker && in->powered && a->seconds[AUR_SEATBELT] > 0.0) out->start[AUR_SEATBELT] = 1;
     if (in->seatbelt_valid) {
         seatbelt = in->seatbelt_sign > 0;
         if (a->prev_seatbelt >= 0 && seatbelt != a->prev_seatbelt && a->powered_for >= 5.0 &&

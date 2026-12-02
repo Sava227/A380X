@@ -96,7 +96,7 @@ extern "C" int a380x_fbw_laws_step(void *p, const A380XGuidanceInputs *i, A380XG
         case A380X_C1_NAV: u.lateral_law=3; break;
         case A380X_C1_LOC_STAR: u.lateral_law=4; break;
         case A380X_C1_LOC: u.lateral_law=5; break;
-        case A380X_C1_GA_TRK: u.lateral_law=2; break;
+        case A380X_C1_GA_TRK: case A380X_C1_RWY_TRK: u.lateral_law=2; break;
         default: u.lateral_law=0;
     }
     if (land.land_active && s->lateral_mode==A380X_C1_LOC) u.lateral_law=land.rollout_active?6:5;
@@ -117,7 +117,8 @@ extern "C" int a380x_fbw_laws_step(void *p, const A380XGuidanceInputs *i, A380XG
     if (land.land_active && land.flare_active) u.vertical_law=7;
     /* Heading law uses magnetic heading; TRUE selection is converted at this boundary. */
     u.Psi_c_deg=s->selected_heading_deg-(s->true_heading?(i->true_heading_deg-i->heading_deg):0);
-    u.Chi_c_deg=s->lateral_mode==A380X_C1_GA_TRK?land.ga_track_deg:u.Psi_c_deg;
+    u.Chi_c_deg=s->lateral_mode==A380X_C1_GA_TRK?land.ga_track_deg:
+        s->lateral_mode==A380X_C1_RWY_TRK?s->rwy_track_deg:u.Psi_c_deg;
     u.H_c_ft=s->altitude_target_ft; u.H_dot_c_fpm=s->vs_target_fpm;
     u.FPA_c_deg=s->selected_fpa_deg; u.V_c_kn=s->speed_target_knots;
     u.GS_track_mode=s->vertical_mode==A380X_B1_GS;

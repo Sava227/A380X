@@ -831,7 +831,7 @@ static void eln_set_scalar(ElnRef *r, int i, double value)
     case EK_BAT_SELECTOR: eln.bat_selector = (int)lround(fmin(4.0, fmax(0.0, value))); break;
     case EK_NOSE_SWITCH: eln.nose = (int)lround(fmin(2.0, fmax(0.0, value))); break;
     case EK_DEFAULT_SPAWN: eln.default_spawn = on ? A380X_ELN_SPAWN_TURNAROUND : A380X_ELN_SPAWN_COLD_DARK; break;
-    case EK_SELFTEST: eln.selftest_s = (float)fmin(30.0, fmax(0.0, value)); break;
+    case EK_SELFTEST: eln.selftest_s = (float)fmin(A380X_ELN_DU_SELFTEST_MAX_S, fmax(0.0, value)); break;
     case EK_FAIL: eln.fail[r->index] = (unsigned char)on; break;
     case EK_PRESET_EXPEDITED: eln.preset_expedited = on; break;
     default: break;

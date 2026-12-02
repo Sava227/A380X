@@ -199,6 +199,7 @@ static struct {
         float radio_altitude_value;
     } side[2];
 } refs;
+static void afs_log(const char *format, ...) { (void)format; }   /* a380x_fcu_adapter.inc in the plugin */
 #include "a380x_center_right.inc"
 #include "a380x_lg_grvty.inc"
 

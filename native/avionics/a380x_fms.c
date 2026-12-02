@@ -637,6 +637,9 @@ static void enter_engine_out(A380XFms *f)
     if (f->fpln.delete_cruise_steps && f->fpln.delete_cruise_steps(f->fpln.plans) > 0) {
         msg_add(f, MFD_MSG_STEP_DELETED, NULL, NULL);
     }
+    if (f->fpln.delete_cms) f->fpln.delete_cms(f->fpln.plans);   /* FCOM: EO deletes the CMS */
+    d->noise_enabled = 0;   /* FCOM DSC-22-FMS-10-50-40: NADP exits on engine out */
+    if (f->fpln.delete_rta && f->fpln.delete_rta(f->fpln.plans)) msg_add(f, MFD_MSG_RTA_DELETED, NULL, NULL);
     nav_request(f, A380X_FMS_NAV_PERF);
 }
 
@@ -645,6 +648,16 @@ static void on_phase_changed(A380XFms *f, int prev, int next)
     A380XFmsPlanData *ap = &f->plans[A380X_FMS_PLAN_ACTIVE];
     A380XFmsPerf *d = &ap->perf;
     f->is_reset = 0;
+    /* FCOM DSC-22-FMS-10-40-60: leaving CRUISE deletes the CMS (MACH SEGMENT DELETED) */
+    if (prev == A380X_FMS_PHASE_CRUISE && next != A380X_FMS_PHASE_CRUISE && f->fpln.delete_cms &&
+        f->fpln.delete_cms(f->fpln.plans))
+        msg_add(f, MFD_MSG_MACH_SEGMENT_DELETED, NULL, NULL);
+    /* FCOM DSC-22-FMS-10-40-60: RTA DELETED at GO AROUND and from DES / APPR back to CLB / CRZ */
+    if ((next == A380X_FMS_PHASE_GOAROUND ||
+         ((prev == A380X_FMS_PHASE_DESCENT || prev == A380X_FMS_PHASE_APPROACH) &&
+          (next == A380X_FMS_PHASE_CLIMB || next == A380X_FMS_PHASE_CRUISE))) &&
+        f->fpln.delete_rta && f->fpln.delete_rta(f->fpln.plans))
+        msg_add(f, MFD_MSG_RTA_DELETED, NULL, NULL);
     switch (next) {
     case A380X_FMS_PHASE_TAKEOFF: {
         f->dest_data_checked_in_cruise = 0;
@@ -1012,6 +1025,12 @@ static void update_managed_speed(A380XFms *f)
     case A380X_FMS_PHASE_CLIMB: {
         double s = a380x_econ_climb_speed(d->ci);
         if (clb_limit(d, &lim_spd, &lim_alt) && f->in.baro_alt_ft < lim_alt) s = fmin(s, lim_spd);
+        /* NADP (FCOM DSC-22-FMS-10-50-40): the noise speed from the acceleration altitude to the noise end */
+        if (d->noise_enabled && has(d->noise_end_alt) && f->in.baro_alt_ft < d->noise_end_alt) {
+            double ns = has(d->noise_speed) ? d->noise_speed
+                      : (f->out.s_speed_knots > 0 ? fmax(f->out.s_speed_knots + 15.0, f->out.vls_knots + 10.0) : NAN);
+            if (has(ns)) s = ns;
+        }
         s = fmin(s, speed_constraint(f));
         if (!all_engines_on(f)) {
             int opclb = f->in.vertical_mode == A380X_FMS_VM_OP_CLB || f->in.vertical_mode == A380X_FMS_VM_CLB;
@@ -1028,6 +1047,14 @@ static void update_managed_speed(A380XFms *f)
         double s = a380x_econ_cruise_speed();
         if (clb_limit(d, &lim_spd, &lim_alt) && f->in.baro_alt_ft < lim_alt) s = fmin(s, lim_spd);
         mach = a380x_econ_cruise_mach();
+        /* EO (FCOM DSC-22-FMS-10-60): green dot to drift down to the EO MAX FL, then EO-LRC / EO-ECON.
+         * shortcut: EO-ECON = M.80 (no EO performance tables). */
+        if (f->data.engine_out) {
+            double eo_max = rec_max_fl(f, A380X_FMS_PLAN_ACTIVE);
+            if (has(eo_max) && f->in.baro_alt_ft > floor(0.80 * eo_max / 5.0) * 500.0 + 200.0 && has(f->data.gd_speed) && f->data.gd_speed > 0)
+                s = f->data.gd_speed, mach = 0.99;
+            else mach = 0.80;
+        }
         is_mach = a380x_managed_targets(s, mach, air_valid, p, &v);
         break;
     }
@@ -2119,7 +2146,12 @@ A380XFmsValue a380x_fms_get(const A380XFms *f, int plan, A380XFmsField fld)
         break;
     case A380X_FMS_F_NOISE: r = pilot_only((double)d->noise_enabled); break;
     case A380X_FMS_F_NOISE_N1: r = pilot_only(d->noise_n1); break;
-    case A380X_FMS_F_NOISE_SPD: r = pilot_only(d->noise_speed); break;
+    case A380X_FMS_F_NOISE_SPD:
+        /* FCOM: default max(S + 15, VLS + 10) once a NOISE END altitude exists */
+        if (has(d->noise_speed)) r = pilot_only(d->noise_speed);
+        else r = computed(has(d->noise_end_alt) && f->out.s_speed_knots > 0 ?
+                          fmax(f->out.s_speed_knots + 15.0, f->out.vls_knots > 0 ? f->out.vls_knots + 10.0 : 0.0) : NAN);
+        break;
     case A380X_FMS_F_NOISE_END: r = pilot_only(d->noise_end_alt); break;
     /* PERF CLB */
     case A380X_FMS_F_CLB_DERATED: r = pilot_only((double)d->climb_derated); break;
@@ -2436,8 +2468,8 @@ unsigned a380x_fms_field_flags(const A380XFms *f, int plan, A380XFmsField fld, A
         fl |= A380X_FMS_FF_CLEARABLE;
         break;
     case A380X_FMS_F_NOISE:
-        /* The NOISE button is always disabled (FBW-PH); CANCEL NOISE uses a380x_fms_cancel_noise(). */
-        fl |= A380X_FMS_FF_DISABLED;
+        /* FCOM DSC-22-FMS-10-50-40: NOISE is set before takeoff only; CANCEL NOISE uses a380x_fms_cancel_noise(). */
+        if (f->phase != A380X_FMS_PHASE_PREFLIGHT) fl |= A380X_FMS_FF_DISABLED;
         if (to_inactive) fl |= A380X_FMS_FF_HIDDEN;
         break;
     case A380X_FMS_F_CLB_DERATED:
@@ -2807,6 +2839,7 @@ static int apply_entry(A380XFms *f, int plan, A380XFmsField fld, double v, int c
     case A380X_FMS_F_EO_ACC: d->eo_acc_pilot = x; return 1;
     case A380X_FMS_F_TRANS_ALT: d->trans_alt_pilot = x; return 1;
     case A380X_FMS_F_NOISE:
+        if (!clear && v != 0 && f->phase == A380X_FMS_PHASE_PREFLIGHT) { d->noise_enabled = 1; return 1; }
         if (clear || v != 0) return err_set(err, clear ? MFD_ERR_NONE : MFD_ERR_NOT_ALLOWED, "");
         d->noise_enabled = 0;
         return 1;

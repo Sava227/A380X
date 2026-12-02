@@ -172,7 +172,7 @@
 
   /* ---- Sections ---------------------------------------------------------------------------------- */
   function viewHome() {
-    var w = F.weights, g = nextGroup(), c = F.checklists[g], done = doneCount(g);
+    var w = F.weights, g = nextGroup(), c = F.checklists[g], done = doneCount(g), ofp = F.ofp || {};
     var phase = isNum(F.ac.phase) ? (PHASES[F.ac.phase] || 'Phase ' + F.ac.phase) : null;
     var presets = PRESETS.map(function (p) {
       var available = F.presets.native || p[0] === 1 || p[0] === 2 || p[0] === 4;
@@ -180,11 +180,11 @@
     }).join('');
     return '<div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">' +
       card('col', 'grid-column:span 2;gap:18px', lbl('Flight') +
-        '<div style="display:flex;align-items:center;gap:28px"><div><div class="mono na" style="font-size:40px;font-weight:600;line-height:1">----</div>' +
+        '<div style="display:flex;align-items:center;gap:28px"><div><div class="mono' + (ofp.origin ? '' : ' na') + '" style="font-size:40px;font-weight:600;line-height:1">' + esc(ofp.origin || '----') + '</div>' +
         '<div class="muted" style="font-size:15px;margin-top:6px">Origin</div></div>' +
         '<svg width="64" height="24" viewBox="0 0 64 24" fill="none" stroke="' + ACC + '" stroke-width="2"><path d="M2 12h58M52 5l8 7-8 7"/></svg>' +
-        '<div><div class="mono na" style="font-size:40px;font-weight:600;line-height:1">----</div><div class="muted" style="font-size:15px;margin-top:6px">Destination</div></div>' +
-        '<span class="chip plan" style="margin-left:auto">OFP IMPORT PLANNED</span></div>' +
+        '<div><div class="mono' + (ofp.dest ? '' : ' na') + '" style="font-size:40px;font-weight:600;line-height:1">' + esc(ofp.dest || '----') + '</div><div class="muted" style="font-size:15px;margin-top:6px">Destination</div></div>' +
+        (ofp.origin ? '<span class="chip live" style="margin-left:auto">' + esc(ofp.flight || 'OFP') + '</span>' : '<span class="chip plan" style="margin-left:auto">NO OFP · SEE OFP PAGE</span>') + '</div>' +
         '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">' +
         '<div>' + lbl('Phase') + '<div class="val" style="font-size:19px">' + na(phase) + '</div></div>' +
         '<div>' + lbl('Altitude') + '<div class="val">' + (isNum(F.ac.altFt) ? group3(Math.round(F.ac.altFt)) + ' ft' : na(null)) + '</div></div>' +
@@ -205,11 +205,48 @@
         '<div style="display:flex;align-items:center;gap:12px"><div style="flex:1">' + bar(done, c.items.length) + '</div><span class="mono muted">' + done + '/' + c.items.length + '</span></div>' +
         '<div>' + btn('openchecklist ' + g, 'Open checklist') + '</div>') +
       card('col', 'gap:12px', lbl('Weight limits') + limits()) +
+      adirsCard() +
       card('col', 'grid-column:span 3;gap:12px',
         '<div style="display:flex;justify-content:space-between;align-items:center">' + lbl('Quick presets') +
         '<span class="muted" style="font-size:13px">Ground only' + (F.presets.native ? '' : ' · 3 of 5 without the A380 electrical network') + '</span></div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap">' + presets + '</div>' + presetProgress()) +
       '</div>';
+  }
+  /* ADIRS: IR 1-3 state and the quick align (frame.adirs: status = A380XAdirsQuickAlign, ir = per IR
+   * [mode, aligning, remaining s, excess motion, NAV valid, fault]). Quick align stays pressable when it
+   * cannot align so the tablet says why. */
+  function mss(sec) { sec = Math.max(0, Math.ceil(sec)); return Math.floor(sec / 60) + ':' + pad(sec % 60); }
+  function adirsCard() {
+    var a = F.adirs || {}, st = isNum(a.status) ? a.status : null, irs = a.ir || [], left = 0, excess = false;
+    var tiles = [0, 1, 2].map(function (i) {
+      var r = irs[i] || [], mode = r[0], text, color = 'var(--muted)';
+      if (!isNum(mode)) text = '—';
+      else if (r[5]) { text = 'FAULT'; color = 'var(--amber-text)'; }
+      else if (mode === 0) text = 'OFF';
+      else if (mode === 2) { text = 'ATT'; color = 'var(--text)'; }
+      else if (r[3]) { text = 'EXCESS MOTION'; color = 'var(--amber-text)'; excess = true; }
+      else if (r[1]) { text = 'ALIGN ' + (isNum(r[2]) ? mss(r[2]) : ''); color = ACC; }
+      else if (r[4]) { text = 'NAV'; color = 'var(--green)'; }
+      else text = 'NOT ALIGNED';
+      if (isNum(mode) && mode === 1 && r[1] && isNum(r[2])) left = Math.max(left, r[2]);
+      return '<div style="display:flex;align-items:baseline;gap:8px;white-space:nowrap"><span class="lbl">IR ' + (i + 1) + '</span>' +
+        '<span class="mono" style="font-size:15px;font-weight:600;color:' + color + '">' + text + '</span></div>';
+    }).join('');
+    var CHIPS = [['live', 'ALIGNING · ' + mss(left) + ' LEFT'], ['warn', 'MOVING · CANNOT ALIGN'], ['warn', 'IN FLIGHT · CANNOT ALIGN'],
+      ['warn', 'ABOVE 82° · CANNOT ALIGN'], ['', 'NO IR IN NAV'], ['warn', 'NO POWER'], ['live', 'ALIGNED']];
+    var NOTES = ['Quick align skips the 8-minute alignment. Keep the aircraft stopped.',
+      'The IRs cannot align while the aircraft moves: the alignment restarts. Stop the aircraft, then align.',
+      'The IRs align on the ground only.', 'The IRs cannot align above 82° of latitude.',
+      'Set the IR 1, 2 and 3 selectors (overhead ADIRS panel) to NAV: a normal alignment takes 8 minutes.',
+      'The IRs need power: switch the batteries on.', 'Every IR in NAV is aligned.'];
+    var chip = st === null ? ['', 'UNAVAILABLE'] : CHIPS[st] || ['', ''];
+    var note = st === null ? 'ADIRS data unavailable.' : NOTES[st] || '';
+    if (excess && st !== 1) note = 'EXCESS MOTION: the aircraft moved during the alignment, so it restarted (ECAM NAV IR NOT ALIGNED).';
+    return card('col', 'grid-column:span 3;gap:8px;padding-top:14px;padding-bottom:14px',
+      '<div style="display:flex;align-items:center;gap:22px">' + lbl('ADIRS', 'margin:0') + tiles +
+      '<span style="flex:1"></span><span class="chip ' + chip[0] + '">' + esc(chip[1]) + '</span>' +
+      btn('adirsalign', 'Quick align', st === 0 ? 'primary' : '', st === null) + '</div>' +
+      '<div class="note">' + esc(note) + '</div>');
   }
   function limits() {
     var w = F.weights;
@@ -217,7 +254,8 @@
       return '<div class="col" style="gap:6px"><div style="display:flex;justify-content:space-between;font-size:14px"><span style="font-weight:600">' + label +
         '</span><span class="mono muted">' + (note || mass(value) + ' / ' + mass(limit)) + '</span></div>' + bar(value, limit) + '</div>';
     }
-    return row('ZFW', w.zfw, w.mzfw) + row('GW', w.gw, w.mtow) + row('LW', null, w.mlw, 'needs OFP trip fuel');
+    var trip = F.ofp && isNum(F.ofp.trip) ? F.ofp.trip : null, lw = trip != null && isNum(w.gw) ? w.gw - trip : null;
+    return row('ZFW', w.zfw, w.mzfw) + row('GW', w.gw, w.mtow) + row('LW', lw, w.mlw, lw == null ? 'needs OFP trip fuel' : null);
   }
   function presetProgress() {
     var p = F.presets;
@@ -228,19 +266,31 @@
   }
 
   function viewOfp() {
-    var dash = '<span class="mono na">—</span>';
-    function rows(list) { return list.map(function (r) { return kv(r, dash); }).join(''); }
+    var o = F.ofp || {}, has = !!o.origin, busy = o.status === 'busy', dash = '<span class="mono na">—</span>';
+    function v(x) { return x == null || x === '' ? dash : '<span class="mono">' + esc(String(x)) + '</span>'; }
+    function hhmm(min) { return isNum(min) ? pad(Math.floor(min / 60)) + ':' + pad(Math.round(min % 60)) : null; }
+    var chip = busy ? '<span class="chip plan" style="height:44px">FETCHING…</span>' :
+      o.status === 'failed' ? '<span class="chip warn" style="height:44px;display:inline-flex;align-items:center;white-space:normal">' + esc(o.message || 'FETCH FAILED') + '</span>' :
+      has ? '<span class="chip live" style="height:44px;display:inline-flex;align-items:center">OFP LOADED</span>' : '';
     return '<div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">' +
       card('', 'grid-column:span 3;display:flex;align-items:flex-end;gap:12px',
         '<label style="flex:1;display:flex;flex-direction:column;gap:6px"><span class="lbl">SimBrief pilot ID</span>' +
-        field(null, '<span class="na">e.g. 123456</span>', {disabled: true}) + '</label>' + btn(null, 'Fetch latest OFP', '', true) +
-        '<span class="chip plan" style="height:44px">PLANNED · NOT ACTIVE YET</span>') +
-      card('col', 'gap:10px', lbl('Summary') + rows(['Route', 'Alternate', 'Cruise / CI', 'Air distance', 'Trip time'])) +
-      card('col', 'gap:10px', lbl('Fuel plan') + rows(['Taxi', 'Trip', 'Contingency', 'Alternate', 'Final reserve', 'Extra', 'Block'])) +
-      card('col', 'gap:10px', lbl('Planned weights') + rows(['ZFW', 'TOW', 'LW', 'Passengers']) +
-        '<div style="display:flex;gap:8px;margin-top:6px">' + btn(null, 'Load into FMS', '', true) + btn(null, 'Load payload &amp; fuel', '', true) + '</div>') +
+        field('~kp sbid', o.id ? esc(o.id) : '<span class="na">e.g. 123456</span>') + '</label>' +
+        btn('simbrief fetch', 'Fetch latest OFP', '', busy || !o.id) + chip) +
+      card('col', 'gap:10px', lbl('Summary') +
+        kv('Flight', v(o.flight)) + kv('Route', has ? v(o.origin + (o.originRwy ? ' ' + o.originRwy : '') + ' → ' + o.dest + (o.destRwy ? ' ' + o.destRwy : '')) : dash) +
+        kv('Alternate', v(o.altn)) + kv('Cruise / CI', has ? v('FL' + o.crzFl + ' / ' + o.ci) : dash) +
+        kv('Air distance', isNum(o.airNm) ? v(o.airNm + ' nm') : dash) + kv('Trip time', v(hhmm(o.eteMin)))) +
+      card('col', 'gap:10px', lbl('Fuel plan') + [['Taxi', 'taxi'], ['Trip', 'trip'], ['Contingency', 'cont'], ['Alternate', 'altnFuel'],
+        ['Final reserve', 'final'], ['Extra', 'extra'], ['Block', 'block']].map(function (r) { return kv(r[0], has ? '<span class="mono">' + qty(o[r[1]]) + '</span>' : dash); }).join('')) +
+      card('col', 'gap:10px', lbl('Planned weights') + kv('ZFW', has ? mass(o.zfw) : dash) + kv('TOW', has ? mass(o.tow) : dash) +
+        kv('LW', has ? mass(o.ldw) : dash) + kv('Passengers', v(o.pax)) + kv('Freight', has ? '<span class="mono">' + qty(o.freight) + '</span>' : dash) +
+        '<div style="display:flex;gap:8px;margin-top:6px">' + btn('simbrief fms', 'Load into FMS', '', !has) +
+        btn('simbrief load', 'Load payload &amp; fuel', '', !has || !F.ac.loadingAllowed) + '</div>') +
       card('col', 'grid-column:span 3;gap:8px', lbl('Route string') +
-        '<div class="mono muted" style="font-size:14px;line-height:1.6">No OFP loaded. SimBrief import is planned for a later update and is not active: nothing on this page is fetched or invented.</div>') +
+        '<div class="mono" style="font-size:14px;line-height:1.6">' + (has ? esc(o.route) : '<span class="muted">No OFP loaded. Enter your SimBrief pilot ID and fetch the latest OFP.</span>') + '</div>' +
+        (has && o.steps ? lbl('Step climbs (imported as STEP ALTs)', 'margin-top:6px') + '<div class="mono" style="font-size:14px">' + esc(o.steps) + '</div>' : '') +
+        '<div class="note">Load into FMS sends the flight plan to MFD INIT as a company F-PLN: RECEIVED CPNY F-PLN → INSERT*. The MFD CPNY F-PLN REQUEST fetches it directly.</div>') +
       '</div>';
   }
 
@@ -586,6 +636,7 @@
     tod: function () { return {title: 'Target altitude (' + (metric() ? 'm' : 'ft') + ')', action: 'tod target', max: 5, dot: false, hint: metric() ? '0 – 15240 m' : '0 – 50000 ft', value: ''}; },
     com1: function () { return {title: 'COM 1 standby (MHz)', action: 'radio stby1', max: 7, dot: true, hint: '118.000 – 136.990', value: ''}; },
     com2: function () { return {title: 'COM 2 standby (MHz)', action: 'radio stby2', max: 7, dot: true, hint: '118.000 – 136.990', value: ''}; },
+    sbid: function () { return {title: 'SimBrief pilot ID', action: 'simbrief id', max: 7, dot: false, hint: 'the number on your simbrief.com account page', value: F.ofp && F.ofp.id ? F.ofp.id : ''}; },
     squawk: function () { return {title: 'Squawk', action: 'radio squawk', max: 4, dot: false, hint: 'four digits 0 – 7', value: ''}; },
     cabin: function (d, k) { return {title: ['Main', 'Upper', 'Lower'][d] + ' deck · ' + ['First', 'Business', 'Premium economy', 'Economy'][k], action: 'cabin ' + d + ' ' + k, max: 3, dot: false, hint: 'seats, preview only', value: String(F.cabin.decks[d][k])}; }
   };

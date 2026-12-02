@@ -74,6 +74,19 @@ typedef enum {
     MFD_PAGE_ID_FPLN_HOLD = 46,
     MFD_PAGE_ID_FPLN_FIX_INFO = 47,
     MFD_PAGE_ID_FPLN_DUPLICATE = 48,
+    MFD_PAGE_ID_FPLN_OFFSET = 49,
+    MFD_PAGE_ID_FPLN_LL_XING = 39,
+    MFD_PAGE_ID_WIND = 38,
+    MFD_PAGE_ID_CLOSEST = 37,
+    MFD_PAGE_ID_ALTERNATE = 36,
+    MFD_PAGE_ID_ETP = 35,
+    MFD_PAGE_ID_DATA_WPT = 12,
+    MFD_PAGE_ID_DATA_NAVAID = 13,
+    MFD_PAGE_ID_DATA_ROUTE = 14,
+    MFD_PAGE_ID_RTE_SEL = 15,
+    MFD_PAGE_ID_POSITION_GNSS = 53,
+    MFD_PAGE_ID_POSITION_REPORT = 54,
+    MFD_PAGE_ID_DATA_PRINTER = 16,
     MFD_PAGE_ID_POSITION_MONITOR = 50,
     MFD_PAGE_ID_POSITION_IRS = 51,
     MFD_PAGE_ID_POSITION_NAVAIDS = 52,
@@ -116,6 +129,9 @@ typedef struct {
     char atc_callsign[12];          /* "" = none -> "----------" */
     unsigned char engine_out;       /* EO tag */
     unsigned char tmpy_exists;      /* active temporary flight plan exists (TMPY tag) */
+    unsigned char offset_flying;    /* the aircraft flies the ACTIVE offset (F-PLN title OFFSET NNX) */
+    unsigned char rta_missed;       /* RTA time error beyond dT1 (amber) */
+    double rta_mach, rta_error_s;   /* RTA SPD Mach and ETA - RTA (s), NAN when the RTA is not taken into account */
     unsigned char fuel_penalty_active; /* PENALTY tag */
     unsigned char metric_units;     /* 1 = kg / m (a380x/xp12/config/metric_units) */
     int flight_phase;               /* FMGC phase 0..7 */

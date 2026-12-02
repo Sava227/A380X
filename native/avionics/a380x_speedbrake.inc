@@ -29,7 +29,10 @@
 
 #define SPB_NAME(suffix) "a380x/xp12/speedbrake/" suffix
 #ifndef SPB_ALPHA_PROTECTION
-#define SPB_ALPHA_PROTECTION() (guidance.alpha_floor_latched != 0)
+/* FBW speed brake auto-retraction: the PRIM high-AoA protection, or an A.FLOOR / TOGA LK that drives thrust.
+ * The native A/THR alpha-floor latch alone is not enough: with X-Plane's autothrottle flying it is never
+ * cleared and kept the speed brakes inhibited. */
+#define SPB_ALPHA_PROTECTION() (fctl_link.alpha_prot || (guidance.alpha_floor_latched && guidance.athr_active && !xpap_on()))
 #endif
 #define SPB_KT_PER_MS 1.9438444924406046
 #define SPB_CLICK_FILE "thrust_detent_click.wav"   /* the thrust detent click, reused (no new sound) */
@@ -106,6 +109,7 @@ static struct {
     double xp_ratio;
     unsigned adoptions;     /* foreign handle values adopted as lever actions */
     unsigned clicks_played;
+    int logged;             /* AFS log: last logged ground spoiler state */
     CockpitSound click;
 } spb;
 
@@ -294,6 +298,17 @@ static void speedbrake_update(float wall_dt)
     if (!spb_raw_number(SPB_RAW_SPEED, 0.0, 100.0, &speed)) speed = 1.0;
     sim_dt = spb_raw_int(SPB_RAW_PAUSED) ? 0.0 : (double)wall_dt * speed;
     a380x_speedbrake_update(&spb.core, &spb.in, sim_dt);
+    {   /* AFS log: ground spoiler logic changes (RTO / landing diagnosis). */
+        const A380XSpoilerComputer *c = &spb.core.computer;
+        int state = c->armed | c->condition << 1 | c->spin_up << 2 | c->ground_spoilers_out << 3;
+        if (state != spb.logged) {
+            afs_log("Ground spoilers: armed %d, extend condition %d, wheels >= 72 kt %d, extended %d "
+                    "(lever %.2f, TLA %.0f/%.0f/%.0f/%.0f, wheels %.0f kt)", c->armed, c->condition, c->spin_up,
+                    c->ground_spoilers_out, spb.in.lever_pos, spb.in.tla[0], spb.in.tla[1], spb.in.tla[2], spb.in.tla[3],
+                    spb.in.wheel_kt[A380X_SB_WHEEL_LEFT_BODY]);
+            spb.logged = state;
+        }
+    }
     spb.xp_ratio = a380x_sb_xp_ratio(&spb.core.computer, spb.in.on_ground);
     if (fabs(current - spb.xp_ratio) > 1e-6) XPLMSetDataf(spb.raw[SPB_RAW_HANDLE], (float)spb.xp_ratio);
     spb.written = (float)spb.xp_ratio;

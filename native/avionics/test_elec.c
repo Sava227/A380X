@@ -198,19 +198,20 @@ static void test_timers(void)
 {
 
     int i;
-    /* VFG: 990XU closes 0.5 s after the frequency enters 360-800 Hz */
+    /* VFG: 990XU closes 0.5 s after the frequency enters 370-770 Hz (TTM) */
     reset(A380X_ELN_SPAWN_READY); run(1.0);
     in.eng_n2[0] = 70.0; in.dt = 0.05;
     for (i = 0; i < 9; ++i) a380x_eln_step(&s, &c, &in);
     CHECK(!K(990XU1));
     run(0.1); CHECK(K(990XU1) && ORIGIN(AC1) == SRC(GEN1));
-    /* Take-off: X-Plane N2 overshoots 100 % at TOGA; the VFGs stay in band (793 Hz) and online. */
+    /* Take-off: X-Plane N2 overshoots 100 % at TOGA; the VFGs stay in band (770 Hz) and online. */
     reset(A380X_ELN_SPAWN_READY); engines(70.0); run(2.0);
     engines(100.4); in.ias_kt = 110.0; in.adr_lsw_valid = 1; run(2.0);
-    for (i = 0; i < 4; ++i) CHECK(s.gen_avail[i] && s.gen_hz[i] > 790.0 && s.gen_hz[i] <= 800.0);
+    for (i = 0; i < 4; ++i) CHECK(s.gen_avail[i] && s.gen_hz[i] > 765.0 && s.gen_hz[i] <= 770.0);
     CHECK(ORIGIN(AC1) == SRC(GEN1) && ORIGIN(AC4) == SRC(GEN4));
-    /* Below 45.4 % N2 (357 Hz at 45 %) a VFG still drops out. */
-    engines(45.0); run(1.0); CHECK(!s.gen_avail[0]);
+    /* Below 48.05 % N2 (370 Hz) a VFG drops out; 48.5 % (373 Hz) is in band. */
+    engines(47.9); run(1.0); CHECK(!s.gen_avail[0]);
+    engines(48.5); run(1.0); CHECK(s.gen_avail[0] && s.gen_hz[0] > 370.0);
     /* BCRU line contactor holds 3 s, battery contactor opens at 5 s, 108PH holds 10 s */
     reset(A380X_ELN_SPAWN_READY); ext(1); c.ext_on[1] = c.ext_on[2] = 1; run(8.0);
     CHECK(K(990PU1) && K(990PU2) && K(990PB1) && K(990PB2) && ON(DC_ESS_INFLT));
@@ -250,23 +251,27 @@ static void test_timers(void)
 static void test_battery(void)
 {
     CHECK(a380x_eln_battery_potential(0.0) == 0.0);
-    CHECK(fabs(a380x_eln_battery_potential(3.488) - (13.95303731988 * 3.488 - 2.0 * 3.488 * 3.488)) < 1e-9);
-    CHECK(fabs(a380x_eln_battery_potential(10.0) - 25.25) < 1e-9);
-    CHECK(fabs(a380x_eln_battery_potential(22.449) - 27.0) < 0.05);
-    CHECK(fabs(a380x_eln_battery_potential(23.0) - 27.964) < 0.01);  /* FBW polynomial verbatim */
+    /* 50 Ah TTM battery on FBW's 23 Ah polynomial at the same state of charge */
+#define FBW_AH(q) ((q) * A380X_ELN_BAT_CAPACITY_AH / A380X_ELN_BAT_FBW_CURVE_AH)
+    CHECK(fabs(a380x_eln_battery_potential(FBW_AH(3.0)) - (13.95303731988 * 3.0 - 2.0 * 3.0 * 3.0)) < 1e-9);
+    CHECK(fabs(a380x_eln_battery_potential(FBW_AH(10.0)) - 25.25) < 1e-9);
+    CHECK(fabs(a380x_eln_battery_potential(FBW_AH(22.449)) - 27.0) < 0.05);
+    CHECK(fabs(a380x_eln_battery_potential(50.0) - 27.964) < 0.01);  /* full: FBW polynomial at 23 Ah */
+    CHECK(A380X_ELN_BAT_CAPACITY_AH == 50.0);
     /* charging current clamped at 10 A, battery recharges on TR power */
     reset(A380X_ELN_SPAWN_READY); s.bat_ah[A380X_ELN_BAT1] = 12.0; engines(70.0); run(8.0);
     CHECK(s.bat_a[A380X_ELN_BAT1] > 9.9f && s.bat_a[A380X_ELN_BAT1] <= 10.0f && s.bat_ah[A380X_ELN_BAT1] > 12.0);
     /* discharge on batteries: DC ESS + static inverter load drains BAT 1 and ESS */
     reset(A380X_ELN_SPAWN_COLD_DARK); all_bat(1); run(60.0);
-    CHECK(s.bat_a[A380X_ELN_BAT1] < -10.0f && s.bat_ah[A380X_ELN_BAT1] < 23.0 && s.bat_ah[A380X_ELN_BAT2] > 22.99);
+    CHECK(s.bat_a[A380X_ELN_BAT1] < -10.0f && s.bat_ah[A380X_ELN_BAT1] < 50.0 && s.bat_ah[A380X_ELN_BAT2] > 49.99);
     /* BAT 1 below 24.5 V (SOC < 20 %): ELC opens, ESS battery keeps DC ESS */
     reset(A380X_ELN_SPAWN_COLD_DARK); all_bat(1); s.bat_ah[A380X_ELN_BAT1] = 4.0; run(1.0);
     CHECK(!K(6PC1) && K(6PB3) && ON(DC_ESS) && !K(7XB));
-    /* endurance: about 30-60 minutes on BAT 1 + ESS with the constant load table */
+    /* endurance: about an hour on BAT 1 + ESS (2 x 50 Ah) with the constant load table */
     reset(A380X_ELN_SPAWN_COLD_DARK); all_bat(1); run(1.0);
-    { int minutes = 0; while (minutes < 120 && ON(DC_ESS)) { run(60.0); ++minutes; }
-      CHECK(minutes >= 25 && minutes <= 75); }
+    { int minutes = 0; while (minutes < 240 && ON(DC_ESS)) { run(60.0); ++minutes; }
+      printf("DC ESS endurance on BAT 1 + ESS: %d min\n", minutes);
+      CHECK(minutes >= 50 && minutes <= 150); }
 }
 
 static void test_lamps_and_apu(void)
@@ -307,7 +312,7 @@ static void test_spawn(void)
     CHECK(cd.bat_auto[0] && cd.ext_on[0] && cd.ext_on[3]);
     reset(A380X_ELN_SPAWN_READY); engines(70.0);
     a380x_eln_settle(&s, &c, &in); a380x_eln_du_snap(&s, 1);
-    CHECK(ON(AC1) && ON(DC_ESS_INFLT) && fabs(s.bat_ah[0] - 23.0) < 1e-9);
+    CHECK(ON(AC1) && ON(DC_ESS_INFLT) && fabs(s.bat_ah[0] - A380X_ELN_BAT_CAPACITY_AH) < 1e-9);
     for (i = 0; i < A380X_ELN_DU_COUNT; ++i) CHECK(s.du[i].state == A380X_ELN_DU_ON);
     reset(A380X_ELN_SPAWN_COLD_DARK); a380x_eln_settle(&s, &c, &in); a380x_eln_du_snap(&s, 0);
     for (i = 0; i < A380X_ELN_DU_COUNT; ++i) CHECK(s.du[i].state == A380X_ELN_DU_OFF);

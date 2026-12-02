@@ -1124,7 +1124,7 @@ static void test_catalogue(void)
         if (mfd_msg_defs[i].token) CHECK(strstr(mfd_msg_defs[i].text, mfd_msg_defs[i].token) != NULL);
         if (mfd_msg_is_atccom((MfdMsgId)i)) CHECK(!mfd_msg_defs[i].type2 && !mfd_msg_defs[i].amber);
     }
-    CHECK(MFD_MSG_COUNT == 94);
+    CHECK(MFD_MSG_COUNT == 102);   /* + MACH SEGMENT DELETED, TIME MARKER REACHED, RTA DELETED, TIME ERROR AT (FCOM) */
     CHECK_STR(mfd_msg_defs[MFD_MSG_COM_FPLN_RECEIVED].text, "COMPANY F-PLN RECEIVED\nWAITING FOR INSERTION");
     CHECK_STR(mfd_msg_defs[MFD_MSG_CHECK_TO_DATA].text, "CHECK T.O. DATA");
     CHECK(mfd_msg_defs[MFD_MSG_CHECK_TO_DATA].type2 && mfd_msg_defs[MFD_MSG_CHECK_TO_DATA].amber);

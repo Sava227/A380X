@@ -278,7 +278,7 @@ static void test_cold_dark_power_up(void)
     /* 3./4. BAT 2 and APU BAT: DC APU from the APU battery */
     click("bat2_toggle"); click("bat_apu_toggle"); frames(0.2f);
     assert(!geti("bus/dc2_powered") && geti("bus/dc_apu_powered"));
-    frames(15.5f);
+    frames(40.5f);   /* 40 s display self-test */
     assert(geti("du/ewd_state") == A380X_ELN_DU_ON && geti("du/capt_mfd_state") == A380X_ELN_DU_ON);
     /* 5. ground power: EXT 1-4 AVAIL; 6. EXT 2 ON: AC 1/2, 108PH, CAPT PFD + F/O side boot */
     click("gpu_connect_toggle"); frames(0.1f);
@@ -292,7 +292,7 @@ static void test_cold_dark_power_up(void)
     /* 7. EXT 3: right side, TR 2, TR APU */
     click("ext3_press"); frames(0.5f);
     assert(geti("bus/ac4_powered") && !geti("contactor/980PC") && geti("contactor/7PU"));
-    frames(16.0f);
+    frames(41.0f);
     assert(geti("du/capt_pfd_state") == A380X_ELN_DU_ON && geti("du/fo_nd_state") == A380X_ELN_DU_ON && a380x_power_du_on(A380X_ELN_DU_SD, 0));
     /* 10.-11. APU: MASTER (stock switch, cockpit manipulator) -> flap -> START -> starter switch 2 */
     apu->value = 1; frames(0.5f);

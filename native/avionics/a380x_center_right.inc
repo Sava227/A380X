@@ -40,6 +40,8 @@ typedef struct {
     A380XAutobrake ab;
     int autobrake_decel;
     int ab_knob_moved, ab_rto_edge, ab_athr_edge, brake_add_owned;
+    float brake_add_value;   /* last brake_add written (X-Plane echoes it on the pedal datarefs) */
+    int ab_logged; float ab_log_timer;   /* AFS log: last logged autobrake state, braking sample timer */
     XPLMDataRef brake_add_ref[2], gear_ground_ref, local_v_ref[2], local_a_ref[2];
     XPLMCommandRef athr_cmd;
 } CenterRightState;
@@ -119,6 +121,7 @@ static double center_right_long_accel(void)
 }
 static void center_right_brake_add(float value)
 {
+    center_right.brake_add_value=value;
     XPLMSetDataf(center_right.brake_add_ref[0],value);
     XPLMSetDataf(center_right.brake_add_ref[1],value);
 }
@@ -150,6 +153,22 @@ static void center_right_autobrake_step(float dt, const float *pedal)
     center_right.autobrake_active=a380x_ab_active(&center_right.ab);
     center_right.autobrake_decel=center_right.ab.decel_light;
     center_right.btv_reverted=0;
+    {   /* AFS log: autobrake state changes, and the braking every 2 s while engaged (RTO diagnosis). */
+        static const char *const names[]={"DISARM","BTV","LO","2","3","HI","RTO"};
+        float vx=XPLMGetDataf(center_right.local_v_ref[0]), vz=XPLMGetDataf(center_right.local_v_ref[1]);
+        double kt=sqrt((double)vx*vx+(double)vz*vz)*1.943844;
+        int state=center_right.ab.mode|center_right.ab.engaged<<4|center_right.autobrake_available<<5|in.ground_spoilers_out<<6;
+        center_right.ab_log_timer+=isfinite(dt) && dt>0.0f ? dt : 0.0f;
+        if (state!=center_right.ab_logged || (center_right.ab.engaged && center_right.ab_log_timer>=2.0f)) {
+            afs_log("Autobrake %s: engaged %d, available %d, gnd splrs out %d, brake %.2f, decel %.1f m/s2, GS %.0f kt"
+                    " (pedals %.2f/%.2f, RTO pb %d, selector %d moved %d, main gear %d)",
+                    names[center_right.ab.mode>=0 && center_right.ab.mode<=6 ? center_right.ab.mode : 0],
+                    center_right.ab.engaged,center_right.autobrake_available,in.ground_spoilers_out,
+                    center_right.ab.brake,-center_right.ab.accel_filtered,kt,
+                    in.pedal_left,in.pedal_right,in.rto_pressed,in.knob,in.knob_moved,in.main_compressed);
+            center_right.ab_logged=state; center_right.ab_log_timer=0.0f;
+        }
+    }
     if (center_right.ab.brake>0.0) {
         center_right_brake_add((float)center_right.ab.brake);
         center_right.brake_add_owned=1;
@@ -288,7 +307,8 @@ static void center_right_update(float dt)
     for (i=0;i<2;++i) {
         float value=XPLMGetDataf(center_right.hydraulic_ref[i]);
         if (isfinite(value)) hydraulic_pressure=fmaxf(hydraulic_pressure,value);
-        pedal[i]=center_right_ratio(XPLMGetDataf(center_right.pedal_ref[i]));
+        pedal[i]=(float)a380x_ab_crew_pedal(center_right_ratio(XPLMGetDataf(center_right.pedal_ref[i])),
+                                            center_right.brake_add_value);
     }
     /* A380 hydraulic model (a380x_hyd.inc): system pressures in psi, FBW's units. */
     if (a380x_hyd_view.available)
@@ -417,6 +437,7 @@ static int center_right_init(void)
     /* BCU start: on the ground, or in flight (no 10 s disarm pulse, RTO refused). X-Plane's own autobrake switch
      * at load (situation, .acf) is taken over by the first update as a selection. */
     a380x_ab_init(&center_right.ab,!XPLMGetDatai(refs.on_ground));
+    center_right.ab_logged=-1;
     center_right.athr_cmd=XPLMFindCommand("a380x/xp12/fcu/athr_disconnect");
     if (center_right.athr_cmd)
         XPLMRegisterCommandHandler(center_right.athr_cmd,center_right_athr_handler,1,NULL);

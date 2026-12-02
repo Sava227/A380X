@@ -132,6 +132,7 @@ typedef struct {
     unsigned char adr_pb_on[3], ir_pb_on[3];
     unsigned char ir_fault[3];                 /* IR FAULT (pitch FW or maint word bit 9) */
     unsigned char ir_in_align[3];              /* maint word bits 16..18 */
+    unsigned char ir_excess_motion[3];         /* maint word bit 13 EXCESS_MOTION_ERROR */
     unsigned char ir_mode[3];                  /* mode selector 0 OFF, 1 NAV, 2 ATT */
     float ir_align_remaining_s;                /* L:A32NX_ADIRS_REMAINING_IR_ALIGNMENT_TIME */
     unsigned char air_data_knob, att_hdg_knob; /* 0 CAPT ON 3, 1 NORM, 2 F/O ON 3 */
