@@ -25,6 +25,7 @@
  * a380x_flaps.inc.
  */
 #include "a380x_fctl.h"
+#include "XPLMScenery.h"
 #ifndef A380X_HAVE_XPAP   /* built without the FCU adapter (unit tests): no X-Plane AP bridge */
 __attribute__((unused)) static int xpap_servos_active(void) { return 0; }
 #endif
@@ -36,7 +37,8 @@ __attribute__((unused)) static int xpap_servos_active(void) { return 0; }
 enum { FCTLR_YOKE_P, FCTLR_YOKE_R, FCTLR_YOKE_H, FCTLR_ART_P, FCTLR_ART_R, FCTLR_ART_H, FCTLR_OVR_ART, FCTLR_OVR_STEER, FCTLR_STEER,
        FCTLR_JOY_AVAIL, FCTLR_JOY_VALUE, FCTLR_IAS, FCTLR_TAS, FCTLR_GS, FCTLR_MACH, FCTLR_VS, FCTLR_THETA, FCTLR_PHI, FCTLR_ALPHA,
        FCTLR_Q, FCTLR_P, FCTLR_R, FCTLR_NZ, FCTLR_ON_GROUND, FCTLR_PAUSED, FCTLR_REPLAY, FCTLR_TRIM, FCTLR_TRIM_UP, FCTLR_TRIM_DN,
-       FCTLR_GEAR_X, FCTLR_GEAR_Z, FCTLR_GEAR_TYPE, FCTLR_VNE, FCTLR_MMO, FCTLR_COUNT };
+       FCTLR_GEAR_X, FCTLR_GEAR_Z, FCTLR_GEAR_TYPE, FCTLR_VNE, FCTLR_MMO, FCTLR_FLIGHT_TIME, FCTLR_FC_P, FCTLR_FC_P_RIGHT, FCTLR_FO_P, FCTLR_OVR_SURF, FCTLR_OVR_ALL,
+       FCTLR_TAIL_X, FCTLR_TAIL_Y, FCTLR_TAIL_Z, FCTLR_TAIL_HDG, FCTLR_CONTACTS, FCTLR_BETA, FCTLR_FO_H, FCTLR_FC_H, FCTLR_COUNT };
 static const char *const fctl_raw_names[FCTLR_COUNT] = {
     "sim/joystick/yoke_pitch_ratio", "sim/joystick/yoke_roll_ratio", "sim/joystick/yoke_heading_ratio",
     "sim/joystick/artstab_pitch_ratio", "sim/joystick/artstab_roll_ratio", "sim/joystick/artstab_heading_ratio",
@@ -52,6 +54,12 @@ static const char *const fctl_raw_names[FCTLR_COUNT] = {
     "sim/aircraft/controls/acf_hstb_trim_up", "sim/aircraft/controls/acf_hstb_trim_dn",
     "sim/aircraft/parts/acf_gear_xnodef", "sim/aircraft/parts/acf_gear_znodef", "sim/aircraft/parts/acf_gear_type",
     "sim/aircraft/view/acf_Vne", "sim/aircraft/view/acf_Mmo",
+    "sim/time/total_flight_time_sec",
+    "sim/joystick/FC_ptch", "sim/joystick/FC_ptch_rgt", "sim/joystick/yoke_pitch_ratio_copilot",
+    "sim/operation/override/override_control_surfaces", "sim/operation/override/override_flightcontrol",
+    "sim/flightmodel/position/local_x", "sim/flightmodel/position/local_y", "sim/flightmodel/position/local_z",
+    "sim/flightmodel/position/psi", "sim/flightmodel2/gear/on_ground",
+    "sim/flightmodel/position/beta", "sim/joystick/yoke_heading_ratio_copilot", "sim/joystick/FC_hdng",
 };
 
 enum { FCTLC_TOGGLE, FCTLC_STEER_TOGGLE, FCTLC_TILLER_LEFT, FCTLC_TILLER_RIGHT, FCTLC_COUNT };
@@ -80,8 +88,15 @@ static struct {
     XPLMDataRef raw[FCTLR_COUNT], bp_started, bp_connected;
     XPLMDataRef ref[FCTLD_COUNT];
     XPLMCommandRef command[FCTLC_COUNT];
+    XPLMProbeRef tail_probe;
+    int main_gears[10], main_gear_count;
+    int tail_history;
+    double tail_gap, tail_closing;
+    A380XTailPoint tail_origin;
     int tiller_key[2];
     double tiller_key_value;
+    double last_flight_time;
+    int flight_time_known;
     A380XFctlState core;
     A380XFctlInputs in;
     A380XFctlOutputs out;
@@ -141,6 +156,7 @@ static void fctl_release_controls(void)
     fctl_release_artstab();
     fctl_release_steering();
     fctl.tiller_key[0] = fctl.tiller_key[1] = 0; fctl.tiller_key_value = 0;
+    fctl.flight_time_known = fctl.tail_history = 0;
     a380x_fctl_init(&fctl.core);
     memset(&fctl.out, 0, sizeof(fctl.out));
     fctl_link.alpha_floor = fctl_link.alpha_prot = 0;
@@ -174,7 +190,7 @@ static void fctl_find_gears(void)
     float x[10] = {0}, z[10] = {0};
     int type[10] = {0}, n = 0, i;
     double zmin = 1e9, xmax = 0;
-    fctl.gears_known = 0; fctl.nose = -1; fctl.body_count = 0;
+    fctl.gears_known = 0; fctl.nose = -1; fctl.body_count = fctl.main_gear_count = 0;
     if (!fctl.raw[FCTLR_GEAR_X] || !fctl.raw[FCTLR_GEAR_Z] || !fctl.raw[FCTLR_GEAR_TYPE]) return;
     XPLMGetDatavf(fctl.raw[FCTLR_GEAR_X], x, 0, 10);
     XPLMGetDatavf(fctl.raw[FCTLR_GEAR_Z], z, 0, 10);
@@ -184,10 +200,75 @@ static void fctl_find_gears(void)
         if (fabs(x[i]) > xmax) xmax = fabs(x[i]);
     }
     if (fctl.nose < 0) return;
-    for (i = 0; i < n && i < 10; ++i)
-        if (type[i] != 0 && i != fctl.nose && z[i] > 0 && fabs(x[i]) < 0.7 * xmax && fctl.body_count < 4)
+    for (i = 0; i < n && i < 10; ++i) {
+        if (type[i] == 0 || i == fctl.nose || !(z[i] > 0)) continue;
+        fctl.main_gears[fctl.main_gear_count++] = i;
+        if (fabs(x[i]) < 0.7 * xmax && fctl.body_count < 4)
             fctl.body[fctl.body_count++] = i;
+    }
     fctl.gears_known = 1;
+}
+
+static void fctl_contact_sample(A380XFctlInputs *in)
+{
+    int contacts[10], n, k, main = 0, nose;
+    if (!fctl.raw[FCTLR_CONTACTS] || fctl.nose < 0 || fctl.main_gear_count == 0) return;
+    n = XPLMGetDatavi(fctl.raw[FCTLR_CONTACTS], contacts, 0, 10);
+    if (n <= fctl.nose) return;
+    nose = contacts[fctl.nose];
+    if (nose != 0 && nose != 1) return;
+    for (k = 0; k < fctl.main_gear_count; ++k) {
+        const int idx = fctl.main_gears[k];
+        if (idx >= n || (contacts[idx] != 0 && contacts[idx] != 1)) return;
+        main |= contacts[idx];
+    }
+    if ((main || nose) != in->on_ground) return;
+    in->gear_contacts_valid = 1; in->main_on_ground = main; in->nose_on_ground = nose;
+}
+
+/* Terrain and gear samples describe the last completed physics step. Absent
+ * or discontinuous geometry does not become zero clearance or a hard stop. */
+static void fctl_tail_sample(A380XFctlInputs *in)
+{
+    int k;
+    A380XTailPose pose;
+    A380XTailPoint origin;
+    double gap = HUGE_VAL, dt = in->rotation_dt;
+    if (!fctl.tail_probe || !(dt > 0 && dt <= .15) || !in->on_ground ||
+        !in->takeoff_power || !in->enabled || !in->powered || !in->adr_valid ||
+        !in->ir_valid || in->ap_pitch_roll || !(in->ias_kt >= 80) ||
+        !in->gear_contacts_valid || !in->main_on_ground || !fctl.raw[FCTLR_TAIL_HDG] ||
+        !fctl.raw[FCTLR_TAIL_X] || !fctl.raw[FCTLR_TAIL_Y] || !fctl.raw[FCTLR_TAIL_Z])
+        goto invalid;
+    origin = (A380XTailPoint){XPLMGetDatad(fctl.raw[FCTLR_TAIL_X]),
+        XPLMGetDatad(fctl.raw[FCTLR_TAIL_Y]), XPLMGetDatad(fctl.raw[FCTLR_TAIL_Z])};
+    if (!a380x_tail_pose(&pose, origin, in->pitch_deg, in->roll_deg, fctl_rawf(FCTLR_TAIL_HDG)))
+        goto invalid;
+    for (k = 0; k < A380X_TAIL_POINTS; ++k) {
+        const A380XTailPoint p = a380x_tail_world(&pose, a380x_tail_points[k]);
+        XPLMProbeInfo_t hit = {.structSize = sizeof(hit)};
+        if (XPLMProbeTerrainXYZ(fctl.tail_probe, (float)p.x, (float)(p.y + 15), (float)p.z, &hit)
+            != xplm_ProbeHitTerrain || hit.is_wet || !isfinite(hit.locationY))
+            goto invalid;
+        gap = fmin(gap, p.y - hit.locationY);
+    }
+    if (gap < -2 || gap > 20) goto invalid;
+    if (fctl.tail_history &&
+        fabs(origin.x-fctl.tail_origin.x) <= 2 + 150 * dt &&
+        fabs(origin.z-fctl.tail_origin.z) <= 2 + 150 * dt &&
+        fabs(origin.y-fctl.tail_origin.y) <= 1 + 15 * dt &&
+        fabs(fctl.tail_gap-gap) <= .30 + 5 * dt) {
+        const double measured = a380x_fctl_clamp((fctl.tail_gap-gap)/dt,-6,6);
+        fctl.tail_closing = a380x_fctl_lag(fctl.tail_closing, measured, .12, dt);
+        in->tail_geometry_valid = !in->nose_on_ground;
+        in->tail_clearance_m = gap;
+        in->tail_closing_m_s = fctl.tail_closing;
+    } else fctl.tail_closing = 0;
+    fctl.tail_history = 1;
+    fctl.tail_gap = gap; fctl.tail_origin = origin;
+    return;
+invalid:
+    fctl.tail_history = 0;
 }
 
 static void fctl_plane_loaded(void)
@@ -210,30 +291,78 @@ static void fctl_log_changes(void)
 }
 
 /* After update_guidance (the AP decided and wrote its yoke orders) and before the next physics step. */
-static void fctl_update(float dt)
+static void fctl_update(float dt, int takeoff_power)
 {
     A380XFctlInputs *in = &fctl.in;
     float value[81] = {0};
     int avail[81] = {0};
-    int replay, paused, bp, foreign_art, foreign_steer, k;
+    int replay, paused, bp, foreign_art, foreign_steer, k, rotation_channel, adr_source = -1;
     if (!fctl.ready || !plugin_enabled) return;
     if (!fctl.gears_known) fctl_find_gears();
     replay = fctl_rawi(FCTLR_REPLAY) != 0; paused = fctl_rawi(FCTLR_PAUSED) != 0;
-    if (replay) { fctl_release_artstab(); fctl_release_steering(); return; }
+    if (replay) {
+        fctl_release_artstab(); fctl_release_steering();
+        fctl.core.rotation_active = fctl.core.rotation_handover = fctl.out.rotation_active = 0;
+        fctl.core.last_ground_pitch = 0.0;
+        fctl.core.yaw_auth = fctl.core.yaw_beta_int = fctl.core.yaw_demand = 0.0;
+        fctl.out.beta_active = 0;
+        fctl.flight_time_known = fctl.tail_history = 0;
+        return;
+    }
     if (!fctl.bp_started) fctl.bp_started = XPLMFindDataRef("bp/started");
     if (!fctl.bp_connected) fctl.bp_connected = XPLMFindDataRef("bp/connected");
     bp = (fctl.bp_started && XPLMGetDatai(fctl.bp_started)) || (fctl.bp_connected && XPLMGetDatai(fctl.bp_connected));
 
     memset(in, 0, sizeof(*in));
     in->dt = paused || !isfinite(dt) ? 0.0 : fmin(fmax(dt, 0.0f), 0.25f);
+    /* The SDK flight-loop argument is wall time. Rotation's slew and integral
+     * must track the physics clock when X-Plane is running below real time. */
+    if (fctl.raw[FCTLR_FLIGHT_TIME]) {
+        double now = fctl_rawf(FCTLR_FLIGHT_TIME);
+        double elapsed = now - fctl.last_flight_time;
+        in->rotation_clock_valid = 1;
+        if (!paused && fctl.flight_time_known && elapsed > 0.0 && elapsed <= 0.25)
+            in->rotation_dt = elapsed;
+        fctl.flight_time_known = isfinite(now) && now >= 0.0;
+        fctl.last_flight_time = now;
+    }
     in->enabled = fctl.laws_on;
     in->powered = guidance_inputs.powered;
-    in->adr_valid = refs.side[0].air_valid || refs.side[1].air_valid;
-    in->ir_valid = refs.side[0].attitude_valid || refs.side[1].attitude_valid;
+    /* PRIM availability is not tied to what either PFD elects to display.
+     * ADR1 retains the nominal input path. On failure, select one independent
+     * valid ADR and keep its IAS, Mach and alpha together. The simulator models
+     * three ADRs, not a fourth independent ISIS input or an ADR voter. */
+    for (k = 0; k < 3; ++k) {
+        const AdirsSample *a = &adirs_sample[k];
+        if (adr_source < 0 && adirs.unit[k].adr_valid &&
+            isfinite(a->ias) && isfinite(a->mach) && isfinite(a->alpha))
+            adr_source = k;
+        if (adirs.unit[k].attitude_valid) in->ir_valid = 1;
+    }
+    in->adr_valid = adr_source >= 0;
     in->on_ground = fctl_rawi(FCTLR_ON_GROUND) != 0;
+    in->go_around_power = takeoff_power;
+    fctl_contact_sample(in);
+    foreign_art = fctl.raw[FCTLR_OVR_ART] && XPLMGetDatai(fctl.raw[FCTLR_OVR_ART]) && !fctl.own_artstab;
+    /* Rotation uses the installed aircraft's pitch-only FC orders while its
+     * stock FBW setting remains unchanged. Yield to a second pilot or surface
+     * controller; never take a joystick, stock AP or surface override lease. */
+    rotation_channel = !foreign_art && !fctl_rawi(FCTLR_OVR_SURF) && !fctl_rawi(FCTLR_OVR_ALL)
+        && fctl.raw[FCTLR_FC_P] && fctl.raw[FCTLR_FC_P_RIGHT] && fctl.raw[FCTLR_FO_P]
+        && in->rotation_clock_valid && fabsf(fctl_rawf(FCTLR_FO_P)) < 0.025f;
+    in->takeoff_power = takeoff_power && rotation_channel;
+    if (!rotation_channel) fctl.core.rotation_active = fctl.core.rotation_handover = 0;
+    if (rotation_channel && !in->on_ground && fctl.core.rotation_active && in->dt > 0)
+        fctl.core.rotation_order = a380x_fctl_clamp(
+            a380x_fctl_finite(fctl_rawf(FCTLR_FC_P), fctl.core.rotation_order), -1.0, 1.0);
     /* The AP flies (native guidance via the yoke override, or X-Plane's servos): the law's corrections are 0. */
     in->ap_pitch_roll = ((guidance.ap1 || guidance.ap2) && (fcu.own_pitch || fcu.own_roll)) || xpap_servos_active();
     in->ap_yaw = fcu.own_yaw;
+    in->beta_deg = fctl_rawf(FCTLR_BETA);
+    in->yaw_channel_valid = !foreign_art && !fctl_rawi(FCTLR_OVR_SURF) &&
+        !fctl_rawi(FCTLR_OVR_ALL) && fctl.raw[FCTLR_BETA] && fctl.raw[FCTLR_FO_H] &&
+        fctl.raw[FCTLR_FC_H] && XPLMCanWriteDataRef(fctl.raw[FCTLR_FC_H]) &&
+        in->rotation_clock_valid && fabsf(fctl_rawf(FCTLR_FO_H)) < .025f;
     in->ap_pitch = guidance.pitch_servo; in->ap_roll = guidance.roll_servo;
     in->stick_pitch = fctl_rawf(FCTLR_YOKE_P); in->stick_roll = fctl_rawf(FCTLR_YOKE_R); in->pedals = fctl_rawf(FCTLR_YOKE_H);
     if (fctl.raw[FCTLR_JOY_AVAIL] && fctl.raw[FCTLR_JOY_VALUE]) {   /* int[81] / float[81], indexed by joy use */
@@ -250,22 +379,71 @@ static void fctl_update(float dt)
     in->ias_kt = fctl_rawf(FCTLR_IAS); in->tas_kt = fctl_rawf(FCTLR_TAS) * 1.9438444924;
     in->gs_kt = fctl_rawf(FCTLR_GS) * 1.9438444924; in->mach = fctl_rawf(FCTLR_MACH); in->vs_fpm = fctl_rawf(FCTLR_VS);
     in->pitch_deg = fctl_rawf(FCTLR_THETA); in->roll_deg = fctl_rawf(FCTLR_PHI); in->alpha_deg = fctl_rawf(FCTLR_ALPHA);
+    if (adr_source > 0 || (adr_source == 0 &&
+        (!isfinite(in->ias_kt) || !isfinite(in->mach) || !isfinite(in->alpha_deg)))) {
+        in->ias_kt = adirs_sample[adr_source].ias;
+        in->mach = adirs_sample[adr_source].mach;
+        in->alpha_deg = adirs_sample[adr_source].alpha;
+    }
+    in->ir_valid = in->ir_valid && isfinite(in->pitch_deg) && isfinite(in->roll_deg);
     in->q_dps = fctl_rawf(FCTLR_Q); in->p_dps = fctl_rawf(FCTLR_P); in->r_dps = fctl_rawf(FCTLR_R); in->nz = fctl_rawf(FCTLR_NZ);
     in->ra_valid = refs.side[0].radio_altitude_valid; in->ra_ft = refs.side[0].radio_altitude_value;
     in->flap_index = pfd_aircraft.flap_handle_index;
     in->vmo_kt = fctl_rawf(FCTLR_VNE); in->mmo = fctl_rawf(FCTLR_MMO);
-    a380x_fctl_step(&fctl.core, in, &fctl.out);
+    fctl_tail_sample(in);
+    {
+        int rotating = fctl.out.rotation_active, tail_limited = fctl.out.rotation_tail_limited;
+        a380x_fctl_step(&fctl.core, in, &fctl.out);
+        if (!rotating && fctl.out.rotation_active) afs_log("FBW takeoff rotation pitch-rate law ACTIVE");
+        if (rotating && !fctl.out.rotation_active) afs_log("FBW takeoff rotation pitch-rate law EXIT");
+        if (!tail_limited && fctl.out.rotation_tail_limited)
+            afs_log("FBW takeoff tail clearance limit (gap %.2f m, closure %.2f m/s)",
+                    in->tail_clearance_m, in->tail_closing_m_s);
+    }
     fctl_link.alpha_floor = fctl.out.alpha_floor;
     fctl_link.alpha_prot = (fctl.out.protections & A380X_FCTL_PROT_ALPHA) != 0;
     fctl_link.ready = 1;
 
     /* ---- flight laws through the artificial-stability channel ---- */
-    foreign_art = fctl.raw[FCTLR_OVR_ART] && XPLMGetDatai(fctl.raw[FCTLR_OVR_ART]) && !fctl.own_artstab;
     if (fctl.out.active && !foreign_art) {
         if (!fctl.own_artstab) { XPLMSetDatai(fctl.raw[FCTLR_OVR_ART], 1); fctl.own_artstab = 1; }
-        XPLMSetDataf(fctl.raw[FCTLR_ART_P], (float)fctl.out.artstab_pitch);
+        int manual_rotation = rotation_channel && in->rotation_dt > 0 &&
+            !in->ap_pitch_roll && (fctl.out.rotation_active || fctl.core.rotation_handover);
+        XPLMSetDataf(fctl.raw[FCTLR_ART_P], manual_rotation ? 0.0f : (float)fctl.out.artstab_pitch);
+        if (manual_rotation) {
+            /* In the parked 12.4.4 phase test, physics moved an injected FC
+             * order back toward pilot order by .10050 at .05025 sim s. Invert
+             * only this bounded step; let stock own the controls after blend. */
+            double pilot = a380x_fctl_clamp(a380x_fctl_finite(in->stick_pitch, 0), -1, 1);
+            double order = fctl.out.pitch;
+            double bias;
+            if (fctl.core.rotation_handover) {
+                double w = (fctl.core.blend - fctl.core.rotation_blend_start) /
+                    (1.0 - fctl.core.rotation_blend_start);
+                order = (1.0 - w) * fctl.core.rotation_order + w * pilot;
+            }
+            bias = a380x_fctl_tuning.rotation.actuator_reversion_per_s * in->rotation_dt;
+            if (fabs(order - pilot) > .002) order += copysign(bias, order - pilot);
+            order = a380x_fctl_clamp(order, -1, 1);
+            XPLMSetDataf(fctl.raw[FCTLR_FC_P], (float)order);
+            XPLMSetDataf(fctl.raw[FCTLR_FC_P_RIGHT], (float)order);
+        }
         XPLMSetDataf(fctl.raw[FCTLR_ART_R], (float)fctl.out.artstab_roll);
-        XPLMSetDataf(fctl.raw[FCTLR_ART_H], (float)fctl.out.artstab_yaw);
+        /* In mode 2 the physics frames replaced the beta loop's artstab
+         * request. Deliver the total yaw order through the yaw-only FC slot;
+         * the installed airframe still allocates the individual surfaces. */
+        const int manual_beta = in->yaw_channel_valid && fctl.out.beta_active;
+        XPLMSetDataf(fctl.raw[FCTLR_ART_H], manual_beta ? 0.0f : (float)fctl.out.artstab_yaw);
+        if (manual_beta && in->rotation_dt > 0.0) {
+            /* On the stock mode-2 fixture, heading FC reverts toward the
+             * pilot's order by 0.1005 at a 0.05025 s physics step. Invert that
+             * one step, not the beta gains or the rudder allocation. */
+            double pedal = a380x_fctl_clamp(a380x_fctl_finite(in->pedals, 0), -1, 1);
+            double order = fctl.out.yaw;
+            const double bias = a380x_fctl_tuning.yaw.actuator_reversion_per_s * in->rotation_dt;
+            if (fabs(order - pedal) > .002) order += copysign(bias, order - pedal);
+            XPLMSetDataf(fctl.raw[FCTLR_FC_H], (float)a380x_fctl_clamp(order, -1, 1));
+        }
     } else fctl_release_artstab();
     /* Auto-trim within the ACF stabiliser range (+ nose up = trim up limit). */
     if (fctl.out.auto_trim && fctl.raw[FCTLR_TRIM] && in->dt > 0) {
@@ -294,6 +472,7 @@ static void fctl_shutdown(void)
 {
     int i;
     if (fctl.ready) fctl_release_controls();
+    if (fctl.tail_probe) { XPLMDestroyProbe(fctl.tail_probe); fctl.tail_probe = NULL; }
     for (i = 0; i < FCTLC_COUNT; ++i) if (fctl.command[i]) {
         XPLMUnregisterCommandHandler(fctl.command[i], fctl_command_handler, 1, (void *)(intptr_t)i);
         fctl.command[i] = NULL;
@@ -334,6 +513,7 @@ static int fctl_init(void)
     fctl.laws_on = fctl.steer_on = 1;
     fctl.ready = 1;
     fctl_find_gears();
+    fctl.tail_probe = XPLMCreateProbe(xplm_ProbeY);
     XPLMDebugString("A380X FBW: native normal law (pitch nz demand + auto-trim, roll rate, protections) and "
                     "nosewheel/body-wheel steering ready\n");
     return 1;
