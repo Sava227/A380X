@@ -229,6 +229,8 @@ static void aurals_update_frame(float dt)
     in.capability_downgrade = guidance.land.capability_downgrade;
     in.seatbelt_valid = aur.seatbelt != NULL;
     in.seatbelt_sign = aur.seatbelt ? XPLMGetDatai(aur.seatbelt) : 0;
+    in.time_marker = fmsa_time_marker_pulse;   /* FMS TIME MARKER reached with the aural option */
+    fmsa_time_marker_pulse = 0;
     /* TAWS look-ahead (a380x_terrain_adapter.inc, previous frame): warning = PULL UP loop, caution =
      * optional TERRAIN AHEAD; GPWS SYS OFF inhibits the GPWS modes 1/2. */
     in.taws_warning = nd_data.taws_warning;

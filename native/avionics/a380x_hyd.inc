@@ -11,6 +11,7 @@
  * Unity-build include of a380x_avionics.c, after a380x_ovhd_lamps.inc, a380x_center_right.inc and
  * a380x_fms_adapter.inc, before a380x_fws_adapter.inc.
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
 #include "a380x_hyd.h"
 #include "a380x_hyd_view.h"
 #define A380X_HYD_ADAPTER 1
@@ -358,6 +359,16 @@ static void hyda_update(float wall_dt)
         a380x_hyd_view.sys_sw[k] = c->sys_sw;
     }
     a380x_hyd_view.available = 1;
+    if (wasm_owned(A380X_WASM_OWNS_HYDRAULICS)) {
+        /* FlyByWire's GREEN / YELLOW systems (systems.wasm) are the aircraft's pressures; the C model keeps the
+         * overhead legends. Pressure switches as the C model's (3700 on, 2900 off). */
+        static const char *const fbw_psi[2] = {"A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE", "A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE"};
+        for (k = 0; k < 2; ++k) {
+            double psi = wasm_get_lvar(fbw_psi[k], a380x_hyd_view.psi[k]);
+            a380x_hyd_view.psi[k] = isfinite(psi) && psi > 0.0 ? psi : 0.0;
+            a380x_hyd_view.sys_sw[k] = a380x_hyd_view.psi[k] > 3700.0 || (a380x_hyd_view.sys_sw[k] && a380x_hyd_view.psi[k] > 2900.0);
+        }
+    }
     for (e = 0; e < 4; ++e) {
         hyda.edp_active[2 * e] = h->edp_active[e][0]; hyda.edp_active[2 * e + 1] = h->edp_active[e][1];
         hyda.edp_fault[2 * e] = h->edp_fault[e][0]; hyda.edp_fault[2 * e + 1] = h->edp_fault[e][1];
@@ -379,15 +390,20 @@ static void hyda_update(float wall_dt)
 
     /* ---- X-Plane's native pumps (the flight model's gear, brakes, steering, flaps) */
     if (hyda.native_bridge) {
-        int want[4], have[4];
+        int want[4], have[4], fbw = wasm_owned(A380X_WASM_OWNS_HYDRAULICS);
+        /* FlyByWire's pressures run X-Plane's pumps: engines 1-2 and electric pump 1 = GREEN, 3-4 and 2 = YELLOW */
+        int fbw_up[2] = { a380x_hyd_view.psi[0] > 1450.0, a380x_hyd_view.psi[1] > 1450.0 };
         if (hyda.refs[HR_ENGINE_PUMP] && XPLMGetDatavi(hyda.refs[HR_ENGINE_PUMP], have, 0, 4) == 4) {
             int change = 0;
-            for (e = 0; e < 4; ++e) { want[e] = h->native_engine_pump[e]; if ((have[e] != 0) != want[e]) change = 1; }
+            for (e = 0; e < 4; ++e) {
+                want[e] = fbw ? fbw_up[e < 2 ? 0 : 1] : h->native_engine_pump[e];
+                if ((have[e] != 0) != want[e]) change = 1;
+            }
             if (change) XPLMSetDatavi(hyda.refs[HR_ENGINE_PUMP], want, 0, 4);
         }
         /* the ACCUS REINFLATE pb (a380x_center_right.inc) also runs electric pump 1 for the brake accumulator */
-        want[0] = h->native_elec_pump[0] || center_right.reinflate_active;
-        want[1] = h->native_elec_pump[1];
+        want[0] = (fbw ? fbw_up[0] : h->native_elec_pump[0]) || center_right.reinflate_active;
+        want[1] = fbw ? fbw_up[1] : h->native_elec_pump[1];
         if (hyda.refs[HR_EPUMP1] && (XPLMGetDatai(hyda.refs[HR_EPUMP1]) != 0) != want[0]) XPLMSetDatai(hyda.refs[HR_EPUMP1], want[0]);
         if (hyda.refs[HR_EPUMP2] && (XPLMGetDatai(hyda.refs[HR_EPUMP2]) != 0) != want[1]) XPLMSetDatai(hyda.refs[HR_EPUMP2], want[1]);
     }

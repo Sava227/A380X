@@ -10,7 +10,7 @@
 
 #include <string.h>
 
-_Static_assert(MFD_MSG_COUNT == 41 + 26 + 27, "NX (41) + fictional (26) + ATCCOM (27) messages");
+_Static_assert(MFD_MSG_COUNT == 41 + 8 + 26 + 27, "NX (41) + FCOM (8) + fictional (26) + ATCCOM (27) messages");
 
 /* clang-format off */
 const MfdMsgDef mfd_msg_defs[MFD_MSG_COUNT] = {
@@ -56,6 +56,14 @@ const MfdMsgDef mfd_msg_defs[MFD_MSG_COUNT] = {
     [MFD_MSG_SQWK_CODE_NOT_VALID]          = {"SQWK CODE NOT VALID", 0, 0, NULL},
     [MFD_MSG_LRC_IN_USE]                   = {"LRC MODE IN USE", 0, 0, NULL},
     [MFD_MSG_LAT_DISCONTINUITY_AHEAD]      = {"LATERAL DISCONTINUITY AHEAD", 1, 1, NULL},
+    [MFD_MSG_MACH_SEGMENT_DELETED]         = {"MACH SEGMENT DELETED", 1, 0, NULL},
+    [MFD_MSG_TIME_MARKER_REACHED]          = {"TIME MARKER REACHED", 1, 0, NULL},
+    [MFD_MSG_RTA_DELETED]                  = {"RTA DELETED", 1, 0, NULL},
+    [MFD_MSG_TIME_ERROR_AT]                = {"TIME ERROR AT XXXX", 1, 0, "XXXX"},
+    [MFD_MSG_CHECK_EO_SPD_SETTING]         = {"CHECK EO SPD SETTING", 1, 1, NULL},
+    [MFD_MSG_ADJUSTING_SPD_RTA]            = {"ADJUSTING SPD DUE TO RTA", 1, 0, NULL},
+    [MFD_MSG_DRAFT_WIND_INSERTED]          = {"DRAFT WIND INSERTED", 0, 0, NULL},
+    [MFD_MSG_TIME_TO_EXIT]                 = {"TIME TO EXIT", 1, 1, NULL},
 
     /* NXFictionalMessages (MSG:124-151) */
     [MFD_MSG_NOT_YET_IMPLEMENTED]          = {"NOT YET IMPLEMENTED", 0, 0, NULL},

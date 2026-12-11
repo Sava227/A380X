@@ -22,14 +22,16 @@ SDK = ROOT / 'build/sdk/SDK/CHeaders/XPLM'
 JSC = Path('/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc')
 VIEWS = ('home', 'ofp', 'ground/doors', 'ground/services', 'ground/push', 'loading/payload', 'loading/fuel',
          'loading/wb', 'cabin', 'flight/perf', 'flight/nav', 'flight/comms', 'ops/checklists', 'ops/presets',
-         'failures', 'aircraft', 'settings/general', 'settings/sounds')
+         'failures', 'aircraft', 'announce/pilot', 'announce/purser', 'announce/ground', 'settings/general',
+         'settings/sounds')
 LOCAL_VERBS = {'~clock', '~doormode', '~filter', '~kp', 'openchecklist'}
 
 
 def native_verbs():
     source = (NATIVE / 'a380x_efb_web.inc').read_text()
     body = source[source.index('static int efb_execute('):source.index('void a380x_efb_web_action(')]
-    return set(re.findall(r'!strcmp\(v, "([a-z_]+)"\)', body))
+    announce = (NATIVE / 'a380x_efb_announce.inc').read_text()   # pa / pastop / purser (efb_ann_action)
+    return set(re.findall(r'!strcmp\(v, "([a-z_]+)"\)', body)) | set(re.findall(r'!strcmp\(a->verb, "([a-z_]+)"\)', announce))
 
 
 def build_frames(directory):

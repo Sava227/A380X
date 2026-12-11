@@ -140,6 +140,8 @@ void a380x_fpln_init(A380XFlightPlans *fp, A380XNavdata *nav)
     memset(fp, 0, sizeof *fp);
     fp->nav = nav;
     for (int i = 0; i < A380X_PLAN_COUNT; i++) plan_init(&fp->plan[i]);
+    for (int i = 0; i < 4; i++) fp->time_marker_utc[i] = NAN;
+    for (int i = 0; i < 2; i++) fp->etp.wdir[i] = fp->etp.wspd[i] = NAN;
 }
 A380XFlightPlans *a380x_fpln_create(A380XNavdata *nav)
 {
@@ -156,6 +158,8 @@ void a380x_fpln_reset(A380XFlightPlans *fp)
         fp->plan[i].version = v;
     }
     fp->pilot_wpt_seq = 0;
+    fp->wind_draft.active = 0;
+    for (int i = 0; i < 4; i++) { fp->time_marker_utc[i] = NAN; fp->time_marker_aural[i] = 0; }
 }
 
 static int valid_plan(int p) { return p >= 0 && p < A380X_PLAN_COUNT && p != A380X_PLAN_UPLINK; }
@@ -923,6 +927,8 @@ static void route_db_info(A380XFlightPlans *fp, A380XFplnRoute *r)
     if (r->dest_icao[0] && a380x_nav_airport_info(fp->nav, r->dest_icao, &a)) { r->db_trans_level_ft = a.trans_level_ft; r->dest_elev_ft = a.elev_ft; }
 }
 
+static int offset_find(const A380XFplnRoute *r, const char *ident, int from, int to);
+
 void a380x_fpln_recompute(A380XFlightPlans *fp, int plan)
 {
     if (!fp || plan < 0 || plan >= A380X_PLAN_COUNT) return;
@@ -940,6 +946,413 @@ void a380x_fpln_recompute(A380XFlightPlans *fp, int plan)
     if (p->pri.count == 0) p->active_leg_index = -1;
     else if (p->active_leg_index >= p->pri.count) p->active_leg_index = p->pri.count - 1;
     else if (p->active_leg_index < 0) p->active_leg_index = p->pri.count > 1 ? 1 : 0;
+    { int s, e; if (p->offset.valid && !a380x_fpln_offset_range(p, &s, &e)) memset(&p->offset, 0, sizeof p->offset); }
+    { int s, e; if (p->cms.valid && !a380x_fpln_cms_range(p, &s, &e)) memset(&p->cms, 0, sizeof p->cms); }
+    if (p->rta.valid && a380x_fpln_rta_leg(p) < 0 && p->active_leg_index >= 0) memset(&p->rta, 0, sizeof p->rta);
+}
+
+/* ============================================================================================ */
+/* CMS (FCOM DSC-22-FMS-10-40-60, FMS-20-30 VERT REV CMS panel)                                 */
+/* ============================================================================================ */
+
+int a380x_fpln_cms_leg_ok(const A380XFplnRoute *r, int idx)
+{
+    if (!r || idx < 0 || idx >= r->count || !is_leg(&r->el[idx])) return 0;
+    if (r->destination_leg_index >= 0 && idx >= r->destination_leg_index) return 0;
+    return a380x_fpln_segment_class(r->el[idx].segment) == A380X_SEGCLASS_ENROUTE;
+}
+
+int a380x_fpln_cms_range(const A380XFplnPlan *p, int *start, int *end)
+{
+    const A380XFplnRoute *r;
+    int s, e, i, last;
+    if (!p || !p->exists || !p->cms.valid) return 0;
+    r = &p->pri;
+    last = r->destination_leg_index >= 0 ? r->destination_leg_index - 1 : r->count - 1;
+    s = offset_find(r, p->cms.start_ident, 0, last);
+    if (s < 0 || !a380x_fpln_cms_leg_ok(r, s)) return 0;
+    e = offset_find(r, p->cms.end_ident, s + 1, last);
+    if (e < 0 || e < p->active_leg_index) return 0;
+    for (i = s + 1; i <= e; ++i) if (is_leg(&r->el[i]) && !a380x_fpln_cms_leg_ok(r, i)) return 0;
+    if (start) *start = s;
+    if (end) *end = e;
+    return 1;
+}
+
+int a380x_fpln_set_cms(A380XFlightPlans *fp, int plan, const A380XFplnCms *c)
+{
+    int err, s, e;
+    A380XFplnPlan *p = begin_edit(fp, plan, &err);
+    if (!p) return err;
+    if (!c || !c->valid) {
+        if (!p->cms.valid) return 0;
+        memset(&p->cms, 0, sizeof p->cms);
+    } else {
+        if (!(c->mach >= 0.295f && c->mach <= 0.895f)) return A380X_FPLN_E_ARG;
+        p->cms = *c;
+        p->cms.mach = roundf(c->mach * 100.0f) / 100.0f;
+        if (!a380x_fpln_cms_range(p, &s, &e)) return A380X_FPLN_E_NOT_ALLOWED;
+    }
+    commit_edit(fp, plan);
+    return 0;
+}
+
+int a380x_fpln_rta_leg_ok(const A380XFplnPlan *p, int idx)
+{
+    const A380XFplnRoute *r;
+    if (!p || !p->exists) return 0;
+    r = &p->pri;
+    if (idx <= 0 || idx >= r->count || !is_leg(&r->el[idx])) return 0;
+    if (r->first_missed_appr_index >= 0 && idx >= r->first_missed_appr_index) return 0;
+    return idx >= p->active_leg_index && idx != a380x_fpln_from_leg_index(p);
+}
+
+int a380x_fpln_rta_leg(const A380XFplnPlan *p)
+{
+    if (!p || !p->rta.valid) return -1;
+    int i = offset_find(&p->pri, p->rta.ident, p->active_leg_index < 0 ? 0 : p->active_leg_index, p->pri.count - 1);
+    return i >= 0 && a380x_fpln_rta_leg_ok(p, i) ? i : -1;
+}
+
+int a380x_fpln_set_rta(A380XFlightPlans *fp, int plan, const A380XFplnRta *r)
+{
+    int err;
+    A380XFplnPlan *p = begin_edit(fp, plan, &err);
+    if (!p) return err;
+    if (!r || !r->valid) {
+        if (!p->rta.valid) return 0;
+        memset(&p->rta, 0, sizeof p->rta);
+    } else {
+        if (!(r->utc_s >= 0.0 && r->utc_s < 86400.0) || r->type < 0 || r->type > 2) return A380X_FPLN_E_ARG;
+        p->rta = *r;   /* a second RTA replaces the first one */
+        if (a380x_fpln_rta_leg(p) < 0) return A380X_FPLN_E_NOT_ALLOWED;
+    }
+    commit_edit(fp, plan);
+    return 0;
+}
+
+int a380x_fpln_delete_active_rta(A380XFlightPlans *fp)
+{
+    int n = 0, i;
+    static const int plans[2] = {A380X_PLAN_ACTIVE, A380X_PLAN_TEMPORARY};
+    if (!fp) return 0;
+    for (i = 0; i < 2; ++i)
+        if (fp->plan[plans[i]].exists && fp->plan[plans[i]].rta.valid) {
+            memset(&fp->plan[plans[i]].rta, 0, sizeof fp->plan[plans[i]].rta);
+            fp->plan[plans[i]].version++;
+            n = 1;
+        }
+    return n;
+}
+
+int a380x_fpln_delete_active_cms(A380XFlightPlans *fp)
+{
+    int n = 0, i;
+    static const int plans[2] = {A380X_PLAN_ACTIVE, A380X_PLAN_TEMPORARY};
+    if (!fp) return 0;
+    for (i = 0; i < 2; ++i)
+        if (fp->plan[plans[i]].exists && fp->plan[plans[i]].cms.valid) {
+            memset(&fp->plan[plans[i]].cms, 0, sizeof fp->plan[plans[i]].cms);
+            fp->plan[plans[i]].version++;
+            n = 1;
+        }
+    return n;
+}
+
+/* ============================================================================================ */
+/* OFFSET (FCOM DSC-22-FMS-10-40-50, FMS-20-30 OFFSET page)                                     */
+/* ============================================================================================ */
+
+/* ============================================================================================ */
+/* WINDS                                                                                        */
+/* ============================================================================================ */
+
+static int crz_leg(const A380XFplnRoute *r, int i)
+{
+    return i >= 0 && i < r->count && is_leg(&r->el[i]) && a380x_fpln_segment_class(r->el[i].segment) == A380X_SEGCLASS_ENROUTE &&
+           (r->destination_leg_index < 0 || i < r->destination_leg_index);
+}
+
+int a380x_fpln_crz_wind(const A380XFplnPlan *p, int leg, int level, float *dir, float *spd, int *entered_here)
+{
+    int i;
+    if (entered_here) *entered_here = 0;
+    if (!p || level < 0 || level > 3 || !p->winds.crz_level_valid[level] || !crz_leg(&p->pri, leg)) return 0;
+    for (i = leg; i >= 0; --i) {
+        if (!crz_leg(&p->pri, i)) continue;
+        if (p->pri.el[i].crz_wind[level].entered) {
+            if (dir) *dir = p->pri.el[i].crz_wind[level].dir_true;
+            if (spd) *spd = p->pri.el[i].crz_wind[level].spd_kt;
+            if (entered_here) *entered_here = i == leg;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+float a380x_fpln_crz_sat(const A380XFplnPlan *p, int leg, int *entered_here)
+{
+    int i;
+    if (entered_here) *entered_here = 0;
+    if (!p || !p->winds.sat_level_valid) return NAN;
+    for (i = leg; i >= 0; --i)
+        if (crz_leg(&p->pri, i) && p->pri.el[i].sat_entered) {
+            if (entered_here) *entered_here = i == leg;
+            return p->pri.el[i].sat_c;
+        }
+    return NAN;
+}
+
+/* vector interpolation of two winds (dir true, kt) */
+static void wind_mix(double d0, double s0, double d1, double s1, double f, double *dir, double *spd)
+{
+    double u = (1 - f) * s0 * sin(d0 * 0.017453292519943295) + f * s1 * sin(d1 * 0.017453292519943295);
+    double v = (1 - f) * s0 * cos(d0 * 0.017453292519943295) + f * s1 * cos(d1 * 0.017453292519943295);
+    *spd = sqrt(u * u + v * v);
+    *dir = a380x_geo_norm360(atan2(u, v) / 0.017453292519943295);
+}
+
+/* climb / descent: interpolated between entries; below the lowest from zero at the ground (a GND entry
+ * is the ground wind); above the highest the highest (FCOM DSC-22-FMS-10-40-30). */
+static int wind_profile(const A380XFplnWindEntry *e, double alt, double *dir, double *spd)
+{
+    int i, n = 0, lo = -1, hi = -1;
+    for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i) {
+        if (!e[i].valid || !isfinite(e[i].dir_true) || !isfinite(e[i].spd_kt)) continue;
+        n++;
+        if (e[i].alt_ft <= alt && (lo < 0 || e[i].alt_ft > e[lo].alt_ft)) lo = i;
+        if (e[i].alt_ft >= alt && (hi < 0 || e[i].alt_ft < e[hi].alt_ft)) hi = i;
+    }
+    if (!n) return 0;
+    if (lo < 0) {
+        double f = e[hi].alt_ft > 0 ? fmax(0.0, alt) / e[hi].alt_ft : 1.0;
+        wind_mix(e[hi].dir_true, 0.0, e[hi].dir_true, e[hi].spd_kt, f, dir, spd);
+    } else if (hi < 0 || hi == lo) {
+        *dir = e[lo].dir_true; *spd = e[lo].spd_kt;
+    } else {
+        wind_mix(e[lo].dir_true, e[lo].spd_kt, e[hi].dir_true, e[hi].spd_kt,
+                 (alt - e[lo].alt_ft) / (e[hi].alt_ft - e[lo].alt_ft), dir, spd);
+    }
+    return 1;
+}
+
+int a380x_fpln_wind_forecast(const A380XFplnPlan *p, int leg, double alt_ft, int regime, double *dir, double *spd)
+{
+    int j, lo = -1, hi = -1;
+    float d[4], s[4];
+    if (!p) return 0;
+    if (regime == 0) return wind_profile(p->winds.clb, alt_ft, dir, spd);
+    if (regime == 2) return wind_profile(p->winds.des, alt_ft, dir, spd);
+    /* cruise: the waypoint's levels, interpolated; outside them the nearest level */
+    for (j = 0; j < 4; ++j) {
+        if (!a380x_fpln_crz_wind(p, leg, j, &d[j], &s[j], NULL)) continue;
+        if (p->winds.crz_level_ft[j] <= alt_ft && (lo < 0 || p->winds.crz_level_ft[j] > p->winds.crz_level_ft[lo])) lo = j;
+        if (p->winds.crz_level_ft[j] >= alt_ft && (hi < 0 || p->winds.crz_level_ft[j] < p->winds.crz_level_ft[hi])) hi = j;
+    }
+    if (lo < 0 && hi < 0) return 0;
+    if (lo < 0) lo = hi;
+    if (hi < 0) hi = lo;
+    if (hi == lo) { *dir = d[lo]; *spd = s[lo]; return 1; }
+    wind_mix(d[lo], s[lo], d[hi], s[hi], (alt_ft - p->winds.crz_level_ft[lo]) / (p->winds.crz_level_ft[hi] - p->winds.crz_level_ft[lo]), dir, spd);
+    return 1;
+}
+
+void a380x_fpln_wind_draft_begin(A380XFlightPlans *fp, int plan)
+{
+    const A380XFplnPlan *p = a380x_fpln_plan(fp, plan);
+    int i, j;
+    if (!p || (fp->wind_draft.active && fp->wind_draft.plan == plan)) return;
+    memset(&fp->wind_draft, 0, sizeof fp->wind_draft);
+    fp->wind_draft.active = 1;
+    fp->wind_draft.plan = plan;
+    fp->wind_draft.w = p->winds;
+    for (i = 0; i < p->pri.count; ++i) {
+        for (j = 0; j < 4; ++j) {
+            fp->wind_draft.leg[i][j].entered = p->pri.el[i].crz_wind[j].entered;
+            fp->wind_draft.leg[i][j].dir_true = p->pri.el[i].crz_wind[j].dir_true;
+            fp->wind_draft.leg[i][j].spd_kt = p->pri.el[i].crz_wind[j].spd_kt;
+        }
+        fp->wind_draft.sat_e[i] = p->pri.el[i].sat_entered;
+        fp->wind_draft.sat_c[i] = p->pri.el[i].sat_c;
+    }
+}
+
+static void wind_draft_to(A380XFlightPlans *fp, A380XFplnPlan *p)
+{
+    int i, j;
+    p->winds = fp->wind_draft.w;
+    for (i = 0; i < p->pri.count; ++i) {
+        for (j = 0; j < 4; ++j) {
+            p->pri.el[i].crz_wind[j].entered = fp->wind_draft.leg[i][j].entered;
+            p->pri.el[i].crz_wind[j].dir_true = fp->wind_draft.leg[i][j].dir_true;
+            p->pri.el[i].crz_wind[j].spd_kt = fp->wind_draft.leg[i][j].spd_kt;
+        }
+        p->pri.el[i].sat_entered = fp->wind_draft.sat_e[i];
+        p->pri.el[i].sat_c = fp->wind_draft.sat_c[i];
+    }
+    p->version++;
+}
+
+int a380x_fpln_wind_draft_insert(A380XFlightPlans *fp)
+{
+    int pl;
+    if (!fp || !fp->wind_draft.active) return 0;
+    pl = fp->wind_draft.plan;
+    if (pl >= 0 && pl < A380X_PLAN_COUNT && fp->plan[pl].exists) {
+        wind_draft_to(fp, &fp->plan[pl]);
+        /* the draft follows the legs of its plan: a TMPY of the same route gets them too */
+        if (pl == A380X_PLAN_ACTIVE && fp->plan[A380X_PLAN_TEMPORARY].exists &&
+            fp->plan[A380X_PLAN_TEMPORARY].pri.count == fp->plan[pl].pri.count)
+            wind_draft_to(fp, &fp->plan[A380X_PLAN_TEMPORARY]);
+    }
+    fp->wind_draft.active = 0;
+    return 1;
+}
+
+void a380x_fpln_wind_draft_cancel(A380XFlightPlans *fp) { if (fp) fp->wind_draft.active = 0; }
+
+/* ============================================================================================ */
+/* PILOT STORED ELEMENTS                                                                        */
+/* ============================================================================================ */
+
+int a380x_pilot_find(const A380XFlightPlans *fp, const char *ident, double *lat, double *lon)
+{
+    int i;
+    if (!fp || !ident || !ident[0]) return 0;
+    for (i = 0; i < fp->pilot.n_wpt; ++i)
+        if (!strcmp(fp->pilot.wpt[i].ident, ident)) { *lat = fp->pilot.wpt[i].lat; *lon = fp->pilot.wpt[i].lon; return 1; }
+    for (i = 0; i < fp->pilot.n_navaid; ++i)
+        if (!strcmp(fp->pilot.navaid[i].ident, ident)) { *lat = fp->pilot.navaid[i].lat; *lon = fp->pilot.navaid[i].lon; return 1; }
+    return 0;
+}
+
+int a380x_pilot_store_active_route(A380XFlightPlans *fp, const char *ident)
+{
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    A380XPilotRte *r;
+    int i;
+    if (!p || !ident || !ident[0] || fp->pilot.n_rte >= A380X_PILOT_RTES || !p->pri.origin_icao[0] || !p->pri.dest_icao[0]) return 0;
+    r = &fp->pilot.rte[fp->pilot.n_rte];
+    memset(r, 0, sizeof *r);
+    scopy(r->ident, sizeof r->ident, ident);
+    scopy(r->from, sizeof r->from, p->pri.origin_icao);
+    scopy(r->to, sizeof r->to, p->pri.dest_icao);
+    for (i = 0; i < p->pri.count && r->n < A380X_PILOT_RTE_WPTS; ++i) {
+        const A380XFplnLeg *l = &p->pri.el[i];
+        if (!is_leg(l) || a380x_fpln_segment_class(l->segment) != A380X_SEGCLASS_ENROUTE || !finite2(l->fix.lat, l->fix.lon)) continue;
+        if (r->n && !strcmp(r->wpt[r->n - 1], l->ident)) continue;
+        scopy(r->wpt[r->n], sizeof r->wpt[r->n], l->ident);
+        r->lat[r->n] = l->fix.lat; r->lon[r->n] = l->fix.lon;
+        r->n++;
+    }
+    fp->pilot.n_rte++;
+    return 1;
+}
+
+int a380x_pilot_load_route(A380XFlightPlans *fp, int plan, int rte)
+{
+    const A380XPilotRte *r;
+    const A380XFplnPlan *p;
+    int i, rc, at;
+    if (!fp || rte < 0 || rte >= fp->pilot.n_rte) return A380X_FPLN_E_ARG;
+    r = &fp->pilot.rte[rte];
+    rc = a380x_fpln_new_city_pair(fp, plan, r->from, r->to, NULL);
+    if (rc) return rc;
+    p = a380x_fpln_plan(fp, plan);
+    at = 0;   /* after the origin */
+    for (i = 0; i < r->n && p; ++i) {
+        A380XNavFix f;
+        if (!a380x_nav_make_latlon(r->lat[i], r->lon[i], r->wpt[i], &f)) continue;
+        rc = a380x_fpln_next_waypoint(fp, plan, 0, at, &f);
+        if (rc) return rc;
+        p = a380x_fpln_plan(fp, plan == A380X_PLAN_ACTIVE && a380x_fpln_has_tmpy(fp) ? A380X_PLAN_TEMPORARY : plan);
+        at = at + 1;
+        /* next_waypoint leaves a discontinuity after the inserted point: the next one goes in before it */
+    }
+    return 0;
+}
+
+int a380x_fpln_offset_leg_ok(const A380XFplnRoute *r, int idx)
+{
+    const A380XFplnLeg *l;
+    if (!r || idx < 0 || idx >= r->count) return 0;
+    l = &r->el[idx];
+    if (!is_leg(l) || a380x_leg_is_hx(l->type) || a380x_leg_is_vectors(l->type)) return 0;
+    if (r->destination_leg_index >= 0 && idx >= r->destination_leg_index) return 0;
+    return idx < r->first_missed_appr_index || r->first_missed_appr_index < 0;
+}
+
+static int offset_find(const A380XFplnRoute *r, const char *ident, int from, int to)
+{
+    int i;
+    for (i = from < 0 ? 0 : from; i <= to && i < r->count; ++i)
+        if (is_leg(&r->el[i]) && strcmp(r->el[i].ident, ident) == 0) return i;
+    return -1;
+}
+
+int a380x_fpln_offset_range(const A380XFplnPlan *p, int *start, int *end)
+{
+    const A380XFplnRoute *r;
+    int from, last, s, e, i;
+    if (!p || !p->exists || !p->offset.valid || !(p->offset.dist_nm > 0)) return 0;
+    r = &p->pri;
+    from = a380x_fpln_from_leg_index(p);
+    if (from < 0) from = p->active_leg_index > 0 ? p->active_leg_index - 1 : 0;
+    last = r->destination_leg_index >= 0 ? r->destination_leg_index - 1 : r->count - 1;
+    s = p->offset.start_ident[0] ? offset_find(r, p->offset.start_ident, 0, last) : from;
+    if (s < 0) return 0;
+    if (s < from) s = from;   /* start sequenced: the aircraft is on the offset (P.POS) */
+    e = offset_find(r, p->offset.end_ident, s + 1, last);
+    if (e < 0 || e < p->active_leg_index) return 0;
+    for (i = s + 1; i <= e; ++i) if (!a380x_fpln_offset_leg_ok(r, i)) return 0;
+    if (start) *start = s;
+    if (end) *end = e;
+    return 1;
+}
+
+int a380x_fpln_offset_polyline(const A380XFplnPlan *p, int idx, double lat[4], double lon[4])
+{
+    int s, e, n = 0;
+    const A380XFplnLeg *l;
+    double brg, side, len, run, d;
+    if (!a380x_fpln_offset_range(p, &s, &e) || idx <= s || idx > e) return 0;
+    l = &p->pri.el[idx];
+    if (!finite2(l->start_lat, l->start_lon) || !finite2(l->term_lat, l->term_lon)) return 0;
+    brg = a380x_geo_bearing_deg(l->start_lat, l->start_lon, l->term_lat, l->term_lon);
+    len = a380x_geo_distance_nm(l->start_lat, l->start_lon, l->term_lat, l->term_lon);
+    d = p->offset.dist_nm;
+    side = a380x_geo_norm360(brg + (p->offset.right ? 90.0 : -90.0));
+    run = d / tan(fmax(10.0, fmin(50.0, p->offset.intercept_deg)) * 0.017453292519943295);
+    if (idx == s + 1 && idx == e) run = fmin(run, len * 0.5);
+    else run = fmin(run, len);
+#define OFS_PT(along, shift) do { double la_, lo_; \
+        a380x_geo_destination(l->start_lat, l->start_lon, brg, (along), &la_, &lo_); \
+        a380x_geo_destination(la_, lo_, side, (shift), &lat[n], &lon[n]); ++n; } while (0)
+    if (idx == s + 1) { OFS_PT(0.0, 0.0); OFS_PT(run, d); } else OFS_PT(0.0, d);
+    if (idx == e) { if (len - run > 0.0 && !(idx == s + 1 && run >= len * 0.5)) OFS_PT(len - run, d); OFS_PT(len, 0.0); }
+    else OFS_PT(len, d);
+#undef OFS_PT
+    return n;
+}
+
+int a380x_fpln_set_offset(A380XFlightPlans *fp, int plan, const A380XFplnOffset *o)
+{
+    int err, s, e;
+    A380XFplnPlan *p = begin_edit(fp, plan, &err);
+    if (!p) return err;
+    if (!o || !o->valid || !(o->dist_nm > 0.5f)) {
+        if (!p->offset.valid) return 0;
+        memset(&p->offset, 0, sizeof p->offset);
+    } else {
+        p->offset = *o;
+        p->offset.dist_nm = fminf(roundf(o->dist_nm), A380X_FPLN_OFFSET_MAX_NM);
+        p->offset.intercept_deg = isfinite(o->intercept_deg) && o->intercept_deg > 0
+            ? fminf(fmaxf(roundf(o->intercept_deg), 10.0f), 50.0f) : A380X_FPLN_OFFSET_DEFAULT_ANGLE;
+        p->offset.right = o->right ? 1 : 0;
+        if (!a380x_fpln_offset_range(p, &s, &e)) return A380X_FPLN_E_NOT_ALLOWED;
+    }
+    commit_edit(fp, plan);
+    return 0;
 }
 
 /* ============================================================================================ */
@@ -1379,6 +1792,84 @@ int a380x_fpln_next_waypoint(A380XFlightPlans *fp, int plan, int altn, int after
     return 0;
 }
 
+int a380x_fpln_insert_on_path(A380XFlightPlans *fp, int plan, int before_idx, const A380XNavFix *pts, int n)
+{
+    int err, i;
+    A380XFplnPlan *p;
+    A380XFplnRoute *r;
+    if (!pts || n <= 0) return A380X_FPLN_E_ARG;
+    p = begin_edit(fp, plan, &err);
+    if (!p) return err;
+    r = &p->pri;
+    if (!check_idx(r, before_idx) || !is_leg(&r->el[before_idx]) || r->el[before_idx].type != A380X_LEG_TF)
+        return A380X_FPLN_E_NOT_ALLOWED;
+    for (i = 0; i < n; ++i) {
+        A380XFplnLeg l;
+        leg_from_fix(&l, &pts[i], A380X_LEG_TF, r->el[before_idx].segment);
+        if (el_insert(p, 0, before_idx + i, &l)) return A380X_FPLN_E_FULL;
+    }
+    normalize(p, 0);
+    commit_edit(fp, plan);
+    return 0;
+}
+
+int a380x_fpln_ll_crossings(const A380XFplnPlan *p, int start, int lon, double origin_deg, double inc_deg, int number,
+                            int *leg, double *lat_out, double *lon_out, int max)
+{
+    const A380XFplnRoute *r;
+    int i, k, n = 0, last = -1, dir = 0;
+    double target, first_c = NAN, last_c = NAN;
+#define LLC(la, lo) ((lon) ? (lo) : (la))
+    if (!p || !p->exists || inc_deg <= 0.0 || number <= 0) return 0;
+    r = &p->pri;
+    /* the en-route part: up to the last en-route waypoint */
+    for (i = start; i < r->count; ++i)
+        if (is_leg(&r->el[i]) && a380x_fpln_segment_class(r->el[i].segment) == A380X_SEGCLASS_ENROUTE &&
+            (r->destination_leg_index < 0 || i < r->destination_leg_index))
+            last = i;
+    if (start < 0 || start >= r->count || last <= start || !finite2(r->el[start].term_lat, r->el[start].term_lon)) return 0;
+    /* direction of flight in the crossed coordinate (longitudes unwrapped) */
+    first_c = LLC(r->el[start].term_lat, r->el[start].term_lon);
+    for (i = last; i > start; --i) if (finite2(r->el[i].term_lat, r->el[i].term_lon)) { last_c = LLC(r->el[i].term_lat, r->el[i].term_lon); break; }
+    if (!isfinite(last_c)) return 0;
+    if (lon) last_c = first_c + a380x_geo_angle_diff(first_c, last_c);
+    dir = last_c >= first_c ? 1 : -1;
+    target = origin_deg;
+    for (i = start + 1; i <= last && n < number && n < max; ++i) {
+        const A380XFplnLeg *l = &r->el[i];
+        double alat, alon, d, c0, c1, plat, plon;
+        int steps;
+        if (!is_leg(l) || !finite2(l->start_lat, l->start_lon) || !finite2(l->term_lat, l->term_lon)) continue;
+        alat = l->start_lat; alon = l->start_lon;
+        d = a380x_geo_distance_nm(alat, alon, l->term_lat, l->term_lon);
+        steps = (int)ceil(d / 5.0) + 1;
+        plat = alat; plon = alon;
+        c0 = LLC(plat, plon);
+        for (k = 1; k <= steps && n < number && n < max; ++k) {
+            double qlat, qlon, f;
+            a380x_geo_destination(alat, alon, a380x_geo_bearing_deg(alat, alon, l->term_lat, l->term_lon),
+                                  d * k / steps, &qlat, &qlon);
+            if (k == steps) { qlat = l->term_lat; qlon = l->term_lon; }
+            c1 = lon ? c0 + a380x_geo_angle_diff(c0, qlon) : qlat;
+            /* targets crossed between the two samples (unwrapped target for longitudes) */
+            while (n < number && n < max) {
+                double t = lon ? c0 + a380x_geo_angle_diff(c0, target) : target;
+                if (!((dir > 0 && t > c0 - 1e-12 && t <= c1) || (dir < 0 && t < c0 + 1e-12 && t >= c1)) || c1 == c0) break;
+                f = (t - c0) / (c1 - c0);
+                lat_out[n] = plat + (qlat - plat) * f;
+                lon_out[n] = lon ? a380x_geo_norm360(target + 180.0) - 180.0 : plon + a380x_geo_angle_diff(plon, qlon) * f;
+                if (!lon) lon_out[n] = a380x_geo_norm360(lon_out[n] + 180.0) - 180.0;
+                else lat_out[n] = plat + (qlat - plat) * f;
+                leg[n++] = i;
+                target += dir * inc_deg;
+            }
+            plat = qlat; plon = qlon; c0 = c1;
+        }
+    }
+#undef LLC
+    return n;
+}
+
 int a380x_fpln_new_dest(A380XFlightPlans *fp, int plan, int altn, int at, const char *icao)
 {
     A380XNavAirportInfo ai;
@@ -1435,6 +1926,8 @@ int a380x_fpln_enable_altn(A380XFlightPlans *fp, int plan, int at, int *out_crz_
     A380XFplnRoute *r = &p->pri, *a = &p->alt;
     if (!check_idx(r, at) || a380x_fpln_is_disco(&r->el[at])) return A380X_FPLN_E_ARG;
     if (!a->dest_icao[0]) return A380X_FPLN_E_NOT_ALLOWED;
+    memset(&p->cms, 0, sizeof p->cms);   /* FCOM: enabling the alternate deletes the CMS */
+    memset(&p->rta, 0, sizeof p->rta);   /* ... and the RTA */
     A380XNavAirportInfo d1, d2;
     int crz = 100;
     if (a380x_nav_airport_info(fp->nav, r->dest_icao, &d1) && a380x_nav_airport_info(fp->nav, a->dest_icao, &d2)) {
@@ -2093,6 +2586,7 @@ int a380x_fpln_sequence_to(A380XFlightPlans *fp, int idx)
     int old = p->active_leg_index;
     p->active_leg_index = idx;
     p->version++;
+    { int s, e; if (p->offset.valid && !a380x_fpln_offset_range(p, &s, &e)) memset(&p->offset, 0, sizeof p->offset); }
     A380XFplnPlan *t = &fp->plan[A380X_PLAN_TEMPORARY];
     if (t->exists && t->active_leg_index == old && idx < t->pri.count) {
         t->active_leg_index = idx;

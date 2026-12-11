@@ -1,0 +1,19 @@
+[package]
+name = "a380x-wasm"
+description = "X-Plane 12 plugin running FlyByWire's A380X WASM modules (systems, fbw, fadec, extras)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[lib]
+name = "a380x_wasm"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+msfs-host = { path = "../msfs-host" }
+xplm-sys = { path = "../xplm-sys" }
+mlua.workspace = true
+serde_json.workspace = true

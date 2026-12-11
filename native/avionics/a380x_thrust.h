@@ -243,6 +243,21 @@ static inline int a380x_thrust_xp_differs(A380XXpLever a, A380XXpLever b)
  * on the outer engines, in flight, and on an inner engine whose thrust lever is not at IDLE; while
  * an inner engine reverses, outer levers are held at IDLE (a single hardware axis then drives the
  * reverse amount). Refusals mark the engine dirty so the adapter restores the lever in X-Plane. */
+/* X-Plane's thrust_reverse_toggle, handled by the aircraft: stows the inner reversers when either is out,
+ * else deploys both at IDLE REV (thrust levers at IDLE, on the ground). Returns 1 when deployed. */
+static inline int a380x_thrust_toggle_reverse(A380XThrust *t)
+{
+    int i, out = t->reverse[1].value > 0.0 || t->reverse[2].value > 0.0;
+    for (i = 1; i <= 2; ++i) {
+        if (out) { a380x_detent_lever_set(&t->reverse[i], 0.0); t->dirty[i] = 1; }
+        else if (!t->reverse_inhibited && t->lever[i].value <= 0.0) {
+            a380x_detent_lever_set(&t->reverse[i], A380X_REV_IDLE_POSITION);
+            t->dirty[i] = 1;
+        }
+    }
+    return !out && (t->reverse[1].value > 0.0 || t->reverse[2].value > 0.0);
+}
+
 static inline void a380x_thrust_sync_external(A380XThrust *t, const A380XXpLever read[A380X_THRUST_ENGINES])
 {
     int i, inner_reverse = 0, first = !t->synced, toggled_off = 0;

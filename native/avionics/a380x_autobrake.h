@@ -18,14 +18,19 @@
  *    flight, BTV that cannot arm. The selector solenoid returns the knob to DISARM 1 s after the mode is DISARM or
  *    RTO; that return is not a crew selection (FBW's panel would read it as one and cancel an RTO armed with the
  *    knob away from DISARM).
- *  - BTV needs a runway and exit selected on the OANS; the port has no exit selection yet, so BTV does not arm
- *    (btv_armable 0): as in FBW, the selector then springs back to DISARM.
- * Runway overrun protection (ROW/ROP) and the BTV scheduler are not ported.
+ *  - BTV (a380x_btv.h): the selector arms BTV only when the BTV decel scheduler may arm (runway of at least 1500 m
+ *    longer than the dry landing prediction, a requested stopping distance from an OANS exit or the BTV STOP
+ *    DISTANCE entry); otherwise, as in FBW, the mode stays DISARM and the selector springs back. BTV reverts to HI
+ *    when BTV is lost or the runway predicted on approach differs (BTV_APPR_DIFFERENT_RUNWAY). Its deceleration
+ *    target is the scheduler's (ROT optimisation -0.2, then the exit-distance request).
+ *  - ROP: with any autobrake braking and the maximum-braking stopping distance beyond the runway end, the brake
+ *    demand is full (FBW rop_max_braking_requested); the ROW/ROP status bits are computed for the displays.
  */
 #ifndef A380X_AUTOBRAKE_H
 #define A380X_AUTOBRAKE_H
 #include <math.h>
 #include <string.h>
+#include "a380x_btv.h"
 
 enum { A380X_AB_DISARM = 0, A380X_AB_BTV, A380X_AB_LO, A380X_AB_L2, A380X_AB_L3, A380X_AB_HI, A380X_AB_RTO };
 
@@ -49,7 +54,13 @@ typedef struct {
     double pedal_left, pedal_right;   /* 0..1 */
     int athr_disconnect;       /* A/THR instinctive disconnect pressed since the last step */
     double long_accel;         /* m/s^2 along the track, negative when decelerating */
-    int btv_armable;           /* BTV scheduler armed (runway + exit selected): 0 in the port */
+    /* BTV / ROW-ROP (the PRIM's L:A32NX_OANS_* words, a380x_btv.h); all zero = no BTV data */
+    A380XBtvWord rwy_length, req_stop, to_exit, to_rwy_end;
+    int btv_lost, appr_different_runway, row_rop_lost;
+    double ground_speed;       /* m/s */
+    double height_ft;          /* above ground (prediction switch at 500 ft) */
+    double vapp_kt;            /* predicted touchdown speed (FMS VAPP), 0 if unknown */
+    double tla_deg[4];         /* thrust lever angles: reverse <= -20, idle <= 2 */
 } A380XAutobrakeInputs;
 
 typedef struct {
@@ -70,12 +81,18 @@ typedef struct {
     int knob_return;           /* selector solenoid: return the knob to DISARM */
     int nose_once;
     int filter_primed;
+    /* BTV, braking distances, ROW/ROP */
+    A380XBtvScheduler btv;
+    A380XBtvDistances dist;
+    A380XRop rop;
+    int btv_reverted;          /* BTV reverted to HI this flight (runway changed / BTV lost) */
 } A380XAutobrake;
 
 /* Start: on the ground (in_flight 0) or in flight (no 10 s disarm pulse, RTO rejected at once). */
 static void a380x_ab_init(A380XAutobrake *a, int in_flight)
 {
     memset(a, 0, sizeof(*a));
+    a380x_btv_sched_init(&a->btv);
     a->mode = A380X_AB_DISARM;
     a->target = A380X_AB_OFF_TARGET;
     if (in_flight) { a->flight_time = A380X_AB_FLIGHT_DISARM_S; a->flight_pulse_fired = 1; }
@@ -101,7 +118,7 @@ static double a380x_ab_target(const A380XAutobrake *a)
     case A380X_AB_L3: return a380x_ab_interp(t, l3, 3, a->time_engaged);
     case A380X_AB_HI: return a380x_ab_interp(t, hi, 3, a->time_engaged);
     case A380X_AB_RTO: return A380X_AB_RTO_TARGET;
-    case A380X_AB_BTV: return A380X_AB_OFF_TARGET;     /* BTV scheduler not ported */
+    case A380X_AB_BTV: return a380x_btv_sched_decel(&a->btv);
     default: return A380X_AB_OFF_TARGET;
     }
 }
@@ -123,7 +140,7 @@ static int a380x_ab_should_disarm(const A380XAutobrake *a, const A380XAutobrakeI
         || (!a->spoilers_out && a->last_spoilers_out)                 /* ground spoilers retracted */
         || flight_pulse
         || (a->mode == A380X_AB_RTO && rto_rejected)
-        || (a->mode == A380X_AB_BTV && !in->btv_armable);
+        || (a->mode == A380X_AB_BTV && !a380x_btv_sched_armed(&a->btv));
 }
 
 /* One BCU step. */
@@ -146,11 +163,21 @@ static void a380x_ab_step(A380XAutobrake *a, const A380XAutobrakeInputs *in, dou
         a->flight_time = 0.0; a->flight_pulse_fired = 0;
     }
     rto_rejected = in_flight && a->flight_time >= A380X_AB_FLIGHT_DISARM_S;
+    /* BTV words read at the start of the frame; braking distances (FBW: before the mode) */
+    a->btv.rwy_length = in->rwy_length; a->btv.req_stop = in->req_stop; a->btv.to_exit = in->to_exit;
+    a->btv.lost = in->btv_lost;
+    a380x_btv_distances_step(&a->dist, dt, in->ground_speed, in->height_ft, in->vapp_kt, in->long_accel,
+        a->mode == A380X_AB_BTV ? a380x_btv_sched_predicted_decel(&a->btv) : a->mode != A380X_AB_DISARM ? in->long_accel : 0.0);
     /* mode */
     rto_disable = a->mode == A380X_AB_RTO && in->rto_pressed;
     if (a->mode != A380X_AB_RTO && in->rto_pressed && !rto_rejected) a->mode = A380X_AB_RTO;
-    else if (in->knob_moved) a->mode = in->knob >= A380X_AB_DISARM && in->knob <= A380X_AB_HI ? in->knob : A380X_AB_DISARM;
-    if (rto_disable || a380x_ab_should_disarm(a, in, flight_pulse)) { a->mode = A380X_AB_DISARM; a->nose_once = 0; }
+    else if (in->knob_moved) {
+        a->mode = in->knob >= A380X_AB_DISARM && in->knob <= A380X_AB_HI ? in->knob : A380X_AB_DISARM;
+        if (a->mode == A380X_AB_BTV) { a380x_btv_sched_enable(&a->btv); a->btv_reverted = 0; }
+    }
+    if (a->mode == A380X_AB_BTV && (a->btv.lost || in->appr_different_runway)) { a->mode = A380X_AB_HI; a->btv_reverted = 1; }
+    if (rto_disable || a380x_ab_should_disarm(a, in, flight_pulse)) { a380x_btv_sched_disarm(&a->btv); a->mode = A380X_AB_DISARM; a->nose_once = 0; }
+    if (a->mode != A380X_AB_BTV) a380x_btv_sched_disarm(&a->btv);
     /* selector solenoid */
     if ((a->mode == A380X_AB_DISARM || a->mode == A380X_AB_RTO) && in->knob != A380X_AB_DISARM)
         a->knob_return_time += dt;
@@ -180,6 +207,11 @@ static void a380x_ab_step(A380XAutobrake *a, const A380XAutobrakeInputs *in, dou
     } else {
         a->brake = 0.0;
     }
+    /* BTV scheduler and ROP after the governor (FBW order); ROP maximum braking overrides the governor */
+    a380x_btv_sched_step(&a->btv, dt, in->ground_speed, in->long_accel, a->spoilers_out, &a->dist, &in->to_rwy_end);
+    a380x_rop_step(&a->rop, &in->to_rwy_end, in->ground_speed, a->engaged, &a->dist, in->main_compressed,
+                   in->row_rop_lost, in->tla_deg);
+    if (a->rop.actively_braking && a->engaged) a->brake = 1.0;   /* only while the autobrake is braking */
     /* DECEL */
     if (!(a->engaged && a->target < 0.0) || a->mode == A380X_AB_DISARM) a->decel_light = 0;
     else if (a->mode == A380X_AB_RTO) {
@@ -189,6 +221,15 @@ static void a380x_ab_step(A380XAutobrake *a, const A380XAutobrakeInputs *in, dou
         if (a->accel_filtered < a->target * 0.8) a->decel_light = 1;
         else if (!(a->accel_filtered < a->target * 0.7)) a->decel_light = 0;
     }
+}
+
+/* Crew pedal from X-Plane's pedal dataref: X-Plane reports the plugin's own brake_add on it (seen in the sim:
+ * 1.00/1.00 pedals the frame after RTO braking began, no input), so a reading equal to the brake we wrote is
+ * ours. Crew input shows as a different value; shortcut: pedals held exactly at the autobrake's level go unseen. */
+static double a380x_ab_crew_pedal(double reading, double brake_written)
+{
+    if (!isfinite(reading)) return 0.0;
+    return brake_written > 0.0 && fabs(reading - brake_written) < 0.02 ? 0.0 : reading;
 }
 
 /* Braking demanded (FBW AUTOBRAKES_ACTIVE): the FMA shows the mode green. */

@@ -171,6 +171,67 @@ static void efb_emergency_ops_set(int on)
     efb_changed();
 }
 
+/* ---- ADIRS quick align (Home page), through the native ADIRS datarefs / align_now command -------- */
+enum { EFB_IR_MODE, EFB_IR_ALIGNING, EFB_IR_REMAINING, EFB_IR_EXCESS, EFB_IR_NAV, EFB_IR_FAULT, EFB_IR_FIELDS };
+static const char *const efb_ir_fields[EFB_IR_FIELDS] = {
+    "mode", "aligning", "alignment_remaining", "excess_motion", "nav_valid", "fault"
+};
+static XPLMDataRef efb_ir_refs[3][EFB_IR_FIELDS], efb_adirs_status_ref;
+
+static double efb_ir_value(int unit, int field)
+{
+    if (efb_ir_refs[unit][field] == NULL) {
+        char name[64];
+        snprintf(name, sizeof(name), "a380x/xp12/adirs/ir%d_%s", unit + 1, efb_ir_fields[field]);
+        efb_ir_refs[unit][field] = XPLMFindDataRef(name);
+        if (efb_ir_refs[unit][field] == NULL) return NAN;
+    }
+    return field == EFB_IR_REMAINING ? (double)XPLMGetDataf(efb_ir_refs[unit][field])
+                                     : (double)XPLMGetDatai(efb_ir_refs[unit][field]);
+}
+/* A380XAdirsQuickAlign (a380x_adirs.h), -1 without the native ADIRS. */
+static int efb_adirs_status(void)
+{
+    XPLMDataRef ref = native_lookup(&efb_adirs_status_ref, "a380x/xp12/adirs/quick_align_status");
+    return ref != NULL ? XPLMGetDatai(ref) : -1;
+}
+static const char *efb_adirs_refusal(int status)
+{
+    switch (status) {
+    case 1: return "Cannot align: the aircraft is moving. Stop the aircraft, then select Quick align";
+    case 2: return "Cannot align in flight: the IRs align on the ground only";
+    case 3: return "Cannot align above 82 degrees of latitude";
+    case 4: return "Cannot align: set the IR 1, 2 and 3 selectors to NAV first";
+    case 5: return "Cannot align: the IRs in NAV have no power (switch the batteries on)";
+    case 6: return "The IRs in NAV are already aligned";
+    default: return "Cannot align: ADIRS unavailable";
+    }
+}
+/* Skips the 8 minute alignment of every powered IR in NAV, only with the aircraft stopped. */
+static void efb_adirs_quick_align(void)
+{
+    int status = efb_adirs_status(), before[3], i, n = 0;
+    char list[16] = "";
+    if (status != 0) {
+        if (status == 1 && refs.ground_speed != NULL)
+            set_status("Cannot align: the aircraft is moving (%.0f kt). Stop the aircraft, then select Quick align",
+                       fabs(get_float(refs.ground_speed)));
+        else set_status("%s", efb_adirs_refusal(status));
+        efb_changed();
+        return;
+    }
+    for (i = 0; i < 3; ++i) before[i] = efb_ir_value(i, EFB_IR_ALIGNING) > 0.5;
+    run_command("a380x/xp12/adirs/align_now");
+    for (i = 0; i < 3; ++i) {
+        size_t used = strlen(list);
+        if (!before[i] || efb_ir_value(i, EFB_IR_ALIGNING) > 0.5) continue;
+        snprintf(list + used, sizeof(list) - used, "%s%d", n++ ? ", " : "", i + 1);
+    }
+    if (n) set_status("Quick align: IR %s aligned in NAV", list);
+    else set_status("%s", efb_adirs_refusal(efb_adirs_status()));
+    efb_changed();
+}
+
 /* After an aircraft-state preset: parked states disarm, departure states arm every closed door. */
 static void efb_preset_slides(int preset)
 {
@@ -338,10 +399,21 @@ static int efb_arg_int(const A380XEfbAction *a, int index, int lo, int hi, int *
     return 1;
 }
 
+/* flyPad ANNOUNCEMENTS (a380x_efb_announce.inc, included after this file) */
+static int efb_ann_action(const A380XEfbAction *a);
+static void efb_ann_update(float dt);
+static void efb_ann_json(A380XEfbJson *j);
+static void efb_ann_shutdown(void);
+
 static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
 {
     const char *v = a->verb;
-    int n = 0, m = 0;
+    int n = 0, m = 0, announced = efb_ann_action(a);
+    if (announced < 0) return 0;
+    if (announced > 0) {
+        efb_changed();
+        return 1;
+    }
     if (!strcmp(v, "nav")) {
         int section = a->argc > 0 ? a380x_efb_section_find(a->arg[0]) : -1;
         if (section < 0) return 0;
@@ -365,6 +437,8 @@ static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
         int door = a->argc > 0 ? a380x_efb_door_find(a->arg[0]) : -1;
         if (door < 0) return 0;
         efb_door_toggle(door);
+    } else if (!strcmp(v, "adirsalign")) {
+        efb_adirs_quick_align();
     } else if (!strcmp(v, "emerops")) {
         if (a->argc > 0) { if (!efb_arg_int(a, 0, 0, 1, &n)) return 0; }
         else n = !emergency_ops;
@@ -426,6 +500,29 @@ static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
                 if (fuel_target_kg > (int)MAX_FUEL_KG) fuel_target_kg = (int)MAX_FUEL_KG;
                 set_status("Block fuel target %d kg; press Start", fuel_target_kg);
             }
+        } else return 0;
+    } else if (!strcmp(v, "simbrief")) {
+        /* OFP page: pilot ID (keypad), fetch, payload + fuel, FMS company F-PLN (a380x_simbrief_uplink.inc) */
+        const A380XOfp *o = a380x_simbrief_ofp();
+        if (a->argc < 1) return 0;
+        if (!strcmp(a->arg[0], "id")) {
+            if (a->argc < 2 || !a380x_simbrief_set_pilot_id(a->arg[1])) { set_status("SimBrief pilot ID: digits only"); return 1; }
+            set_status("SimBrief pilot ID %s saved", a380x_simbrief_pilot_id());
+        } else if (!strcmp(a->arg[0], "fetch")) {
+            if (!a380x_simbrief_pilot_id()[0]) set_status("Enter your SimBrief pilot ID first");
+            else if (a380x_simbrief_fetch()) set_status("Fetching the latest SimBrief OFP...");
+        } else if (!strcmp(a->arg[0], "load")) {
+            if (!o) { set_status("Fetch an OFP first"); return 1; }
+            if (!loading_allowed()) { efb_changed(); return 1; }
+            a380x_efb_load_distribute(o->pax, o->freight, &load_plan);
+            efb_load_apply();
+            fuel_target_kg = (int)lround(o->block > MAX_FUEL_KG ? MAX_FUEL_KG : o->block > 0 ? o->block : 0);
+            efb_refuel_start();
+            set_status("SimBrief: %d passengers, %.0f kg freight, block fuel %d kg", o->pax, o->freight, fuel_target_kg);
+        } else if (!strcmp(a->arg[0], "fms")) {
+            if (!o) { set_status("Fetch an OFP first"); return 1; }
+            a380x_simbrief_post_uplink();
+            set_status("Sent to the FMS: MFD INIT shows RECEIVED CPNY F-PLN (INSERT*) while no F-PLN is active");
         } else return 0;
     } else if (!strcmp(v, "service")) {
         if (a->argc < 1) return 0;
@@ -630,11 +727,58 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_bool(j, "sim", battery_simulation);
     a380x_efbj_end(j, '}');
 
+    efb_ann_json(j);
+
     a380x_efbj_object(j, "settings");
     a380x_efbj_bool(j, "metric", metric_units);
     a380x_efbj_bool(j, "autoCheck", automatic_checklists);
     a380x_efbj_int(j, "brightness", brightness);
     a380x_efbj_end(j, '}');
+
+    {   /* OFP page (SimBrief): masses in kg, the page converts */
+        static const char *const sb_status[] = {"idle", "busy", "done", "failed"};
+        const A380XOfp *o = a380x_simbrief_ofp();
+        a380x_efbj_object(j, "ofp");
+        a380x_efbj_string(j, "id", a380x_simbrief_pilot_id());
+        a380x_efbj_string(j, "status", sb_status[a380x_simbrief_status()]);
+        a380x_efbj_string(j, "message", a380x_simbrief_message());
+        if (o) {
+            char flight[24], steps[A380X_OFP_STEPS * 16 + 1];
+            int s;
+            snprintf(flight, sizeof flight, "%s%s", o->airline, o->flight_number);
+            steps[0] = 0;
+            for (s = 0; s < o->nsteps; ++s)
+                snprintf(steps + strlen(steps), sizeof steps - strlen(steps), "%s%s/FL%03.0f", s ? " " : "", o->step[s].ident,
+                         o->step[s].alt_ft / 100.0);
+            a380x_efbj_string(j, "flight", flight);
+            a380x_efbj_string(j, "callsign", o->callsign);
+            a380x_efbj_string(j, "aircraft", o->aircraft);
+            a380x_efbj_string(j, "origin", o->origin);
+            a380x_efbj_string(j, "originRwy", o->origin_rwy);
+            a380x_efbj_string(j, "dest", o->dest);
+            a380x_efbj_string(j, "destRwy", o->dest_rwy);
+            a380x_efbj_string(j, "altn", o->altn);
+            a380x_efbj_number(j, "crzFl", o->crz_ft / 100.0, 0);
+            a380x_efbj_int(j, "ci", o->ci);
+            a380x_efbj_number(j, "airNm", o->air_nm, 0);
+            a380x_efbj_number(j, "eteMin", o->ete_s / 60.0, 0);
+            a380x_efbj_string(j, "route", o->route);
+            a380x_efbj_string(j, "steps", steps);
+            a380x_efbj_number(j, "taxi", o->taxi, 0);
+            a380x_efbj_number(j, "trip", o->trip, 0);
+            a380x_efbj_number(j, "cont", o->cont, 0);
+            a380x_efbj_number(j, "altnFuel", o->altn_fuel, 0);
+            a380x_efbj_number(j, "final", o->final_fuel, 0);
+            a380x_efbj_number(j, "extra", o->extra, 0);
+            a380x_efbj_number(j, "block", o->block, 0);
+            a380x_efbj_number(j, "zfw", o->zfw, 0);
+            a380x_efbj_number(j, "tow", o->tow, 0);
+            a380x_efbj_number(j, "ldw", o->ldw, 0);
+            a380x_efbj_int(j, "pax", o->pax);
+            a380x_efbj_number(j, "freight", o->freight, 0);
+        }
+        a380x_efbj_end(j, '}');
+    }
 
     a380x_efbj_object(j, "clock");
     a380x_efbj_number(j, "zulu", refs.zulu ? efb_round(fmod(fmod(zulu, 86400.0) + 86400.0, 86400.0) / 60.0 - 0.5, 1) : NAN, 0);
@@ -734,6 +878,24 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_int(j, "open", a380x_efb_doors_open(doors));
     a380x_efbj_int(j, "armed", a380x_efb_slides_armed(slide_armed));
     a380x_efbj_bool(j, "emerOps", emergency_ops);
+    a380x_efbj_end(j, '}');
+
+    a380x_efbj_object(j, "adirs");
+    {
+        int status = efb_adirs_status();
+        if (status >= 0) a380x_efbj_int(j, "status", status); else a380x_efbj_null(j, "status");
+    }
+    /* per IR: [mode 0 OFF / 1 NAV / 2 ATT, aligning, remaining s, excess motion, NAV valid, fault] */
+    a380x_efbj_array(j, "ir");
+    for (i = 0; i < 3; ++i) {
+        a380x_efbj_array(j, NULL);
+        for (k = 0; k < EFB_IR_FIELDS; ++k) {
+            double value = efb_ir_value(i, k);
+            a380x_efbj_number(j, NULL, k == EFB_IR_REMAINING && isfinite(value) ? ceil(value) : value, 0);
+        }
+        a380x_efbj_end(j, ']');
+    }
+    a380x_efbj_end(j, ']');
     a380x_efbj_end(j, '}');
 
     a380x_efbj_object(j, "ground");
@@ -874,6 +1036,19 @@ static void efb_web_update(float dt)
         efb_preset_seen_active = active;
     }
     efb_refuel_update(dt);
+    efb_ann_update(dt);
+    {   /* a SimBrief fetch finished or started elsewhere (MFD request): republish the OFP page */
+        static unsigned seen_rev;
+        static int seen_status = -1;
+        int st = (int)a380x_simbrief_status();
+        if (st != seen_status || a380x_simbrief_revision() != seen_rev) {
+            if (seen_status == A380X_SB_BUSY && st == A380X_SB_FAILED) set_status("SimBrief: %s", a380x_simbrief_message());
+            else if (seen_status == A380X_SB_BUSY && st == A380X_SB_DONE) set_status("SimBrief OFP loaded");
+            seen_status = st;
+            seen_rev = a380x_simbrief_revision();
+            efb_changed();
+        }
+    }
 }
 
 static void efb_web_init(void)
@@ -901,6 +1076,7 @@ static void efb_web_init(void)
 static void efb_web_shutdown(void)
 {
     int i;
+    efb_ann_shutdown();
     for (i = 0; i < A380X_EFB_SLIDES; ++i) {
         if (door_intercepts[i]) XPLMUnregisterCommandHandler(door_intercepts[i], efb_door_intercept, 1, (void *)(intptr_t)i);
         door_intercepts[i] = NULL;

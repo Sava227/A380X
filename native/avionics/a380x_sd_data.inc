@@ -17,6 +17,7 @@
  * XPLM data access only (no globals of other modules), so test_sd_data.c can drive it with
  * mocked datarefs. Included by a380x_xpkit_sd.inc; the caller provides XpKitJson/xpkit_append.
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (tests) */
 #include "a380x_engine_indications.h"
 #include <math.h>
 #include <stdint.h>
@@ -111,9 +112,16 @@ static double sdd_clamp(double v, double lo, double hi) { return v < lo ? lo : v
 /* ------------------------------------------------------------------ JSON output */
 static void sdd_num(XpKitJson *j, const char *name, double v)
 {
+    double fbw;
+    if (wasm_display_value(name, &fbw)) { xpkit_append(j, "\"%s\":%.17g,", name, fbw); return; }   /* owns & DISPLAYS */
     if (isfinite(v)) xpkit_append(j, "\"%s\":%.6g,", name, v);
 }
-static void sdd_flag(XpKitJson *j, const char *name, int on) { xpkit_append(j, "\"%s\":%d,", name, on ? 1 : 0); }
+static void sdd_flag(XpKitJson *j, const char *name, int on)
+{
+    double fbw;
+    if (wasm_display_value(name, &fbw)) on = fbw > 0.5;   /* owns & DISPLAYS */
+    xpkit_append(j, "\"%s\":%d,", name, on ? 1 : 0);
+}
 static void sdd_uint(XpKitJson *j, const char *name, unsigned v) { xpkit_append(j, "\"%s\":%u,", name, v); }
 /* fbw-sdk Arinc429Word.getRawWord(value, ssm). */
 static double sdd_raw_word(double value, int ssm)
@@ -125,6 +133,8 @@ static double sdd_raw_word(double value, int ssm)
 }
 static void sdd_word(XpKitJson *j, const char *name, double value, int ssm)
 {
+    double fbw;
+    if (wasm_display_value(name, &fbw)) { xpkit_append(j, "\"%s\":%.0f,", name, fbw); return; }   /* FlyByWire's raw word */
     if (!isfinite(value)) { value = 0.0; if (ssm >= SDD_SSM_FT) ssm = SDD_SSM_NCD; }
     xpkit_append(j, "\"%s\":%.0f,", name, sdd_raw_word(value, ssm));
 }

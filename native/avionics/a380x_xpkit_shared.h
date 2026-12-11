@@ -24,8 +24,10 @@
  *     publishes it with the frame seqlock (frame_seq odd -> surface_front = back -> frame_time ->
  *     frame_seq even). surface_mode 0: the helper writes the pixel arrays as in v8 and publishes
  *     surface_front = XPKIT_SURFACE_PIXELS. The Windows host never uses surfaces.
+ * v10: v9 plus nd_btv[2], appended: each ND page's OANS brake-to-vacate selection (runway, exit, BTV STOP
+ *     DISTANCE), written by the helper from the page's a380x-nd-btv message, read by the plugin (seqlock).
  * Both helpers and tools/xp_kit_transport.py must agree on this layout. */
-#define XPKIT_VERSION 9u
+#define XPKIT_VERSION 10u
 #define XPKIT_VIEWS 9
 #define XPKIT_SD_CAP 65536
 /* v6: PFDs are captured at their full 768x1024 logical size (were 384x512).
@@ -68,6 +70,14 @@ typedef struct {
     XPKIT_ATOMIC(uint32_t) action_head, action_tail, actions_dropped;
     char action[XPKIT_EFB_ACTIONS][XPKIT_EFB_ACTION_LEN];
 } A380XXpKitEfb;
+/* v10: an ND page's OANS BTV selection (helper writes with the sequence odd, plugin reads). runway: airport +
+ * threshold ("EGLL27R"), "" none; exit: exit name, "" none; exit_lat/lon 0 when no exit; manual_m: the BTV STOP
+ * DISTANCE entry in metres, 0 none. */
+typedef struct {
+    XPKIT_ATOMIC(uint32_t) sequence;
+    char runway[16], exit[16];
+    double exit_lat, exit_lon, manual_m;
+} A380XXpKitNdBtv;
 /* Read-only diagnostics: helper writes capture/apply fields; plugin writes upload/draw fields. */
 typedef struct {
     XPKIT_ATOMIC(uint64_t) snapshot_count, snapshot_ns, apply_count, apply_ns, skipped_count;
@@ -96,6 +106,7 @@ typedef struct {
     XPKIT_ATOMIC(uint32_t) surface_id[XPKIT_VIEWS][XPKIT_SURFACES];
     XPKIT_ATOMIC(uint32_t) surface_mode[XPKIT_VIEWS];
     XPKIT_ATOMIC(uint32_t) surface_front[XPKIT_VIEWS];
+    A380XXpKitNdBtv nd_btv[2];   /* v10 */
 } A380XXpKitShared;
 /* The largest view sizes the plugin's texture staging buffer (an MFD/SD at its v7 scale, or an EFB). */
 #define XPKIT_MAX_VIEW_BYTES (XPKIT_EFB_BYTES > XPKIT_MFD_BYTES ? XPKIT_EFB_BYTES : XPKIT_MFD_BYTES)

@@ -50,6 +50,8 @@ typedef struct {
 typedef struct {
     int valid;                       /* FMS healthy and outputs computed */
     double v1_knots, vr_knots, v2_knots; /* 0 = none */
+    double thr_red_alt_ft;           /* active THR RED altitude (T.O or missed approach), 0 = none */
+    double noise_end_ft, noise_n1_pct; /* NADP (PERF T.O NOISE), 0 = none */
     int managed_speed_valid, managed_speed_is_mach;
     double managed_speed_knots, managed_mach;
     double f_speed_knots, s_speed_knots; /* FMS F / S operating speeds, 0 = none */

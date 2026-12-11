@@ -263,12 +263,12 @@ commands, datarefs and the click WAV into the provider manifest), then `tools/va
   TOGA/FLEX at the start of the roll through the same fraction.
 - Manual thrust at CL is now the CLB rating (about 0.95+ of X-Plane's throttle at low altitude), no
   longer 0.556; A/THR at CL is limited to the same value instead of 0.88.
-- A/THR active range (user decision 2026-11-09): the A380 limits A/THR to IDLE..CL (all engines).
-  Here it is active from above IDLE up to, but not including, the FLX/MCT detent. The lever's FADEC
-  thrust is the ceiling, so between CL and FLX/MCT A/THR may use more than climb thrust. In the
-  FLX/MCT and TOGA detents thrust stays manual (takeoff, go-around). FBW's per-FADEC engine-out
-  range is not modelled.
-- FBW's FADEC thrust lock (THR LK on A/THR loss with the levers in CL) is not modelled here.
+- A/THR active range (FCOM, 2026-11-29): above IDLE up to and including CL (all engines). Above CL
+  the thrust is manual and A/THR stays armed. All levers below CL give THR LVR with `LVR CLB`. FBW's
+  per-FADEC engine-out range is not modelled.
+- THRUST LOCK (`THR LK`): after an involuntary A/THR disconnect (A/THR pb, lost speed input) the guidance
+  holds the last thrust until a lever moves (`a380x_guidance.c`, the FCU adapter keeps the throttle
+  override while it holds).
 - Hardware detent entries click (as FBW, sound on 3D position); with a noisy axis the 1 deg re-arm band
   prevents chatter.
 - The A/THR disable reset is the port's FMC-healthy edge on the ground (FBW: the FMC's own init).

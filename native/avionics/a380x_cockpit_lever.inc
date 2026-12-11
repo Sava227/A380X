@@ -14,6 +14,7 @@
 #ifndef A380X_COCKPIT_LEVER_INC
 #define A380X_COCKPIT_LEVER_INC
 #include "XPLMSound.h"
+#include "a380x_fmod_doppler.h"   /* positional clicks ride on the aircraft: no Doppler */
 
 typedef struct {
     const char *name;
@@ -190,6 +191,7 @@ static int cockpit_sound_play(const CockpitSound *s, const float from_eye[3], fl
     channel = XPLMPlayPCMOnBus(s->data, s->bytes, FMOD_SOUND_FORMAT_PCM16, s->rate, 1, 0,
                                xplm_AudioInterior, NULL, NULL);
     if (!channel) return 0;
+    a380x_sound_no_doppler(channel);
     /* Sounds start on the next audio refresh, so placing them now is valid. */
     if (cockpit_sound_world(from_eye, &position)) {
         XPLMSetAudioPosition(channel, &position, &velocity);

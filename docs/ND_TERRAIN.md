@@ -259,3 +259,37 @@ periodic tiles it consists of, checked pixel for pixel). Behaviour references fr
 `fbw-a380x/src/wasm/fbw_a380/src/model/A380FcuComputer.cpp`, `fbw-a380x/src/systems/systems-host/Misc/EfisTawsBridge.ts`,
 `fbw-common/src/wasm/terronnd`. Colour meanings: Honeywell 060-4241-000 Rev H. No Honeywell, Airbus or
 FlyByWire terrain data is included.
+
+## Vertical display (2026-11-29)
+
+The VD under the ND (ARC and ROSE NAV, not at the ZOOM range; FBW's own VerticalDisplay) now shows three things:
+- **F-PLN altitude:** the green vertical path. The aircraft's FMS sends FBW's `a32nx_fms_vertical_target_profile`
+  (`state.nav.vdProfile`): distance from the aircraft and predicted altitude for the aircraft position, every predicted
+  leg of the active plan and the FMGC pseudo waypoints (T/C, T/D, level-off...), out to 250 NM.
+- **FCU altitude:** FBW's cyan selected-altitude symbol (unchanged).
+- **Terrain profile.** `xpkit_vd_json` in `a380x_xpkit_terrain.inc` samples the terrain probed for the ND along the
+  ground track, out to the VD range (ARC: the ND range, 10–160 NM; ROSE: half of it). It takes 96 points, each the
+  highest elevation across a corridor of ±range/80 (0.25–1 NM).
+  - Source: that ND's TERRAIN level when TERR is shown there, else the TAWS level (always probed while TAWS
+    terrain is available, about 15 NM ahead).
+  - Drawing: `xp-kit-nd/vd-layer.js` fills the profile in brown behind FBW's VD canvas, in the VD's own vertical
+    range (`L:A32NX_VD_n_RANGE_LOWER/UPPER`).
+  - Colours of the top edge, against the aircraft altitude: red more than 2000 ft above, amber from 500 ft below,
+    green lower, cyan sea. No data is left open.
+
+## Weather radar (2026-11-29)
+
+**WX** on the EFIS CP (it replaces TERR, as on the A380) shows X-Plane 12's own weather on the ND:
+- **Sampling** (`a380x_wxr.inc`): `XPLMGetWeatherAtLocation` is called at the aircraft altitude over the ND map in
+  24 px cells. It runs as a sweep, at most 16 calls and 0.25 ms per frame (the call is not meant for heavy per-frame
+  use), so a new picture comes every few seconds. The picture keeps the position it was made for.
+- **Colours:** by precipitation rate, green / amber / red; inside a cumulonimbus layer, one step stronger; magenta
+  where it is wet and turbulent.
+- **Drawing:** `xp-kit-nd/wx-layer.js` draws solid cells under the map symbols, clipped like the TERRAIN image. It
+  clears the bundle's WXR INOP while the radar works.
+
+This is not a model of the A380 radar: there is no beam, tilt, gain, attenuation, predictive windshear or vertical
+weather in the VD.
+
+Neither the VD nor the radar has been checked in X-Plane yet. Both come from code paths tested off-simulator: the
+plugin compiles, and the page layers pass the ND page patch tests.

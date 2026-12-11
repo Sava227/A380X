@@ -70,6 +70,8 @@ static A380XFmgcInputs fmsa_fmgc_in;
 static A380XFplnPredFeed fmsa_pred_feed;
 static A380XFplnWptPred fmsa_leg_pred[A380X_FPLN_MAX_ELEMENTS];
 static int fmsa_pred_valid;
+static int fmsa_rta_active;                       /* RTA SPD (fmsa_rta_update) */
+static double fmsa_rta_mach = NAN, fmsa_rta_error_s = NAN;
 /* Pseudo waypoints of the ACTIVE plan for both NDs (native renderer + xp-kit state), nearest first. */
 static A380XFmgcNdPwp fmsa_nd_pwp[A380X_FMGC_MAX_ND_PWP];
 static int fmsa_nd_pwp_count;
@@ -354,6 +356,8 @@ static void fmsa_plan_hooks(A380XFmsPlanHooks *h)
     h->sec_delete = fmsa_hk_sec_delete;
     h->sec_swap = fmsa_hk_sec_swap;
     h->delete_cruise_steps = fmsa_hk_delete_cruise_steps;
+    h->delete_cms = a380x_fpln_delete_active_cms;
+    h->delete_rta = a380x_fpln_delete_active_rta;
     h->reset_all = fmsa_hk_reset_all;
 }
 
@@ -632,6 +636,10 @@ static void fmsa_host_read_status(void *ctx, A380XMfdStatusData *out)
             out->navdb_active[0] = '\0';
         snprintf(out->navdb_second, sizeof(out->navdb_second), "%s", out->navdb_active);
     }
+    if (fmsa_fpln) {   /* PILOT STORED ELEMENTS */
+        out->stored_waypoints = fmsa_fpln->pilot.n_wpt; out->stored_navaids = fmsa_fpln->pilot.n_navaid;
+        out->stored_runways = fmsa_fpln->pilot.n_rwy; out->stored_routes = fmsa_fpln->pilot.n_rte;
+    }
     pen = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_FUEL_PENALTY);
     out->fuel_penalty_has = pen.has;
     out->fuel_penalty_pilot = pen.has && pen.v > 0.0;
@@ -651,7 +659,7 @@ static void fmsa_host_swap_nav_database(void *ctx)
     a380x_fms_reset(&fmsa_fms); /* SWAP * CONFIRM = FMS reset (spec 03 section 5.3) */
 }
 
-static void fmsa_host_delete_all_stored(void *ctx) { (void)ctx; /* no pilot-stored data in the port */ }
+static void fmsa_host_delete_all_stored(void *ctx) { (void)ctx; if (fmsa_fpln) memset(&fmsa_fpln->pilot, 0, sizeof fmsa_fpln->pilot); }
 
 static int fmsa_host_airport_lookup(void *ctx, const char *icao, A380XMfdAirport *out)
 {
@@ -882,6 +890,25 @@ static void fmsa_fmgc_inputs(A380XFmgcInputs *g, const A380XFmsOutputs *o)
     g->clb_limit_kt = fmsa_perf(A380X_FMS_F_CLB_SPD_LIM);
     g->clb_limit_alt_ft = fmsa_perf(A380X_FMS_F_CLB_SPD_LIM_ALT);
     g->engine_out = a380x_fms_engine_out(&fmsa_fms) != 0;
+    g->external_sequencer = afsl_active();   /* A380XAFS sequences the ACTIVE plan (a380x_afs_fpln.inc) */
+    /* predictions: GW / FOB after engine start, else ZFW + BLOCK - TAXI (the FMS dashes them before) */
+    {
+        double gw = fmsa_perf(A380X_FMS_F_GW), fob = fmsa_perf(A380X_FMS_F_FOB);
+        double zfw = fmsa_perf(A380X_FMS_F_ZFW), block = fmsa_perf(A380X_FMS_F_BLOCK), taxi = fmsa_perf(A380X_FMS_F_TAXI);
+        if (gw > 0.0 && fob > 0.0) { g->pred_gw_kg = gw; g->pred_fob_kg = fob; }
+        else if (zfw > 0.0 && block > 0.0) { g->pred_fob_kg = block - taxi; g->pred_gw_kg = zfw + g->pred_fob_kg; }
+    }
+    g->econ_mach = fmsa_perf(A380X_FMS_F_CRZ_ECON_MACH);
+    g->econ_climb_kt = fmsa_perf(A380X_FMS_F_CLB_ECON_SPD);
+    {
+        A380XFmsValue tw = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_TRIP_WIND);
+        g->trip_wind_kt = tw.has && isfinite(tw.v) ? tw.v : NAN;
+    }
+    g->rta_active = fmsa_rta_active;
+    g->rta_mach = fmsa_rta_mach;
+    g->wind_valid = in->wind_valid;
+    g->wind_dir_true_deg = in->wind_dir_true_deg;
+    g->wind_kt = in->wind_speed_kt;
 }
 
 /* FMGC outputs into the guidance feed; the managed speed of DESCENT / APPROACH replaces the FMS one. */
@@ -916,6 +943,151 @@ static void fmsa_fmgc_feed(A380XFmsFeed *f, const A380XFmsOutputs *o)
     }
 }
 
+/* TIME MARKERs (FCOM DSC-22-FMS-20-30): an ND pseudo waypoint where the aircraft will be at the
+ * marker time (current ground speed along the ACTIVE plan); at that time TIME MARKER REACHED and,
+ * with the aural option, a chime (fmsa_time_marker_pulse, a380x_aurals.inc); the marker is removed. */
+static int fmsa_time_marker_pulse;
+/* CHECK EO SPD SETTING (FCOM DSC-22-FMS-20-110): EO, CLIMB or CRUISE, not ALT* / ALT, selected speed outside
+ * green dot +/- 10 kt. */
+static int fmsa_eo_spd_msg;
+/* FCOM DSC-22-FMS-20-110 messages computed from the guidance / FMGC state:
+ * SET HOLD SPD (selected speed, between the hold decel point and the hold fix, > 5 kt off the hold speed),
+ * LATERAL DISCONTINUITY AHEAD (30 s or less before flying into a discontinuity),
+ * TIME TO EXIT (holding with no EXTRA fuel left), ADJUSTING SPD DUE TO RTA (new RTA speed, cleared after 15 s). */
+static int fmsa_msg_hold, fmsa_msg_disco, fmsa_msg_exit;
+static double fmsa_msg_rta_timer, fmsa_msg_rta_mach = NAN;
+static void fmsa_cond_msg(int cond, int *latch, MfdMsgId id)
+{
+    if (cond && !*latch) mfd_msg_add(&fmsa_fms.msgs, id, NULL, NULL, NULL, NULL, NULL);
+    if (!cond && *latch) mfd_msg_remove_id(&fmsa_fms.msgs, id);
+    *latch = cond;
+}
+static void fmsa_fms_messages(double dt)
+{
+    const A380XFmgcOutputs *g = a380x_fmgc_outputs(&fmsa_fmgc);
+    const A380XFplnPlan *p = fmsa_fpln ? a380x_fpln_plan(fmsa_fpln, A380X_PLAN_ACTIVE) : NULL;
+    int a = p ? p->active_leg_index : -1;
+    A380XFmsValue extra = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_EXTRA);
+    fmsa_cond_msg(g->hold_decel_reached && isfinite(g->hold_speed_kt) && g->hold_leg_index >= a && !guidance.speed_managed &&
+                  fabs(guidance.speed_target_knots - g->hold_speed_kt) > 5.0, &fmsa_msg_hold, MFD_MSG_SET_HOLD_SPD);
+    fmsa_cond_msg(p && a >= 0 && a + 1 < p->pri.count && a380x_fpln_is_disco(&p->pri.el[a + 1]) && guidance.lateral_mode == A380X_C1_NAV &&
+                  isfinite(g->dtg_active_nm) && fmsa_fmgc_in.gs_kt > 60.0 && g->dtg_active_nm / fmsa_fmgc_in.gs_kt * 3600.0 <= 30.0,
+                  &fmsa_msg_disco, MFD_MSG_LAT_DISCONTINUITY_AHEAD);
+    fmsa_cond_msg(p && a >= 0 && a < p->pri.count && a380x_leg_is_hx(p->pri.el[a].type) && extra.has && extra.v <= 0.0,
+                  &fmsa_msg_exit, MFD_MSG_TIME_TO_EXIT);
+    if (fmsa_rta_active && isfinite(fmsa_rta_mach) && (!isfinite(fmsa_msg_rta_mach) || fabs(fmsa_rta_mach - fmsa_msg_rta_mach) >= 0.01)) {
+        if (fmsa_msg_rta_timer <= 0.0) mfd_msg_add(&fmsa_fms.msgs, MFD_MSG_ADJUSTING_SPD_RTA, NULL, NULL, NULL, NULL, NULL);
+        fmsa_msg_rta_timer = 15.0;
+        fmsa_msg_rta_mach = fmsa_rta_mach;
+    }
+    if (fmsa_msg_rta_timer > 0.0 && (fmsa_msg_rta_timer -= dt) <= 0.0) mfd_msg_remove_id(&fmsa_fms.msgs, MFD_MSG_ADJUSTING_SPD_RTA);
+}
+static void fmsa_eo_speed_check(const A380XFmsOutputs *o)
+{
+    int ph = a380x_fms_phase(&fmsa_fms);
+    int cond = a380x_fms_engine_out(&fmsa_fms) && (ph == A380X_FMS_PHASE_CLIMB || ph == A380X_FMS_PHASE_CRUISE) &&
+               guidance.vertical_mode != A380X_B1_ALT && guidance.vertical_mode != A380X_B1_ALT_STAR &&
+               !guidance.speed_managed && o->green_dot_knots > 0 && fabs(guidance.speed_target_knots - o->green_dot_knots) > 10.0;
+    if (cond && !fmsa_eo_spd_msg) mfd_msg_add(&fmsa_fms.msgs, MFD_MSG_CHECK_EO_SPD_SETTING, NULL, NULL, NULL, NULL, NULL);
+    fmsa_eo_spd_msg = cond;
+}
+/* RTA SPD (FCOM DSC-22-FMS-10-40-60): the cruise Mach is adjusted on the predicted ETA of the RTA
+ * waypoint (time ~ 1 / speed), within M.78 .. M.87; AT OR BEFORE only speeds up, AT OR AFTER only slows
+ * down. Not taken into account in EO, without a clock, in DESCENT / APPROACH / GO AROUND or within 40 NM of
+ * the T/D. TIME ERROR AT <wpt> beyond dT1 (30 s, + 60 s per 1000 NM beyond 2000 NM), cleared below dT2 (15 s). */
+static int fmsa_rta_missed;
+static void fmsa_rta_update(void)
+{
+    const A380XFplnPlan *p = fmsa_fpln ? a380x_fpln_plan(fmsa_fpln, A380X_PLAN_ACTIVE) : NULL;
+    double now = a380x_fms_inputs(&fmsa_fms)->utc_seconds, econ = fmsa_fmgc_in.econ_mach > 0.3 ? fmsa_fmgc_in.econ_mach : 0.85;
+    int leg = p ? a380x_fpln_rta_leg(p) : -1, ph = fmsa_fmgc_in.phase;
+    const A380XFmgcOutputs *go = a380x_fmgc_outputs(&fmsa_fmgc);
+    fmsa_rta_active = 0;
+    fmsa_rta_error_s = NAN;
+    if (leg < 0 || !isfinite(now) || fmsa_fmgc_in.engine_out || ph >= A380X_FMS_PHASE_DESCENT ||
+        (ph == A380X_FMS_PHASE_CRUISE && isfinite(go->dist_to_dest_nm) && isfinite(go->tod_dist_nm) &&
+         go->dist_to_dest_nm - go->tod_dist_nm < 40.0) ||
+        !fmsa_leg_pred[leg].valid) { fmsa_rta_mach = NAN; fmsa_rta_missed = 0; return; }
+    {
+        double tp = fmsa_leg_pred[leg].seconds_from_present, t = fmod(p->rta.utc_s - now + 86400.0 + 43200.0, 86400.0) - 43200.0;
+        double err = tp - t, dist = fmsa_leg_pred[leg].dist_from_aircraft_nm;
+        double dt1 = 30.0 + fmax(0.0, dist - 2000.0) * 0.06, dt2 = 15.0 + fmax(0.0, dist - 2000.0) * 0.06;
+        double m = isfinite(fmsa_rta_mach) ? fmsa_rta_mach : econ;
+        int adjust = p->rta.type == 0 || (p->rta.type == 1 && err > 0.0) || (p->rta.type == 2 && err < 0.0);
+        if (t > 60.0 && tp > 0.0) {
+            double want = adjust ? m * tp / t : econ;
+            m += (fmin(0.87, fmax(0.78, want)) - m) * 0.3;
+        }
+        fmsa_rta_mach = m;
+        fmsa_rta_active = 1;
+        fmsa_rta_error_s = err;
+        if ((p->rta.type == 1 && err < 0.0) || (p->rta.type == 2 && err > 0.0)) err = 0.0;
+        if (!fmsa_rta_missed && fabs(err) > dt1) {
+            fmsa_rta_missed = 1;
+            mfd_msg_add(&fmsa_fms.msgs, MFD_MSG_TIME_ERROR_AT, p->rta.ident, NULL, NULL, NULL, NULL);
+        } else if (fmsa_rta_missed && fabs(err) < dt2) fmsa_rta_missed = 0;
+    }
+}
+/* HISTORY winds (FCOM WIND page): the measured wind when descending through the cruise FL, FL250, FL150
+ * and FL050, kept for the next flight's WIND page HISTORY tab. */
+static double fmsa_hist_prev_alt = NAN;
+static void fmsa_history_winds(void)
+{
+    double alt = fmsa_in.baro_alt_ft, crz = fmsa_fmgc_in.cruise_alt_ft;
+    const double lv[4] = {crz > 0 ? crz - 200.0 : NAN, 25000.0, 15000.0, 5000.0};
+    int i;
+    if (fmsa_fpln && fmsa_fmgc_in.phase == A380X_FMS_PHASE_DESCENT && isfinite(fmsa_hist_prev_alt) && fmsa_in.wind_valid)
+        for (i = 0; i < 4; ++i)
+            if (isfinite(lv[i]) && fmsa_hist_prev_alt > lv[i] && alt <= lv[i]) {
+                A380XFplnWindEntry *h = &fmsa_fpln->history_wind[i];
+                h->valid = 1; h->alt_ft = (float)(i == 0 ? crz : lv[i]);
+                h->dir_true = (float)fmsa_in.wind_dir_true_deg; h->spd_kt = (float)fmsa_in.wind_speed_kt;
+            }
+    fmsa_hist_prev_alt = alt;
+}
+static void fmsa_time_markers(void)
+{
+    const A380XFplnPlan *p = fmsa_fpln ? a380x_fpln_plan(fmsa_fpln, A380X_PLAN_ACTIVE) : NULL;
+    double now = a380x_fms_inputs(&fmsa_fms)->utc_seconds, gs = fmsa_fmgc_in.gs_kt;
+    int i;
+    if (!fmsa_fpln || !isfinite(now)) return;
+    for (i = 0; i < 4; ++i) {
+        double t = fmsa_fpln->time_marker_utc[i], rem, d, la, lo;
+        int k;
+        if (!isfinite(t)) continue;
+        rem = fmod(t - now + 86400.0 + 43200.0, 86400.0) - 43200.0;   /* -12 h .. +12 h */
+        if (rem <= 0.0) {
+            mfd_msg_add(&fmsa_fms.msgs, MFD_MSG_TIME_MARKER_REACHED, NULL, NULL, NULL, NULL, NULL);
+            if (fmsa_fpln->time_marker_aural[i]) fmsa_time_marker_pulse = 1;
+            fmsa_fpln->time_marker_utc[i] = NAN;
+            continue;
+        }
+        if (!p || !fmsa_fmgc_in.position_valid || gs < 30.0 || fmsa_nd_pwp_count >= A380X_FMGC_MAX_ND_PWP) continue;
+        d = gs * rem / 3600.0;
+        la = fmsa_fmgc_in.lat_deg; lo = fmsa_fmgc_in.lon_deg;
+        for (k = p->active_leg_index; k >= 0 && k < p->pri.count; ++k) {
+            const A380XFplnLeg *l = &p->pri.el[k];
+            double seg;
+            if (a380x_fpln_is_disco(l) || !isfinite(l->term_lat) || !isfinite(l->term_lon)) break;
+            seg = a380x_geo_distance_nm(la, lo, l->term_lat, l->term_lon);
+            if (d <= seg) {
+                A380XFmgcNdPwp *w = &fmsa_nd_pwp[fmsa_nd_pwp_count++];
+                memset(w, 0, sizeof *w);
+                w->symbol = 256;   /* FBW NdPwpSymbolTypeFlags.PwpTimeMarker */
+                w->colour = A380X_PWP_WHITE;
+                w->nd = A380X_PWP_ND_PATH;
+                a380x_geo_destination(la, lo, a380x_geo_bearing_deg(la, lo, l->term_lat, l->term_lon), d, &w->lat, &w->lon);
+                w->dist_ahead_nm = gs * rem / 3600.0;
+                w->alt_ft = w->speed_kt = NAN;
+                w->leg_index = k;
+                w->before_term_nm = seg - d;
+                break;
+            }
+            d -= seg; la = l->term_lat; lo = l->term_lon;
+        }
+    }
+}
+
 /* Flight loop, after adirs_update and before update_guidance (spec 07 section 1.4). */
 static void fmsa_update(float dt, int powered)
 {
@@ -930,11 +1102,18 @@ static void fmsa_update(float dt, int powered)
     a380x_fmgc_update(&fmsa_fmgc, o->valid ? fmsa_fpln : NULL, &fmsa_fmgc_in, dt);
     fmsa_nd_pwp_count = o->valid ? fmsa_fmgc.out.nd_pwp_count : 0;
     if (fmsa_nd_pwp_count > 0) memcpy(fmsa_nd_pwp, fmsa_fmgc.out.nd_pwp, sizeof(fmsa_nd_pwp[0]) * (size_t)fmsa_nd_pwp_count);
+    if (o->valid) { fmsa_time_markers(); fmsa_history_winds(); fmsa_eo_speed_check(o); fmsa_fms_messages(dt); }
     fmsa_fpln_timer += dt;
     if (fmsa_fpln_timer >= 0.5) {   /* MFD F-PLN predictions at 2 Hz */
         fmsa_fpln_timer = 0.0;
         a380x_fmgc_predictions(&fmsa_fmgc, fmsa_fpln, &fmsa_fmgc_in, &fmsa_pred_feed, fmsa_leg_pred);
         fmsa_pred_valid = o->valid && fmsa_fmgc.out.lnav_valid;
+        fmsa_rta_update();
+        /* destination predictions: TRIP, EFOB, ETA, LW on the FMS pages (FCOM DSC-22-FMS-10-40-30) */
+        if (o->valid && isfinite(fmsa_pred_feed.dest_seconds))
+            a380x_fms_set_destination_prediction(&fmsa_fms, fmsa_pred_feed.dest_dist_nm, fmsa_pred_feed.dest_seconds,
+                                                 isfinite(fmsa_pred_feed.dest_efob_kg) ? fmsa_pred_feed.dest_efob_kg : NAN);
+        else a380x_fms_clear_destination_prediction(&fmsa_fms);
     }
 
     /* PFD / guidance feed (fms_feed is declared in a380x_avionics.c before the FCU adapter). */
@@ -944,6 +1123,15 @@ static void fmsa_update(float dt, int powered)
         fms_feed.v1_knots = o->v1_knots;
         fms_feed.vr_knots = o->vr_knots;
         fms_feed.v2_knots = o->v2_knots;
+        fms_feed.thr_red_alt_ft = o->thr_red_alt_valid ? o->thr_red_alt_ft : 0;
+        {
+            A380XFmsValue ne = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_NOISE);
+            A380XFmsValue nend = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_NOISE_END);
+            A380XFmsValue nn1 = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_NOISE_N1);
+            int on = ne.has && ne.v != 0 && nend.has && isfinite(nend.v) && nn1.has && isfinite(nn1.v);
+            fms_feed.noise_end_ft = on ? nend.v : 0;
+            fms_feed.noise_n1_pct = on ? nn1.v : 0;
+        }
         fms_feed.managed_speed_valid = o->managed_speed_valid;
         fms_feed.managed_speed_knots = o->managed_speed_knots;
         fms_feed.managed_speed_is_mach = o->managed_speed_is_mach;
@@ -982,6 +1170,10 @@ static void fmsa_update(float dt, int powered)
                        sizeof(mfda_inputs.atc_callsign));
     mfda_inputs.engine_out = (unsigned char)(a380x_fms_engine_out(&fmsa_fms) != 0);
     mfda_inputs.tmpy_exists = (unsigned char)(a380x_fms_tmpy_exists(&fmsa_fms) != 0);
+    mfda_inputs.offset_flying = (unsigned char)(a380x_fmgc_outputs(&fmsa_fmgc)->offset_flying != 0);
+    mfda_inputs.rta_mach = fmsa_rta_active ? fmsa_rta_mach : NAN;
+    mfda_inputs.rta_error_s = fmsa_rta_active ? fmsa_rta_error_s : NAN;
+    mfda_inputs.rta_missed = (unsigned char)(fmsa_rta_active && fmsa_rta_missed);
     {
         A380XFmsValue pen = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_FUEL_PENALTY);
         mfda_inputs.fuel_penalty_active = (unsigned char)(pen.has && pen.v > 0.0);

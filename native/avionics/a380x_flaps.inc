@@ -21,6 +21,7 @@
  * Unity-build include of a380x_avionics.c after a380x_thrust.inc (flaps_feed is declared by
  * a380x_pfd_inputs.inc, which the PFD and the FWS adapter read).
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
 #include "a380x_flaps.h"
 #include "a380x_hyd_view.h"
 
@@ -211,10 +212,21 @@ static void flaps_update(float wall_dt)
     green = flp_side_factor(FLP_RAW_HYD_1);
     yellow = flp_side_factor(FLP_RAW_HYD_2);
     a380x_flaps_update(&flp.core, &in, 0.5 * green + 0.5 * yellow, green, sim_dt);
-    desired = a380x_flaps_xp_request(flp.core.sfcc.conf, flp.layout_ok, flp.detents, flp.flap_dn, flp.dn_count);
+    {
+        /* FlyByWire's SFCCs decide the configuration when they own the flaps (A380XWasm); the C SFCC keeps
+         * running for the displays and takes over again seamlessly. */
+        int conf = flp.core.sfcc.conf;
+        if (wasm_owned(A380X_WASM_OWNS_FLAPS)) {
+            double fbw = wasm_get_lvar("A32NX_FLAPS_CONF_INDEX", (double)conf);
+            conf = (int)lround(fbw < 0.0 ? 0.0 : fbw > 6.0 ? 6.0 : fbw);
+        }
+        desired = a380x_flaps_xp_request(conf, flp.layout_ok, flp.detents, flp.flap_dn, flp.dn_count);
+    }
     if (fabs(current - desired) > 1e-6) XPLMSetDataf(flp.raw[FLP_RAW_HANDLE], (float)desired);
     flp.written = (float)desired;
     flp_publish_feed();
+    /* The lever to FlyByWire (its FLAPS_* events are masked into this L:var: 0, 1, 2, 3, FULL = 4). */
+    wasm_send_lvar("A32NX_FLAPS_HANDLE_INDEX", (double)flaps_feed.handle_index);
 }
 
 /* ---------------------------------------------------------------- commands */

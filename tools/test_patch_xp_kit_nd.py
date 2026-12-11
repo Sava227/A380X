@@ -33,6 +33,8 @@ def original_page():
 
 PWP_MARKER = patcher.LAYERS[1][1]
 PWP_LAYER = patcher.LAYER_DIR / patcher.LAYERS[1][0]
+BTV_MARKER = patcher.LAYERS[2][1]
+BTV_LAYER = patcher.LAYER_DIR / patcher.LAYERS[2][0]
 
 
 class PatchNdPage(unittest.TestCase):
@@ -40,14 +42,15 @@ class PatchNdPage(unittest.TestCase):
         original = original_page()
         patched = patcher.patch_page(original)
         text = patched.decode()
-        layer, pwp = patcher.LAYER.read_text(), PWP_LAYER.read_text()
-        self.assertEqual(text.count(patcher.MARKER), 1)
-        self.assertEqual(text.count(PWP_MARKER), 1)
+        sources = [(patcher.LAYER_DIR / name).read_text() for name, _marker in patcher.LAYERS]
+        layer = sources[0]
+        for _name, marker in patcher.LAYERS:
+            self.assertEqual(text.count(marker), 1)
         self.assertEqual(text.count('<script>' + layer + '</script>'), 1)
         bridge_end = text.index('</script>', text.index(patcher.BRIDGE_HEAD)) + len('</script>')
-        self.assertTrue(text.startswith('<script>' + layer + '</script><script>' + pwp + '</script>', bridge_end))
+        self.assertTrue(text.startswith(''.join('<script>' + s + '</script>' for s in sources), bridge_end))
         self.assertEqual(patcher.original_of(patched), original)
-        self.assertEqual(len(patched), len(original) + len(layer) + len(pwp) + 2 * len('<script></script>'))
+        self.assertEqual(len(patched), len(original) + sum(map(len, sources)) + len(sources) * len('<script></script>'))
 
     def test_a_terrain_only_page_gets_the_pseudo_waypoint_layer(self):
         original = original_page()
@@ -121,7 +124,7 @@ class PatchNdPage(unittest.TestCase):
             self.assertEqual(result['nd_terrain_patch']['original_sha256'], sha(original))
             self.assertEqual(result['nd_terrain_patch']['layer_sha256'], sha(patcher.LAYER.read_bytes()))
             self.assertEqual([layer['sha256'] for layer in result['nd_terrain_patch']['layers']],
-                             [sha(patcher.LAYER.read_bytes()), sha(PWP_LAYER.read_bytes())])
+                             [sha((patcher.LAYER_DIR / name).read_bytes()) for name, _marker in patcher.LAYERS])
             self.assertEqual(json.loads((destination / 'manifest.json').read_text())['nd_html_sha256'], sha(staged))
             self.assertEqual((source / 'nd.html').read_bytes(), original)   # the source is never written
 

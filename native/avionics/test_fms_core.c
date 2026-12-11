@@ -999,6 +999,10 @@ static void test_spawn_and_engine_out(void)
     CHECK(a380x_fms_engine_out(&f));
     CHECK(a380x_fms_outputs(&f)->nav_request == A380X_FMS_NAV_PERF);
     CHECK(!a380x_fms_get(&f, 0, A380X_FMS_F_OPT_FL).has); /* OPT FL null when EO */
+    {   /* FCOM DSC-22-FMS-10-60: EO cruise speed (EO-ECON M.80 when not above the EO MAX FL) */
+        const A380XFmsOutputs *eo = a380x_fms_outputs(&f);
+        CHECK(!eo->managed_speed_valid || !eo->managed_speed_is_mach || fabs(eo->managed_mach - 0.80) < 1e-9);
+    }
     a380x_fms_clear_engine_out(&f);
     CHECK(!a380x_fms_engine_out(&f));
     run(&f, &in, 0.3);

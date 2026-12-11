@@ -261,6 +261,11 @@ static void test_hardware_adoption(void)
     CHECK(t.reverse[1].value == 0.0 && t.reverse[2].value == 0.0 && t.dirty[1] && t.dirty[2]
           && !a380x_thrust_xp_lever(&t, 1).reverse, "toggle again: inner engines stow (EWD REV clears)");
     for (i = 0; i < 4; ++i) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
+    /* The aircraft's own reverse toggle (shift + /): deploy at IDLE REV, then stow (FBW: inner engines only). */
+    CHECK(a380x_thrust_toggle_reverse(&t) && t.reverse[1].value == A380X_REV_IDLE_POSITION && t.reverse[0].value == 0.0,
+          "toggle: inner reversers out");
+    CHECK(!a380x_thrust_toggle_reverse(&t) && t.reverse[1].value == 0.0 && t.reverse[2].value == 0.0, "toggle: stowed");
+    for (i = 0; i < 4; ++i) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
     /* In flight reverse is never accepted. */
     t.reverse_inhibited = 1;
     for (i = 1; i <= 2; ++i) read[i].reverse = 1;

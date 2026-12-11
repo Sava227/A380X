@@ -187,10 +187,10 @@ FCU_LEGACY_SCREEN_QUADS = (
 # Dataref that hides each panel-atlas display copy while its cockpit device is shown.
 ATLAS_SCREEN_HIDE = {'pfd': 'a380x/xp12/xpkit/pfd_devices_active', 'nd': 'a380x/xp12/xpkit/nd_devices_active'}
 
-def fcu_engagement_bar(positions: list[tuple[float, float, float]]) -> tuple[
+def fcu_engagement_bar(positions: list[tuple[float, float, float]], level: float = 0.75) -> tuple[
     tuple[float, float, float], float, float
 ]:
-    """Fit a thin upper bar to a button's front, clear of its lower text decal."""
+    """Fit a thin bar to a button's front at `level` of its height (0.75: upper, clear of a lower text decal)."""
     length = math.hypot(0.347, 0.938)
     normal = (0.0, 0.347 / length, -0.938 / length)
     vertical = (0.0, 0.938 / length, 0.347 / length)
@@ -206,7 +206,7 @@ def fcu_engagement_bar(positions: list[tuple[float, float, float]]) -> tuple[
     width, height = x1 - x0, top - bottom
     if width <= 0 or height <= 0:
         raise ValueError('FCU button has no measurable front face')
-    bar_height = bottom + 0.75 * height
+    bar_height = bottom + level * height
     # A physical 0.3 mm separation prevents z-fighting without floating the bar.
     bar_depth = front_depth + 0.0003
     center = ((x0 + x1) / 2,

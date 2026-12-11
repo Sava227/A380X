@@ -3,6 +3,8 @@
  * Stock servo feedback below is used only to detect actuator contention, never
  * as a guidance mode or target. A direct foreign takeover releases our leases.
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
+#include "a380x_afs_stub.h"    /* A380XAFS link: no-ops when built without the plugin (adapter tests) */
 enum { FCUA_AP1_ON, FCUA_AP1_TOGGLE, FCUA_AP2_ON, FCUA_AP2_TOGGLE,
        FCUA_AP_OFF, FCUA_ATHR_ON, FCUA_ATHR_TOGGLE, FCUA_ATHR_OFF, FCUA_UNSUPPORTED };
 typedef struct { const char *name; int action; XPLMCommandRef handle; } FcuAuthorityCommand;
@@ -43,7 +45,27 @@ static int fcu_authority_handler(XPLMCommandRef command,XPLMCommandPhase phase,v
     FcuAuthorityCommand *item=(FcuAuthorityCommand *)refcon;
     int pass=item->action==FCUA_AP_OFF || item->action==FCUA_ATHR_OFF;
     (void)command;
-    if (!plugin_enabled || fcu_authority.internal || xpap_on()) return 1;   /* X-Plane AP mode: stock commands pass */
+    if (!plugin_enabled || fcu_authority.internal) return 1;
+    if (afsl_active()) {
+        /* A380XAFS: an engaging stock AP / A-THR command becomes the matching FCU command (which A380XAFS reads) and is
+         * consumed; when A380XAFS's own handler of the same stock command runs first it consumes it, so the action
+         * happens once either way. Off / disconnect commands pass: A380XAFS handles autothrottle_off / _hard_off itself
+         * (it also sends autothrottle_hard_off to keep X-Plane's A/T off), the AP-off ones it does not register become
+         * the FCU AP disconnect here and still reach X-Plane. */
+        if (item->action==FCUA_ATHR_OFF) return 1;
+        if (phase==xplm_CommandBegin) switch(item->action) {
+        case FCUA_AP1_ON: if (!guidance.ap1) XPLMCommandOnce(fcu_authority.ap1); break;
+        case FCUA_AP2_ON: if (!guidance.ap2) XPLMCommandOnce(fcu_authority.ap2); break;
+        case FCUA_AP1_TOGGLE: XPLMCommandOnce(fcu_authority.ap1); break;
+        case FCUA_AP2_TOGGLE: XPLMCommandOnce(fcu_authority.ap2); break;
+        case FCUA_AP_OFF: if (guidance.ap1 || guidance.ap2) XPLMCommandOnce(fcu_authority.ap_off); break;
+        case FCUA_ATHR_ON: if (!guidance.athr_armed) XPLMCommandOnce(fcu_authority.athr); break;
+        case FCUA_ATHR_TOGGLE: XPLMCommandOnce(fcu_authority.athr); break;
+        default: break;
+        }
+        return pass;
+    }
+    if (xpap_on()) return 1;   /* X-Plane AP mode: stock commands pass */
     if (phase==xplm_CommandBegin) {
         switch(item->action) {
         case FCUA_AP1_ON: if (!guidance.ap1) XPLMCommandOnce(fcu_authority.ap1); break;
@@ -123,7 +145,7 @@ static void fcu_authority_prepare_athr(void)
 static void fcu_authority_guard(void)
 {
     int i,native_ap=0,native_athr;
-    if(!plugin_enabled || xpap_on()) return;   /* X-Plane AP mode: X-Plane's servos/A/THR are the AFS */
+    if(!plugin_enabled || xpap_on() || wasm_owned(A380X_WASM_OWNS_AUTOPILOT) || afsl_active()) return;   /* X-Plane AP mode / FlyByWire's AFS / A380XAFS */
     for(i=0;i<3;++i) if(fcu_authority.stock_servos[i]
         && XPLMGetDatai(fcu_authority.stock_servos[i])) native_ap=1;
     native_athr=fcu_authority.stock_athr && XPLMGetDatai(fcu_authority.stock_athr)>0;

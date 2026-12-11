@@ -32,6 +32,7 @@
 #include "a380x_avionics_core.h"
 #include "a380x_efb.h"
 #include "a380x_efb_core.h"
+#include "a380x_simbrief_net.h"
 
 #define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define EFB_LEFT 152.0f
@@ -1139,6 +1140,7 @@ void a380x_efb_draw(void)
 #include "a380x_efb_window.inc"
 #endif
 #include "a380x_efb_web.inc"
+#include "a380x_efb_announce.inc"   /* flyPad ANNOUNCEMENTS: pilot / purser / ground recordings */
 #include "a380x_efb_device.inc"
 
 void a380x_efb_update(float dt_seconds)

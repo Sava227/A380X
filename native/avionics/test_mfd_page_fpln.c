@@ -210,7 +210,7 @@ static void test_place_formats(void)
     CHECK(a380x_mfd_fpln_resolve_place(&ctx, "EGLL27R", fx, 4) == 1 && fx[0].kind == A380X_NAV_RUNWAY);
     CHECK(a380x_mfd_fpln_resolve_place(&ctx, "ZZZZZ", fx, 4) == 0 && msg_has(MFD_MSG_NOT_IN_DATABASE));
     CHECK(a380x_mfd_fpln_resolve_place(&ctx, "A$B", fx, 4) == 0 && msg_has(MFD_MSG_FORMAT_ERROR));
-    CHECK(a380x_mfd_fpln_resolve_place(&ctx, "LAM/10", fx, 4) == 0 && msg_has(MFD_MSG_NOT_YET_IMPLEMENTED));
+    CHECK(a380x_mfd_fpln_resolve_place(&ctx, "LAM/10", fx, 4) == 0 && msg_has(MFD_MSG_NOT_ALLOWED)); /* not in the F-PLN */
     if (g_real) {
         int n = a380x_mfd_fpln_resolve_place(&ctx, "LAM", fx, A380X_MFD_DUP_MAX);
         CHECK(n > 1 && !strcmp(fx[0].region, "EG")); /* nearest first: Lambourne */
@@ -530,6 +530,175 @@ static void scenario_route(void)
         click(55.0f, 792.0f);
         sync();
     }
+
+    /* OFFSET at the first valid en-route waypoint (FCOM DSC-22-FMS-20-30): 10R in the TMPY, side LEFT, CANCEL OFFSET */
+    go("fms/active/f-pln");
+    p = a380x_fpln_plan(g_fp, A380X_PLAN_ACTIVE);
+    {
+        int kon = -1, i;
+        for (i = p->active_leg_index; i + 1 < p->pri.count && kon < 0; ++i)
+            if (a380x_fpln_offset_leg_ok(&p->pri, i) && a380x_fpln_offset_leg_ok(&p->pri, i + 1) && a380x_fpln_is_db_fix(&p->pri.el[i]))
+                kon = i;
+        CHECK(kon >= 0);
+        click_leg(kon);
+        rev_item(5);
+        sync();
+        CHECK(!strcmp(uri_now(), "fms/active/f-pln-offset"));
+        type_ent(95.0f, R(275) + 18.0f, "10R");
+        p = shown();
+        CHECK(a380x_fpln_has_tmpy(g_fp) && p->offset.valid && p->offset.right && fabsf(p->offset.dist_nm - 10.0f) < 0.1f &&
+              !strcmp(p->offset.start_ident, p->pri.el[kon].ident) && fabsf(p->offset.intercept_deg - 30.0f) < 0.1f);
+        click(100.0f, R(345) + 17.0f);   /* LEFT */
+        sync();
+        CHECK(!shown()->offset.right);
+        type_ent(95.0f, R(275) + 18.0f, "60");   /* above 50 NM: ENTRY OUT OF RANGE, unchanged */
+        CHECK(fabsf(shown()->offset.dist_nm - 10.0f) < 0.1f);
+        shot("fpln_offset");
+        click(400.0f, 862.0f);   /* CANCEL OFFSET* */
+        sync();
+        CHECK(!shown()->offset.valid && !strcmp(uri_now(), "fms/active/f-pln"));
+        click(55.0f, 792.0f);   /* ERASE TMPY */
+        sync();
+        CHECK(!a380x_fpln_has_tmpy(g_fp));
+        {   /* P/D: 5 NM after that waypoint along the plan; beyond the next waypoint: out of range */
+            A380XNavFix fx[4];
+            MfdPageContext pc;
+            const A380XFplnLeg *k = &shown()->pri.el[kon];
+            memset(&pc, 0, sizeof(pc));
+            pc.fms = &g_fms; pc.msgs = &g_fms.msgs; pc.ui = &g_mfd.sides[MFD_CAPT].ui;
+            char pd[24];
+            snprintf(pd, sizeof pd, "%s/5", k->ident);
+            CHECK(a380x_mfd_fpln_resolve_place(&pc, pd, fx, 4) == 1 && !strncmp(fx[0].ident, "PD", 2) &&
+                  fabs(a380x_geo_distance_nm(k->fix.lat, k->fix.lon, fx[0].lat, fx[0].lon) - 5.0) < 0.05);
+            snprintf(pd, sizeof pd, "%s/999", k->ident);
+            CHECK(a380x_mfd_fpln_resolve_place(&pc, pd, fx, 4) == 0 && msg_has(MFD_MSG_ENTRY_OUT_OF_RANGE));
+            mfd_msg_init(&g_fms.msgs);
+        }
+    }
+
+    /* VERT REV CMS (FCOM DSC-22-FMS-20-30): Mach .82 on the default cruise segment, then DELETE CMS */
+    A380XFplnSegment cms_seg[3];
+    int cms_idx[3], cms_n = 0;
+    {   /* fixture: three cruise (en-route) waypoints after the active one (restored below) */
+        A380XFplnPlan *a = &g_fp->plan[A380X_PLAN_ACTIVE];
+        int i;
+        for (i = a->active_leg_index; i < a->pri.count && cms_n < 3; ++i)
+            if (!a380x_fpln_is_disco(&a->pri.el[i])) {
+                cms_idx[cms_n] = i; cms_seg[cms_n++] = a->pri.el[i].segment;
+                a->pri.el[i].segment = A380X_SEG_ENROUTE;
+            }
+        a->version++;
+        sync();
+    }
+    go("fms/active/f-pln-vert-rev/cms");
+    type_ent(370.0f, R(63) + 115.0f + 18.0f, ".82");
+    {
+        const A380XFplnPlan *t = shown();
+        int cs, ce;
+        CHECK(a380x_fpln_has_tmpy(g_fp) && t->cms.valid && fabsf(t->cms.mach - 0.82f) < 1e-4f &&
+              a380x_fpln_cms_range(t, &cs, &ce) && ce > cs);
+        shot("fpln_vert_rev_cms");
+        click(384.0f, R(63) + 220.0f + 20.0f);   /* DELETE CMS* */
+        sync();
+        CHECK(!shown()->cms.valid);
+    }
+    click(683.0f, 928.0f);   /* TMPY F-PLN */
+    sync();
+    click(55.0f, 792.0f);   /* ERASE TMPY */
+    sync();
+    CHECK(!a380x_fpln_has_tmpy(g_fp));
+    { int i; for (i = 0; i < cms_n; ++i) g_fp->plan[A380X_PLAN_ACTIVE].pri.el[cms_idx[i]].segment = cms_seg[i];
+      g_fp->plan[A380X_PLAN_ACTIVE].version++; sync(); }
+
+    /* LL XING - TIME MKR: a 12:30:00 time marker with the aural option (FCOM DSC-22-FMS-20-30) */
+    go("fms/active/f-pln-ll-xing");
+    CHECK(!strcmp(uri_now(), "fms/active/f-pln-ll-xing"));
+    type_ent(110.0f, R(460) + 18.0f, "123000");
+    CHECK(fabs(g_fp->time_marker_utc[0] - 45000.0) < 0.5);
+    click(640.0f, R(460) + 18.0f);
+    sync();
+    CHECK(g_fp->time_marker_aural[0]);
+    shot("fpln_ll_xing");
+    g_fp->time_marker_utc[0] = NAN; g_fp->time_marker_aural[0] = 0;
+
+    /* WIND page (FCOM DSC-22-FMS-20-30): a DES wind FL100 270/040 is a draft until INSERT WIND */
+    go("fms/active/wind");
+    CHECK(!strcmp(uri_now(), "fms/active/wind"));
+    click(670.0f, 172.0f);   /* DES tab */
+    sync();
+    type_ent(185.0f, R(63) + 100.0f + 18.0f, "FL100");
+    type_ent(360.0f, R(63) + 100.0f + 18.0f, "270");
+    type_ent(510.0f, R(63) + 100.0f + 18.0f, "40");
+    CHECK(g_fp->wind_draft.active && !g_fp->plan[A380X_PLAN_ACTIVE].winds.des[0].valid);
+    shot("wind_des_draft");
+    click(638.0f, 870.0f);   /* INSERT WIND* */
+    sync();
+    {
+        const A380XFplnWindEntry *e = &g_fp->plan[A380X_PLAN_ACTIVE].winds.des[0];
+        CHECK(!g_fp->wind_draft.active && e->valid && fabsf(e->alt_ft - 10000.0f) < 1.0f && fabsf(e->dir_true - 270.0f) < 0.5f &&
+              fabsf(e->spd_kt - 40.0f) < 0.5f);
+    }
+
+    /* VERT REV RTA (FCOM DSC-22-FMS-20-30): 14:30:00 AT on the default waypoint, then DELETE RTA */
+    go("fms/active/f-pln-vert-rev/rta");
+    menu_pick(255.0f, R(63) + 60.0f + 22.0f, R(63) + 60.0f + 44.0f, 8, 1);
+    type_ent(470.0f, R(63) + 270.0f + 18.0f, "143000");
+    CHECK(a380x_fpln_has_tmpy(g_fp) && shown()->rta.valid && fabs(shown()->rta.utc_s - 52200.0) < 0.5 &&
+          a380x_fpln_rta_leg(shown()) >= 0);
+    shot("fpln_vert_rev_rta");
+    click(384.0f, R(63) + 470.0f + 20.0f);   /* DELETE RTA* */
+    sync();
+    CHECK(!shown()->rta.valid);
+    click(683.0f, 928.0f);
+    sync();
+    click(55.0f, 792.0f);
+    sync();
+    CHECK(!a380x_fpln_has_tmpy(g_fp));
+
+    /* F-PLN INFO pages (FCOM DSC-22-FMS-10-40-80): they open and draw */
+    go("fms/active/f-pln-closest-airports");
+    CHECK(!strcmp(uri_now(), "fms/active/f-pln-closest-airports"));
+    shot("fpln_closest_airports");
+    go("fms/active/f-pln-alternate");
+    CHECK(!strcmp(uri_now(), "fms/active/f-pln-alternate"));
+    shot("fpln_alternate");
+    go("fms/active/f-pln-equi-time-point");
+    CHECK(!strcmp(uri_now(), "fms/active/f-pln-equi-time-point"));
+    shot("fpln_etp");
+
+    /* PILOT STORED ELEMENTS (FCOM DATA pages): a new waypoint, found by the F-PLN entries; a stored route */
+    go("fms/data/waypoint");
+    click(576.0f, 172.0f);   /* PILOT STORED WPTs */
+    sync();
+    click(655.0f, R(63) + 585.0f);   /* NEW WPT */
+    sync();
+    type_ent(360.0f, R(63) + 58.0f, "MYWPT");
+    type_ent(400.0f, R(63) + 128.0f, "5130.0N/00010.0W");
+    click(655.0f, R(63) + 590.0f);   /* STORE* */
+    sync();
+    CHECK(g_fp->pilot.n_wpt == 1 && !strcmp(g_fp->pilot.wpt[0].ident, "MYWPT") && fabs(g_fp->pilot.wpt[0].lat - 51.5) < 1e-6);
+    shot("data_pilot_wpt");
+    {
+        A380XNavFix fx[2];
+        MfdPageContext pc;
+        memset(&pc, 0, sizeof(pc));
+        pc.fms = &g_fms; pc.msgs = &g_fms.msgs; pc.ui = &g_mfd.sides[MFD_CAPT].ui;
+        CHECK(a380x_mfd_fpln_resolve_place(&pc, "MYWPT", fx, 2) == 1 && fabs(fx[0].lon + 10.0 / 60.0) < 1e-6);
+    }
+    CHECK(a380x_pilot_store_active_route(g_fp, "TESTRTE") && g_fp->pilot.n_rte == 1 && g_fp->pilot.rte[0].from[0]);
+    go("fms/data/route");
+    shot("data_pilot_route");
+    memset(&g_fp->pilot, 0, sizeof g_fp->pilot);
+
+    go("fms/data/printer");
+    CHECK(!strcmp(uri_now(), "fms/data/printer"));
+    shot("data_printer");
+    go("fms/position/gnss");
+    CHECK(!strcmp(uri_now(), "fms/position/gnss"));
+    shot("position_gnss");
+    go("fms/position/report");
+    CHECK(!strcmp(uri_now(), "fms/position/report"));
+    shot("position_report");
 
     /* VERT REV ALT on a STAR waypoint: AT OR ABOVE 5000 */
     go("fms/active/f-pln");

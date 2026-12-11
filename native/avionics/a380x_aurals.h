@@ -68,6 +68,7 @@ typedef struct {
     int mode_reversion;
     int capability_downgrade;        /* landing capability downgraded (guidance level, a380x_autoland.inc) */
     int seatbelt_valid, seatbelt_sign;              /* sign 0 off, > 0 on */
+    int time_marker;                 /* pulse: an FMS TIME MARKER with the aural option was reached */
 } AurInputs;
 
 typedef struct {

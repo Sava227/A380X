@@ -322,11 +322,16 @@ def _glareshield():
     g = PREFIX + "glareshield/"
     rows = []
     for short, side, caption in (("CS", "left", "CAPT"), ("FO", "right", "F/O")):
+        # Lens keys: their config click target is the key's frame ring (FBW mesh, no cap face), so only the
+        # edge took clicks (in-sim 2026-11-30); a click box over the whole key, like AUTOLAND, covers the lens.
+        lens = {"SIDESTICK": "SIDESTICK PRIORITY - select sidestick priority", "MASTERCAUT": "MASTER CAUTION - acknowledge",
+                "MASTERWARN": "MASTER WARNING - acknowledge", "ATCMSG": "ATC MSG - acknowledge"}
         for key, command in (("CHRONO", "chrono"), ("SIDESTICK", "takeover"), ("MASTERCAUT", "master_caution"),
                              ("MASTERWARN", "master_warning"), ("ATCMSG", "atc_ack"), ("PTT", "ptt")):
             node = f"PUSH_GLARESHIELD_{short}_{key}"
             rows.append(Control(f"glareshield_{command}_{side}", "press", node, node, f"{g}{command}_{side}_pressed",
-                                (f"{g}{command}_{side}",), click=False, group="glareshield"))
+                                (f"{g}{command}_{side}",), f"{caption} {lens.get(key, '')}", click=key in lens,
+                                group="glareshield"))
         clip = "PUSH_GLARESHIELD_CS_AUTOLAND" if short == "CS" else "PUSH_AUTOPILOT_MASTERCAUT_R"
         rows.append(Control(f"glareshield_autoland_{side}", "press", f"PUSH_GLARESHIELD_{short}_AUTOLAND", clip,
                             f"{g}autoland_{side}_pressed", (f"{g}autoland_{side}",), f"{caption} AUTOLAND light",

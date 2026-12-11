@@ -13,7 +13,7 @@
 /* ---- Sections and tabs (the side rail of the approved design) -------------------------------- */
 enum {
     A380X_EFB_HOME, A380X_EFB_OFP, A380X_EFB_GROUND, A380X_EFB_LOADING, A380X_EFB_CABIN,
-    A380X_EFB_FLIGHT, A380X_EFB_OPS, A380X_EFB_FAILURES, A380X_EFB_AIRCRAFT, A380X_EFB_SETTINGS,
+    A380X_EFB_FLIGHT, A380X_EFB_OPS, A380X_EFB_FAILURES, A380X_EFB_AIRCRAFT, A380X_EFB_ANNOUNCE, A380X_EFB_SETTINGS,
     A380X_EFB_SECTIONS
 };
 #define A380X_EFB_MAX_TABS 3
@@ -72,6 +72,9 @@ A380XEfbEntry a380x_efb_parse_count(const char *text, long maximum, long *value)
 /* Cargo typed in the display unit; result in whole kilograms, limited to the hold. */
 A380XEfbEntry a380x_efb_parse_cargo(const char *text, int hold, int pounds, int *kilograms);
 int a380x_efb_load_pax(const A380XEfbLoad *load);
+/* SimBrief load: passengers over the cabin classes in proportion to their seats, freight over the holds in
+ * proportion to their limits (largest remainder, each capped). Baggage is in A380X_EFB_PAX_KG. */
+void a380x_efb_load_distribute(int pax, double freight_kg, A380XEfbLoad *out);
 double a380x_efb_load_kg(const A380XEfbLoad *load);
 
 /* ---- Radios ---------------------------------------------------------------------------------- */

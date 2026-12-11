@@ -252,6 +252,10 @@ typedef struct {
     int  (*sec_swap)(struct A380XFlightPlans *p, int sec_plan);
     /* Engine-out entry: delete cruise steps at/after the active leg, return the number deleted. */
     int  (*delete_cruise_steps)(struct A380XFlightPlans *p);
+    /* Engine-out / end of CRUISE: delete the active CMS, return 1 when one was deleted (may be NULL). */
+    int  (*delete_cms)(struct A380XFlightPlans *p);
+    /* Engine-out / GO AROUND / DES-APPR back to CLB-CRZ: delete the active RTA (1 = deleted; may be NULL). */
+    int  (*delete_rta)(struct A380XFlightPlans *p);
     /* DONE / FMS reset: delete every plan and recreate an empty active plan. */
     void (*reset_all)(struct A380XFlightPlans *p);
 } A380XFmsPlanHooks;

@@ -39,6 +39,9 @@
 /* ======================================================================================== */
 
 static A380XMfdFplnEnv fpln_env;
+const A380XFplnPredFeed *a380x_mfd_fpln_feed(void) { return fpln_env.feed; }
+const A380XFmgcInputs *a380x_mfd_fpln_fmgc_in(void) { return fpln_env.fmgc_in; }
+int a380x_mfd_fpln_print(const char *name, const char *text) { return fpln_env.print ? fpln_env.print(name, text) : 0; }
 static A380XMfdFplnRevised fpln_rev[MFD_SIDE_COUNT];
 
 void a380x_mfd_fpln_set_env(const A380XMfdFplnEnv *env)
@@ -153,6 +156,9 @@ int a380x_mfd_fpln_result(MfdPageContext *ctx, int rc)
 {
     A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
     if (rc == A380X_FPLN_OK) {
+        /* FCOM WIND page: pending draft winds are inserted when a revision creates a TMPY */
+        if (fp && fp->wind_draft.active && a380x_fpln_has_tmpy(fp) && a380x_fpln_wind_draft_insert(fp))
+            fpln_msg(ctx, MFD_MSG_DRAFT_WIND_INSERTED);
         if (ctx->fms && fp && a380x_fpln_has_tmpy(fp)) a380x_fms_tmpy_begin(ctx->fms);
         return 1;
     }
@@ -313,6 +319,10 @@ static int fpln_coord(const char *s, char pos, char neg, int max_deg_digits, dou
 static int fpln_find_place(MfdPageContext *ctx, A380XNavdata *nav, const char *ident, A380XNavFix *out, int max)
 {
     A380XFplnAircraft ac;
+    double plat, plon;
+    /* pilot stored waypoints / navaids first (FCOM DATA pages) */
+    if (a380x_pilot_find(a380x_mfd_fpln_store(ctx), ident, &plat, &plon) && max > 0)
+        return a380x_nav_make_latlon(plat, plon, ident, &out[0]);
     a380x_mfd_fpln_aircraft(ctx, &ac);
     if (ac.valid && isfinite(ac.lat) && isfinite(ac.lon))
         return a380x_nav_find_near(nav, ident, A380X_NAVMASK_PLACE, ac.lat, ac.lon, out, max);
@@ -426,14 +436,42 @@ int a380x_mfd_fpln_resolve_place(MfdPageContext *ctx, const char *text, A380XNav
                 }
             }
         }
-        /* P/D: PLACE/DIST (not implemented in FBW) */
+        /* P/D: PLACE/DIST (FCOM DSC-22-FMS-20-100, not in FBW). PLACE is a waypoint of the flight plan;
+         * the point lies DIST along the plan after it (before it with '-'), not beyond the next
+         * (previous) waypoint. */
         {
             double v;
             const char *q = slash + 1;
-            if (*q == '-') q++;
+            int neg = *q == '-';
+            if (*q == '-' || *q == '+') q++;
             if (la >= 2 && la <= 7 && fpln_number(q, strlen(q), &v)) {
-                fpln_error(ctx, MFD_ERR_NOT_YET_IMPLEMENTED);
-                return 0;
+                const A380XFplnPlan *pl = a380x_fpln_plan(fp, a380x_mfd_fpln_lateral_plan(ctx));
+                const A380XFplnRoute *r = pl ? &pl->pri : NULL;
+                char place[A380X_NAV_IDENT_LEN];
+                int i, at = -1, nb = -1;
+                double lat, lon;
+                memcpy(place, s, la);
+                place[la] = '\0';
+                for (i = pl ? (pl->active_leg_index > 0 ? pl->active_leg_index - 1 : 0) : 0; r && i < r->count; ++i)
+                    if (a380x_fpln_is_db_fix(&r->el[i]) && !strcmp(r->el[i].ident, place)) { at = i; break; }
+                if (at < 0) { fpln_error(ctx, MFD_ERR_NOT_ALLOWED); return 0; }
+                for (i = at + (neg ? -1 : 1); i >= 0 && i < r->count; i += neg ? -1 : 1)
+                    if (!a380x_fpln_is_disco(&r->el[i]) && isfinite(r->el[i].fix.lat) && isfinite(r->el[i].fix.lon)) { nb = i; break; }
+                    else if (a380x_fpln_is_disco(&r->el[i])) break;
+                if (v <= 0.0 || v > 999.9 || nb < 0 ||
+                    v >= a380x_geo_distance_nm(r->el[at].fix.lat, r->el[at].fix.lon, r->el[nb].fix.lat, r->el[nb].fix.lon)) {
+                    fpln_error(ctx, MFD_ERR_ENTRY_OUT_OF_RANGE);
+                    return 0;
+                }
+                a380x_geo_destination(r->el[at].fix.lat, r->el[at].fix.lon,
+                                      a380x_geo_bearing_deg(r->el[at].fix.lat, r->el[at].fix.lon, r->el[nb].fix.lat, r->el[nb].fix.lon),
+                                      v, &lat, &lon);
+                a380x_fpln_next_pilot_ident(fp, "PD", id);
+                if (!a380x_nav_make_latlon(lat, lon, id, &out[0])) {
+                    fpln_error(ctx, MFD_ERR_FORMAT_ERROR);
+                    return 0;
+                }
+                return 1;
             }
         }
     } else if (slash && slash2 && !strchr(slash2 + 1, '/')) {
@@ -674,6 +712,8 @@ static int fpln_eligible(const FplnView *v, const A380XFplnLine *ln)
     return ln->is_altn || ln->leg_index >= v->plan->active_leg_index;
 }
 
+static int fpln_cms_leg(const FplnView *v, const A380XFplnLine *ln);
+
 static void fpln_row(FplnView *v, int s, int d, const A380XFplnLine *ln, const A380XFplnLine *prev,
                      const A380XFplnLine *next)
 {
@@ -712,6 +752,17 @@ static void fpln_row(FplnView *v, int s, int d, const A380XFplnLine *ln, const A
         MfdColor ic = selected ? MFD_COL_WHITE : tc;
         if (!first && ln->annotation[0] && !hold)
             fpln_text_top(ui, 190.0f, y0 + 4.0f, MFD_ANCHOR_RIGHT, 22.0f, ac, ln->annotation);
+        /* offset leg: left / right arrow before the leg data (FCOM DSC-22-FMS-10-40-50) */
+        if (!first && !hold && !ln->is_altn && ln->leg_index >= 0 && v->plan) {
+            int os, oe;
+            if (a380x_fpln_offset_range(v->plan, &os, &oe) && ln->leg_index > os && ln->leg_index <= oe) {
+                float xr = 184.0f - (ln->annotation[0] ? mfd_text_width(ln->annotation, 22.0f) + 8.0f : 0.0f);
+                float xl = xr - 22.0f, ym = y0 + 16.0f, tip = v->plan->offset.right ? xr : xl;
+                float dir = v->plan->offset.right ? -1.0f : 1.0f;
+                mfd_draw_line(dl, xl, ym, xr, ym, 2.0f, ac);
+                mfd_draw_triangle(dl, tip, ym, tip + dir * 8.0f, ym - 5.0f, tip + dir * 8.0f, ym + 5.0f, ac);
+            }
+        }
         if (selected) mfd_draw_fill_rect(dl, box, MFD_COL_DARK_GREY);
         if (clickable_ident) {
             mfd_ui_hit(ui, id_ident, MFD_PART_MAIN, box);
@@ -744,6 +795,10 @@ static void fpln_row(FplnView *v, int s, int d, const A380XFplnLine *ln, const A
             if (v->active && ln->pred.valid) fpln_hhmm(fpln_ts(v, ln->pred.seconds_from_present), t, sizeof(t));
             else snprintf(t, sizeof(t), "--:--");
             fpln_text_c(ui, 236.0f, cy, MFD_ANCHOR_CENTER, 22.0f, tc, t);
+            /* RTA waypoint: star left of the time, magenta respected / amber missed (FCOM DSC-22-FMS-10-40-60) */
+            if (!ln->is_altn && ln->leg_index >= 0 && v->plan && ln->leg_index == a380x_fpln_rta_leg(v->plan))
+                fpln_text_c(ui, 200.0f, cy, MFD_ANCHOR_CENTER, 30.0f,
+                            ctx->in && ctx->in->rta_missed ? MFD_COL_AMBER : MFD_COL_MAGENTA, "*");
         }
     }
 
@@ -785,6 +840,13 @@ static void fpln_row(FplnView *v, int s, int d, const A380XFplnLine *ln, const A
             } else if (has_c) {
                 fpln_speed_text(ln->spd_cstr.speed, t, sizeof(t));
                 fpln_text_c(ui, 342.0f, cy, MFD_ANCHOR_LEFT, 25.0f, MFD_COL_MAGENTA, t);
+            } else if (fpln_cms_leg(v, ln)) {
+                /* CMS: star left of the speed on the segment's waypoints except the start one
+                 * (FCOM DSC-22-FMS-10-40-60); without a prediction the CMS Mach itself.
+                 * shortcut: always "respected" (magenta) until the predictions model the speed */
+                fpln_text_c(ui, 332.0f, cy, MFD_ANCHOR_CENTER, 30.0f, MFD_COL_MAGENTA, "*");
+                if (!has_pred) fpln_speed_text(v->plan->cms.mach, t, sizeof(t));
+                fpln_text_c(ui, 342.0f, cy, MFD_ANCHOR_LEFT, has_pred ? 22.0f : 25.0f, has_pred ? tc : MFD_COL_MAGENTA, t);
             } else {
                 fpln_text_c(ui, 342.0f, cy, MFD_ANCHOR_LEFT, 22.0f, tc, t);
             }
@@ -915,6 +977,25 @@ static void fpln_vert_rev(FplnView *v, const A380XFplnLine *ln, const char *tab)
     mfd_navigate(v->ctx, uri);
 }
 
+/* A waypoint of the constant Mach segment after its start waypoint. */
+static int fpln_cms_leg(const FplnView *v, const A380XFplnLine *ln)
+{
+    int cs, ce;
+    return v->plan && !ln->is_altn && ln->leg_index >= 0 && a380x_fpln_cms_range(v->plan, &cs, &ce) &&
+           ln->leg_index > cs && ln->leg_index <= ce;
+}
+
+/* OFFSET is offered when a valid offset leg follows the revised waypoint (FCOM DSC-22-FMS-20-30). */
+static int fpln_offset_possible(const A380XFplnRoute *r, int idx)
+{
+    int i;
+    for (i = idx + 1; i < r->count; ++i) {
+        if (a380x_fpln_offset_leg_ok(r, i)) return 1;
+        if (!a380x_fpln_is_disco(&r->el[i])) break;
+    }
+    return 0;
+}
+
 /* Menu types (FBW FplnRevisionsMenuType) */
 enum { FPLN_RT_WAYPOINT = 0, FPLN_RT_DEPARTURE, FPLN_RT_ARRIVAL, FPLN_RT_DISCO };
 
@@ -989,8 +1070,8 @@ static void fpln_rev_menu(FplnView *v)
     it[3].disabled = T != FPLN_RT_DEPARTURE;
     it[4].label = "ARRIVAL";
     it[4].disabled = T != FPLN_RT_ARRIVAL;
-    it[5].label = "(N/A) OFFSET";
-    it[5].disabled = 1;
+    it[5].label = "OFFSET";
+    it[5].disabled = A || T == FPLN_RT_DISCO || !fpln_offset_possible(r, idx);
     it[6].label = "HOLD";
     it[6].disabled = T == FPLN_RT_DISCO || is_from || !db_fix;
     it[7].label = "AIRWAYS";
@@ -1004,12 +1085,12 @@ static void fpln_rev_menu(FplnView *v)
     it[10].disabled = is_from || !db_fix;
     it[11].label = "CONSTRAINTS";
     it[11].disabled = T == FPLN_RT_DISCO || !a380x_fpln_constraint_revision_allowed(L);
-    it[12].label = "(N/A) CMS";
-    it[12].disabled = 1;
+    it[12].label = "CMS";
+    it[12].disabled = A || T == FPLN_RT_DISCO;
     it[13].label = "STEP ALTs";
     it[13].disabled = A || !db_fix || T == FPLN_RT_DISCO;
-    it[14].label = "(N/A) WIND";
-    it[14].disabled = 1;
+    it[14].label = "WIND";
+    it[14].disabled = A;
 
     k = mfd_context_menu(ctx->ui, ID(130), it, 15);
     if (k < 0) {
@@ -1040,6 +1121,10 @@ static void fpln_rev_menu(FplnView *v)
             break;
         case 4:
             fpln_uri(ctx, "f-pln-arrival", uri, sizeof(uri));
+            mfd_navigate(ctx, uri);
+            break;
+        case 5:
+            fpln_uri(ctx, "f-pln-offset", uri, sizeof(uri));
             mfd_navigate(ctx, uri);
             break;
         case 6:
@@ -1081,6 +1166,14 @@ static void fpln_rev_menu(FplnView *v)
             break;
         case 11:
             fpln_uri(ctx, "f-pln-vert-rev/alt", uri, sizeof(uri));
+            mfd_navigate(ctx, uri);
+            break;
+        case 14:
+            fpln_uri(ctx, "wind", uri, sizeof(uri));
+            mfd_navigate(ctx, uri);
+            break;
+        case 12:
+            fpln_uri(ctx, "f-pln-vert-rev/cms", uri, sizeof(uri));
             mfd_navigate(ctx, uri);
             break;
         case 13:
@@ -1382,8 +1475,8 @@ static void fpln_button_row(FplnView *v)
     MfdPageContext *ctx = v->ctx;
     MfdUi *ui = ctx->ui;
     static const MfdMenuItem info_items[7] = {
-        {"ALTERNATE", 1}, {"CLOSEST AIRPORTS", 1}, {"EQUI-TIME POINT", 1}, {"FIX INFO", 0},
-        {"LL CROSSING", 1}, {"TIME", 1}, {"CPNY F-PLN REPORT", 1}};
+        {"ALTERNATE", 0}, {"CLOSEST AIRPORTS", 0}, {"EQUI-TIME POINT", 0}, {"FIX INFO", 0},
+        {"LL CROSSING", 0}, {"TIME MARKER", 0}, {"CPNY F-PLN REPORT", 1}};
     MfdMenuItem items[7];
     int k;
     if (v->sec) {
@@ -1397,9 +1490,19 @@ static void fpln_button_row(FplnView *v)
             mfd_navigate(ctx, "fms/active/init");
     }
     memcpy(items, info_items, sizeof(items));
+    items[0].disabled = items[1].disabled = items[2].disabled = v->sec;   /* active plan only */
     items[3].disabled = v->sec;
+    items[5].disabled = v->sec;   /* SEC: LAT / LONG CROSSING only */
     k = mfd_menu_button(ui, ID(121), mfd_rect(290.0f, FPLN_BTN_Y, 189.0f, MFD_BUTTON_H), "F-PLN INFO", items, 7, 0);
+    if (k == 0) mfd_navigate(ctx, "fms/active/f-pln-alternate");
+    if (k == 1) mfd_navigate(ctx, "fms/active/f-pln-closest-airports");
+    if (k == 2) mfd_navigate(ctx, "fms/active/f-pln-equi-time-point");
     if (k == 3) mfd_navigate(ctx, "fms/active/f-pln-fix-info");
+    if (k == 4 || k == 5) {
+        char uri[MFD_URI_LEN];
+        fpln_uri(ctx, "f-pln-ll-xing", uri, sizeof(uri));
+        mfd_navigate(ctx, uri);
+    }
     if (!v->sec && mfd_button(ui, ID(122), mfd_rect(648.0f, FPLN_BTN_Y, 110.0f, MFD_BUTTON_H), "DIR TO", 0))
         mfd_navigate(ctx, "fms/active/f-pln-direct-to");
 }
@@ -1453,6 +1556,12 @@ static void fpln_page(MfdPageContext *ctx)
     v.utc = a380x_mfd_fpln_utc(ctx);
     v.ett = a380x_mfd_fpln_ett();
     a380x_mfd_fpln_trans(ctx, v.lplan, &v.ta, &v.tl);
+    /* FCOM DSC-22-FMS-10-40-50: flying the offset, the title shows OFFSET NNX (e.g. OFFSET 10R) */
+    if (v.active && v.plan && ctx->in && ctx->in->offset_flying && v.plan->offset.valid) {
+        char t[48];
+        snprintf(t, sizeof t, "ACTIVE/F-PLN OFFSET %02.0f%c", v.plan->offset.dist_nm, v.plan->offset.right ? 'R' : 'L');
+        mfd_page_set_title(ctx, t);
+    }
 
     fpln_scan(&v, &sc);
     if (st->pending_extra && sc.count > 0) {

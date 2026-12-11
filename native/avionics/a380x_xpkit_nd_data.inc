@@ -80,8 +80,13 @@ static void xpkit_nd_json(XpKitJson *j) {
         xpkit_append(j,",\"lat\":%.10g,\"lon\":%.10g,\"active\":%s",leg->term_lat,leg->term_lon,n==plan->active_leg_index?"true":"false");
         /* Only the native FMS's calculated straight segments are represented;
          * AF/RF/holds are not turned into invented straight guidance. */
-        if((leg->type==A380X_LEG_TF||leg->type==A380X_LEG_DF||leg->type==A380X_LEG_CF)&&isfinite(leg->start_lat)&&isfinite(leg->start_lon))
+        if((leg->type==A380X_LEG_TF||leg->type==A380X_LEG_DF||leg->type==A380X_LEG_CF)&&isfinite(leg->start_lat)&&isfinite(leg->start_lon)) {
+            double olat[4],olon[4];
+            int on=a380x_fpln_offset_polyline(plan,n,olat,olon);
             xpkit_append(j,",\"start\":[%.10g,%.10g]",leg->start_lat,leg->start_lon);
+            /* OFFSET (FCOM DSC-22-FMS-10-40-50): the ND shows the offset path solid, the plan dashed */
+            if(on>=2){xpkit_append(j,",\"ofs\":[");for(int q=0;q<on;++q)xpkit_append(j,"%s[%.10g,%.10g]",q?",":"",olat[q],olon[q]);xpkit_append(j,"]");}
+        }
         xpkit_append(j,"}");
     }
     xpkit_append(j,"],\"to\":");
@@ -89,11 +94,59 @@ static void xpkit_nd_json(XpKitJson *j) {
     if(to&&!(to->flags&A380X_LEGF_DISCONTINUITY)&&isfinite(to->term_lat)&&isfinite(to->term_lon)) {
         xpkit_append(j,"{\"ident\":");xpkit_string(j,to->ident);xpkit_append(j,",\"lat\":%.10g,\"lon\":%.10g}",to->term_lat,to->term_lon);
     }else xpkit_append(j,"null");
+    /* OFFSET flown: "OFST R05" (xp-kit-nd/fmgc-offset-layer.js) */
+    if(plan&&plan->offset.valid&&a380x_fmgc_outputs(&fmsa_fmgc)->offset_flying)
+        xpkit_append(j,",\"offset\":\"%c%02.0f\"",plan->offset.right?'R':'L',plan->offset.dist_nm);
     /* FMGC pseudo waypoints for the bundle's PseudoWaypointLayer (xp-kit-nd/fmgc-pwp-layer.js), see
      * a380x_fmgc_nd_pwp_json: on the path (lat/lon) or along the track (dist only); dist + alt feed the VD. */
     {
         char pseudo[2048];
         if(!a380x_fmgc_nd_pwp_json(fmsa_nd_pwp,fmsa_nd_pwp_count,pseudo,sizeof(pseudo)))snprintf(pseudo,sizeof(pseudo),"[]");
-        xpkit_append(j,",\"pseudo\":%s}",pseudo);
+        xpkit_append(j,",\"pseudo\":%s",pseudo);
+    }
+    /* F-PLN vertical path for the VD (FBW a32nx_fms_vertical_target_profile: distance from the aircraft, predicted
+     * altitude): the aircraft, then the active plan's predicted legs and the FMGC pseudo waypoints (T/C, T/D,
+     * level-off ...) in distance order, out to 250 NM. */
+    {
+        double dist[A380X_FPLN_MAX_ELEMENTS+40],alt[A380X_FPLN_MAX_ELEMENTS+40];
+        int n=0;
+        const A380XFplnPlan *active=fmsa_fpln?a380x_fpln_plan(fmsa_fpln,A380X_PLAN_ACTIVE):NULL;
+        if(active&&isfinite(nd_data.altitude_ft)) {
+            dist[n]=0.0;alt[n++]=nd_data.altitude_ft;
+            for(int k=0;k<active->pri.count&&k<A380X_FPLN_MAX_ELEMENTS;++k) {
+                const A380XFplnWptPred *pr=&fmsa_leg_pred[k];
+                if(pr->valid&&isfinite(pr->dist_from_aircraft_nm)&&isfinite(pr->altitude_ft)&&pr->dist_from_aircraft_nm>0.0f&&pr->dist_from_aircraft_nm<250.0f)
+                    {dist[n]=pr->dist_from_aircraft_nm;alt[n++]=pr->altitude_ft;}
+            }
+            for(int k=0;k<fmsa_nd_pwp_count&&n<A380X_FPLN_MAX_ELEMENTS+40;++k) {
+                const A380XFmgcNdPwp *w=&fmsa_nd_pwp[k];
+                if(isfinite(w->dist_ahead_nm)&&isfinite(w->alt_ft)&&w->dist_ahead_nm>0.0&&w->dist_ahead_nm<250.0){dist[n]=w->dist_ahead_nm;alt[n++]=w->alt_ft;}
+            }
+            for(int a=1;a<n;++a)for(int b=a;b>1&&dist[b]<dist[b-1];--b){double t=dist[b];dist[b]=dist[b-1];dist[b-1]=t;t=alt[b];alt[b]=alt[b-1];alt[b-1]=t;}
+        }
+        xpkit_append(j,",\"vdProfile\":[");
+        for(int k=0;k<(n>1?n:0);++k)xpkit_append(j,"%s[%.3f,%.0f]",k?",":"",dist[k],alt[k]);
+        xpkit_append(j,"]");
+    }
+    /* Brake to vacate (a380x_btv_adapter.inc): FBW's OANS BTV L:vars for the pages (native-bridge.js), null = no
+     * computed data; clear bumps when the PRIM cleared BTV so the OANS drops its selection. */
+    {
+        const A380XBtvPrim *p=&btva.prim;
+        const A380XAutobrake *ab=&center_right.ab;
+        int ta_max=0,ta_idle=0,rot=a380x_btv_rot_s(&ab->btv);
+        a380x_btv_turnaround_min(&ab->btv,&ta_max,&ta_idle);
+        xpkit_append(j,",\"btv\":{\"msg\":");xpkit_string(j,p->nd_message);
+        xpkit_append(j,",\"runway\":");xpkit_string(j,p->runway.valid?p->runway.ident:"");
+        xpkit_append(j,",\"reqStop\":");xpkit_scalar(j,p->req_stop.valid?p->req_stop.value:NAN);
+        xpkit_append(j,",\"rwyLength\":");xpkit_scalar(j,p->rwy_length.valid?p->rwy_length.value:NAN);
+        xpkit_append(j,",\"rwyBearing\":");xpkit_scalar(j,p->rwy_bearing.valid?p->rwy_bearing.value:NAN);
+        xpkit_append(j,",\"remExit\":");xpkit_scalar(j,p->rem_exit.valid?p->rem_exit.value:NAN);
+        xpkit_append(j,",\"remEnd\":");xpkit_scalar(j,p->rem_end.valid?p->rem_end.value:NAN);
+        xpkit_append(j,",\"rot\":");xpkit_scalar(j,rot>0?(double)rot:NAN);
+        xpkit_append(j,",\"taMax\":");xpkit_scalar(j,ta_max>0?(double)ta_max:NAN);
+        xpkit_append(j,",\"taIdle\":");xpkit_scalar(j,ta_idle>0?(double)ta_idle:NAN);
+        xpkit_append(j,",\"dry\":%.1f,\"wet\":%.1f,\"stopBar\":%.1f,\"state\":%d,\"exitMissed\":%d,\"differentRunway\":%d,\"clear\":%u}}",
+            ab->dist.dry_m,ab->dist.wet_m,ab->dist.current_m>0.0?a380x_btv_stop_bar_m(&ab->dist):0.0,ab->btv.state,
+            a380x_btv_exit_missed(&ab->btv),p->appr_different_runway,btva.clear_generation);
     }
 }

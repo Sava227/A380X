@@ -27,8 +27,8 @@ import math
 import re
 from pathlib import Path
 
-from build_cockpit_controls import (FCU_LABEL_COLUMNS, FCU_LABEL_ROWS, accessor_values, load_buffer,
-                                    local_matrix, matrix_identity, matrix_multiply, transform_point)
+from build_cockpit_controls import (FCU_LABEL_COLUMNS, FCU_LABEL_ROWS, accessor_values, fcu_engagement_bar,
+                                    load_buffer, local_matrix, matrix_identity, matrix_multiply, transform_point)
 from cockpit_feedback_contract import (COMMANDS, CONTROLS, DATAREFS, REMOVED_CONTROL_IDS, Control, click_manipulator,
                                        hooked_commands)
 from obj8_numbers import fmt as obj8_fmt
@@ -590,6 +590,29 @@ def _invert(m):
     return [inv[0] + [it[0]], inv[1] + [it[1]], inv[2] + [it[2]], [0, 0, 0, 1]]
 
 
+BAR_LAMP_PREFIX = "PUSH_EFIS_"   # EFIS option keys: <key>_SEQ2 is the printed arrow, the green bar sits beside it
+
+
+def _bar_triangles(source: Source, face: str):
+    """EFIS option keys: a thin green bar on the key, clear of its arrow (fcu_engagement_bar, as the LS / VV
+    and FCU bars), instead of a lit copy of the arrow face that painted over the arrow (in-sim 2026-11-30)."""
+    key = face.removesuffix("_SEQ2")
+    if not face.startswith(BAR_LAMP_PREFIX) or key == face or key not in source.names:
+        return None
+    points = [p for _m, triangles, _c in source.primitives(source.names[key]) for t in triangles for p in t]
+    arrow = [p for _m, triangles, _c in source.primitives(source.names[face]) for t in triangles for p in t]
+    length = math.hypot(0.347, 0.938)
+    up = (0.0, 0.938 / length, 0.347 / length)
+    height_of = lambda p: p[1] * up[1] + p[2] * up[2]
+    middle = (min(map(height_of, points)) + max(map(height_of, points))) / 2
+    # Top-row keys print the arrow low (bar above it), bottom-row keys print it high (bar below it).
+    arrow_high = sum(map(height_of, arrow)) / len(arrow) > middle
+    centre, width, height = fcu_engagement_bar(points, 0.25 if arrow_high else 0.75)
+    corner = [tuple(centre[a] + sx * width / 2 * (a == 0) + sy * height / 2 * up[a] for a in range(3))
+              for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    return [(corner[0], corner[1], corner[2]), (corner[0], corner[2], corner[3])]
+
+
 def lamp_geometry(source: Source, lamp, cell: int):
     """Lit triangles over a lamp face, LAMP_LIFT toward the crew from the key itself, sampling one atlas
     cell. Not in front of a legend decal the export raised 2 mm: that decal hides while the lamp is lit
@@ -598,20 +621,19 @@ def lamp_geometry(source: Source, lamp, cell: int):
     u = (cell % FCU_LABEL_COLUMNS + .5) / FCU_LABEL_COLUMNS
     v = 1 - (cell // FCU_LABEL_COLUMNS + .5) / FCU_LABEL_ROWS
     vertices, indices = [], []
-    for _material, triangles, _count in source.primitives(index):
-        for tri in triangles:
-            centre = tuple(sum(p[a] for p in tri) / 3 for a in range(3))
-            normal = _unit(_cross(_sub(tri[1], tri[0]), _sub(tri[2], tri[0])))
-            view = _unit(_sub(EYE, centre))
-            if _dot(normal, view) > 0:          # OBJ8 front = clockwise: the cross product points away
-                tri = (tri[0], tri[2], tri[1])
-                normal = tuple(-n for n in normal)
-            facing = tuple(-n for n in normal)  # toward the crew
-            base = len(vertices)
-            for p in tri:
-                lifted = tuple(p[a] + LAMP_LIFT * facing[a] for a in range(3))
-                vertices.append("VT\t" + _vec((*lifted, *facing, u, v)))
-            indices.extend((base, base + 1, base + 2))
+    for tri in _bar_triangles(source, lamp.face) or [t for _m, ts, _c in source.primitives(index) for t in ts]:
+        centre = tuple(sum(p[a] for p in tri) / 3 for a in range(3))
+        normal = _unit(_cross(_sub(tri[1], tri[0]), _sub(tri[2], tri[0])))
+        view = _unit(_sub(EYE, centre))
+        if _dot(normal, view) > 0:          # OBJ8 front = clockwise: the cross product points away
+            tri = (tri[0], tri[2], tri[1])
+            normal = tuple(-n for n in normal)
+        facing = tuple(-n for n in normal)  # toward the crew
+        base = len(vertices)
+        for p in tri:
+            lifted = tuple(p[a] + LAMP_LIFT * facing[a] for a in range(3))
+            vertices.append("VT\t" + _vec((*lifted, *facing, u, v)))
+        indices.extend((base, base + 1, base + 2))
     if not indices:
         raise ValueError(f"lamp face {lamp.face} has no triangles")
     return vertices, indices

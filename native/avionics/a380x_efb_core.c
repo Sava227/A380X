@@ -11,11 +11,11 @@
 
 /* ---- Sections ---------------------------------------------------------------------------------- */
 static const char *const section_names[A380X_EFB_SECTIONS] = {
-    "home", "ofp", "ground", "loading", "cabin", "flight", "ops", "failures", "aircraft", "settings"
+    "home", "ofp", "ground", "loading", "cabin", "flight", "ops", "failures", "aircraft", "announce", "settings"
 };
 static const char *const section_tabs[A380X_EFB_SECTIONS][A380X_EFB_MAX_TABS] = {
     {NULL}, {NULL}, {"doors", "services", "push"}, {"payload", "fuel", "wb"}, {NULL},
-    {"perf", "nav", "comms"}, {"checklists", "presets"}, {NULL}, {NULL}, {"general", "sounds"}
+    {"perf", "nav", "comms"}, {"checklists", "presets"}, {NULL}, {NULL}, {"pilot", "purser", "ground"}, {"general", "sounds"}
 };
 
 const char *a380x_efb_section_name(int section)
@@ -198,6 +198,38 @@ double a380x_efb_load_kg(const A380XEfbLoad *load)
     int i;
     for (i = 0; i < A380X_EFB_HOLDS; ++i) kg += load->cargo_kg[i];
     return kg;
+}
+
+/* Largest-remainder split of `total` over `n` slots in proportion to `cap`, each slot capped. */
+static void split(long total, const int *cap, int n, int *out)
+{
+    long sum = 0, given = 0;
+    double frac[8];
+    int i;
+    for (i = 0; i < n; ++i) sum += cap[i];
+    if (total > sum) total = sum;
+    if (total < 0) total = 0;
+    for (i = 0; i < n; ++i) {
+        double share = sum > 0 ? (double)total * cap[i] / (double)sum : 0.0;
+        out[i] = (int)share;
+        frac[i] = share - out[i];
+        given += out[i];
+    }
+    while (given < total) {
+        int best = -1;
+        for (i = 0; i < n; ++i) if (out[i] < cap[i] && (best < 0 || frac[i] > frac[best])) best = i;
+        if (best < 0) break;
+        ++out[best];
+        frac[best] = -1.0;
+        ++given;
+    }
+}
+
+void a380x_efb_load_distribute(int pax, double freight_kg, A380XEfbLoad *out)
+{
+    memset(out, 0, sizeof *out);
+    split(pax, a380x_efb_class_seats, A380X_EFB_CLASSES, out->pax);
+    split(isfinite(freight_kg) ? (long)(freight_kg + 0.5) : 0, a380x_efb_hold_max_kg, A380X_EFB_HOLDS, out->cargo_kg);
 }
 
 /* ---- Radios ------------------------------------------------------------------------------------ */

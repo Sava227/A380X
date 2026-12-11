@@ -96,3 +96,11 @@ The only input that reproduces the drop is a non-finite law input, for example t
 | `_load_presel_on_vvi_hit` | 1 |
 
 **Tests:** the build's avionics + flyPad tests pass. They run with the bridge off, as native guidance. **Not yet flown in X-Plane.**
+
+# Update 3: the native FCOM / FBW guidance is the default again (2026-11-30)
+
+At the user's request the plugin starts with the native guidance (FBW laws + the FCOM mode logic of
+docs/AUTOPILOT_DEVELOPMENT.md). The X-Plane bridge stays available: `a380x/xp12/afs/xplane_autopilot` = 1
+(DataRefTool) switches to it. Build flags: `A380X_XPAP_DEFAULT=0` (start value), `A380X_XPAP_DATAREF=1` (register the
+switch). The 2026-11-14/15 native issues above (drop cause unconfirmed, A/THR activation pending) were not
+reproduced offline since; the AFS log names the cause if they return.

@@ -92,8 +92,9 @@ static void k_set(A380XElnState *s, Net *n, int k, int closed)
 static int k_closed(const A380XElnState *s, int k) { return a380x_eln_contactor(s, k); }
 
 /* ---------------------------------------------------------------- battery model (BAT:98-135) */
-double a380x_eln_battery_potential(double q)
+double a380x_eln_battery_potential(double ah)
 {
+    double q = ah * (A380X_ELN_BAT_FBW_CURVE_AH / A380X_ELN_BAT_CAPACITY_AH);
     if (!(q > 0.0)) return 0.0;
     if (q <= 3.488) return 13.95303731988 * q - 2.0 * q * q;
     if (q < 22.449) return 23.85 + 0.14 * q;
@@ -767,7 +768,7 @@ void a380x_eln_du_update(A380XElnState *s, const float *brightness,
 {
     int i;
     if (!isfinite(selftest_s) || selftest_s < 0.0) selftest_s = A380X_ELN_DU_SELFTEST_S;
-    if (selftest_s > 30.0) selftest_s = 30.0;
+    if (selftest_s > A380X_ELN_DU_SELFTEST_MAX_S) selftest_s = A380X_ELN_DU_SELFTEST_MAX_S;
     for (i = 0; i < A380X_ELN_DU_COUNT; ++i) {
         double boot;
         s->rng = s->rng * 1664525u + 1013904223u;          /* deterministic per-unit boot jitter */

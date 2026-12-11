@@ -120,6 +120,7 @@ void XPLMCommandOnce(XPLMCommandRef ref) {
         r(XPLMFindDataRef("sim/cockpit2/autopilot/servos3_on"))->value=0;
     }
     if(pass&&!strcmp(p->name,"sim/autopilot/servos_on"))r(XPLMFindDataRef("sim/cockpit2/autopilot/servos_on"))->value=1;
+    if(pass&&!strcmp(p->name,"sim/autopilot/servos_toggle")) { MockRef*v=r(XPLMFindDataRef("sim/cockpit2/autopilot/servos_on"));v->value=!v->value; }
     if(pass&&!strcmp(p->name,"sim/autopilot/servos2_on"))r(XPLMFindDataRef("sim/cockpit2/autopilot/servos2_on"))->value=1;
     if(pass&&(!strcmp(p->name,"sim/autopilot/autothrottle_hard_off")||!strcmp(p->name,"sim/autopilot/autothrottle_off")))
         r(XPLMFindDataRef("sim/cockpit2/autopilot/autothrottle_enabled"))->value=-1;
@@ -414,7 +415,7 @@ static void test_override_lifecycles(void) {
     r(fcu.replay)->value=0;tick(1);
     refs.side[0].attitude_valid=0;tick(1);
     assert(!guidance.ap1&&!fcu.own_pitch&&!fcu.own_roll&&guidance.athr_active&&fcu.own_throttle);
-    refs.side[0].air_valid=0;tick(1);assert(!guidance.athr_active&&!fcu.own_throttle);
+    refs.side[0].air_valid=0;tick(1);assert(!guidance.athr_active&&guidance.thrust_locked&&fcu.own_throttle);   /* FCOM THRUST LOCK */
     fcu_shutdown();
     setup();assert(fcu_init());engage();r(fcu.override_roll)->value=0;tick(1);assert(!guidance.ap1&&!fcu.own_pitch&&!fcu.own_roll);
     command("athr_toggle");tick(1);assert(fcu.own_throttle);r(fcu.override_throttle)->value=0;tick(1);assert(!guidance.athr_armed&&!guidance.athr_active&&!fcu.own_throttle);
@@ -483,20 +484,31 @@ static void test_hardware_and_disconnect(void) {
     command("ap1_toggle");tick(1);r(refs.avionics_power)->value=0;tick(1);assert(!guidance.ap1&&!guidance.athr_armed&&!fcu.own_pitch);
     fcu_shutdown();
 }
-/* AP pressed on the ground is kept and engages after liftoff above 100 ft; a second press cancels. */
+/* FCOM DSC-22-FG-40-20: no AP on the ground or within 5 s of liftoff; the refusal is spoken. */
 static void test_ap_after_liftoff(void) {
     setup();assert(fcu_init());
     r(refs.on_ground)->value=1;refs.side[0].radio_altitude_value=0;tick(10);
-    command("ap1_toggle");tick(1);assert(!guidance.ap1&&afs_ap_pending==1&&strstr(mock_spoken,"AP1 armed"));
-    r(refs.on_ground)->value=0;refs.side[0].radio_altitude_value=50;tick(2);assert(!guidance.ap1&&afs_ap_pending==1);
-    refs.side[0].radio_altitude_value=150;tick(2);
-    assert(guidance.ap1&&!afs_ap_pending&&fcu.own_pitch&&strstr(mock_spoken,"AP1 engaged"));
-    command("ap1_toggle");tick(1);assert(!guidance.ap1&&!fcu.own_pitch);
-    r(refs.on_ground)->value=1;refs.side[0].radio_altitude_value=0;tick(2);
-    command("ap1_toggle");assert(afs_ap_pending==1);command("ap1_toggle");assert(!afs_ap_pending&&!guidance.ap1);
-    command("ap1_toggle");assert(afs_ap_pending==1);command("ap_disconnect");assert(!afs_ap_pending);
-    refs.side[0].radio_altitude_value=8000;r(refs.on_ground)->value=0;
+    command("ap1_toggle");tick(1);assert(!guidance.ap1&&strstr(mock_spoken,"on the ground"));
+    r(refs.on_ground)->value=0;refs.side[0].radio_altitude_value=150;tick(20);
+    command("ap1_toggle");tick(1);assert(!guidance.ap1&&strstr(mock_spoken,"5 s"));
+    tick(40);command("ap1_toggle");tick(1);
+    assert(guidance.ap1&&fcu.own_pitch);
+    refs.side[0].radio_altitude_value=8000;
     fcu_shutdown();
+}
+/* The plugin default flies X-Plane's AP: the same 5 s rule must release (the guidance timers ran only in native mode,
+ * so "less than 5 s since liftoff" repeated for the whole flight, in-sim 2026-11-30). */
+static void test_xpap_ap_after_liftoff(void) {
+    XPLMDataRef servos;
+    setup();assert(fcu_init());xpap_enabled=1;assert(xpap.ready);
+    servos=XPLMFindDataRef("sim/cockpit2/autopilot/servos_on");
+    r(refs.on_ground)->value=1;refs.side[0].radio_altitude_value=0;tick(10);
+    command("ap1_toggle");tick(1);assert(!XPLMGetDatai(servos)&&strstr(mock_spoken,"on the ground"));
+    r(refs.on_ground)->value=0;refs.side[0].radio_altitude_value=150;tick(20);
+    command("ap1_toggle");tick(1);assert(!XPLMGetDatai(servos)&&strstr(mock_spoken,"5 s"));
+    tick(40);assert(guidance.airborne_seconds>5);
+    command("ap1_toggle");tick(1);assert(XPLMGetDatai(servos)==1);
+    xpap_enabled=0;fcu_shutdown();
 }
 static int calibration_text(const char *text,size_t length) {
     char path[1200];FILE *file;FcuThrustBoundary parsed={0};int valid;
@@ -610,5 +622,6 @@ int main(int argc,char **argv) {
     test_thrust_calibration_parser();test_raw_pilot_thrust_boundary();test_stock_authority_bridge();
     test_individual_engine_lever_limits();
     test_ap_after_liftoff();
+    test_xpap_ap_after_liftoff();
     puts("a380x FCU XPLM adapter tests passed");return 0;
 }

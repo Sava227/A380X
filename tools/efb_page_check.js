@@ -17,8 +17,8 @@ function attrs(html) {
 function text(html) { return html.replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/g, ' '); }
 var allKeys = {}, rendered = 0;
 var expected = {
-  'home': ['Dashboard', 'of 20 doors open', 'of 16 slides armed', 'Next checklist', 'Quick presets', 'OFP IMPORT PLANNED'],
-  'ofp': ['SimBrief OFP', 'PLANNED · NOT ACTIVE YET', 'No OFP loaded'],
+  'home': ['Dashboard', 'of 20 doors open', 'of 16 slides armed', 'Next checklist', 'Quick presets', 'NO OFP · SEE OFP PAGE', 'ADIRS', 'Quick align'],
+  'ofp': ['SimBrief OFP', 'SimBrief pilot ID', 'Fetch latest OFP', 'No OFP loaded'],
   'ground/doors': ['Doors &amp; slides', 'MAIN DECK', 'UPPER DECK', 'M1L', 'U3R', 'BULK', 'Cockpit', 'NO SLIDE', 'ARMED', 'Arm all slides'],
   'ground/services': ['Ground power (EXT)', 'Wheel chocks', 'NOT MODELLED'],
   'ground/push': ['Pushback', 'Nose left', 'Before pushback', '14 / 16', '3 OPEN'],
@@ -33,6 +33,9 @@ var expected = {
   'ops/presets': ['Ready for pushback', 'Status'],
   'failures': ['Failures', 'GENERATOR 2', 'Active', 'Clear all'],
   'aircraft': ['Aircraft options', 'NO EFFECT YET', 'Engine Alliance GP7270'],
+  'announce/pilot': ['Announcements', 'Pilot announcements', 'General flight information', 'Medical emergency', 'data-a="pa medical"'],
+  'announce/purser': ['Call the purser', 'EMERGENCY OPS', 'Evacuate', 'Purser to the cabin', 'data-a="purser call"', 'data-a="pa p_safety"'],
+  'announce/ground': ['Welcome aboard', 'After landing, second part', 'data-a="pa afterlanding2"'],
   'settings/general': ['Units &amp; time', 'Screen brightness', 'Simulate tablet battery'],
   'settings/sounds': ['Master', 'Warnings', 'Restore values from aircraft load']
 };
@@ -53,6 +56,30 @@ var home = frames['home'];
 efb.apply(home, true);
 check(core.view().indexOf('lbl">CG</div><div class="val na">—') >= 0, 'CG unavailable on Home');
 check(core.view().indexOf('needs OFP trip fuel') >= 0, 'LW needs the OFP');
+
+/* SimBrief OFP loaded: summary, fuel, step climbs, actions; LW from the trip fuel; pilot ID keypad. */
+var withOfp = JSON.parse(JSON.stringify(frames['ofp']));
+withOfp.ofp = {id: '123456', status: 'done', message: '', flight: 'QTR321', origin: 'YPAD', originRwy: '23', dest: 'LFPG',
+  destRwy: '26L', altn: 'EBBR', crzFl: 280, ci: 170, airNm: 8960, eteMin: 1012, route: 'AREPA1 AREPA A585 HLM',
+  steps: 'LANOP/FL300 KOZLI/FL400', taxi: 635, trip: 146952, cont: 7348, altnFuel: 4259, final: 2718, extra: 0, block: 161912,
+  zfw: 185245, tow: 346522, ldw: 199570, pax: 279, freight: 0};
+efb.apply(withOfp, true);
+var ofpView = core.view();
+['OFP LOADED', 'YPAD 23 → LFPG 26L', 'FL280 / 170', '16:52', 'LANOP/FL300 KOZLI/FL400', '161,912 kg', 'AREPA1 AREPA A585 HLM'].forEach(function (s) {
+  check(ofpView.indexOf(s) >= 0, 'OFP page shows "' + s + '"');
+});
+['simbrief fetch', 'simbrief fms', '~kp sbid'].forEach(function (k) { check(attrs(ofpView).indexOf(k) >= 0, 'OFP action ' + k); });
+attrs(ofpView).forEach(function (k) { allKeys[k.split(' ')[0]] = true; });
+var homeOfp = JSON.parse(JSON.stringify(frames['home'])); homeOfp.ofp = withOfp.ofp;
+efb.apply(homeOfp, true);
+check(core.view().indexOf('needs OFP trip fuel') < 0 && core.view().indexOf('>YPAD<') >= 0, 'Home shows the OFP and an LW');
+posted.length = 0;
+efb.apply(withOfp, true);
+core.activate('~kp sbid');
+check(core.keypad() && core.keypad().title === 'SimBrief pilot ID', 'pilot ID keypad');
+['1', '2', '3', '4', '5', '6'].forEach(function (k) { core.activate('~kp key ' + k); });
+core.activate('~kp key enter');
+check(posted.length === 1 && posted[0].action === 'simbrief id 123456', 'pilot ID posted: ' + JSON.stringify(posted));
 
 /* Keypad: typed payload, COM entry with a decimal point, cancel. */
 posted.length = 0;

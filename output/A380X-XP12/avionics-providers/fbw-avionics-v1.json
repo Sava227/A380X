@@ -883,6 +883,7 @@
     "a380x/xp12/adirs/ir1_heading_valid",
     "a380x/xp12/adirs/ir1_nav_locked",
     "a380x/xp12/adirs/ir1_aligning",
+    "a380x/xp12/adirs/ir1_excess_motion",
     "a380x/xp12/adirs/ir1_alignment_remaining",
     "a380x/xp12/adirs/ir1_heading_required",
     "a380x/xp12/adirs/ir1_heading_reminder",
@@ -907,6 +908,7 @@
     "a380x/xp12/adirs/ir2_heading_valid",
     "a380x/xp12/adirs/ir2_nav_locked",
     "a380x/xp12/adirs/ir2_aligning",
+    "a380x/xp12/adirs/ir2_excess_motion",
     "a380x/xp12/adirs/ir2_alignment_remaining",
     "a380x/xp12/adirs/ir2_heading_required",
     "a380x/xp12/adirs/ir2_heading_reminder",
@@ -931,6 +933,7 @@
     "a380x/xp12/adirs/ir3_heading_valid",
     "a380x/xp12/adirs/ir3_nav_locked",
     "a380x/xp12/adirs/ir3_aligning",
+    "a380x/xp12/adirs/ir3_excess_motion",
     "a380x/xp12/adirs/ir3_alignment_remaining",
     "a380x/xp12/adirs/ir3_heading_required",
     "a380x/xp12/adirs/ir3_heading_reminder",
@@ -981,6 +984,7 @@
     "a380x/xp12/adirs/adr3_tat_c",
     "a380x/xp12/adirs/adr3_overspeed",
     "a380x/xp12/adirs/on_batt",
+    "a380x/xp12/adirs/quick_align_status",
     "a380x/xp12/adirs/captain_ir_source",
     "a380x/xp12/adirs/captain_adr_source",
     "a380x/xp12/adirs/first_officer_ir_source",
@@ -1975,7 +1979,16 @@
     "a380x/xp12/hyd/fail/emp_ovht",
     "a380x/xp12/hyd/fail/rsvr_ovht",
     "a380x/xp12/hyd/fail/leak",
-    "a380x/xp12/hyd/fail/air_leak"
+    "a380x/xp12/hyd/fail/air_leak",
+    "a380x/xp12/sound/fbw_enabled",
+    "a380x/xp12/sound/interior_engine_volume",
+    "a380x/xp12/sound/exterior_volume",
+    "a380x/xp12/sound/fbw_loaded",
+    "a380x/xp12/sound/fbw_voices",
+    "a380x/xp12/sound/fbw_clicks",
+    "a380x/xp12/sound/interior_wind_volume",
+    "a380x/xp12/sound/fbw_filters",
+    "a380x/xp12/sound/fbw_lvars"
   ],
   "stock_xplane_efis_modes_consumed": true,
   "logic_sources": [
@@ -2020,11 +2033,11 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "89981ee27dcbb382bf7d877b9770475c6cd6ea938b1bbe8e48d1534a6ffedd56"
+      "sha256": "8742415ef04e024f8d1be5a368c1646a8a40bc009473845c5d15f791a85fee2c"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "13b060379e1bb5bbd5e6e8bb700afab0993e3258f4755075f247bc247fb0904b"
+      "sha256": "0671573b995aa234795e943e0868520fcc956878c50cc6989646e1454920719c"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -2196,7 +2209,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "8fc0c59f94330f8b0dfc230653aa4c9d895b190d8ce9da6e6b3a05886a7beb38"
+      "sha256": "37a88836655b36f249a404d81ad81e2157dd52d64b245882d22029f13bbd8082"
     }
   ],
   "runtime_tested": false,

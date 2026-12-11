@@ -85,15 +85,14 @@ static void managed_alt_push(A380XGuidanceState *s, const A380XGuidanceInputs *i
         s->clb_armed = climb; s->des_armed = 0;
         return;
     }
-    if (nav_mode(s)) { engage_managed_vertical(s, i, climb); return; }
-    /* NAV not engaged: open mode, the managed mode armed when NAV is armed (port choice). */
-    s->vertical_guidance_selected = 1; s->altitude_managed = 0; s->gs_armed = 0; s->capture_seconds = 0;
-    s->alt_constraint = s->alt_cruise = 0;
-    if (fabs(s->selected_altitude_ft - i->altitude_ft) < 40) {
-        s->held_altitude_ft = s->selected_altitude_ft; s->vertical_mode = A380X_B1_ALT;
-    } else s->vertical_mode = climb ? A380X_B1_OP_CLB : A380X_B1_OP_DES;
-    s->clb_armed = s->nav_armed && climb;
-    s->des_armed = s->nav_armed && !climb;
+    /* FCOM DSC-22-FG-70-30: in flight, push -> CLB with NAV (phase not DES / APPR, FCU above) or DES with
+     * NAV / LOC* / LOC (phase CRZ / DES / APPR, FCU below, not in G/S); otherwise no effect. */
+    {
+        int ph = i->fms_phase_valid ? i->fms_phase : -1;
+        if (climb && nav_mode(s) && ph != FG_PH_DESCENT && ph != FG_PH_APPROACH) engage_managed_vertical(s, i, 1);
+        else if (!climb && (nav_mode(s) || loc_mode(s)) && !gs_mode(s) &&
+                 (ph < 0 || (ph >= FG_PH_CRUISE && ph <= FG_PH_APPROACH))) engage_managed_vertical(s, i, 0);
+    }
 }
 
 /* Selected vertical/lateral commands cancel the managed arming they replace. */
@@ -186,7 +185,8 @@ static void managed_update(A380XGuidanceState *s, const A380XGuidanceInputs *i, 
     if (!i->managed_route_valid) { s->nav_auto_armed = 0; s->nav_armed = 0; }
     if (i->on_ground) {
         if (!s->nav_auto_armed && i->managed_route_valid && (s->fd1 || s->fd2)
-            && (s->lateral_mode == A380X_C1_HDG || s->lateral_mode == A380X_C1_TRACK) && s->heading_preselect_seconds <= 0) {
+            && (s->lateral_mode == A380X_C1_NONE || s->lateral_mode == A380X_C1_HDG || s->lateral_mode == A380X_C1_TRACK)
+            && s->heading_preselect_seconds <= 0) {
             s->nav_armed = 1; s->nav_auto_armed = 1;
         }
         if (s->nav_armed && i->managed_vertical_valid && !s->clb_disarmed && s->selected_altitude_ft > i->altitude_ft + 400)

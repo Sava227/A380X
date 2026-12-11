@@ -20,6 +20,7 @@
  * model (phase 2): the stock datarefs are then never touched.
  */
 #include "a380x_elec_panel.h"
+#include "a380x_fmod_doppler.h"   /* positional clicks ride on the aircraft: no Doppler */
 
 static A380XElecPanel elec;
 static A380XElecInputs elec_inputs;
@@ -173,6 +174,7 @@ static void elec_play(int sample)
     channel = XPLMPlayPCMOnBus(elec_samples[sample].data, elec_samples[sample].bytes, FMOD_SOUND_FORMAT_PCM16,
                                44100, 1, 0, xplm_AudioInterior, NULL, NULL);
     if (!channel) return;
+    a380x_sound_no_doppler(channel);
     /* Sounds start on the next audio refresh, so placing them now is valid. */
     if (elec_panel_world(&position)) {
         XPLMSetAudioPosition(channel, &position, &velocity);

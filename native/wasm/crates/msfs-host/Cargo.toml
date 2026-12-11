@@ -1,0 +1,17 @@
+[package]
+name = "msfs-host"
+description = "Runs MSFS 2024 WASM gauge modules under wasmtime with an emulated MSFS API"
+version.workspace = true
+edition.workspace = true
+publish = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+wasmtime.workspace = true
+serde_json.workspace = true

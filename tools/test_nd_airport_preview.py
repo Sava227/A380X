@@ -171,6 +171,24 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(edges[0]['properties']['idlin'],'A')
         self.assertEqual(edges[0]['geometry']['coordinates'][0],[0,0])
 
+    def test_runway_exits_from_the_atc_network(self):
+        # 09/27 runs east along 43.0 N (about 1627 m). B5 leaves it 813 m from the 09 threshold northbound and
+        # continues 60 m to B; an unnamed stub, a runway edge and an edge staying on the runway give no exit.
+        rows = FIXTURE+['1201 43.0 77.01 both 10','1201 43.0006 77.0105 both 11','1201 43.0011 77.0106 both 12',
+                        '1201 43.0 77.015 both 13','1201 43.0005 77.015 both 14','1201 43.0 77.005 both 15',
+                        '1202 10 11 twoway taxiway_E B5','1202 11 12 twoway taxiway_E B',
+                        '1202 13 14 twoway taxiway','1202 15 10 twoway runway 09/27','1202 15 13 twoway taxiway C']
+        data = convert('KTES',rows,Path('/fixture/apt.dat'))
+        exits = data['features']['runwayexitline']['features']
+        self.assertEqual([e['properties']['idlin'] for e in exits],['B5'])
+        line = exits[0]['geometry']['coordinates']
+        self.assertEqual(exits[0]['properties']['feattype'],19)
+        self.assertEqual(exits[0]['properties']['idrwy'],'09.27')
+        self.assertEqual(len(line),3)
+        self.assertAlmostEqual(line[0][1],0,delta=1)               # starts on the centreline
+        self.assertAlmostEqual(line[0][0],project(43.0,77.01,(43.0,77.0))[0],delta=.01)
+        self.assertGreater(line[-1][1],100)                         # leaves to the north
+
     def test_scenery_priority_and_disabled_pack(self):
         with tempfile.TemporaryDirectory(prefix='a380-nd-priority-') as directory:
             root = Path(directory)

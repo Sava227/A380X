@@ -230,6 +230,7 @@ static A380XFlapsFeed flaps_feed;
 static A380XSpeedbrakeFeed speedbrake_feed;
 static int alpha_floor_latched;
 #define SPB_ALPHA_PROTECTION() (alpha_floor_latched != 0)
+static void afs_log(const char *format, ...) { (void)format; }   /* a380x_fcu_adapter.inc in the plugin */
 #include "a380x_speedbrake.inc"
 
 #define S(name) "a380x/xp12/speedbrake/" name
