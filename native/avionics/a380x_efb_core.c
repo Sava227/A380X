@@ -200,6 +200,38 @@ double a380x_efb_load_kg(const A380XEfbLoad *load)
     return kg;
 }
 
+/* Largest-remainder split of `total` over `n` slots in proportion to `cap`, each slot capped. */
+static void split(long total, const int *cap, int n, int *out)
+{
+    long sum = 0, given = 0;
+    double frac[8];
+    int i;
+    for (i = 0; i < n; ++i) sum += cap[i];
+    if (total > sum) total = sum;
+    if (total < 0) total = 0;
+    for (i = 0; i < n; ++i) {
+        double share = sum > 0 ? (double)total * cap[i] / (double)sum : 0.0;
+        out[i] = (int)share;
+        frac[i] = share - out[i];
+        given += out[i];
+    }
+    while (given < total) {
+        int best = -1;
+        for (i = 0; i < n; ++i) if (out[i] < cap[i] && (best < 0 || frac[i] > frac[best])) best = i;
+        if (best < 0) break;
+        ++out[best];
+        frac[best] = -1.0;
+        ++given;
+    }
+}
+
+void a380x_efb_load_distribute(int pax, double freight_kg, A380XEfbLoad *out)
+{
+    memset(out, 0, sizeof *out);
+    split(pax, a380x_efb_class_seats, A380X_EFB_CLASSES, out->pax);
+    split(isfinite(freight_kg) ? (long)(freight_kg + 0.5) : 0, a380x_efb_hold_max_kg, A380X_EFB_HOLDS, out->cargo_kg);
+}
+
 /* ---- Radios ------------------------------------------------------------------------------------ */
 int a380x_efb_parse_com_khz(const char *text, int *khz)
 {

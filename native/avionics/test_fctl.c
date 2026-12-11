@@ -253,6 +253,156 @@ static void test_modes_and_bypass(void)
     CHECK(o.mode == A380X_FCTL_GROUND && s.blend == 0, "touchdown: ground mode within 2 s");
 }
 
+static void test_flare_contact_retention(void)
+{
+    A380XFctlState s, at_main;
+    A380XFctlInputs i;
+    A380XFctlOutputs o;
+    double before;
+    int k;
+    a380x_fctl_init(&s); base(&i);
+    s.mode = A380X_FCTL_FLIGHT; s.blend = 1; s.airborne_s = 100;
+    i.ra_ft = 28; i.vs_fpm = -200; i.pitch_deg = 4;
+    i.gear_contacts_valid = 1; i.stick_pitch = .25;
+    a380x_fctl_step(&s,&i,&o);
+    before = o.pitch;
+    i.ra_ft = 2; i.on_ground = i.main_on_ground = 1;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_FLARE && !o.auto_trim && s.blend==1 && fabs(o.pitch-before)<.1,
+          "main gear retains continuous flare pitch and trim freeze");
+    at_main = s;
+    i.on_ground = i.main_on_ground = 0;
+    for (k=0; k<6; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_FLARE, "brief airborne bounce retains flare");
+    i.on_ground = i.main_on_ground = i.nose_on_ground = 1;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_FLARE, "one-frame nose contact does not terminate flare");
+    i.nose_on_ground = 0;
+    for (k=0; k<5; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_FLARE, "nose bounce retains flare while mains stay supported");
+    i.nose_on_ground = 1;
+    for (k=0; k<4; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_GROUND && s.blend > .85 && !o.auto_trim,
+          "confirmed nose contact starts the existing ground blend");
+    i.nose_on_ground = i.main_on_ground = i.on_ground = 0;
+    s = at_main;
+    for (k=0; k<20; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_FLIGHT, "sustained loss of support leaves the flare latch");
+    s=at_main; i.go_around_power=1;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_FLIGHT && !o.rotation_active, "go-around power exits flare without takeoff rotation");
+    s=at_main; i.go_around_power=0; i.ra_valid=0;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_FLIGHT, "lost radio altitude does not retain flare");
+    s=at_main; i.ra_valid=1; i.adr_valid=0; i.on_ground=i.main_on_ground=1;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_GROUND && o.law == A380X_FCTL_LAW_DIRECT && !o.auto_trim,
+          "direct law bypasses flare retention");
+    s=at_main; i.adr_valid=1; i.gear_contacts_valid=0;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_GROUND, "invalid contacts return to legacy ground selection");
+    a380x_fctl_init(&s); i.gear_contacts_valid=1;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode == A380X_FCTL_GROUND, "runway spawn with mains alone cannot arm flare");
+}
+
+/* Reduced simulated beta response; the real surface/airframe still needs flight cards. */
+static void test_sideslip_command(void)
+{
+    const struct { double ias, authority; int flaps; } model[] = {
+        {280, 10, 0}, {247, 14, 0}, {204, 22, 2}
+    };
+    int k, sign;
+    for (k=0;k<3;k++) for (sign=-1;sign<=1;sign+=2) {
+        A380XFctlState s, stock;
+        A380XFctlInputs i, bypass;
+        A380XFctlOutputs o, stock_o;
+        double rate=0, peak=0, first_yaw;
+        base(&i);
+        a380x_fctl_init(&s); s.mode=A380X_FCTL_FLIGHT; s.airborne_s=25; s.blend=1;
+        stock=s;
+        i.dt=.02; i.ias_kt=i.tas_kt=model[k].ias; i.flap_index=model[k].flaps;
+        i.yaw_channel_valid=1; i.pedals=sign*.18; i.beta_deg=0;
+        bypass=i; bypass.yaw_channel_valid=0;
+        a380x_fctl_step(&s,&i,&o);
+        a380x_fctl_step(&stock,&bypass,&stock_o);
+        first_yaw=o.yaw;
+        CHECK(o.beta_active && fabs(first_yaw-stock_o.yaw)<.012 &&
+                o.pitch==stock_o.pitch && o.roll==stock_o.roll,
+              "bumpless beta acquisition independent of pitch and roll");
+        for (int n=0;n<390;n++) {
+            i.r_dps=.65*rate;
+            a380x_fctl_step(&s,&i,&o);
+            rate += i.dt*(3*(model[k].authority*o.yaw-i.beta_deg)-1.85*rate);
+            i.beta_deg += i.dt*rate;
+            peak=fmax(peak,fabs(i.beta_deg));
+        }
+        CHECK(fabs(i.beta_deg-o.beta_cmd)<.27 && peak<fabs(o.beta_cmd)+1.1 &&
+                o.beta_cmd*sign>1.4 && fabs(o.yaw)<.35,
+              "beta target %.2f tracked, %.2f at %.0f kt, peak %.2f", o.beta_cmd,
+              i.beta_deg, i.ias_kt, peak);
+        i.pedals=0;
+        for (int n=0;n<360;n++) {
+            i.r_dps=.65*rate;
+            a380x_fctl_step(&s,&i,&o);
+            rate += i.dt*(3*(model[k].authority*o.yaw-i.beta_deg)-1.85*rate);
+            i.beta_deg += i.dt*rate;
+        }
+        CHECK(fabs(i.beta_deg)<.22 && fabs(o.beta_cmd)<.001, "released pedal returns toward zero beta");
+    }
+    {
+        A380XFctlState s;
+        A380XFctlInputs i;
+        A380XFctlOutputs o;
+        base(&i); a380x_fctl_init(&s); s.mode=A380X_FCTL_FLIGHT; s.airborne_s=25; s.blend=1;
+        i.yaw_channel_valid=1; i.beta_deg=15; i.pedals=-1;
+        for (k=0;k<400;k++) a380x_fctl_step(&s,&i,&o);
+        CHECK(o.yaw==-1 && fabs(s.yaw_beta_int)<.451, "bounded order and integrator under opposing beta");
+        i.ap_yaw=1; a380x_fctl_step(&s,&i,&o);
+        CHECK(!o.beta_active && o.artstab_yaw==0, "AP yaw owns its order");
+        i.ap_yaw=0; i.ap_pitch_roll=1; a380x_fctl_step(&s,&i,&o);
+        CHECK(!o.beta_active && o.artstab_pitch==0 && o.artstab_roll==0, "stock AP path retained");
+        i.ap_pitch_roll=0; i.beta_deg=NAN; i.r_dps=0; i.pedals=.2;
+        a380x_fctl_step(&s,&i,&o);
+        CHECK(!o.beta_active && o.yaw==.2, "bad beta restores legacy pedal path");
+        i.beta_deg=0; i.adr_valid=0; a380x_fctl_step(&s,&i,&o);
+        CHECK(!o.beta_active && o.yaw==.2 && !o.active, "direct law bypasses sideslip control");
+        i.adr_valid=1; i.on_ground=1; s.blend=0; a380x_fctl_step(&s,&i,&o);
+        CHECK(!o.beta_active && o.yaw==.2, "ground steering and pedals are direct");
+    }
+}
+
+/* Exercise guard precedence without resetting state at each subsystem boundary. */
+static void test_integrated_mode_priority(void)
+{
+    A380XFctlState s;
+    A380XFctlInputs i;
+    A380XFctlOutputs o;
+    base(&i);
+    a380x_fctl_init(&s);
+    s.mode=A380X_FCTL_FLIGHT; s.airborne_s=20; s.blend=1;
+    i.ias_kt=145; i.gs_kt=140; i.ra_valid=1; i.ra_ft=80; i.vs_fpm=-350;
+    i.flap_index=3; i.gear_contacts_valid=1; i.yaw_channel_valid=1;
+    i.pedals=.18; i.stick_pitch=.68;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode==A380X_FCTL_FLARE && o.beta_active && !o.rotation_active, "airborne flare retains beta law, not rotation");
+    i.on_ground=i.main_on_ground=i.tail_geometry_valid=1;
+    i.tail_clearance_m=.85; i.tail_closing_m_s=.5;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode==A380X_FCTL_FLARE && !o.beta_active && !o.rotation_tail_limited &&
+          !o.rotation_active && !o.auto_trim, "main-only flare does not engage takeoff tail or pedal tracking");
+    i.takeoff_power=i.go_around_power=1;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(!o.rotation_active && !o.rotation_tail_limited && s.blend>0, "go-around on mains does not arm settled takeoff");
+    i.on_ground=i.main_on_ground=i.tail_geometry_valid=0;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.mode==A380X_FCTL_FLIGHT && o.beta_active && !o.rotation_active, "go-around restores airborne pedal law");
+    i.adr_valid=0;
+    a380x_fctl_step(&s,&i,&o);
+    CHECK(o.law==A380X_FCTL_LAW_DIRECT && !o.beta_active && !o.rotation_tail_limited &&
+          !o.active && !o.protections && !o.auto_trim, "Direct preempts all three normal-law features");
+}
+
 static void test_protections(void)
 {
     A380XFctlState s; A380XFctlInputs i; A380XFctlOutputs o; int k;
@@ -287,16 +437,149 @@ static void test_steering(void)
     CHECK(fabs(o.nose_deg) < 1e-6, "nose wheel centred in flight");
 }
 
+static void test_takeoff_rotation(void)
+{
+    A380XFctlState s;
+    A380XFctlInputs i;
+    A380XFctlOutputs o;
+    double prior;
+    int n;
+    a380x_fctl_init(&s); base(&i);
+    i.on_ground = 1; i.takeoff_power = 1; i.ias_kt = i.gs_kt = 20;
+    i.stick_pitch = 0.68; i.stick_roll = -0.2; i.q_dps = 0.0;
+    a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active && o.pitch == i.stick_pitch && o.artstab_pitch == 0, "taxi remains direct");
+    i.ias_kt = 95; i.gs_kt = 80;
+    a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active && o.pitch == i.stick_pitch, "early takeoff pull remains direct");
+    i.ias_kt = 145; i.gs_kt = 135; i.takeoff_power = 0;
+    a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active, "air/ground speed alone cannot arm rotation");
+    i.stick_pitch = 0; a380x_fctl_step(&s, &i, &o);
+    i.takeoff_power = 1; i.stick_pitch = 0.68; i.dt = 0;
+    a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active, "pause does not engage rotation");
+    i.dt = 0.02; a380x_fctl_step(&s, &i, &o);
+    CHECK(o.rotation_active && o.pitch == 0 && o.q_cmd == 0, "rotation enters at the previous ground order");
+    for (n = 0; n < 50; ++n) {
+        /* Supply plausible observed rate so this activation test does not drive the integrator to its stop. */
+        i.q_dps = o.q_cmd * 0.9;
+        a380x_fctl_step(&s, &i, &o);
+    }
+    CHECK(o.q_cmd > 1.5 && o.q_cmd < 4.0 && o.pitch != i.stick_pitch,
+          "pitch rate demand replaces direct order, %.3f deg/s", o.q_cmd);
+    CHECK(o.roll == i.stick_roll && o.artstab_roll == 0 && !o.auto_trim && !o.alpha_floor,
+          "rotation does not add roll, trim or protection authority");
+    CHECK(fabs(o.pitch - i.stick_pitch - o.artstab_pitch) < 1e-12,
+          "rotation order is delivered via artstab");
+    prior = o.pitch; i.on_ground = 0;
+    a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active && s.rotation_handover && o.mode == A380X_FCTL_FLIGHT &&
+          fabs(o.pitch - prior) < 1e-12, "first liftoff frame preserves issued pitch order");
+    for (n = 0; n < 300; ++n) a380x_fctl_step(&s, &i, &o);
+    CHECK(!s.rotation_handover && s.blend == 1, "rotation handover ends in flight law");
+
+    a380x_fctl_init(&s); i.on_ground = 1;
+    a380x_fctl_step(&s, &i, &o);
+    CHECK(o.rotation_active, "fresh high-speed roll in takeoff power enters rotation without FMS V_R");
+    i.takeoff_power = 0; a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active && !s.rotation_handover && o.pitch == i.stick_pitch && !o.artstab_pitch,
+          "rejected takeoff cancels the rotation order");
+    i.takeoff_power = 1; a380x_fctl_step(&s, &i, &o);
+    i.adr_valid = 0; a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active && !o.active && o.law == A380X_FCTL_LAW_DIRECT,
+          "invalid air data returns to direct law during rotation");
+    i.adr_valid = 1; a380x_fctl_step(&s, &i, &o);
+    i.ap_pitch_roll = 1; i.ap_pitch = 0.10; a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.rotation_active && o.pitch == i.ap_pitch && o.artstab_pitch == 0,
+          "rotation yields to the AP without adding a pitch correction");
+}
+
+/* A reduced pitch-axis bench only: vary control effectiveness and airspeed independently.
+ * This catches a pass-through order or unstable rate feedback, not A380 ground dynamics. */
+static void test_rotation_rate_bench(void)
+{
+    const double effectiveness[] = {6, 9, 14};
+    const double ias[] = {130, 155, 180};
+    const double stick = 0.68;
+    const double demand = a380x_fctl_tuning.rotation.target_deg_s * a380x_fctl_shape(stick);
+    for (int j = 0; j < 3; ++j) {
+        A380XFctlState s; A380XFctlInputs i; A380XFctlOutputs o;
+        double peak = 0;
+        a380x_fctl_init(&s); base(&i);
+        i.on_ground = 1; i.takeoff_power = 1; i.ias_kt = i.tas_kt = i.gs_kt = ias[j];
+        i.dt = 0.02; i.stick_pitch = stick; i.q_dps = 0;
+        for (int n = 0; n < 200; ++n) {
+            a380x_fctl_step(&s, &i, &o);
+            i.q_dps += i.dt * (effectiveness[j] * o.pitch - i.q_dps) / 0.4;
+            peak = fmax(peak, i.q_dps);
+        }
+        CHECK(o.rotation_active && fabs(i.q_dps - demand) < 0.25 && peak < demand + 0.5,
+              "rotation bench %.0f kt, power %.0f: %.3f demand %.3f peak %.3f",
+              ias[j], effectiveness[j], i.q_dps, demand, peak);
+    }
+}
+
+static void test_takeoff_tail_margin(void)
+{
+    A380XFctlInputs i;
+    A380XFctlState free_state, guard_state;
+    A380XFctlOutputs free_out, guard_out;
+    base(&i);
+    i.on_ground=1; i.takeoff_power=1; i.ias_kt=145; i.gs_kt=135; i.stick_pitch=.68;
+    a380x_fctl_init(&free_state); a380x_fctl_init(&guard_state);
+    for (int n=0; n<100; ++n) {
+        i.tail_geometry_valid=0;
+        a380x_fctl_step(&free_state,&i,&free_out);
+        i.tail_geometry_valid=1; i.tail_clearance_m=2.0; i.tail_closing_m_s=.4;
+        a380x_fctl_step(&guard_state,&i,&guard_out);
+    }
+    CHECK(!guard_out.rotation_tail_limited && free_out.q_cmd==guard_out.q_cmd &&
+          free_out.pitch==guard_out.pitch, "nominal valid terrain has no effect");
+    for (int n=0; n<25; ++n) {
+        i.tail_geometry_valid=0;
+        a380x_fctl_step(&free_state,&i,&free_out);
+        i.tail_geometry_valid=1; i.tail_clearance_m=.77; i.tail_closing_m_s=1.0;
+        a380x_fctl_step(&guard_state,&i,&guard_out);
+    }
+    CHECK(guard_out.rotation_tail_limited && guard_out.q_cmd < free_out.q_cmd*.35 &&
+          guard_out.pitch < free_out.pitch, "closing tail margin reduces the actual rotation order");
+    {
+        double prior=guard_out.q_cmd;
+        i.tail_geometry_valid=0;
+        a380x_fctl_step(&guard_state,&i,&guard_out);
+        CHECK(!guard_out.rotation_tail_limited && guard_out.q_cmd >= prior &&
+            guard_out.q_cmd-prior <= i.dt*a380x_fctl_tuning.rotation.response.acceleration_deg_s2+1e-8,
+            "loss of terrain releases via normal slew");
+    }
+    i.tail_geometry_valid=1;
+    i.stick_pitch=-.6;
+    for (int n=0; n<50; ++n) a380x_fctl_step(&guard_state,&i,&guard_out);
+    CHECK(!guard_out.rotation_tail_limited && guard_out.q_cmd<0, "forward stick retains negative rate target");
+    i.on_ground=0;
+    a380x_fctl_step(&guard_state,&i,&guard_out);
+    CHECK(!guard_out.rotation_tail_limited && !guard_out.rotation_active, "no tail augmentation beyond liftoff");
+    i.on_ground=1; i.takeoff_power=0; i.stick_pitch=.68;
+    a380x_fctl_step(&guard_state,&i,&guard_out);
+    CHECK(!guard_out.rotation_tail_limited && guard_out.pitch==i.stick_pitch, "no tail effect on reject");
+}
+
 int main(void)
 {
+    test_rotation_rate_bench();
+    test_takeoff_rotation();
+    test_takeoff_tail_margin();
     test_modes_and_bypass();
+    test_flare_contact_retention();
+    test_sideslip_command();
+    test_integrated_mode_priority();
     test_protections();
     test_steering();
     test_closed_loop(1.0, "nominal");
     test_closed_loop(0.5, "half control power");
     test_closed_loop(2.0, "double control power");
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("A380 flight controls: %d checks passed (modes, AP bypass, direct law, protections, steering, "
+    printf("A380 flight controls: %d checks passed (modes, AP bypass, direct law, protections, steering, rotation, "
            "closed loop at 0.5/1/2x control power)\n", checks);
     return 0;
 }

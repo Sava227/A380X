@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """tools/cockpit_feedback_contract.py and tools/cockpit_feedback.py."""
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -104,6 +105,22 @@ class Motion(unittest.TestCase):
         for cid in ('ecam_hyd', 'switching_fms', 'eng1_master_decals', 'kccu_captain_a'):
             for line in cf.stage_lines(cf.compile_motion(self.source, self.by_id[cid])):
                 self.assertFalse(has_exponent(line), line)
+
+    def test_efis_option_bars_sit_beside_their_arrow(self):
+        """The lit bar is on the key, clear of the printed arrow (it used to be a lit copy of the arrow)."""
+        up = (0.0, 0.938 / math.hypot(0.347, 0.938), 0.347 / math.hypot(0.347, 0.938))
+        span = lambda points: (min(p[1] * up[1] + p[2] * up[2] for p in points),
+                               max(p[1] * up[1] + p[2] * up[2] for p in points))
+        for short in ('CS', 'FO'):
+            for key, _field in contract.EFIS_OPTION_KEYS:
+                face = f'PUSH_EFIS_{short}_{key}_SEQ2'
+                faces = lambda name: [p for _m, ts, _c in self.source.primitives(self.source.names[name])
+                                      for t in ts for p in t]
+                bar, arrow, body = span([p for t in cf._bar_triangles(self.source, face) for p in t]), \
+                    span(faces(face)), span(faces(face.removesuffix('_SEQ2')))
+                self.assertTrue(bar[0] > arrow[1] or bar[1] < arrow[0], face)            # not over the arrow
+                self.assertTrue(body[0] < bar[0] and bar[1] < body[1], face)              # on the key
+                self.assertEqual(bar[0] > arrow[1], key not in ('VOR', 'ADF', 'WX', 'TERR', 'TRAF'), face)
 
     def test_foreign_quad_follows_key_once(self):
         stage = dict(kind='translation', dataref='a380x/xp12/glareshield/master_warning_left_pressed',

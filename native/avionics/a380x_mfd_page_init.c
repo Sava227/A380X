@@ -206,8 +206,10 @@ void a380x_mfd_cpny_fpln_button(MfdPageContext *ctx, MfdId id, MfdRect r, int pl
     int at = plan == A380X_FMS_PLAN_ACTIVE || plan == A380X_FMS_PLAN_TMPY;
     int disabled, k;
 
-    disabled = busy || (at && (!fms || a380x_fms_engines_were_started(fms) || a380x_fms_has_active_flight_plan(fms) ||
-                               req_for >= A380X_FMS_PLAN_SEC1));
+    /* [PORT] FBW also disables it once the engines were started; a runway spawn starts with them running, so the
+     * port blocks the ACTIVE request from the take-off phase on instead (an existing ACTIVE F-PLN still blocks it). */
+    disabled = busy || (at && (!fms || a380x_fms_outputs(fms)->flight_phase >= A380X_FMS_PHASE_TAKEOFF ||
+                               a380x_fms_has_active_flight_plan(fms) || req_for >= A380X_FMS_PLAN_SEC1));
     mfd_button_desc_init(&bd, busy ? "REQUEST\nPENDING..." : avail ? "RECEIVED\nCPNY F-PLN" : "CPNY F-PLN\nREQUEST");
     bd.flags = MFD_BTN_NO_ARROW | (disabled ? MFD_BTN_DISABLED : 0u);
     if (avail && !busy) {
@@ -287,7 +289,9 @@ static void init_page(MfdPageContext *ctx)
     init_label(ui, 273.0f, "CPNY RTE");
     a380x_mfd_fms_text_field(ctx, INIT_ID(7), plan, A380X_FMS_T_CPNY_RTE, A380X_FMS_PAGE_INIT,
                              MFD_FMT_TXT_LONG_ALNUM, 150.0f, 264.5f + dy, 200.0f, MFD_ANCHOR_CENTER);
-    init_btn(ui, 8, 355.0f, 263.0f, 200.0f, 40.0f, "RTE SEL", MFD_BTN_DISABLED);
+    /* RTE SEL: the pilot stored routes (FCOM ROUTE SELECTION page) */
+    if (init_btn(ui, 8, 355.0f, 263.0f, 200.0f, 40.0f, "RTE SEL", plan == A380X_FMS_PLAN_ACTIVE ? 0u : MFD_BTN_DISABLED))
+        mfd_navigate(ctx, "fms/active/route-selection");
 
     /* L4: ALTN RTE / ALTN RTE SEL (row 308..374, separator at 373) */
     init_label(ui, 318.0f, "ALTN RTE");
@@ -319,7 +323,11 @@ static void init_page(MfdPageContext *ctx)
                         MFD_ANCHOR_CENTER);
     a380x_mfd_fms_field(ctx, INIT_ID(16), plan, A380X_FMS_F_TRIP_WIND, A380X_FMS_PAGE_INIT, 150.0f, 552.0f + dy,
                         125.0f, MFD_ANCHOR_CENTER);
-    init_btn(ui, 17, 355.0f, 552.0f, 0.0f, 40.0f, "WIND", MFD_BTN_DISABLED);
+    if (init_btn(ui, 17, 355.0f, 552.0f, 0.0f, 40.0f, "WIND", 0)) {   /* FCOM WIND page */
+        char uri[MFD_URI_LEN];
+        snprintf(uri, sizeof(uri), "fms/%s/wind", ctx->uri->category);
+        mfd_navigate(ctx, uri);
+    }
     init_btn(ui, 18, 583.0f, 515.0f, 175.0f, 62.0f, "CPNY WIND\nREQUEST", MFD_BTN_DISABLED);
     mfd_hrule(ui, 0.0f, (float)MFD_W, 627.0f + dy, 1.0f, MFD_COL_LIGHT_GREY);
 
@@ -331,7 +339,7 @@ static void init_page(MfdPageContext *ctx)
             snprintf(uri, sizeof(uri), "fms/%s/f-pln-departure", cat);
             mfd_navigate(ctx, uri);
         }
-        init_btn(ui, 22, 360.0f, 693.0f, 0.0f, 40.0f, "RTE SUMMARY", MFD_BTN_DISABLED);
+        if (init_btn(ui, 22, 360.0f, 693.0f, 0.0f, 40.0f, "RTE SUMMARY", 0)) mfd_navigate(ctx, "fms/data/route");
         if (init_btn(ui, 23, 150.0f, 743.0f, 160.0f, 40.0f, "NAVAIDS", 0))
             mfd_navigate(ctx, "fms/position/navaids/withReturn");
         if (init_btn(ui, 24, 150.0f, 793.0f, 160.0f, 40.0f, "FUEL&LOAD", 0)) {

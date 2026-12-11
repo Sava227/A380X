@@ -4,6 +4,7 @@
  * See a380x_fmgc_guidance.h for the scope, the FBW provenance and the port models.
  */
 #include "a380x_fmgc_guidance.h"
+#include "a380x_fms_speeds.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1379,6 +1380,32 @@ static void managed_targets(A380XFmgc *g, const A380XFlightPlans *fp, const A380
             }
         }
     }
+    /* RTA SPD (FCOM DSC-22-FMS-10-40-60): in CLIMB / CRUISE the managed speed meets the RTA */
+    if (in->rta_active && in->rta_mach > 0.3 && (in->phase == PH_CRUISE || in->phase == PH_CLIMB) && in->managed_speed_kt > 80.0) {
+        double econ = in->econ_mach > 0.3 ? in->econ_mach : 0.85;
+        o->speed_valid = 1;
+        if (in->phase == PH_CRUISE || in->managed_is_mach) {
+            o->speed_is_mach = 1;
+            o->speed_mach = in->rta_mach;
+            o->speed_kt = isa_mach_to_cas(in->rta_mach, in->alt_ft);
+        } else {
+            o->speed_is_mach = 0;
+            o->speed_kt = in->managed_speed_kt * in->rta_mach / econ;
+            if (in->clb_limit_kt > 0 && in->alt_ft < in->clb_limit_alt_ft) o->speed_kt = fmin(o->speed_kt, in->clb_limit_kt);
+        }
+    }
+    /* Constant Mach Segment (FCOM DSC-22-FMS-10-40-60, FMS-10-50-20: CMS has priority over RTA/ECON) */
+    if (in->phase == PH_CRUISE) {
+        const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+        int s, e;
+        if (p && a380x_fpln_cms_range(p, &s, &e) && o->active_leg > s && o->active_leg <= e) {
+            o->cms_active = 1;
+            o->speed_valid = 1;
+            o->speed_is_mach = 1;
+            o->speed_mach = p->cms.mach;
+            o->speed_kt = isa_mach_to_cas(p->cms.mach, in->alt_ft);
+        }
+    }
     /* holding speed (active hold, or decelerating for the next one) outside the approach speeds */
     if (o->hold_decel_reached && isfinite(o->hold_speed_kt) && in->phase >= PH_CLIMB && in->phase <= PH_DESCENT
         && !(in->phase == PH_DESCENT && g->decel_latched)) {
@@ -1472,6 +1499,28 @@ void a380x_fmgc_update(A380XFmgc *g, A380XFlightPlans *fp, const A380XFmgcInputs
             elem_eval(&t, in);
             if (t.progress >= t.sweep - 0.5 || fabs(t.xtk_right) > 2.0 * g->arc_radius_nm) g->arc_active = 0;
             else use = t;
+        }
+        /* OFFSET (FCOM DSC-22-FMS-10-40-50): the guided path is the plan shifted by the offset on the
+         * legs after the start waypoint up to the end waypoint. The shift grows and shrinks at the
+         * intercept angle along the path, and is back to 0 at the end waypoint. Heading legs: none. */
+        {
+            int s, en, on = a380x_fpln_offset_range(p, &s, &en) && a > s && a <= en && use.kind != A380X_LNAV_HEADING;
+            double tgt = on ? (p->offset.right ? 1.0 : -1.0) * p->offset.dist_nm : 0.0;
+            double tanv = tan(clampd(on ? p->offset.intercept_deg : A380X_FPLN_OFFSET_DEFAULT_ANGLE, 10.0, 50.0) * D2R);
+            double step = fmax(in->gs_kt, 60.0) / 3600.0 * (dt > 0 ? dt : 0.0) * tanv;
+            if (!isfinite(g->offset_bias_nm)) g->offset_bias_nm = 0.0;
+            g->offset_bias_nm += clampd(tgt - g->offset_bias_nm, -step, step);
+            /* back on the plan at the end waypoint: the return ends a turn lead (R tan(angle/2), x2 for
+             * the roll-in / roll-out) before it. shortcut: the return starts on the end leg only; a short
+             * end leg rejoins at a steeper angle */
+            if (on && a == en && isfinite(e.dtg)) {
+                double lead = 2.0 * o->turn_radius_nm * tan(atan(tanv) * 0.5);
+                double room = fmax(e.dtg - lead, 0.0) * tanv;
+                g->offset_bias_nm = clampd(g->offset_bias_nm, -room, room);
+            }
+            use.xtk_right -= g->offset_bias_nm;
+            o->offset_bias_nm = g->offset_bias_nm;
+            o->offset_flying = on && fabs(g->offset_bias_nm) > 0.05;
         }
         o->lnav_valid = 1;
         o->kind = use.kind;
@@ -1580,22 +1629,144 @@ overflow:
 /* MFD predictions                                                                              */
 /* ============================================================================================ */
 
+/* ISA true airspeed of a CAS (kt) or a Mach number at an altitude. */
+static double isa_temp_k(double alt_ft) { double h = alt_ft * 0.3048; return h < 11000.0 ? 288.15 - 0.0065 * h : 216.65; }
+static double isa_mach_tas(double mach, double alt_ft) { return mach * 38.967854 * sqrt(isa_temp_k(alt_ft)); }
+static double isa_cas_mach(double cas, double alt_ft)
+{
+    double lo = 0.05, hi = 0.99;
+    int i;
+    for (i = 0; i < 30; ++i) { double m = 0.5 * (lo + hi); if (isa_mach_to_cas(m, alt_ft) < cas) lo = m; else hi = m; }
+    return 0.5 * (lo + hi);
+}
+
+/* Fuel flow (kg/h, all engines) by regime: 0 climb, 1 cruise / level, 2 descent. Port model of the
+ * A380-800 (Trent 900): ~11.5 t/h cruising M.85 near FL350 at 500 t, ~19 t/h climbing, ~2.5 t/h idle
+ * descent, scaled with weight. shortcut: no PERF database, no ISA deviation / perf factor; replace with
+ * FBW performance tables when ported. */
+/* optimum cruise altitude at a weight: 0.96 x the recommended maximum (the FMS OPT FL rule) */
+static double opt_alt_ft(double gw_kg) { return 0.96 * a380x_rec_max_alt_ft(gw_kg > 200000.0 ? gw_kg : 450000.0, 0.0); }
+
+static double fuel_flow_kgh(int regime, double gw_kg, double alt_ft)
+{
+    double w = (gw_kg > 200000.0 ? gw_kg : 450000.0) / 500000.0;
+    if (regime == 0) return 19000.0 * w;
+    if (regime == 2) return 2500.0;
+    /* away from the optimum level: +1.5 % per 1000 ft (port model) */
+    if (alt_ft >= 25000.0) return 11500.0 * w * (1.0 + 0.015 * fabs(alt_ft - opt_alt_ft(gw_kg)) / 1000.0);
+    return 11500.0 * w * (1.0 + (25000.0 - fmax(alt_ft, 0.0)) / 50000.0);
+}
+
+int a380x_fmgc_optimum_step(const A380XFlightPlans *fp, const A380XFmgcInputs *in, const A380XFplnWptPred *legs,
+                            double step_alt_ft, int *leg, double *fuel_saving_kg)
+{
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    double crz = in->cruise_alt_ft, saving = 0.0;
+    int k, at = -1;
+    if (!p || !legs || in->pred_gw_kg <= 0.0 || in->pred_fob_kg <= 0.0 || crz <= 0.0 || step_alt_ft < crz + 100.0) return 0;
+    for (k = p->active_leg_index < 0 ? 0 : p->active_leg_index; k < p->pri.count; ++k) {
+        double w, len, gs, prev_t;
+        if (!legs[k].valid || !isfinite(legs[k].efob_kg) || !a380x_fpln_cms_leg_ok(&p->pri, k)) continue;
+        w = in->pred_gw_kg - (in->pred_fob_kg - legs[k].efob_kg);
+        if (at < 0 && opt_alt_ft(w) >= step_alt_ft) at = k;
+        if (at >= 0 && k > at) {
+            prev_t = legs[k - 1].valid ? legs[k - 1].seconds_from_present : 0.0;
+            len = legs[k].seconds_from_present - prev_t;   /* seconds on the leg */
+            gs = len / 3600.0;
+            saving += (fuel_flow_kgh(1, w, crz) - fuel_flow_kgh(1, w, step_alt_ft)) * gs;
+        }
+    }
+    if (at < 0) return 0;
+    *leg = at;
+    *fuel_saving_kg = saving;
+    return 1;
+}
+
+void a380x_fmgc_direct_prediction(const A380XFmgcInputs *in, double alt_ft, double dist_nm, double tail_kt, double elev_ft,
+                                  double *secs, double *fuel_kg)
+{
+    double mach = in->managed_is_mach && in->managed_mach > 0.3 ? in->managed_mach : (in->econ_mach > 0.3 ? in->econ_mach : 0.85);
+    double tas = isa_mach_tas(mach, alt_ft), des_nm = fmax(0.0, alt_ft - elev_ft) / 318.0;
+    double cruise_nm = fmax(0.0, dist_nm - des_nm), d_nm = dist_nm - cruise_nm;
+    double des_tas = isa_mach_tas(isa_cas_mach(280.0, 0.5 * (alt_ft + elev_ft)), 0.5 * (alt_ft + elev_ft));
+    double t_crz = cruise_nm / fmax(tas + tail_kt, 80.0), t_des = d_nm / fmax(des_tas + tail_kt, 80.0);
+    *secs = (t_crz + t_des) * 3600.0;
+    if (in->pred_gw_kg > 0.0 && in->pred_fob_kg > 0.0)
+        *fuel_kg = fuel_flow_kgh(1, in->pred_gw_kg, alt_ft) * t_crz + fuel_flow_kgh(2, in->pred_gw_kg, alt_ft) * t_des;
+    else *fuel_kg = NAN;
+}
+
+static double etp_diff(const A380XFmgcInputs *in, double tas, double lat, double lon, double r1lat, double r1lon, double w1dir,
+                       double w1spd, double r2lat, double r2lon, double w2dir, double w2spd)
+{
+    double b1 = a380x_geo_bearing_deg(lat, lon, r1lat, r1lon), b2 = a380x_geo_bearing_deg(lat, lon, r2lat, r2lon);
+    double g1 = fmax(tas - w1spd * cos((w1dir - b1) * D2R), 80.0), g2 = fmax(tas - w2spd * cos((w2dir - b2) * D2R), 80.0);
+    (void)in;
+    return a380x_geo_distance_nm(lat, lon, r1lat, r1lon) / g1 - a380x_geo_distance_nm(lat, lon, r2lat, r2lon) / g2;
+}
+
+int a380x_fmgc_etp(const A380XFlightPlans *fp, const A380XFmgcInputs *in, double r1lat, double r1lon, double w1dir, double w1spd,
+                   double r2lat, double r2lon, double w2dir, double w2spd, double *lat, double *lon, double *along_nm,
+                   int *leg, double *before_term_nm)
+{
+    const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
+    double plat, plon, cum = 0.0, alt = in->cruise_alt_ft > 0 ? in->cruise_alt_ft : in->alt_ft, tas, prev;
+    int k;
+    if (!p || !in->position_valid || p->active_leg_index < 0) return 0;
+    tas = isa_mach_tas(in->econ_mach > 0.3 ? in->econ_mach : 0.85, alt);
+    plat = in->lat_deg; plon = in->lon_deg;
+    prev = etp_diff(in, tas, plat, plon, r1lat, r1lon, w1dir, w1spd, r2lat, r2lon, w2dir, w2spd);
+    if (prev > 0.0) return 0;   /* already past the ETP (closer in time to REF2) */
+    for (k = p->active_leg_index; k < p->pri.count; ++k) {
+        const A380XFplnLeg *l = &p->pri.el[k];
+        double len, brg, step, s;
+        if (!is_leg(l) || !fin2(l->term_lat, l->term_lon)) break;
+        len = a380x_geo_distance_nm(plat, plon, l->term_lat, l->term_lon);
+        brg = a380x_geo_bearing_deg(plat, plon, l->term_lat, l->term_lon);
+        step = fmin(5.0, fmax(len, 0.1));
+        for (s = step; s <= len + 1e-6; s += step) {
+            double qlat, qlon, d;
+            a380x_geo_destination(plat, plon, brg, s, &qlat, &qlon);
+            d = etp_diff(in, tas, qlat, qlon, r1lat, r1lon, w1dir, w1spd, r2lat, r2lon, w2dir, w2spd);
+            if (d >= 0.0) {
+                double f = prev / (prev - d), back = step * (1.0 - f);
+                a380x_geo_destination(plat, plon, brg, s - back, lat, lon);
+                *along_nm = cum + s - back;
+                *leg = k;
+                *before_term_nm = len - (s - back);
+                return 1;
+            }
+            prev = d;
+        }
+        cum += len;
+        plat = l->term_lat; plon = l->term_lon;
+    }
+    return 0;
+}
+
 void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, const A380XFmgcInputs *in,
                             A380XFplnPredFeed *feed, A380XFplnWptPred *legs)
 {
     const A380XFmgcOutputs *o = &g->out;
     const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, A380X_PLAN_ACTIVE) : NULL;
     const A380XFplnRoute *r;
-    double cum = 0.0, llat, llon, gs = in->gs_kt > 120.0 ? in->gs_kt : 250.0, crz;
-    int k, a, dleg;
+    double cum = 0.0, llat, llon, gs = in->gs_kt > 120.0 ? in->gs_kt : 250.0, crz, secs = 0.0, burn = 0.0;
+    double alt_prev = in->alt_ft, gw = in->pred_gw_kg, mach_crz = in->econ_mach > 0.3 ? in->econ_mach : 0.85;
+    double clb_kt = in->econ_climb_kt > 150.0 ? in->econ_climb_kt : 300.0;
+    double des_kt = in->descent_speed_kt > 150.0 ? in->descent_speed_kt : 300.0;
+    double des_m = in->descent_mach > 0.3 ? in->descent_mach : mach_crz;
+    int k, a, dleg, fuel_ok = in->pred_fob_kg > 0.0 && gw > 0.0;
     memset(feed, 0, sizeof *feed);
     feed->hold_speed_kt = NAN;
     feed->hold_leg_index = -1;
+    feed->dest_seconds = feed->dest_efob_kg = feed->dest_dist_nm = NAN;
     if (!p || !in->position_valid || p->active_leg_index < 0) return;
     r = &p->pri;
     a = p->active_leg_index;
     dleg = r->destination_leg_index;
     crz = in->cruise_alt_ft > 0 ? in->cruise_alt_ft : in->alt_ft;
+    if (in->phase == PH_CRUISE && in->managed_is_mach && in->managed_mach > 0.3) mach_crz = in->managed_mach;
+    if (in->rta_active && in->rta_mach > 0.3) { clb_kt *= in->rta_mach / mach_crz; mach_crz = in->rta_mach; }
     memset(legs, 0, sizeof(*legs) * A380X_FPLN_MAX_ELEMENTS);
     llat = in->lat_deg; llon = in->lon_deg;
     for (k = 0; k < r->count; ++k) {
@@ -1605,11 +1776,14 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
     }
     for (k = a; k < r->count && k < A380X_FPLN_MAX_ELEMENTS; ++k) {
         const A380XFplnLeg *l = &r->el[k];
-        double len, alt = NAN, lo, hi, d2d;
+        double len, alt = NAN, lo, hi, d2d, mid, tas, tail, leg_gs, spd, trk = in->true_track_deg, w;
+        int regime;
         if (!is_leg(l)) continue;
         if (k >= r->first_missed_appr_index) break;
         if (k == a) len = isfinite(o->dtg_active_nm) ? o->dtg_active_nm : (fin2(l->term_lat, l->term_lon) ? a380x_geo_distance_nm(llat, llon, l->term_lat, l->term_lon) : NAN);
         else len = leg_length(r, k, &llat, &llon);
+        if (fin2(l->term_lat, l->term_lon) && fin2(l->start_lat, l->start_lon))
+            trk = a380x_geo_bearing_deg(l->start_lat, l->start_lon, l->term_lat, l->term_lon);
         if (k == a && fin2(l->term_lat, l->term_lon)) { llat = l->term_lat; llon = l->term_lon; }
         if (!isfinite(len)) break;
         cum += len;
@@ -1619,17 +1793,56 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
             for (j = 1; j < o->profile_count; ++j)
                 if (o->profile[j].leg_index == k) { alt = o->profile[j].alt_ft; break; }
             if (k == dleg) alt = o->profile[0].alt_ft;
-        } else if (in->phase <= PH_CLIMB && in->vs_fpm > 300.0) {
-            alt = fmin(crz, in->alt_ft + in->vs_fpm * cum / gs * 60.0);
+            if (isnan(alt)) alt = fmin(alt_prev, crz);
+        } else if (in->phase <= PH_CLIMB && (in->vs_fpm > 300.0 || in->phase <= PH_TAKEOFF || in->on_ground)) {
+            /* climbing: the current rate, or a nominal 2200 ft/min before takeoff */
+            double rate = in->vs_fpm > 300.0 && !in->on_ground ? in->vs_fpm : 2200.0;
+            alt = fmin(crz, alt_prev + rate * len / gs * 60.0);
         } else {
             alt = crz;
         }
+        /* regime, speed schedule, true airspeed at the mid altitude */
+        mid = 0.5 * (alt_prev + alt);
+        regime = alt > alt_prev + 50.0 ? 0 : (alt < alt_prev - 50.0 ? 2 : 1);
+        if (regime == 1) {
+            spd = mid >= 25000.0 ? mach_crz : fmin(isa_mach_to_cas(mach_crz, mid), mid < 10000.0 ? 250.0 : 340.0);
+        } else {
+            double cas = regime == 0 ? clb_kt : des_kt, m = regime == 0 ? mach_crz : des_m;
+            if (mid < 10000.0) cas = fmin(cas, 250.0);
+            spd = isa_cas_mach(cas, mid) > m ? m : cas;
+        }
+        tas = spd < 2.0 ? isa_mach_tas(spd, mid) : isa_mach_tas(isa_cas_mach(spd, mid), mid);
+        /* wind (FCOM DSC-22-FMS-10-40-30): the inserted CLB / CRZ / DES forecast, else the trip wind, else
+         * none; corrected near the aircraft by the measured wind (fading out over 200 NM and 10000 ft) */
+        {
+            double fd, fs, decay = fmax(0.0, 1.0 - (cum - 0.5 * len) / 200.0) * fmax(0.0, 1.0 - fabs(mid - in->alt_ft) / 10000.0);
+            int fc = a380x_fpln_wind_forecast(p, k, mid, regime, &fd, &fs);
+            double ftail = fc ? -fs * cos((fd - trk) * D2R) : (isfinite(in->trip_wind_kt) ? in->trip_wind_kt : 0.0);
+            double mtail = in->wind_valid && isfinite(in->wind_kt) ? -in->wind_kt * cos((in->wind_dir_true_deg - trk) * D2R) : ftail;
+            tail = ftail + (mtail - ftail) * decay;
+            legs[k].wind_kind = fc ? 1 : (isfinite(in->trip_wind_kt) ? 2 : 0);
+            legs[k].wind_dir_true_deg = fc ? (float)fd : NAN;
+            legs[k].wind_speed_kt = fc ? (float)fs : NAN;
+        }
+        leg_gs = fmax(tas + tail, 80.0);
+        secs += len / leg_gs * 3600.0;
+        w = fuel_ok ? gw - burn : 0.0;
+        if (fuel_ok) burn += fuel_flow_kgh(regime, w, mid) * len / leg_gs;
         legs[k].valid = 1;
-        legs[k].seconds_from_present = (float)(cum / gs * 3600.0);
+        legs[k].seconds_from_present = (float)secs;
         legs[k].altitude_ft = (float)alt;
         legs[k].dist_from_aircraft_nm = (float)cum;
+        legs[k].speed = (float)spd;
+        legs[k].efob_kg = fuel_ok ? (float)(in->pred_fob_kg - burn) : NAN;
+        legs[k].tailwind_kt = (float)tail;
         if (isfinite(alt) && cstr_window(l, &lo, &hi))
             legs[k].alt_cstr_met = !((isfinite(lo) && alt < lo - 250.0) || (isfinite(hi) && alt > hi + 250.0));
+        alt_prev = alt;
+        if (k == dleg) {
+            feed->dest_dist_nm = cum;
+            feed->dest_seconds = secs;
+            feed->dest_efob_kg = fuel_ok ? in->pred_fob_kg - burn : NAN;
+        }
     }
     feed->leg_pred = legs;
     feed->leg_pred_count = r->count;

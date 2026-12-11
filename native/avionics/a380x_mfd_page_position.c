@@ -481,7 +481,7 @@ static void pos_monitor_page(MfdPageContext *ctx)
         mfd_navigate_back(ctx);
     if (mfd_button(ui, MID(7), mfd_rect(335.0f, 907.0f, 149.0f, 43.0f), "NAVAIDS", 0))
         mfd_navigate(ctx, "fms/position/navaids/nav");
-    mfd_button(ui, MID(8), mfd_rect(489.0f, 907.0f, 133.0f, 43.0f), "GNSS", MFD_BTN_DISABLED);
+    if (mfd_button(ui, MID(8), mfd_rect(489.0f, 907.0f, 133.0f, 43.0f), "GNSS", 0)) mfd_navigate(ctx, "fms/position/gnss");
     if (mfd_button(ui, MID(9), mfd_rect(627.0f, 907.0f, 136.0f, 43.0f), "IRS", 0))
         mfd_navigate(ctx, "fms/position/irs");
 }

@@ -195,6 +195,8 @@ int a380x_fpln_from_leg_index(const A380XFplnPlan *p)
     return -1;
 }
 A380XFplnAltCstr a380x_fpln_eff_alt(const A380XFplnLeg *l) { return l->alt_pilot.desc ? l->alt_pilot : l->alt_db; }
+int a380x_fpln_offset_polyline(const A380XFplnPlan *p, int idx, double lat[4], double lon[4])
+{ (void)p; (void)idx; (void)lat; (void)lon; return 0; }
 int a380x_fpln_leg_path(const A380XFlightPlans *fp, int plan, int altn, int idx, A380XFplnLegPath *out)
 {
     const A380XFplnRoute *r = &test_plans[plan].pri;

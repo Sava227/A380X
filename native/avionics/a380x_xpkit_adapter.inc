@@ -583,7 +583,7 @@ static void xpkit_guidance_words(XpKitJson *j) {
         case A380X_A1A2_MAN_TOGA:ats=XPKIT_BIT(11,1);break;
         case A380X_A1A2_MAN_MCT:case A380X_A1A2_THR_MCT:ats=XPKIT_BIT(12,1);break;
         case A380X_A1A2_MAN_FLEX:ats=XPKIT_BIT(13,1);break;
-        case A380X_A1A2_THR_CLB:ats=XPKIT_BIT(14,1);break;
+        case A380X_A1A2_THR_CLB:case A380X_A1A2_THR_NOISE:ats=XPKIT_BIT(14,1);break;   /* FBW PFD has no NOISE text */
         case A380X_A1A2_MAN_THR:case A380X_A1A2_THR_LVR:ats=XPKIT_BIT(15,1);break;
         case A380X_A1A2_THR_IDLE:ats=XPKIT_BIT(16,1);break;
         case A380X_A1A2_A_FLOOR:ats=XPKIT_BIT(17,1);break;
@@ -592,6 +592,10 @@ static void xpkit_guidance_words(XpKitJson *j) {
         case A380X_A1A2_MACH:ats=XPKIT_BIT(20,1);break;
         default:break;
     }
+    /* FMA line 3 (FBW PrimFgPublisher): bit 25 LVR ASYM, 26 LVR CLB, 27 LVR MCT. THR LK has no bit
+     * there; the native PFD and the FWS show it. */
+    ats|=XPKIT_BIT(25,g->a3_message==A380X_A3_LVR_ASYM)|XPKIT_BIT(26,g->a3_message==A380X_A3_LVR_CLB)|
+        XPKIT_BIT(27,g->a3_message==A380X_A3_LVR_MCT);
     for(int unit=1;unit<=3;++unit) {
         char prefix[64]; snprintf(prefix,sizeof(prefix),"L:A32NX_PRIM_%d_",unit);
         /* These are display encodings of ONE native controller, not three simulated PRIMs. */
@@ -622,10 +626,11 @@ static void xpkit_guidance_words(XpKitJson *j) {
         } else
         XPW("FM_ALTITUDE_CONSTRAINT",guidance_inputs.managed_altitude_ft,
             g->initialized && g->alt_constraint && guidance_inputs.managed_altitude_is_constraint);
-        XPW("ROLL_FD_COMMAND_1",g->fd_roll_error_deg,g->guidance_valid);
-        XPW("ROLL_FD_COMMAND_2",g->fd_roll_error_deg,g->guidance_valid);
-        XPW("PITCH_FD_COMMAND_1",-g->fd_pitch_error_deg,g->guidance_valid && g->vertical_guidance_selected);
-        XPW("PITCH_FD_COMMAND_2",-g->fd_pitch_error_deg,g->guidance_valid && g->vertical_guidance_selected);
+        /* FCOM DSC-22-FG-40-30: the FD bars disappear at excessive attitudes (FDs stay engaged). */
+        XPW("ROLL_FD_COMMAND_1",g->fd_roll_error_deg,g->guidance_valid && !g->fd_bars_hidden);
+        XPW("ROLL_FD_COMMAND_2",g->fd_roll_error_deg,g->guidance_valid && !g->fd_bars_hidden);
+        XPW("PITCH_FD_COMMAND_1",-g->fd_pitch_error_deg,g->guidance_valid && g->vertical_guidance_selected && !g->fd_bars_hidden);
+        XPW("PITCH_FD_COMMAND_2",-g->fd_pitch_error_deg,g->guidance_valid && g->vertical_guidance_selected && !g->fd_bars_hidden);
         /* VMAX: VMO/MMO, VFE and landing-gear limits (a380x_pfd_inputs.inc): the overspeed barber pole. */
         XPW("V_MAX",pfd_guidance.vmax_knots,pfd_guidance.vmax_knots>0);
         /* Low-speed envelope: VSW (red/black barber pole) from the port stall-warning speed; alpha prot /

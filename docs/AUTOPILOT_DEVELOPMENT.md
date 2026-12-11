@@ -70,25 +70,54 @@ cannot satisfy localizer capture. Signal loss cancels capture/reverts guidance;
 invalid sensors disconnect the AP. VMAX uses the lower of the aircraft IAS and Mach limits, with a compressible air-data conversion. Simultaneous AP1+AP2
 is allowed with approach selected, in LAND and in go-around.
 
-**No engagement limits (user decision, 2026-11-09).** The A380 manual allows AP engagement only from
-5 s after liftoff, with pitch between −11 and 22.5°, bank below 40° and speed within VLS..VMAX. The AP
-then disconnects beyond −13/25° pitch, 45° bank, below VLS or above VMAX. The port applies none of
-these limits:
-* Pressed in flight, the AP engages whenever it has the flight data it needs (power, ADR air data,
-  IR attitude/heading). Only the loss of that data disconnects it.
-* Pressed on the ground, the press is kept (`AP1 armed: it engages by itself after liftoff`). The
-  AP engages once airborne above 100 ft RA (5 s airborne without a radio altitude), with the stick
-  and rudder released. A second press, or the AP disconnect button, cancels it.
+**FCOM mode logic (user decision, 2026-11-29: FCOM limits).** The guidance follows the A380 FCOM
+DSC-22-FG chapters. The rules are in `a380x_guidance.c` with the FCOM reference next to each one.
+
+* **AP engagement** (FG-40-20): from 5 s after liftoff, with pitch −11..22.5°, bank below 40° and
+  speed within VLS..VMAX. A press on the ground or outside these limits is refused and the reason is
+  shown. An AP engaged with the FDs off flies HDG/TRK and V/S/FPA at the current values. With the FDs
+  on it takes their modes; a missing vertical mode becomes V/S at the current V/S.
+* **Automatic AP disconnection** (FG-40-30):
+  * pitch below −13° or above 25°, or bank above 45° (the FD bars also disappear);
+  * above VMO+15 kt or MMO+0.04;
+  * track more than 7° from the ILS course for 5 s in LOC/LAND between 700 and 200 ft RA (the FDs
+    come back in HDG + V/S with a triple click);
+  * ROLL OUT more than 20° off the runway (AP and FDs off).
+* **FDs without AP** disengage below VLS−2 kt in DES/OP DES or above VMAX+4 kt in CLB/OP CLB. FDs
+  engaged from all-off fly HDG/TRK + V/S/FPA. All APs and FDs off: every mode disengages.
+* **Speed target** is limited to VLS..VMAX−5 kt. At liftoff a selected target becomes the liftoff
+  speed. SRS GA targets the speed at TOGA, limited to [VAPP memorised at 700 ft RA, min(VLS+25,
+  VMAX−5)].
+* **LOC\*** captures below 2.3 dots within 115° of the course when one 25°-bank turn can join the
+  beam, or below 1.3 dot within 15°. **LOC** follows after more than 10 s in LOC\* below 0.2 dot.
+  **G/S\*** captures below 0.2 dot, or below 2 dots when converging within one pitch change (10 s of
+  closure). **G/S** follows after more than 15 s below 0.3 dot with LOC engaged.
+* **LOC / APPR pushbuttons** (FG-70-90): LOC with LOC+G/S armed disarms G/S. LOC armed alone
+  disarms. LOC\*/LOC with G/S reverts the vertical mode to V/S, without G/S to HDG. Arming needs HDG,
+  TRK or NAV and 400 ft RA. APPR with LOC and G/S engaged or armed reverts to HDG + V/S.
+* **ALT\* → ALT** within 40 ft for more than 1 s. The ALT knob push in flight engages CLB with NAV
+  (not in the DES/APPR phase) or DES with NAV/LOC (CRZ/DES/APPR phase). Otherwise it has no effect.
+* **Takeoff:** no lateral mode on the ground, NAV armed. Without NAV, RWY TRK engages at 50 ft RA and
+  holds the track.
+* **A/THR** (FG-50): active range idle..CL; above CL it is armed with manual thrust. The A/THR pb arms
+  or activates it only above 100 ft RA, and not in LAND. All levers below CL give THR LVR with
+  `LVR CLB` (A/THR LIMITED). A pb disconnect, or a lost speed input, is involuntary: **THRUST LOCK**
+  (`THR LK`) holds the thrust until a lever moves. `LVR CLB` also flashes armed above CL at the THR RED
+  altitude, and `LVR ASYM` when only some levers are at CL.
+
+Not modelled (shortcuts in the code): engine-out ranges and `LVR MCT`; the alpha-prot disconnect;
+RWY (runway localizer on the takeoff roll); F-LOC/F-G/S (FLS); LOC B/C; TCAS; NADP/derated
+climb/soft mode; ground-speed mini; the GPS LOC pre-capture.
 
 Below 400 ft RA the
 approach continues into LAND, FLARE and ROLL OUT with A/THR RETARD, and TOGA
 engages SRS GA / GA TRK: see [AUTOLAND.md](AUTOLAND.md).
 
-After ground startup, the FD remains in standby through liftoff until an explicit supported vertical selection or AP engagement. Engaging AP from standby captures the current airborne altitude, never the previous runway altitude.
+After ground startup, the FD remains in standby through liftoff until SRS, RWY TRK, NAV or an explicit selection. Engaging AP without a vertical mode flies V/S at the current vertical speed, never the previous runway altitude.
 
 The adapter owns pitch/roll joystick overrides only while AP guidance is
 valid, the yaw (rudder pedal, and through it nosewheel steering) override only
-in LAND ALIGN and ROLL OUT, and throttle override only while A/THR is active. It refuses competing
+in LAND ALIGN and ROLL OUT, and throttle override only while A/THR is active or THRUST LOCK holds. It refuses competing
 owners, and releases its own overrides on pause, replay, disable and unload.
 AP and A/THR disconnects release their respective control channels independently.
 Physical joystick movement and the standard native servo-disconnect command
@@ -288,9 +317,8 @@ session) and `Output/A380X-XP12_AFS.previous.log` (the session before). X-Plane 
   (`a380x_guidance_engage_problems`):
   * not powered;
   * air data invalid (ADR) or attitude/heading/navigation invalid (IR);
-  * no valid airspeed.
-
-  A press on the ground is kept for after liftoff instead.
+  * no valid airspeed;
+  * on the ground, less than 5 s since liftoff, pitch, bank, below VLS or above VMAX (FCOM limits).
 
   It also reports when another add-on holds `override_joystick`, `override_joystick_pitch` or
   `override_joystick_roll`, because the press is then ignored.
@@ -304,7 +332,7 @@ session) and `Output/A380X-XP12_AFS.previous.log` (the session before). X-Plane 
 * **A/THR not armed** is reported when another controller holds `override_throttles`, or when A/THR
   is disabled after a 15 s instinctive-disconnect hold.
 * **A/THR armed but not active** is reported 2 s after the press when one of these holds:
-  * thrust levers in FLX/MCT or TOGA (manual thrust), or at IDLE;
+  * thrust levers above CL (manual thrust), or at IDLE;
   * levers not recognised;
   * on the ground, speed data invalid, paused or unpowered.
 

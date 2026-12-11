@@ -115,8 +115,6 @@ static char afs_last_notice[256];
 static float afs_last_notice_time=-100.0f, afs_athr_check_at=-1.0f, afs_status_at;
 static int afs_override_axis=-1;
 static float afs_override_value;
-/* AP pressed on the ground: engaged by update_guidance after liftoff (0 none, 1 AP1, 2 AP2). */
-static int afs_ap_pending;
 /* Own copy of the AFS lines, kept beyond X-Plane's Log.txt rotation: Output/A380X-XP12_AFS.log (this
  * X-Plane session) and Output/A380X-XP12_AFS.previous.log (the session before). */
 static FILE *afs_file;
@@ -176,21 +174,21 @@ static void afs_athr_reason(void)
     AFS_WHY(guidance_inputs.on_ground,"on the ground (A/THR becomes active in flight)");
     AFS_WHY(!guidance_inputs.athr_speed_valid,"speed data invalid (ADR)");
     AFS_WHY(!guidance_inputs.throttle_levers_valid,"thrust levers not recognised (fcu-calibration.ini / lever input)");
-    AFS_WHY(guidance_inputs.throttle_levers_valid && lever>=guidance_inputs.mct_detent_ratio-tol,
-            "thrust levers in FLX/MCT or TOGA (manual thrust): bring them below FLX/MCT, e.g. to CL "
+    AFS_WHY(guidance_inputs.throttle_levers_valid && lever>cl+tol,
+            "thrust levers above CL (manual thrust): bring them to CL "
             "(throttle keys stop at CL, or use a380x/xp12/thrust/levers_cl)");
-    (void)cl;
     AFS_WHY(guidance_inputs.throttle_levers_valid && lever<=guidance_inputs.idle_detent_ratio,"thrust levers at IDLE");
 #undef AFS_WHY
     afs_notice("A/THR armed but not active: %s",n?why:"conditions met, activation pending");
 }
+static float afs_dt;   /* last guidance time step: the update rejects > 1 s (AP off, A/THR inactive, timers frozen) */
 static void afs_status_log(void)
 {
     char line[600];
     snprintf(line,sizeof(line),
         "A380X AFS status: AP %d/%d FD %d/%d ATHR armed %d active %d thr %d lat %d vert %d | IAS %.0f VLS %.0f VMAX %.0f "
         "ALT %.0f V/S %.0f HDG %.0f | sel SPD %.0f HDG %.0f ALT %.0f V/S %.0f | levers %.3f/%.3f/%.3f/%.3f valid %d CL %.3f | "
-        "override J%d P%d R%d T%d own P%d R%d T%d lease %d | adr %d ir %d gnd %d pending %d\n",
+        "override J%d P%d R%d T%d own P%d R%d T%d lease %d | adr %d ir %d gnd %d | dt %.3f airborne %.0f s\n",
         guidance.ap1,guidance.ap2,guidance.fd1,guidance.fd2,guidance.athr_armed,guidance.athr_active,(int)guidance.thrust_mode,
         (int)guidance.lateral_mode,(int)guidance.vertical_mode,guidance_inputs.ias_knots,guidance_inputs.vls_knots,
         guidance_inputs.vmax_knots,guidance_inputs.altitude_ft,guidance_inputs.vertical_speed_fpm,guidance_inputs.heading_deg,
@@ -199,7 +197,7 @@ static void afs_status_log(void)
         guidance_inputs.throttle_lever_ratio[3],guidance_inputs.throttle_levers_valid,guidance_inputs.cl_detent_ratio,
         XPLMGetDatai(fcu.override_all),XPLMGetDatai(fcu.override_pitch),XPLMGetDatai(fcu.override_roll),
         XPLMGetDatai(fcu.override_throttle),fcu.own_pitch,fcu.own_roll,fcu.own_throttle,fcu_thrust_link.lease,
-        guidance_inputs.airdata_valid,guidance_inputs.attitude_valid,guidance_inputs.on_ground,afs_ap_pending);
+        guidance_inputs.airdata_valid,guidance_inputs.attitude_valid,guidance_inputs.on_ground,afs_dt,guidance.airborne_seconds);
     XPLMDebugString(line); afs_file_write(line);
 }
 
@@ -417,7 +415,6 @@ static void guidance_after_afs(void)
     guidance.altitude_increment_1000 = keep.altitude_increment_1000;
     guidance.fd1 = keep.fd1; guidance.fd2 = keep.fd2;
     guidance.ls1 = keep.ls1; guidance.ls2 = keep.ls2; guidance.metric_alt = keep.metric_alt; guidance.true_heading = keep.true_heading;
-    afs_ap_pending = 0;
     release_guidance_controls();
 }
 
@@ -462,12 +459,6 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     }
     if (xpap_on() && xpap_command(c->command,c->amount)) return 1;   /* X-Plane AP/A/THR (A330 style) */
     int ap_request=(c->command==A380X_FCU_AP1 && !guidance.ap1) ? 1 : (c->command==A380X_FCU_AP2 && !guidance.ap2) ? 2 : 0;
-    if (c->command==A380X_FCU_AP_DISCONNECT && afs_ap_pending) { afs_log("AP%d engagement after liftoff cancelled",afs_ap_pending); afs_ap_pending=0; }
-    if (ap_request && afs_ap_pending==ap_request) {      /* second press on the ground: cancel */
-        afs_notice("AP%d: engagement after liftoff cancelled",ap_request);
-        afs_ap_pending=0;
-        return 1;
-    }
     if ((c->command==A380X_FCU_AP1 && !guidance.ap1) || (c->command==A380X_FCU_AP2 && !guidance.ap2)) {
         Side *side=&refs.side[c->command==A380X_FCU_AP2 ? 1 : 0];
         if (!controls_available()) {
@@ -499,16 +490,10 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     if (c->command==A380X_FCU_ATHR && !guidance.athr_armed) fcu_authority_prepare_athr();
     a380x_guidance_command(&guidance,&command_inputs,c->command,c->amount);
     if (ap_request && !(ap_request==1 ? guidance.ap1 : guidance.ap2)) {
-        char why[220];
-        if (command_inputs.on_ground && command_inputs.powered) {
-            afs_ap_pending=ap_request;
-            afs_notice("AP%d armed: it engages by itself after liftoff (above 100 ft, stick released). Press again to cancel",
-                       ap_request);
-        } else {
-            a380x_guidance_engage_problems(&guidance,&command_inputs,why,sizeof(why));
-            afs_notice("AP%d not engaged: %s",ap_request,why[0]?why:"engagement refused");
-        }
-    } else if (ap_request) { afs_ap_pending=0; afs_log("AP%d engaged",ap_request); }
+        char why[220];   /* FCOM engagement conditions (DSC-22-FG-40-20) */
+        a380x_guidance_engage_problems(&guidance,&command_inputs,why,sizeof(why));
+        afs_notice("AP%d not engaged: %s",ap_request,why[0]?why:"engagement refused");
+    } else if (ap_request) afs_log("AP%d engaged",ap_request);
     else if (c->command==A380X_FCU_AP1 || c->command==A380X_FCU_AP2) afs_log("AP%d off (pushbutton)",c->command==A380X_FCU_AP1?1:2);
     if (c->command==A380X_FCU_ATHR) afs_log("A/THR pushbutton: armed %d active %d",guidance.athr_armed,guidance.athr_active);
     if (c->command==A380X_FCU_ATHR) {
@@ -608,6 +593,9 @@ static void read_guidance_inputs(float dt)
     guidance_inputs.fms_phase_valid=fms_feed.valid&&fms_feed.phase_valid;
     guidance_inputs.fms_phase=fms_feed.phase;
     guidance_inputs.fms_v2_knots=fms_feed.valid?fms_feed.v2_knots:0;
+    guidance_inputs.thr_red_alt_ft=fms_feed.valid?fms_feed.thr_red_alt_ft:0;
+    guidance_inputs.noise_end_ft=fms_feed.valid?fms_feed.noise_end_ft:0;
+    guidance_inputs.noise_n1_pct=fms_feed.valid?fms_feed.noise_n1_pct:0;
     ground_track_degrees=normalized_heading(XPLMGetDataf(refs.ground_track)-variation);
     /* FCU channel 1 on 108PH, channel 2 on DC 2 (FBWI:2372); stock avionics master without the network. */
     guidance_inputs.powered=a380x_power_fcu(XPLMGetDatai(refs.avionics_power)!=0);
@@ -770,7 +758,7 @@ static void publish_guidance(void)
     pfd_guidance.vmax_knots=guidance_inputs.vmax_knots;
     publish_pfd_aircraft();
     published.fma_a1a2=guidance.thrust_mode; published.fma_b1=a380x_guidance_fma_vertical(&guidance);
-    published.fma_c1=guidance.lateral_mode; published.fma_a3=0;
+    published.fma_c1=guidance.lateral_mode; published.fma_a3=guidance.a3_message;
     {
         /* Landing capability (a380x_autoland.inc): the annunciated APPR 1 / LAND 2 / LAND 3 SINGLE /
          * LAND 3 DUAL, exactly one (FBW computeD1D2Message would show LAND 2 before LAND 3). */
@@ -791,6 +779,7 @@ static void publish_guidance(void)
 static void update_guidance(float dt)
 {
     float thrust[4]; int i;
+    afs_dt=dt;
     a380x_fcu_motion_update(&fcu_motion,dt,XPLMGetElapsedTime(),guidance.altitude_increment_1000);
     read_guidance_inputs(dt);
     if (afsl_active()) {
@@ -800,10 +789,11 @@ static void update_guidance(float dt)
              * reach A380XAFS's handlers as instinctive disconnects). */
             if (guidance.ap1||guidance.ap2) a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_AP_DISCONNECT,0);
             if (guidance.athr_armed||guidance.athr_active) a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_ATHR_DISCONNECT,0);
-            afs_ap_pending=0;
             release_guidance_controls();
             afs_log("A380XAFS takes over the AP/FD/A-THR (FCU, FMA and FD bars from its state wire)");
         }
+        guidance.simulation_seconds+=dt;   /* the native guidance's flight timers keep running (see below) */
+        guidance.airborne_seconds=guidance_inputs.on_ground?0:guidance.airborne_seconds+dt;
         guidance_from_afs();
         publish_guidance();
         published.fma_a3=afsl_state()->fma_a3;
@@ -825,11 +815,20 @@ static void update_guidance(float dt)
             }
             afs_log("FlyByWire's FCU and autopilot take over (A380XWasm)");
         }
+        guidance.simulation_seconds+=dt;   /* the native guidance's flight timers keep running (see below) */
+        guidance.airborne_seconds=guidance_inputs.on_ground?0:guidance.airborne_seconds+dt;
         guidance_from_fbw();
         publish_guidance();
         return;
     }
-    if (xpap_on()) { xpap_update(dt); return; }   /* X-Plane AP/A/THR fly; the native guidance stands by */
+    if (xpap_on()) {   /* X-Plane AP/A/THR fly; the native guidance stands by */
+        /* ...but its flight timers keep running (as a380x_guidance_update): the FCOM engage check applied to X-Plane's
+         * AP (a380x_guidance_engage_problems, 5 s after liftoff) read a timer that stayed 0 for the whole flight. */
+        guidance.simulation_seconds+=dt;
+        guidance.airborne_seconds=guidance_inputs.on_ground?0:guidance.airborne_seconds+dt;
+        xpap_update(dt);
+        return;
+    }
     if ((guidance.ap1||guidance.ap2) && (!controls_available() || pilot_override()
         || (fcu.own_pitch && !XPLMGetDatai(fcu.override_pitch))
         || (fcu.own_roll && !XPLMGetDatai(fcu.override_roll))
@@ -871,29 +870,6 @@ static void update_guidance(float dt)
                        law[0]?" - ":"",law);
         }
         if (athr_before && !guidance.athr_armed) afs_notice("A/THR disconnected");
-        /* AP pressed on the ground: engage once airborne above 100 ft RA (5 s airborne without a radio
-         * altitude), with the pilot's stick and rudder released so the engagement is not overridden. */
-        if (afs_ap_pending) {
-            if (guidance.ap1 || guidance.ap2 || !guidance_inputs.powered) afs_ap_pending=0;
-            else if (!guidance_inputs.on_ground && !guidance_inputs.paused
-                     && (guidance_inputs.radio_height_valid ? guidance_inputs.radio_height_ft>=100
-                                                            : guidance.airborne_seconds>=5)) {
-                int which=afs_ap_pending;
-                if (!controls_available())
-                    afs_notice("AP%d waiting to engage: the flight controls are held by another add-on",which);
-                else if (pilot_override())
-                    afs_notice("AP%d waiting to engage: release the stick/rudder",which);
-                else {
-                    a380x_guidance_command(&guidance,&guidance_inputs,which==1?A380X_FCU_AP1:A380X_FCU_AP2,0);
-                    if (guidance.ap1 || guidance.ap2) { afs_notice("AP%d engaged",which); afs_ap_pending=0; }
-                    else {
-                        char why[220];
-                        a380x_guidance_engage_problems(&guidance,&guidance_inputs,why,sizeof(why));
-                        afs_notice("AP%d waiting to engage: %s",which,why[0]?why:"engagement refused");
-                    }
-                }
-            }
-        }
         if (afs_athr_check_at>0.0f && now>=afs_athr_check_at) {
             afs_athr_check_at=-1.0f;
             if (guidance.athr_armed && !guidance.athr_active) afs_athr_reason();
@@ -930,14 +906,15 @@ static void update_guidance(float dt)
             if (fcu.own_roll) { XPLMSetDataf(fcu.roll,0); XPLMSetDatai(fcu.override_roll,0); fcu.own_roll=0; }
             release_yaw_control();
         }
-        if (guidance.athr_active && (!XPLMGetDatai(fcu.override_throttle)||fcu.own_throttle||fcu_thrust_link.lease)) {
+        /* THRUST LOCK (FCOM DSC-22-FG-50-40) keeps the frozen thrust until a lever moves. */
+        if ((guidance.athr_active || guidance.thrust_locked) && (!XPLMGetDatai(fcu.override_throttle)||fcu.own_throttle||fcu_thrust_link.lease)) {
             XPLMSetDatai(fcu.override_throttle,1); fcu.own_throttle=1;
             for (i=0;i<4;++i) {
                 double command=fmax(0,fmin(1,guidance.throttle_command));
                 /* Normal speed regulation respects each pilot lever. A CL
                  * lever on one engine must never advance another idle engine.
                  * Qualified A.FLOOR / TOGA LK intentionally override levers. */
-                if (!(guidance.alpha_floor_latched &&
+                if (!guidance.thrust_locked && !(guidance.alpha_floor_latched &&
                       (guidance.thrust_mode==A380X_A1A2_A_FLOOR || guidance.thrust_mode==A380X_A1A2_TOGA_LK))) {
                     double ceiling=0;
                     if (fcu_thrust_link.ready && fcu_thrust_link.ceiling_valid && isfinite(fcu_thrust_link.ceiling[i]))
@@ -957,7 +934,6 @@ static void update_guidance(float dt)
 
 static void fcu_shutdown(void)
 {
-    afs_ap_pending=0;
     if (afs_file) { fclose(afs_file); afs_file=NULL; }
     afs_file_state=0;
     fcu_authority_shutdown();

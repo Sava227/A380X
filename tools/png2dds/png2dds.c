@@ -441,15 +441,27 @@ static double coverage(const uint8_t *rgba, size_t n, double cutoff, double scal
     return n ? (double)above / (double)n : 0.0;
 }
 
-/* Alpha scale for a mip level that restores the level-0 coverage at the alpha-test cutoff. */
+/* Alpha scale for a mip level that restores the level-0 coverage at the alpha-test cutoff: the one closest
+ * to 1. Coverage is flat over a range of scales; taking the smallest one pushed opaque texels down to the
+ * cutoff (an opaque texture's mips came out at alpha 128 and drew see-through, in-sim 2026-11-30). */
 static double coverage_scale(const uint8_t *rgba, size_t n, double cutoff, double target)
 {
-    double lo = 0.0, hi = 8.0;
+    double at_one = coverage(rgba, n, cutoff, 1.0), lo, hi;
+    if (at_one == target) return 1.0;
+    if (at_one < target) {          /* too little: smallest scale above 1 that reaches the target */
+        lo = 1.0; hi = 8.0;
+        for (int i = 0; i < 24; ++i) {
+            double mid = 0.5 * (lo + hi);
+            if (coverage(rgba, n, cutoff, mid) < target) lo = mid; else hi = mid;
+        }
+        return hi;
+    }
+    lo = 0.0; hi = 1.0;             /* too much: largest scale below 1 that does not exceed it */
     for (int i = 0; i < 24; ++i) {
         double mid = 0.5 * (lo + hi);
-        if (coverage(rgba, n, cutoff, mid) < target) lo = mid; else hi = mid;
+        if (coverage(rgba, n, cutoff, mid) > target) hi = mid; else lo = mid;
     }
-    return 0.5 * (lo + hi);
+    return lo;
 }
 
 /* ------------------------------------------------------------------ DDS */

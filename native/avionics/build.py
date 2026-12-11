@@ -82,6 +82,12 @@ EFB_HEADER = HERE / "a380x_efb.h"
 EFB_CORE = HERE / "a380x_efb_core.c"
 EFB_CORE_TEST = HERE / "test_efb_core.c"
 EFB_ANNOUNCE_TEST = HERE / "test_efb_announce.c"   # flyPad ANNOUNCEMENTS core a380x_efb_announce.h
+# SimBrief (docs/SIMBRIEF.md): JSON reader + OFP model (XPLM-free), HTTPS fetch thread (libcurl / WinHTTP);
+# the company F-PLN uplink is a380x_simbrief_uplink.inc (unity build), the flyPad side a380x_efb_web.inc.
+SIMBRIEF_SOURCES = [HERE / name for name in ("a380x_json.c", "a380x_simbrief.c", "a380x_simbrief_net.c")]
+SIMBRIEF_TEST = HERE / "test_simbrief.c"
+SIMBRIEF_FIXTURE = HERE / "testdata/simbrief_ofp.json"
+SIMBRIEF_UPLINK_TEST = HERE / "test_simbrief_uplink.c"   # on the X-Plane navigation data, like the closed-loop flight
 EFB_ADAPTER_TEST = HERE / "test_efb_adapter.c"
 EFB_PAGE_SOURCES = [HERE / "xp-kit-efb" / name for name in ("efb.html", "efb.css", "efb.js")] + [
     HERE / "xp-kit-efb/Fonts/efb" / name for name in ("Manrope-Regular.ttf", "Manrope-Medium.ttf", "Manrope-SemiBold.ttf",
@@ -186,7 +192,7 @@ MFD_TESTS = (("test_mfd_formats", "core"), ("test_fms_core", "core"), ("test_nav
 MFD_OPTIONAL_TESTS = (("test_mfd_pages_a", "render"), ("test_mfd_page_perf", "render"),
                       ("test_mfd_page_fpln", "render"), ("test_mfd_pages_h", "render"))
 EXTRA_INPUTS = [TERRAIN_TEST, TERRAIN_ADAPTER_TEST, TAWS_TEST, PFD_ANIMATION_CLOCK, TERRAIN_LAYER, PWP_LAYER, HERE / "xp-kit/bridge.js", HERE / "xp-kit-nd/native-bridge.js",
-    FMGC_FLIGHT_TEST, EFB_CORE, EFB_CORE_TEST, EFB_ANNOUNCE_TEST, EFB_ADAPTER_TEST, *EFB_PAGE_SOURCES, *FWS_SOURCES, *(test for test, _ in FWS_TESTS.values()), HERE / "test_xpkit_nd_input.c", HERE / "a380x_xpkit_host.m", HERE / "test_xpkit_host.c", HERE / "test_xpkit_zero_copy.c", XPKIT_SURFACE, ADIRS, ADIRS_TEST, ADIRS_ADAPTER_TEST, ADIRS_WINDOW_TEST, ELEC_TEST, ELEC_ADAPTER_TEST, *ELEC_NETWORK_SOURCES, ELEC_NETWORK_TEST, ELEC_NETWORK_ADAPTER_TEST, OVHD_TEST, OVHD_ADAPTER_TEST, LG_GRVTY_TEST, LG_GRVTY_ADAPTER_TEST, THRUST_TEST, THRUST_ADAPTER_TEST, DETENT_CLICK, FLAPS_TEST, FLAPS_ADAPTER_TEST, SPEEDBRAKE_TEST, SPEEDBRAKE_ADAPTER_TEST, *SPEEDBRAKE_SOURCES, FCTL_TEST, FCTL_ADAPTER_TEST, *FCTL_SOURCES, GUIDANCE, GUIDANCE_TEST, *AUTOLAND_SOURCES, AUTOLAND_TEST, AUTOLAND_SIM_TEST, AURALS, AURALS_TEST, BTV_TEST, XPKIT_SUPERVISOR, XPKIT_SUPERVISOR_TEST, FBW_SOUND_TEST, FBW_SOUND_ADAPTER_TEST, PFD_TEST, EFB_TEST, ADAPTER_TEST, CONTROL_LIFECYCLE_TEST, CLOCK_RENDER_TEST, EFIS_TEST, EFIS_ND_TEST, EFIS_AIRPORT_TEST,
+    FMGC_FLIGHT_TEST, EFB_CORE, EFB_CORE_TEST, EFB_ANNOUNCE_TEST, EFB_ADAPTER_TEST, *SIMBRIEF_SOURCES, SIMBRIEF_TEST, SIMBRIEF_FIXTURE, SIMBRIEF_UPLINK_TEST, *EFB_PAGE_SOURCES, *FWS_SOURCES, *(test for test, _ in FWS_TESTS.values()), HERE / "test_xpkit_nd_input.c", HERE / "a380x_xpkit_host.m", HERE / "test_xpkit_host.c", HERE / "test_xpkit_zero_copy.c", XPKIT_SURFACE, ADIRS, ADIRS_TEST, ADIRS_ADAPTER_TEST, ADIRS_WINDOW_TEST, ELEC_TEST, ELEC_ADAPTER_TEST, *ELEC_NETWORK_SOURCES, ELEC_NETWORK_TEST, ELEC_NETWORK_ADAPTER_TEST, OVHD_TEST, OVHD_ADAPTER_TEST, LG_GRVTY_TEST, LG_GRVTY_ADAPTER_TEST, THRUST_TEST, THRUST_ADAPTER_TEST, DETENT_CLICK, FLAPS_TEST, FLAPS_ADAPTER_TEST, SPEEDBRAKE_TEST, SPEEDBRAKE_ADAPTER_TEST, *SPEEDBRAKE_SOURCES, FCTL_TEST, FCTL_ADAPTER_TEST, *FCTL_SOURCES, GUIDANCE, GUIDANCE_TEST, *AUTOLAND_SOURCES, AUTOLAND_TEST, AUTOLAND_SIM_TEST, AURALS, AURALS_TEST, BTV_TEST, XPKIT_SUPERVISOR, XPKIT_SUPERVISOR_TEST, FBW_SOUND_TEST, FBW_SOUND_ADAPTER_TEST, PFD_TEST, EFB_TEST, ADAPTER_TEST, CONTROL_LIFECYCLE_TEST, CLOCK_RENDER_TEST, EFIS_TEST, EFIS_ND_TEST, EFIS_AIRPORT_TEST,
     EWD_DATA_TEST, EWD_RENDER_TEST, FCU_MOTION_TEST, FCU_LIGHT_TEST, ISIS_TEST, CONTROL_MOTION_TEST, ENG_FAN_TEST, WING_FLEX_TEST, ENG_WOBBLE_TEST, GL_BATCH_TEST, HYD_TEST,
     HERE.parent / "afs" / "a380x_afs_wire.h",   # A380XAFS wire format (a380x_afs_link.inc)
     *CXX_SOURCES, *[p for p in HERE.glob("*.h") if not p.name.startswith("._")],
@@ -527,7 +533,7 @@ def main() -> None:
                      for path in sorted(isis_preview_dir.iterdir()) if not path.name.startswith("._")]
     efb_test_binary = output / "test_efb_render"
     run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-I", str(headers),
-         str(EFB_TEST), str(CORE), str(EFB_CORE), "-lm", "-o", str(efb_test_binary)])
+         str(EFB_TEST), str(CORE), str(EFB_CORE), *map(str, SIMBRIEF_SOURCES), "-lcurl", "-lm", "-o", str(efb_test_binary)])
     efb_result = run([str(efb_test_binary), str(output)]).strip()
     # Web EFB: XPLM-free core, then the production adapter against a mock XPLM with cockpit devices.
     efb_core_binary = output / "test_efb_core"
@@ -536,13 +542,18 @@ def main() -> None:
     efb_announce_binary = output / "test_efb_announce"
     run([clang, *warnings, str(EFB_ANNOUNCE_TEST), "-o", str(efb_announce_binary)])
     efb_announce_result = run([str(efb_announce_binary)]).strip().splitlines()[-1]
+    simbrief_binary = output / "test_simbrief"
+    run([clang, *warnings, str(SIMBRIEF_TEST), str(SIMBRIEF_SOURCES[0]), str(SIMBRIEF_SOURCES[1]), "-lm", "-o", str(simbrief_binary)])
+    simbrief_result = run([str(simbrief_binary), str(SIMBRIEF_FIXTURE)]).strip()
+    for source in (*SIMBRIEF_SOURCES, SIMBRIEF_TEST):   # gcc-only warnings must not first appear at the Windows link
+        run([mingw, *warnings, "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
     for source in (EFB_CORE, EFB_CORE_TEST):   # gcc-only warnings must not first appear at the Windows link
         run([mingw, *warnings, "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
     run([mingw, *warnings, "-Wno-deprecated-declarations", "-DIBM=1", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1",
          "-DXPLM400=1", "-DXPLM410=1", "-I", str(headers), "-c", str(EFB), "-o", str(output / "a380x_efb_win_check.o")])
     efb_adapter_binary = output / "test_efb_adapter"
     run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-I", str(headers), str(EFB_ADAPTER_TEST),
-         str(CORE), str(EFB_CORE), "-lm", "-o", str(efb_adapter_binary)])
+         str(CORE), str(EFB_CORE), *map(str, SIMBRIEF_SOURCES), "-lcurl", "-lm", "-o", str(efb_adapter_binary)])
     efb_adapter_result = run([str(efb_adapter_binary)]).strip()
     efb_contracts = run([str(efb_adapter_binary), "--contracts"]).splitlines()
     efb_views = ("home", "ofp", "ground/doors", "ground/services", "ground/push", "loading/payload", "loading/fuel",
@@ -681,6 +692,10 @@ def main() -> None:
     fmgc_flight_output = run([str(fmgc_flight_binary), str(xplane_root), str(output / "fmgc-flight.csv"), str(pwp_fixture_dir)])
     (output / "fmgc-flight.txt").write_text(fmgc_flight_output)
     fmgc_flight_result = fmgc_flight_output.strip().splitlines()[-1]
+    simbrief_uplink_binary = output / "test_simbrief_uplink"
+    run([clang, *warnings, "-I", str(HERE), str(SIMBRIEF_UPLINK_TEST), str(SIMBRIEF_SOURCES[0]), str(SIMBRIEF_SOURCES[1]),
+         *fmgc_core_objects, "-lm", "-o", str(simbrief_uplink_binary)])
+    simbrief_uplink_result = run([str(simbrief_uplink_binary), str(xplane_root), str(SIMBRIEF_FIXTURE)]).strip().splitlines()[-1]
     pwp_fixtures = sorted(pwp_fixture_dir.glob("pwp-*.json"))
     pwp_layer_result = None
     if JSC.exists() and pwp_fixtures:
@@ -930,14 +945,15 @@ def main() -> None:
 
     common = [*warnings, "-Wno-deprecated-declarations", "-fvisibility=hidden",
               "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1", "-DXPLM400=1", "-DXPLM410=1",
-              "-DA380X_XPAP_DEFAULT=1",   # AP/A/THR through X-Plane's autopilot (a380x_xpap_bridge.inc)
+              "-DA380X_XPAP_DEFAULT=0",   # AP/A/THR: the native FCOM / FBW guidance by default (user request 2026-11-30)
+              "-DA380X_XPAP_DATAREF=1",   # a380x/xp12/afs/xplane_autopilot = 1: X-Plane's autopilot (a380x_xpap_bridge.inc)
               *mfd_page_flags, "-I", str(headers)]
     mac = output / "mac.xpl"
     run([clang, *common, *(["-DA380X_XPKIT=1"] if args.xpkit else []), "-DAPL=1", "-arch", "arm64", "-arch", "x86_64",
          "-mmacosx-version-min=11.0", "-dynamiclib", str(PLUGIN), str(CORE), str(EFB), str(EFB_CORE), str(GUIDANCE), str(AURALS), str(ADIRS),
          *([str(XPKIT_SURFACE)] if args.xpkit else []),
          *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
-         *map(str, MFD_SOURCES), *mac_laws, "-lc++",
+         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *mac_laws, "-lc++", "-lcurl",
          "-F", str(sdk / "Libraries/Mac"), "-framework", "XPLM",
          "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "CoreFoundation",
          "-Wl,-install_name,A380XAvionics.xpl",
@@ -984,8 +1000,8 @@ def main() -> None:
     windows = output / "win.xpl"
     run([mingw, *common, *(["-DA380X_XPKIT=1"] if args.xpkit_windows else []), "-DIBM=1", "-shared", str(PLUGIN), str(CORE), str(EFB), str(EFB_CORE), str(GUIDANCE), str(AURALS), str(ADIRS),
          *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
-         *map(str, MFD_SOURCES), *windows_laws, "-static", "-lstdc++", "-lwinpthread",
-         str(import_library), "-lopengl32", "-static-libgcc", "-lm",
+         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *windows_laws, "-static", "-lstdc++", "-lwinpthread",
+         str(import_library), "-lopengl32", "-lwinhttp", "-static-libgcc", "-lm",
          "-Wl,--exclude-all-symbols", "-o", str(windows)])
     windows_headers = run([objdump, "-p", str(windows)])
     windows_format = run([objdump, "-f", str(windows)])
@@ -1021,7 +1037,10 @@ def main() -> None:
                "api-ms-win-crt-locale-l1-1-0.dll",
                # AFS diagnostics log (2026-11-09): rename/remove rotate Output/A380X-XP12_AFS.log. Same
                # Universal CRT (ucrtbase.dll), no new runtime library.
-               "api-ms-win-crt-filesystem-l1-1-0.dll"}
+               "api-ms-win-crt-filesystem-l1-1-0.dll",
+               # SimBrief OFP fetch (2026-11-30, a380x_simbrief_net.c): WinHTTP, a Windows system DLL since
+               # Windows 2000 (System32); no redistributable.
+               "winhttp.dll"}
     if not {name.lower() for name in dlls} <= allowed:
         raise RuntimeError(f"Unexpected Windows dependencies: {dlls}")
 
@@ -1224,6 +1243,7 @@ def main() -> None:
                 "device_texels": list(EFB_DEVICE_SIZE), "lighting_channels": list(EFB_CHANNELS),
                 "core_test_result": efb_core_result, "adapter_test_result": efb_adapter_result,
                 "announce_test_result": efb_announce_result,
+                "simbrief_test_result": simbrief_result,
                 "page_check_result": efb_page_result, "page_check_engine": str(JSC) if efb_page_result else None,
                 "raw_inputs": [line[2:] for line in efb_contracts if line.startswith("R ")],
                 "geometry": "tools/efb_cockpit_devices.py (applied by tools/install_xp_kit_cockpit.py)",
@@ -1289,6 +1309,7 @@ def main() -> None:
         "fms_core_test_result": mfd_test_results["test_fms_core"],
         "fmgc_guidance_test_result": mfd_test_results["test_fmgc_guidance"],
         "fmgc_closed_loop_flight_result": fmgc_flight_result,
+        "simbrief_uplink_test_result": simbrief_uplink_result,
         "fmgc_nd_pseudo_waypoints": {
             "web_layer": {"file": "xp-kit-nd/fmgc-pwp-layer.js", "sha256": digest(PWP_LAYER)},
             "web_layer_check_result": pwp_layer_result,

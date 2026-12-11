@@ -300,6 +300,7 @@ static int xpkit_draw_sd(void);
 #include "a380x_fms_adapter.inc"
 #include "a380x_afs_fpln.inc"      /* the ACTIVE plan and FM values for A380XAFS, its leg sequencing */
 #include "a380x_wasm_feed.inc"     /* native FMS -> FlyByWire fbw.wasm FMGC L:vars (A380XWasm link) */
+#include "a380x_simbrief_uplink.inc"   /* SimBrief company F-PLN on MFD INIT (after the FMS adapter) */
 #include "a380x_hyd.inc"              /* A380 hydraulics (GREEN / YELLOW): after OVHD lamps, center right, FMS */
 #include "a380x_isis_adapter.inc"
 #include "a380x_rmp_adapter.inc"      /* RMP 1-3: FBW radio management panels, COM 1/2 and transponder */
@@ -323,7 +324,10 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
 {
     int i, running = 0, takeoff = 0;
     int powered;
-    float dt = elapsed_since_last_loop > 0.0f ? elapsed_since_last_loop : elapsed_since_last_call;
+    /* The time since THIS callback, as every other module here uses: the second value ("since any flight loop")
+     * fits the guidance freezing in flight (a dt > 1 s is rejected: AP never engaged, A/THR never active; the AFS
+     * status line now logs dt to confirm). */
+    float dt = elapsed_since_last_call > 0.0f ? elapsed_since_last_call : elapsed_since_last_loop;
     A380XFlightPhaseInputs phase_inputs;
     (void)counter;
     (void)refcon;
@@ -383,6 +387,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
                                     A380X_ELN_BIT(A380X_ELN_DC2), powered)); /* native FMS, before guidance */
     wasm_fms_feed();   /* the FMS's guidance to FlyByWire's autopilot (no-op without A380XWasm) */
     afsf_publish(dt);  /* the ACTIVE plan and FM values for A380XAFS (a380x/afs/wire/fpln) */
+    sbu_update();   /* SimBrief fetch / company F-PLN uplink */
     memset(&phase_inputs, 0, sizeof(phase_inputs));
     phase_inputs.on_ground = XPLMGetDatai(refs.on_ground) != 0;
     phase_inputs.running_engines = running;
@@ -396,7 +401,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     published.first_officer_valid = refs.side[1].display_valid;
     update_guidance(dt);
     /* Flight-control laws after the AP decided (its own actuator path), before the next physics step. */
-    fctl_update(dt);
+    fctl_update(dt, phase_inputs.engines_at_takeoff_power && running >= 2);
     /* FADEC N1 command to the engines unless A/THR (just decided above) drives them. */
     thrust_engines_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
     efis_update(dt);
@@ -647,8 +652,9 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         unregister_outputs();
         return 0;
     }
+    if (fmsa_init()) sbu_init();
     if (!fmsa_init() || !mfda_init(&fmsa_fms, &fmsa_fms.msgs, &fmsa_host)) {
-        mfda_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -714,7 +720,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         rmpa_shutdown();
         sda_shutdown();
         engi_shutdown();
-        mfda_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -763,7 +769,7 @@ PLUGIN_API void XPluginStop(void)
     rmpa_shutdown();
     sda_shutdown();
     engi_shutdown();
-    mfda_shutdown(); fmsa_shutdown();
+    mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
     adirs_window_shutdown(); adirs_shutdown();
     ewd_font_shutdown();
     terrain_gl_shutdown();

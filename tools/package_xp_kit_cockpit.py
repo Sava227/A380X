@@ -190,6 +190,7 @@ def package_nd(destination):
              (ROOT/'native/avionics/xp-kit/bridge.js').read_text(),(source/'native-bridge.js').read_text(),
              (source/'terrain-layer.js').read_text(),   # TERRAIN on ND (docs/ND_TERRAIN.md)
              (source/'fmgc-pwp-layer.js').read_text(),   # FMGC pseudo waypoints (tools/patch_xp_kit_nd.py LAYERS)
+             (source/'fmgc-offset-layer.js').read_text(),   # FMS OFFSET
              (source/'btv-layer.js').read_text(),   # OANS brake to vacate (docs/AUTOBRAKE.md)
              (source/'vd-layer.js').read_text(),   # VD terrain + F-PLN vertical path (docs/ND_TERRAIN.md)
              (source/'wx-layer.js').read_text(),runtime]   # weather radar image (docs/ND_TERRAIN.md)

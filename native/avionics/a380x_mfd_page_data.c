@@ -5,6 +5,7 @@
  * laid out with MSFS/Coherent border-box sizing on the spec 01 frame (body 138..950).
  */
 #include "a380x_mfd_page_data.h"
+#include "a380x_mfd_page_fpln_rev.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -440,9 +441,7 @@ static void data_airport_page(MfdPageContext *ctx)
     mfd_draw_clip_push(ctx->dl, clip);
     if (s->tab == 1) {
         /* [PORT] wording and button position (spec 03 section 6.2) */
-        mfd_text(ui, 384.0f, mfd_baseline(231.0f, 20.0f), MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE,
-                 "NO PILOT STORED RWY");
-        mfd_button(ui, AID(3), mfd_rect(584.0f, 798.0f, 170.0f, 60.0f), "NEW RWY", MFD_BTN_DISABLED);
+        a380x_mfd_pilot_rwy_panel(ctx, content.y);   /* FCOM pilot stored runways (a380x_mfd_page_fpln_rev.c) */
         mfd_draw_clip_pop(ctx->dl);
         return;
     }
