@@ -111,6 +111,16 @@ XPLMDataRef XPLMRegisterDataAccessor(const char *name, XPLMDataTypeID type, int 
 }
 void XPLMUnregisterDataAccessor(XPLMDataRef ref) { MockData *d = ref; assert(d->registered && d->owned); d->registered = 0; }
 void XPLMDebugString(const char *text) { (void)text; }
+/* flyPad ANNOUNCEMENTS audio (a380x_efb_announce.inc): no recordings in the test, a mock channel otherwise */
+XPLMPluginID XPLMGetMyID(void) { return 3; }
+void XPLMGetPluginInfo(XPLMPluginID id, char *name, char *path, char *signature, char *description)
+{ (void)id; (void)name; (void)signature; (void)description; if (path) snprintf(path, 256, "/nonexistent/A380XAvionics/mac_x64/A380XAvionics.xpl"); }
+static int mock_audio_channel, mock_audio_plays;
+FMOD_CHANNEL *XPLMPlayPCMOnBus(void *data, uint32_t size, FMOD_SOUND_FORMAT format, int rate, int channels, int loop,
+                               XPLMAudioBus bus, XPLMPCMComplete_f callback, void *refcon)
+{ (void)data; (void)size; (void)format; (void)rate; (void)channels; (void)loop; (void)bus; (void)callback; (void)refcon; ++mock_audio_plays; return (FMOD_CHANNEL *)&mock_audio_channel; }
+FMOD_RESULT XPLMStopAudio(FMOD_CHANNEL *c) { (void)c; return FMOD_OK; }
+FMOD_RESULT XPLMSetAudioVolume(FMOD_CHANNEL *c, float v) { (void)c; (void)v; return FMOD_OK; }
 void XPLMGetVersions(int *xp, int *xplm, XPLMHostApplicationID *host) { *xp = 12400; *xplm = 411; *host = xplm_Host_XPlane; }
 
 /* ---- Commands --------------------------------------------------------------------------------- */
@@ -384,6 +394,38 @@ static void test_registration(void)
         snprintf(name, sizeof(name), "sim/flight_controls/door_toggle_%d", i);
         CHECK(command(name)->handler_count == (i <= 16));   /* passenger doors only: cargo / cockpit have no slides */
     }
+}
+
+/* flyPad ANNOUNCEMENTS: the purser's call, the evacuation with and without EMERGENCY OPS, PA buttons (no recordings
+ * are installed here: the status says so, the logic still runs). */
+static void test_announcements(void)
+{
+    MockData *doors = refs.doors;
+    unsigned long rejected;
+    aircraft_parked();
+    web(0, "slides arm");
+    CHECK(a380x_efb_slides_armed(slide_armed) == 16 && !emergency_ops);
+    web(0, "purser evacuate");
+    CHECK(strstr(status_message, "Call the purser first") && doors->floats[0] == 0);
+    web(0, "purser call");
+    CHECK((strstr(status_message, "Yes?") || strstr(status_message, "All ears")) && strstr(status_message, "not installed"));
+    CHECK(frame_has("\"line\":true"));
+    web(0, "purser evacuate");     /* EMERGENCY OPS off: the purser asks, nothing opens */
+    CHECK(strstr(status_message, "emergency slides") && doors->floats[0] == 0 && frame_has("\"asked\":true"));
+    web(0, "emerops 1");
+    web(0, "purser yes");          /* now it evacuates: every door with an armed slide opens */
+    CHECK(doors->floats[0] == 1 && doors->floats[15] == 1 && strstr(status_message, "EVACUATION"));
+    web(0, "doors close");
+    web(0, "emerops 0");
+    web(0, "purser thanks");
+    CHECK(frame_has("\"line\":false"));
+    web(0, "pa medical");
+    CHECK(strstr(status_message, "pa_medical_emergency.wav not installed"));
+    rejected = efb_actions_rejected;
+    web(0, "pa r_yes");            /* the purser's replies are not PA buttons */
+    web(0, "purser shout");
+    CHECK(efb_actions_rejected == rejected + 2);
+    web(0, "slides disarm");
 }
 
 static void test_slides_and_doors(void)
@@ -821,6 +863,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--frame")) { print_frame(argc, argv); return 0; }
     test_registration();
     test_slides_and_doors();
+    test_announcements();
     test_payload_and_fuel();
     test_radios_failures_sounds();
     test_navigation_and_frame();

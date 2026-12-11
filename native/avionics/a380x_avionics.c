@@ -126,6 +126,9 @@ static int plugin_enabled;
 static float throttle_values[4], n1_values[4], gear_values[5];
 static float flap_value, ground_speed_knots, ground_track_degrees;
 
+#include "a380x_wasm_owns.inc"   /* a380x/wasm/owns: systems FlyByWire's WASM runs (C stands down); the link */
+#include "a380x_afs_link.inc"    /* A380XAFS (native/afs): the custom AP/FD/A-THR; the C AP/A-THR stand down */
+#include "a380x_wasm_display.inc" /* FlyByWire's L:vars for the displays (owns & DISPLAYS) */
 #include "a380x_lighting.inc"
 #include "a380x_du.inc"
 
@@ -295,6 +298,8 @@ static int xpkit_draw_sd(void);
 #include "a380x_engine_indications.inc"
 #include "a380x_sd_adapter.inc"
 #include "a380x_fms_adapter.inc"
+#include "a380x_afs_fpln.inc"      /* the ACTIVE plan and FM values for A380XAFS, its leg sequencing */
+#include "a380x_wasm_feed.inc"     /* native FMS -> FlyByWire fbw.wasm FMGC L:vars (A380XWasm link) */
 #include "a380x_simbrief_uplink.inc"   /* SimBrief company F-PLN on MFD INIT (after the FMS adapter) */
 #include "a380x_hyd.inc"              /* A380 hydraulics (GREEN / YELLOW): after OVHD lamps, center right, FMS */
 #include "a380x_isis_adapter.inc"
@@ -305,7 +310,9 @@ static int xpkit_draw_sd(void);
 #include "a380x_eng_wobble.inc"        /* engine pylon wobble; reads the wing flex nodes */
 #include "a380x_eng_start.inc"        /* ENG START selector + FADEC automatic start (after the feedback selector) */ /* key travel, SWITCHING / SURV / ECAM CP lamps (after SD, ADIRS, FMS) */
 #include "a380x_fws_adapter.inc"
+#include "a380x_btv_adapter.inc"         /* brake to vacate: OANS / FMS runway and exit -> BCU autobrake (after FMS, FWS) */
 #include "a380x_aurals.inc"            /* cockpit aurals: callouts, CRC, C-chord, stall, V1 (after FWS, FMS, guidance) */
+#include "a380x_fbw_sound.inc"         /* FBW A380X engine, APU and cockpit-control sounds (sounds/fbw pack) */
 #include "a380x_terrain_adapter.inc"   /* TERRAIN on ND: probes, cache, sweep (after SURV, EFIS, ND data) */
 static void terrain_draw_overlay(int side);   /* a380x_terrain_render.inc */
 #define XPKIT_ND_OVERLAY(side) (plugin_enabled && cds_overlay((side) ? A380X_ELN_DU_FO_ND : A380X_ELN_DU_CAPT_ND, 0, 0, 768, 1024))
@@ -325,6 +332,9 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     (void)counter;
     (void)refcon;
     if (!plugin_enabled) return -1.0f;
+    /* Which systems FlyByWire's WASM runs this frame (a380x_wasm_owns.inc): each gated system below checks it. */
+    wasm_owns_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
+    afsl_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);   /* A380XAFS present this frame? */
     /* The A380 network runs first (spec 9.5.6): every consumer below reads its per-bus power.
      * The ELEC pbs (wall-time press animation) are stepped just before it. */
     elec_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
@@ -372,8 +382,11 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     adirs_update(dt);
     ovhd_update(dt); /* overhead annunciators (after the network power and the ADIRS lamps) */
     /* FMC: any CDS supply (assumption, docs/ELEC_SYSTEM.md). */
+    afsf_apply_sequence();   /* A380XAFS's leg sequencing, before the FMS cycle */
     fmsa_update(dt, a380x_power_any(A380X_ELN_BIT(A380X_ELN_DC_ESS) | A380X_ELN_BIT(A380X_ELN_DC1) |
                                     A380X_ELN_BIT(A380X_ELN_DC2), powered)); /* native FMS, before guidance */
+    wasm_fms_feed();   /* the FMS's guidance to FlyByWire's autopilot (no-op without A380XWasm) */
+    afsf_publish(dt);  /* the ACTIVE plan and FM values for A380XAFS (a380x/afs/wire/fpln) */
     sbu_update();   /* SimBrief fetch / company F-PLN uplink */
     memset(&phase_inputs, 0, sizeof(phase_inputs));
     phase_inputs.on_ground = XPLMGetDatai(refs.on_ground) != 0;
@@ -412,6 +425,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     fwsa_publish_ewd();
     /* Wall time of this callback (elapsed_since_last_loop counts from ANY plugin callback). */
     aurals_update_frame(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
+    fbs_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
     cockpit_door_update();
     mfda_update(dt, powered);
     /* SDK elapsedSinceLastLoop is since ANY plugin callback, not this one.
@@ -426,6 +440,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     ew_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);   /* after wf_update: its node speeds */
     a380x_efb_update(dt);
     terrain_update();   /* TERRAIN on ND: before the xp-kit publication that carries its rasters */
+    wasm_display_poll();   /* FlyByWire's L:vars for the display publication below (owns & DISPLAYS) */
     xpkit_update();
     return -1.0f;
 }
@@ -675,6 +690,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
     wf_init();   /* before the aircraft OBJs bind a380x/xp12/wing/flex_* */
     ew_init();   /* and a380x/xp12/eng/wobble_* */
     aurals_start();   /* cockpit aural samples (sounds/cockpit); silent if they are absent */
+    fbs_start();      /* FBW engine / APU / control sounds (sounds/fbw); off if the pack is absent */
     if (!sda_init()) XPLMDebugString("A380X ECAM SD: registration failed; existing avionics remain available\n");
     /* Key-travel, selector and lamp datarefs before the aircraft OBJs bind them. */
     if (!rmpa_init()) XPLMDebugString("A380X RMP: registration failed; the radio panels stay dark\n");
@@ -721,6 +737,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         return 0;
     }
     terrain_init();
+    afsf_init();   /* a380x/afs/wire/fpln + sequence_to for A380XAFS (no-op if another plugin owns the names) */
     XPLMRegisterFlightLoopCallback(flight_loop, -1.0f, NULL);
     xpkit_init();
     native_displays_init();
@@ -734,9 +751,11 @@ PLUGIN_API void XPluginStop(void)
     xpkit_shutdown();
     native_displays_shutdown();
     XPLMUnregisterFlightLoopCallback(flight_loop, NULL);
+    afsf_shutdown();
     hyda_shutdown();
     ovhd_shutdown();
     aurals_stop();
+    fbs_stop();
     fwsa_shutdown();
     fan_release();
     ew_shutdown();
@@ -789,6 +808,7 @@ PLUGIN_API int XPluginEnable(void)
 PLUGIN_API void XPluginDisable(void)
 {
     aural_stop_all();
+    fbs_stop_all();
     engs_release();   /* no starter left engaged */
     fan_release();
     xpkit_stop();
@@ -832,6 +852,7 @@ PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int message, void *para
         hyda_plane_loaded();   /* hydraulics re-seeded (pressurised if the engines run) */
         fwsa_plane_loaded();
         aurals_reset();
+        fbs_reset_state();
         fmsa_plane_loaded();
         mfda_plane_loaded();
         sda_plane_loaded();

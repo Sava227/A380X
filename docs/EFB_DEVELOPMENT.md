@@ -57,7 +57,9 @@ Key points:
 * **Renderer fallback.** When the WebKit page is not live (helper missing, crashed or stale, or a
   Windows build without the WebView2 host), the device draws the native flyPad renderer
   (`a380x_efb_render.inc`) at twice its atlas size. A press is then mapped back to the legacy atlas
-  hit test. A tablet never freezes or goes blank because of the helper.
+  hit test. A tablet never freezes or goes blank because of the helper. The page is "live" while the helper
+  delivered a frame or heartbeat in the last 3 s (short stalls keep it), and a lost helper is restarted until it
+  delivers frames again, so the web flyPad comes back by itself (DISPLAY_PERFORMANCE.md, "Helper recovery").
 * **Capture cost.** Frames are rebuilt on any EFB change (touch, action, state) and at least every
   250 ms. They are published only when their bytes differ. The helper captures a new 1440 x 1000
   texture only when the page reports a visual change; otherwise it renews a heartbeat. An idle
@@ -312,7 +314,9 @@ Nothing in this phase has run inside X-Plane yet. Check in the simulator:
      binding: it stays closed.
    * The SD DOOR page shows "S" on armed, closed doors.
 6. **Fallback.** Kill `A380XDisplayHost`: both tablets switch to the native flyPad renderer within
-   about 1 s and taps work there. The helper restarts with the plugin.
+   about 3 s and taps work there. The helper is restarted after 2 s and the web flyPad returns with its first
+   frame. `kill -STOP` the helper for 20 s, then `kill -CONT`: it is killed after 15 s, restarted, and the web
+   displays return.
 7. **Windows.**
    * `install_xp_kit_cockpit.py` installs only the macOS plugin, but the cockpit objects are shared.
    * The Windows `A380XAvionics.xpl` installed today predates this change and creates no EFB
@@ -373,3 +377,54 @@ build report's sha256; Phase 2 is not included), merged into GitHub main:
   not shipped. Not run on Windows.
 * The SD DOOR slide edit is applied over the shipped bundle (`60189976…`, v1-patched) and gives the
   same bytes as Phase 1 (`69937b96…`).
+
+## Announcements (2026-11-29)
+
+A new flyPad section, **Announce** (megaphone, above Settings). It has three tabs. Everything plays on X-Plane's
+interior bus, one recording at a time; Stop ends it.
+
+| Tab | Content |
+|---|---|
+| **Pilot announcements** | Captain to the cabin in flight: general flight information, landing preparation, final approach, diversion, medical emergency. |
+| **Purser** | The interphone with the purser (below), and the purser's own cabin announcements: welcome, descent, safety demonstration. |
+| **Ground** | Captain to the cabin on the ground: welcome aboard, boarding complete, cabin crew preparation, doors closing, safety demonstration, after landing, and after landing second part. |
+
+### The purser
+
+- **Call:** **Call the purser** gets a random **"Yes?"** or **"All ears"**. The purser then stays on the line for 60 s
+  after the last word.
+- **Orders:** only while the purser is on the line, else the tablet says "Call the purser first".
+
+  | Order | Purser's answer | Effect |
+  |---|---|---|
+  | **Yes** | "Affirm" | – |
+  | **Boarding status?** | "Boarding complete" | – |
+  | **Prepare the cabin** | "Affirm" | – |
+  | **Arm the slides** | "Affirm" | Arms the slides (flyPad slide logic) |
+  | **Disarm the slides** | "Affirm" | Disarms the slides |
+  | **Evacuate** | see below | see below |
+  | **Cancel: false alert** | "False alert" | – |
+  | **Thank you** | "Good day" | Ends the call |
+
+- **Evacuate:**
+  - With **EMERGENCY OPS** on (switch on this page or Ground > Doors): "Affirm". The doors with armed slides open
+    and their slides deploy.
+  - With it off, the purser cannot open the emergency slides alone. The purser asks **"Are we going to use the
+    emergency slides?"** and nothing opens. **Yes** then evacuates if EMERGENCY OPS has been selected meanwhile;
+    otherwise the purser asks again.
+
+### Files
+
+- Code: `native/avionics/a380x_efb_announce.h` (XPLM-free table and purser rules, `test_efb_announce.c`) and
+  `a380x_efb_announce.inc` (playback, actions `pa <id>` / `pastop` / `purser <order>`, frame object `announce`).
+- Page: the views in `xp-kit-efb/efb.js`.
+- Recordings: `tools/build_announcements.py` converts the owner's MP3s into
+  `plugins/A380XAvionics/sounds/announcements/*.wav` (PCM16 mono 22.05 kHz, peak −1 dBFS, with `provenance.json`):
+  - captain PAs: the "Edited" set, which has the PA chimes;
+  - purser replies: `Interraction A380/Capt-purser`;
+  - purser PAs: `Interraction A380/Purser`.
+- Choices made without listening (the owner was away; change them in that tool):
+  - **"21-AFTER LANDING"** is split into two announcements: it is the one recording whose voice ends with a separate
+    short sentence after a full one-second pause.
+  - **`doornotopened.mp3`** is used for "Are we going to use the emergency slides?", and **`falsealert.mp3`** for
+    CANCEL.

@@ -890,6 +890,7 @@ static void fmsa_fmgc_inputs(A380XFmgcInputs *g, const A380XFmsOutputs *o)
     g->clb_limit_kt = fmsa_perf(A380X_FMS_F_CLB_SPD_LIM);
     g->clb_limit_alt_ft = fmsa_perf(A380X_FMS_F_CLB_SPD_LIM_ALT);
     g->engine_out = a380x_fms_engine_out(&fmsa_fms) != 0;
+    g->external_sequencer = afsl_active();   /* A380XAFS sequences the ACTIVE plan (a380x_afs_fpln.inc) */
     /* predictions: GW / FOB after engine start, else ZFW + BLOCK - TAXI (the FMS dashes them before) */
     {
         double gw = fmsa_perf(A380X_FMS_F_GW), fob = fmsa_perf(A380X_FMS_F_FOB);

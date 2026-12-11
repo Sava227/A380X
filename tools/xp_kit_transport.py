@@ -1,10 +1,11 @@
-"""Protocol v9 shared-memory layout, matching a380x_xpkit_shared.h exactly.
+"""Protocol v10 shared-memory layout, matching a380x_xpkit_shared.h exactly.
 
 v7: every display unit is captured at its kind's scale (a380x_du_scale.h defaults: PFD 3/2, ND 3/2,
 MFD and ECAM SD 7/4) times its 768x1024 layout. v8: plus views 7/8, the two EFB tablets (1440x1000).
 v9: plus the macOS zero-copy fields after the v8 ones: per view SURFACES IOSurface IDs (plugin),
 surface_mode (plugin: 1 = the helper writes surfaces) and surface_front (helper: the surface holding
 the published frame, or SURFACE_PIXELS when the frame is in the pixel arrays).
+v10: plus nd_btv[2] at the end, each ND page's OANS brake-to-vacate selection.
 """
 import ctypes as C
 import re
@@ -25,7 +26,7 @@ def _scale(kind, defaults):
 
 PFD_SCALE, ND_SCALE, MFD_SCALE = _scale('PFD', (3, 2)), _scale('ND', (3, 2)), _scale('MFD', (7, 4))
 _px = lambda v, scale: v * scale[0] // scale[1]
-CAP, VERSION = 262144, 9
+CAP, VERSION = 262144, 10
 SURFACES = SURFACE_PIXELS = 3
 W, H = _px(768, PFD_SCALE), _px(1024, PFD_SCALE)
 ND_W, ND_H = _px(768, ND_SCALE), _px(1024, ND_SCALE)
@@ -74,6 +75,11 @@ class NdProfile(C.Structure):
                 'skipped_count', 'upload_count', 'upload_bytes', 'draw_count')]
 
 
+class NdBtv(C.Structure):
+    _fields_ = [('sequence', C.c_uint32), ('runway', C.c_char * 16), ('exit', C.c_char * 16),
+                ('exit_lat', C.c_double), ('exit_lon', C.c_double), ('manual_m', C.c_double)]
+
+
 class Shared(C.Structure):
     _fields_ = [('magic', C.c_uint32), ('version', C.c_uint32),
                 ('state_seq', C.c_uint32), ('state_size', C.c_uint32),
@@ -86,7 +92,8 @@ class Shared(C.Structure):
                 ('mfd_pixels', (C.c_ubyte * (MFD_W * MFD_H * 4)) * 3), ('mfd', MfdFrame * 2), ('sd', SdFrame),
                 ('nd_profile', NdProfile * 2), ('efb_pixels', (C.c_ubyte * (EFB_W * EFB_H * 4)) * 2),
                 ('efb', EfbFrame * 2), ('surface_id', (C.c_uint32 * SURFACES) * VIEWS),
-                ('surface_mode', C.c_uint32 * VIEWS), ('surface_front', C.c_uint32 * VIEWS)]
+                ('surface_mode', C.c_uint32 * VIEWS), ('surface_front', C.c_uint32 * VIEWS),
+                ('nd_btv', NdBtv * 2)]
 
 
 def view_dimensions(view):

@@ -132,6 +132,7 @@ typedef struct {
     int    clb_armed, des_armed, alt_constraint_mode, speed_managed, des_submode;
     double clb_limit_kt, clb_limit_alt_ft;   /* climb speed limit; 0 = none */
     int    engine_out;              /* hold speed + 25 kt */
+    int    external_sequencer;      /* 1: A380XAFS sequences the ACTIVE plan (a380x/afs/wire/sequence_to); no sequencing here */
     /* predictions (a380x_fmgc_predictions): weight and fuel (preflight: ZFW + BLOCK - TAXI), the
      * ECON climb CAS / cruise Mach, the INIT trip wind (+ tail, NAN none) and the measured wind */
     double pred_gw_kg, pred_fob_kg;           /* <= 0 unknown */

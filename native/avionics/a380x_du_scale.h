@@ -13,7 +13,11 @@
  * PFD/ND state at up to 75 Hz, the real helper with moving PFD/ND content and 60 Hz state on an M1 Pro
  * (bench_displays.py, 35 s warm-up) captured PFD 60 / ND 52 fps with the PFD at 1, and PFD 45-52 /
  * ND 43 fps with both at 1.5 (ND 31 fps at 2). Hence the defaults: PFDs and NDs 3/2 (1152x1536), and
- * the MFDs / ECAM SD, captured only when their page changes, 7/4. Override with
+ * the MFDs / ECAM SD, captured only when their page changes, 7/4.
+ * 2026-11-29 (tools/soak_xp_kit_displays.py, moving PFD/ND content at 60 Hz, M-series Mac, no simulator): with the
+ * helper's pages kept active (no hidden-page throttling) and the next PFD/ND frame started as soon as one is done,
+ * PFD 59 / ND 55 fps with the ND at 3/2 (was PFD 49-59 / ND 34-38), PFD 59 / ND 47 fps with the ND at 7/4. Hence the
+ * ND default 7/4 (1344x1792): sharper and still faster than before. Override with
  * -DA380X_<KIND>_SCALE_NUM=n -DA380X_<KIND>_SCALE_DEN=d.
  */
 #ifndef A380X_DU_SCALE_H
@@ -24,8 +28,8 @@
 #define A380X_PFD_SCALE_DEN 2
 #endif
 #ifndef A380X_ND_SCALE_NUM
-#define A380X_ND_SCALE_NUM 3
-#define A380X_ND_SCALE_DEN 2
+#define A380X_ND_SCALE_NUM 7
+#define A380X_ND_SCALE_DEN 4
 #endif
 #ifndef A380X_MFD_SCALE_NUM      /* MFDs and the ECAM SD */
 #define A380X_MFD_SCALE_NUM 7

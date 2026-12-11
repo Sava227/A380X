@@ -50,7 +50,7 @@ The autobrake used X-Plane's own autobrake, with its four levels set to 2.0/2.5/
   - 10 s after lift-off, for a mode armed on the ground;
   - RTO, once in flight for more than 10 s.
 - **Selector solenoid:** returns the knob to DISARM 1 s after the mode becomes DISARM or RTO. This return doesn't count as a crew selection, so an RTO armed with the knob away from DISARM survives it (in FlyByWire it would be cancelled).
-- **BTV:** doesn't arm without an OANS exit (not ported), so the selector springs back to DISARM, as in FlyByWire. The old code fell back to HI.
+- **BTV:** see "Brake to vacate" below. Without a runway and an exit (or a BTV STOP DISTANCE) it doesn't arm, and the selector springs back to DISARM, as in FlyByWire.
 
 **X-Plane side** (`a380x_center_right.inc`):
 - **Brakes:** the BCU brakes through `sim/flightmodel/controls/l_brake_add` / `r_brake_add`, so the crew's pedals stay readable for disarming. X-Plane echoes that value on `sim/cockpit2/controls/left_brake_ratio` / `right_brake_ratio`, so a pedal reading equal to the brake last written is treated as no pedal (`a380x_ab_crew_pedal`); otherwise the autobrake disarmed itself one frame after braking began.
@@ -73,9 +73,79 @@ The autobrake used X-Plane's own autobrake, with its four levels set to 2.0/2.5/
 - **Build:** the full build passes (avionics + flyPad tests, contract checks, Mac + Windows with WebView2). `validate_avionics_provider` reports no errors.
 - **Not yet flown in X-Plane.**
 
-## Not yet done
+## Brake to vacate and ROW/ROP (2026-11-29)
 
-BTV braking-to-exit and ROW/ROP. Both need the OANS runway and exit selection, plus the runway/exit geometry.
+BTV is a translation of FlyByWire's A380X sources, not a copy of another aircraft's plugin:
+- the PRIM function `PseudoPRIM/BrakeToVacate.ts`;
+- `RopsRunwayPrediction.ts`;
+- the BCU's `BrakingDistanceCalculator`, `BtvDecelScheduler` and `AutobrakeRunwayOverrunProtection` (`autobrakes.rs`).
+
+The A350's BTV lives inside its commercial, licence-keyed systems plugin. Its licence forbids redistribution, so
+it was not used.
+
+### Using it
+
+1. **Runway.** Enter the arrival runway in the FMS (F-PLN), or pick it on the OANS: set the EFIS range to ZOOM,
+   then click the runway threshold label. The OANS selection takes priority.
+2. **Exit.** On the OANS, click an exit label (for example `A6`). The ND shows `BTV 27R/A6` and the OANS shows the
+   BTV path, the exit and the dry/wet stop bars. Alternatively, type a **BTV STOP DISTANCE** in the OANS panel:
+   the exit then shows as `N/A` and the ND shows `BTV 27R/MANUAL`.
+3. **Arm.** Turn the AUTO BRK selector to **BTV**. It arms when all of these hold:
+   - the runway is at least 1500 m;
+   - the runway is longer than the dry landing prediction;
+   - a requested stopping distance exists.
+
+   Otherwise it springs back to DISARM.
+4. **Landing.** After touchdown and spoiler extension, BTV first optimises runway occupancy with a light
+   -0.2 m/s² deceleration. When the deceleration needed to reach the exit gets to 98 % of the BTV limit, it starts
+   braking:
+   - the limit is -2 m/s² (wet) when the exit is farther than the wet landing distance, else -3 m/s² (dry);
+   - a safety margin of 1.4 is applied, decreasing to 1.15 as the exit approaches;
+   - BTV aims at the release speed (5.15 m/s × 0.9) 65.5 m before the exit;
+   - braking ends 50 m before the exit, or at 5.15 m/s.
+5. **Disarm.** Disarm as for any mode: pedals, A/THR instinctive disconnect, or DISARM. After BTV has braked and is
+   disarmed on the ground, the selection is cleared, and the OANS drops it too.
+6. **Revert to HI.** Between 500 and 300 ft RA, BTV predicts the landing runway: the threshold nearest to the
+   3-degree touchdown point, aligned within 30°. If that differs from the BTV runway, BTV reverts to **HI**
+   (`BTV_APPR_DIFFERENT_RUNWAY`), and the ND shows `RWY27L`.
+
+### Values on the ND / OANS
+
+These are FBW's L:vars, from the plugin:
+- requested stopping distance, runway length and bearing;
+- remaining distances to the exit and to the runway end (below 600 ft RA, approach to roll-out);
+- dry, wet and current-deceleration stop bars;
+- ROT and turnaround estimates;
+- EXIT MISSED: the required deceleration stays beyond the dry limit for 5 s.
+
+### ROW/ROP
+
+While any autobrake mode is braking, if the maximum-braking stopping distance reaches the runway end, the brake
+demand goes to full (FBW `rop_max_braking_requested`). The ROW/ROP status bits are computed: max braking, set/keep
+max reverse, too short wet/dry. The PFD and EWD do not yet show them.
+
+### Code
+
+- `native/avionics/a380x_btv.h`: the XPLM-free core. Tested by `test_btv.c` (PRIM) and `test_autobrake.c`. The
+  autobrake test runs a full BTV landing, the revert to HI and ROP max braking.
+- `native/avionics/a380x_btv_adapter.inc`: the X-Plane side.
+  - Runway geometry comes from the navigation database: the landing threshold, and the opposite runway's start as
+    the end of the landing distance.
+  - Candidate runways come from airports within 5 NM.
+  - The OANS selection arrives through shared protocol v10 (`nd_btv`).
+- `native/avionics/xp-kit-nd/btv-layer.js`: the ND page side.
+  - Sends `oansSelectedLandingRunway` / `oansSelectedExit` / `oansExitCoordinates` / `oansManualStoppingDistance`
+    to the aircraft.
+  - Sets the BTV L:vars and `ndBtvMessage`.
+- `tools/nd_airport_preview.py`: generates the exit lines (AMDB feature 19) for the OANS from the scenery's ATC
+  taxi network:
+  - every taxiway edge that leaves a runway, followed outward for about 120 m;
+  - named after its taxiway;
+  - unnamed exits are left out.
+
+  Examples: EGLL has A1–A13 and the N/S exits; EDDF has 64 exits.
+
+Not flown in X-Plane yet.
 
 ## Source and install
 

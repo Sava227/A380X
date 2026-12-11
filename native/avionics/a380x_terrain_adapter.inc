@@ -59,6 +59,8 @@ static struct {
     double taws_at, takeoff_at;
     float taws_track, taws_turn_dps, taws_eval_us, taws_clearance_out, taws_ttc_out, taws_rtc_out, taws_lookahead_out;
     XPLMDataRef refs[32];
+    /* the elevation levels of this frame, for the vertical display profile (a380x_xpkit_terrain.inc) */
+    const TerrLevel *side_level[2], *taws_level;
 } terrain;
 
 static double terrain_clock(void)
@@ -323,6 +325,7 @@ static void terrain_update(void)
         terrain.active_out[side] = terrain.active[side];
         probes += terrain_pointer_update(side, &ac, now);
     }
+    terrain.side_level[0] = side_level[0]; terrain.side_level[1] = side_level[1]; terrain.taws_level = taws_level;
     elapsed = terrain_clock() - start;
     budget = fmin(TERRAIN_BUDGET_S, TERRAIN_FRAME_LIMIT_S - elapsed);
     memset(&st, 0, sizeof(st));

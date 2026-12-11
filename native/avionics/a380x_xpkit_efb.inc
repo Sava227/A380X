@@ -80,14 +80,17 @@ static void xpkit_efb_publish(void)
     }
 }
 
-/* Every frame (xpkit_present_poll), also without a helper. */
+/* Every frame (xpkit_present_poll), also without a helper. The page heartbeats at the helper's 60 Hz poll; a
+ * helper that stands still for a moment (a busy Mac) keeps the page's last frame for up to 3 s instead of
+ * switching the tablet to the native flyPad and back. */
+#define XPKIT_EFB_STALE 3.0
 static int xpkit_frame_unclaimed(int view, double now);
 static void xpkit_efb_poll(double now)
 {
     for (int t = 0; t < 2; ++t) {
         int view = XPKIT_EFB_VIEW0 + t;
         int live = xpkit_shared && xpkit_health[0] && atomic_load(&xpkit_shared->ready[view]) &&
-                   atomic_load(&xpkit_shared->frame_seq[view]) > 0 && now - xpkit_shared->frame_time[view] < 1.0;
+                   atomic_load(&xpkit_shared->frame_seq[view]) > 0 && now - xpkit_shared->frame_time[view] < XPKIT_EFB_STALE;
         xpkit_health[XPKIT_EFB_HEALTH + t] = live;
         /* A newly captured page frame: the on-demand device draws (and presents) it once. */
         if (live && xpkit_frame_unclaimed(view, now)) a380x_efb_needs_drawing(t);

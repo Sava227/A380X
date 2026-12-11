@@ -6,6 +6,8 @@
  * The yaw (rudder pedal / nosewheel) lease is taken only in LAND ALIGN and ROLL OUT
  * (a380x_autoland.inc) with the same ownership and release rules as pitch/roll.
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
+#include "a380x_afs_stub.h"    /* A380XAFS link: no-ops when built without the plugin (adapter tests) */
 #include "a380x_elec_power.h"
 #include "a380x_hyd_view.h"
 #include "a380x_fbw_laws.h"
@@ -211,6 +213,211 @@ static int xpap_on(void);  /* enabled and X-Plane's autopilot found */
 #include "a380x_fcu_authority.inc"
 #include "a380x_xpap_bridge.inc"
 
+/* ---- FlyByWire's AFS (A380XWasm owns the autopilot) ----
+ * FlyByWire A380X v2024.1 keeps its FCU in JavaScript (fcu.js), which X-Plane doesn't run: this FCU stays the FCU
+ * (selected values, managed / selected, windows), and FlyByWire's autopilot gets what fcu.js would send it: the
+ * targets every frame (systems.lua: AUTOPILOT AIRSPEED / MACH HOLD VAR, ALTITUDE LOCK VAR:3, SPEED SLOT INDEX,
+ * L:A32NX_AUTOPILOT_HEADING / VS / FPA_SELECTED, ...) and these mode events. */
+static void fcu_to_fbw(A380XFcuCommand command, int amount)
+{
+    const char *e = NULL;
+    (void)amount;
+    switch (command) {
+    case A380X_FCU_HDG_PUSH: e = "A32NX.FCU_TO_AP_HDG_PUSH"; break;
+    case A380X_FCU_HDG_PULL: e = "A32NX.FCU_TO_AP_HDG_PULL"; break;
+    case A380X_FCU_ALT_PUSH: e = "A32NX.FCU_ALT_PUSH"; break;
+    case A380X_FCU_ALT_PULL: e = "A32NX.FCU_ALT_PULL"; break;
+    case A380X_FCU_VS_PULL: case A380X_FCU_VS_PUSH: e = "A32NX.FCU_TO_AP_VS_PULL"; break;   /* push: V/S 0 level-off */
+    case A380X_FCU_AP1: e = "A32NX.FCU_AP_1_PUSH"; break;
+    case A380X_FCU_AP2: e = "A32NX.FCU_AP_2_PUSH"; break;
+    case A380X_FCU_ATHR: e = "A32NX.FCU_ATHR_PUSH"; break;
+    case A380X_FCU_LOC: e = "A32NX.FCU_LOC_PUSH"; break;
+    case A380X_FCU_APPR: e = "A32NX.FCU_APPR_PUSH"; break;
+    case A380X_FCU_AP_DISCONNECT: e = "A32NX.FCU_AP_DISCONNECT_PUSH"; break;
+    /* the thrust levers' instinctive disconnect (fbw.wasm's A/THR and systems.wasm's autobrake listen) */
+    case A380X_FCU_ATHR_DISCONNECT: e = "A32NX.AUTO_THROTTLE_DISCONNECT"; break;
+    default: break;
+    }
+    if (e) wasm_send_event(e, 0u, 0u);
+}
+
+/* AP / FD / A/THR / LOC / APPR and the FMA from FlyByWire's autopilot (fbw.wasm v2024.1: A32NX_FMA_*,
+ * A32NX_AUTOTHRUST_MODE, A32NX_FLIGHT_DIRECTOR_*), in this plugin's guidance terms, so the existing publishers
+ * draw them: the FG / ATS words of the FlyByWire PFD (a380x_xpkit_adapter.inc), the native PFD, the FCU lights.
+ * FlyByWire's mode numbers (its autopilot's lateral_mode / vertical_mode / autothrust mode): */
+enum { FBW_LAT_HDG = 10, FBW_LAT_TRACK = 11, FBW_LAT_NAV = 20, FBW_LAT_LOC_CPT = 30, FBW_LAT_LOC_TRACK = 31,
+       FBW_LAT_LAND = 32, FBW_LAT_FLARE = 33, FBW_LAT_ROLL_OUT = 34, FBW_LAT_RWY = 40, FBW_LAT_RWY_TRACK = 41,
+       FBW_LAT_GA_TRACK = 50 };
+enum { FBW_VERT_ALT = 10, FBW_VERT_ALT_CPT = 11, FBW_VERT_OP_CLB = 12, FBW_VERT_OP_DES = 13, FBW_VERT_VS = 14,
+       FBW_VERT_FPA = 15, FBW_VERT_ALT_CST = 20, FBW_VERT_ALT_CST_CPT = 21, FBW_VERT_CLB = 22, FBW_VERT_DES = 23,
+       FBW_VERT_FINAL = 24, FBW_VERT_GS_CPT = 30, FBW_VERT_GS_TRACK = 31, FBW_VERT_LAND = 32, FBW_VERT_FLARE = 33,
+       FBW_VERT_ROLL_OUT = 34, FBW_VERT_SRS = 40, FBW_VERT_SRS_GA = 41, FBW_VERT_TCAS = 50 };
+static void guidance_from_fbw(void)
+{
+#define FBW(name, fallback) wasm_get_lvar(name, (double)(fallback))
+    int lat = (int)lround(FBW("A32NX_FMA_LATERAL_MODE", 0)), vert = (int)lround(FBW("A32NX_FMA_VERTICAL_MODE", 0));
+    int lat_armed = (int)lround(FBW("A32NX_FMA_LATERAL_ARMED", 0)), vert_armed = (int)lround(FBW("A32NX_FMA_VERTICAL_ARMED", 0));
+    int athr_mode = (int)lround(FBW("A32NX_AUTOTHRUST_MODE", 0)), athr = (int)lround(FBW("A32NX_AUTOTHRUST_STATUS", 0));
+    A380XLandingState *l = &guidance.land;
+    guidance.ap1 = FBW("A32NX_AUTOPILOT_1_ACTIVE", 0) > 0.5;
+    guidance.ap2 = FBW("A32NX_AUTOPILOT_2_ACTIVE", 0) > 0.5;
+    guidance.athr_active = athr == 2;   /* 0 disengaged, 1 armed, 2 active */
+    guidance.athr_armed = athr >= 1;
+    guidance.approach_selected = FBW("A32NX_FCU_APPR_MODE_ACTIVE", 0) > 0.5;
+    switch (lat) {
+    case FBW_LAT_HDG: guidance.lateral_mode = A380X_C1_HDG; break;
+    case FBW_LAT_TRACK: guidance.lateral_mode = A380X_C1_TRACK; break;
+    case FBW_LAT_NAV: guidance.lateral_mode = A380X_C1_NAV; break;
+    case FBW_LAT_LOC_CPT: guidance.lateral_mode = A380X_C1_LOC_STAR; break;
+    case FBW_LAT_LOC_TRACK: case FBW_LAT_LAND: case FBW_LAT_FLARE: case FBW_LAT_ROLL_OUT: guidance.lateral_mode = A380X_C1_LOC; break;
+    case FBW_LAT_RWY: guidance.lateral_mode = A380X_C1_RWY; break;
+    case FBW_LAT_RWY_TRACK: guidance.lateral_mode = A380X_C1_RWY_TRK; break;
+    case FBW_LAT_GA_TRACK: guidance.lateral_mode = A380X_C1_GA_TRK; break;
+    default: guidance.lateral_mode = A380X_C1_NONE; break;
+    }
+    switch (vert) {
+    case FBW_VERT_ALT: case FBW_VERT_ALT_CST: guidance.vertical_mode = A380X_B1_ALT; break;
+    case FBW_VERT_ALT_CPT: case FBW_VERT_ALT_CST_CPT: guidance.vertical_mode = A380X_B1_ALT_STAR; break;
+    case FBW_VERT_OP_CLB: guidance.vertical_mode = A380X_B1_OP_CLB; break;
+    case FBW_VERT_OP_DES: guidance.vertical_mode = A380X_B1_OP_DES; break;
+    case FBW_VERT_VS: guidance.vertical_mode = A380X_B1_VS; break;
+    case FBW_VERT_FPA: guidance.vertical_mode = A380X_B1_FPA; break;
+    case FBW_VERT_CLB: guidance.vertical_mode = A380X_B1_CLB; break;
+    case FBW_VERT_DES: guidance.vertical_mode = A380X_B1_DES; break;
+    case FBW_VERT_FINAL: guidance.vertical_mode = A380X_B1_APP_DES; break;
+    case FBW_VERT_GS_CPT: guidance.vertical_mode = A380X_B1_GS_STAR; break;
+    case FBW_VERT_GS_TRACK: case FBW_VERT_LAND: case FBW_VERT_FLARE: case FBW_VERT_ROLL_OUT: guidance.vertical_mode = A380X_B1_GS; break;
+    case FBW_VERT_SRS: case FBW_VERT_SRS_GA: guidance.vertical_mode = A380X_B1_SRS; break;
+    case FBW_VERT_TCAS: guidance.vertical_mode = A380X_B1_TCAS; break;
+    default: guidance.vertical_mode = A380X_B1_NONE; break;
+    }
+    guidance.alt_constraint = vert == FBW_VERT_ALT_CST || vert == FBW_VERT_ALT_CST_CPT;
+    guidance.alt_cruise = (vert == FBW_VERT_ALT || vert == FBW_VERT_ALT_CPT) && FBW("A32NX_FMA_CRUISE_ALT_MODE", 0) > 0.5;
+    /* armed: lateral bit 0 NAV, 1 LOC; vertical bit 0 ALT, 1 ALT CST, 2 CLB, 3 DES, 4 G/S, 5 FINAL */
+    guidance.nav_armed = (lat_armed & 1) != 0;
+    guidance.loc_armed = (lat_armed & 2) != 0;
+    guidance.altitude_armed = (vert_armed & 3) != 0;
+    guidance.clb_armed = (vert_armed & 4) != 0;
+    guidance.des_armed = (vert_armed & 8) != 0;
+    guidance.gs_armed = (vert_armed & 16) != 0;
+    switch (athr_mode) {
+    case 1: guidance.thrust_mode = A380X_A1A2_MAN_TOGA; break;
+    case 2: guidance.thrust_mode = A380X_A1A2_MAN_GA_SOFT; break;
+    case 3: case 4: guidance.thrust_mode = A380X_A1A2_MAN_FLEX; break;   /* FLEX, DTO */
+    case 5: guidance.thrust_mode = A380X_A1A2_MAN_MCT; break;
+    case 6: guidance.thrust_mode = A380X_A1A2_MAN_THR; break;
+    case 7: guidance.thrust_mode = A380X_A1A2_SPEED; break;
+    case 8: guidance.thrust_mode = A380X_A1A2_MACH; break;
+    case 9: guidance.thrust_mode = A380X_A1A2_THR_MCT; break;
+    case 10: guidance.thrust_mode = A380X_A1A2_THR_CLB; break;
+    case 11: guidance.thrust_mode = A380X_A1A2_THR_LVR; break;
+    case 12: guidance.thrust_mode = A380X_A1A2_THR_IDLE; break;
+    case 13: guidance.thrust_mode = A380X_A1A2_A_FLOOR; break;
+    case 14: guidance.thrust_mode = A380X_A1A2_TOGA_LK; break;
+    default: guidance.thrust_mode = A380X_A1A2_NONE; break;
+    }
+    l->land_active = lat == FBW_LAT_LAND || lat == FBW_LAT_FLARE || lat == FBW_LAT_ROLL_OUT;
+    l->flare_active = vert == FBW_VERT_FLARE || vert == FBW_VERT_ROLL_OUT;
+    l->rollout_active = lat == FBW_LAT_ROLL_OUT;
+    l->align_active = 0;
+    l->go_around_active = vert == FBW_VERT_SRS_GA;
+    l->retard_active = 0;
+    guidance.mode_reversion = FBW("A32NX_FMA_MODE_REVERSION", 0) > 0.5;
+    /* FD bars: the v2024.1 PFD and the new one place them alike (bank x 0.44, pitch x 0.89 px/deg), so FlyByWire's
+     * A32NX_FLIGHT_DIRECTOR_PITCH / BANK are the PRIM's PITCH / ROLL_FD_COMMAND (this plugin publishes -pitch). */
+    guidance.fd_roll_error_deg = FBW("A32NX_FLIGHT_DIRECTOR_BANK", 0);
+    guidance.fd_pitch_error_deg = -FBW("A32NX_FLIGHT_DIRECTOR_PITCH", 0);
+    guidance.guidance_valid = guidance.initialized = 1;
+    guidance.vertical_guidance_selected = guidance.vertical_mode != A380X_B1_NONE;
+#undef FBW
+}
+
+/* AP / FD / A-THR, the FCU windows and the FMA from A380XAFS (a380x_afs_link.inc): its FMA words use this plugin's
+ * enumerations (A380XA1A2Message, A380XB1Message, A380XC1Message, A380XA3Message, A380XLandCapability), so the
+ * existing publishers (FCU datarefs, native PFD, FlyByWire PFD FG words, FWS, aurals) draw the AFS state. ALT CST /
+ * ALT CRZ (and their captures) are ALT / ALT* with the constraint / cruise flag, as a380x_guidance_fma_vertical
+ * expects. The local FCU functions stay here: LS1 / LS2, METRIC ALT, TRUE/MAG. */
+static void guidance_from_afs(void)
+{
+    const A380XAfsStateWire *w = afsl_state();
+    A380XLandingState *l = &guidance.land;
+    int b1 = w->fma_b1;
+    guidance.selected_speed_knots = w->sel_speed_kt;
+    guidance.selected_mach = w->sel_mach;
+    guidance.selected_heading_deg = w->sel_heading_deg;
+    guidance.selected_altitude_ft = w->sel_altitude_ft;
+    guidance.selected_vs_fpm = w->sel_vs_fpm;
+    guidance.selected_fpa_deg = w->sel_fpa_deg;
+    guidance.speed_managed = w->speed_managed != 0;
+    guidance.heading_managed = w->heading_managed != 0;
+    guidance.altitude_managed = w->altitude_managed != 0;
+    guidance.mach_mode = w->mach_mode != 0;
+    guidance.trk_fpa_mode = w->trk_fpa != 0;
+    guidance.altitude_increment_1000 = w->alt_increment_1000 != 0;
+    guidance.speed_dashes = w->speed_dashes != 0;
+    guidance.heading_dashes = w->heading_dashes != 0;
+    guidance.vs_dashes = w->vs_dashes != 0;
+    guidance.ap1 = w->ap1 != 0;
+    guidance.ap2 = w->ap2 != 0;
+    guidance.fd1 = w->fd1 != 0;
+    guidance.fd2 = w->fd2 != 0;
+    guidance.athr_armed = w->athr_armed != 0;
+    guidance.athr_active = w->athr_active != 0;
+    guidance.approach_selected = w->appr_pb != 0;
+    guidance.thrust_mode = (A380XA1A2Message)w->fma_a1a2;
+    guidance.lateral_mode = (A380XC1Message)w->fma_c1;
+    guidance.alt_constraint = b1 == A380X_B1_ALT_CST || b1 == A380X_B1_ALT_CST_STAR || w->alt_cst;
+    guidance.alt_cruise = b1 == A380X_B1_ALT_CRZ || b1 == A380X_B1_ALT_CRZ_STAR || w->alt_crz;
+    if (b1 == A380X_B1_ALT_CST || b1 == A380X_B1_ALT_CRZ) b1 = A380X_B1_ALT;
+    else if (b1 == A380X_B1_ALT_CST_STAR || b1 == A380X_B1_ALT_CRZ_STAR) b1 = A380X_B1_ALT_STAR;
+    if (b1 != A380X_B1_ALT && b1 != A380X_B1_ALT_STAR) guidance.alt_constraint = guidance.alt_cruise = 0;
+    guidance.vertical_mode = (A380XB1Message)b1;
+    guidance.nav_armed = w->nav_armed != 0;
+    guidance.loc_armed = w->loc_armed != 0;
+    guidance.gs_armed = w->gs_armed != 0;
+    guidance.altitude_armed = w->alt_armed != 0;
+    guidance.clb_armed = w->clb_armed != 0;
+    guidance.des_armed = w->des_armed != 0;
+    guidance.des_submode = w->des_submode;
+    guidance.mode_reversion = w->mode_reversion != 0;
+    guidance.disconnect_warning = w->ap_disconnect_warning != 0;
+    guidance.managed_unavailable = w->managed_unavailable != 0;
+    guidance.speed_target_knots = w->speed_target_kt;
+    guidance.altitude_target_ft = w->altitude_target_ft;
+    guidance.vs_target_fpm = w->sel_vs_fpm;
+    guidance.fd_pitch_error_deg = w->fd_valid ? w->fd_pitch_error_deg : 0.0;   /* + nose up, as pitch_cmd - pitch */
+    guidance.fd_roll_error_deg = w->fd_valid ? w->fd_roll_error_deg : 0.0;     /* + right */
+    guidance.vertical_guidance_selected = w->vertical_guidance != 0;
+    guidance.guidance_valid = w->fd_valid != 0 || guidance.ap1 || guidance.ap2;
+    l->land_active = w->land_active != 0;
+    l->flare_active = w->flare_active != 0;
+    l->rollout_active = w->rollout_active != 0;
+    l->align_active = w->align_active != 0;
+    l->retard_active = w->retard_active != 0;
+    l->go_around_active = w->go_around_active != 0;
+    l->capability = w->land_capability;
+    l->bc1 = !l->land_active ? A380X_BC1_NONE : l->rollout_active ? A380X_BC1_ROLL_OUT :
+             l->flare_active ? A380X_BC1_FLARE : A380X_BC1_LAND;
+    l->yaw_active = w->fd_yaw_valid != 0 && (guidance.ap1 || guidance.ap2);
+}
+
+/* A380XAFS stopped (disabled, crashed or removed): this plugin's guidance restarts with AP and A/THR off and the
+ * FCU values the AFS last showed. */
+static void guidance_after_afs(void)
+{
+    A380XGuidanceState keep = guidance;
+    a380x_guidance_destroy(&guidance);
+    a380x_guidance_init(&guidance, &guidance_inputs);
+    guidance.selected_speed_knots = keep.selected_speed_knots; guidance.selected_mach = keep.selected_mach;
+    guidance.selected_heading_deg = keep.selected_heading_deg; guidance.selected_altitude_ft = keep.selected_altitude_ft;
+    guidance.selected_vs_fpm = keep.selected_vs_fpm; guidance.selected_fpa_deg = keep.selected_fpa_deg;
+    guidance.mach_mode = keep.mach_mode; guidance.trk_fpa_mode = keep.trk_fpa_mode;
+    guidance.altitude_increment_1000 = keep.altitude_increment_1000;
+    guidance.fd1 = keep.fd1; guidance.fd2 = keep.fd2;
+    guidance.ls1 = keep.ls1; guidance.ls2 = keep.ls2; guidance.metric_alt = keep.metric_alt; guidance.true_heading = keep.true_heading;
+    release_guidance_controls();
+}
+
 static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, void *refcon)
 {
     FcuCommand *c=(FcuCommand *)refcon;
@@ -222,6 +429,34 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     if (!plugin_enabled || phase==xplm_CommandEnd) return 1;
     if (phase==xplm_CommandContinue && (c->amount==0 || now<c->next_repeat)) return 1;
     c->next_repeat=now+(phase==xplm_CommandBegin ? 0.4f : 0.08f);
+    if (afsl_active()) {   /* A380XAFS handles the same command itself (a380x/xp12/fcu/...): only the local FCU functions */
+        switch (c->command) {
+        case A380X_FCU_LS1: case A380X_FCU_LS2: case A380X_FCU_METRIC_ALT:
+            a380x_guidance_command(&guidance,&guidance_inputs,c->command,c->amount);
+            break;
+        case A380X_FCU_TRUE_MAG: guidance.true_heading=!guidance.true_heading; break;   /* the AFS heading stays magnetic */
+        default: break;
+        }
+        a380x_fcu_motion_applied(&fcu_motion,c->command,c->amount);
+        if (fcu_command_observer) fcu_command_observer(c->command);
+        return 1;
+    }
+    if (wasm_owned(A380X_WASM_OWNS_AUTOPILOT)) {   /* FlyByWire's AFS (A380XWasm): the C guidance doesn't fly */
+        switch (c->command) {
+        case A380X_FCU_AP1: case A380X_FCU_AP2: case A380X_FCU_ATHR: case A380X_FCU_LOC: case A380X_FCU_APPR:
+        case A380X_FCU_AP_DISCONNECT: case A380X_FCU_ATHR_DISCONNECT:
+            break;   /* FlyByWire's modes only */
+        default:     /* FCU values (this FCU is the FCU): selected / managed, windows */
+            a380x_guidance_command(&guidance,&guidance_inputs,c->command,c->amount);
+            if (c->command==A380X_FCU_FD1 && guidance.fd1!=guidance.fd2)
+                a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_FD2,0);
+            break;
+        }
+        fcu_to_fbw(c->command,c->amount);
+        a380x_fcu_motion_applied(&fcu_motion,c->command,c->amount);
+        if (fcu_command_observer) fcu_command_observer(c->command);
+        return 1;
+    }
     if (xpap_on() && xpap_command(c->command,c->amount)) return 1;   /* X-Plane AP/A/THR (A330 style) */
     int ap_request=(c->command==A380X_FCU_AP1 && !guidance.ap1) ? 1 : (c->command==A380X_FCU_AP2 && !guidance.ap2) ? 2 : 0;
     if ((c->command==A380X_FCU_AP1 && !guidance.ap1) || (c->command==A380X_FCU_AP2 && !guidance.ap2)) {
@@ -278,6 +513,11 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
 static int native_disconnect_handler(XPLMCommandRef command, XPLMCommandPhase phase, void *refcon)
 {
     (void)command; (void)refcon;
+    if (afsl_active()) return 1;   /* A380XAFS handles sim/autopilot/servos_off_any itself */
+    if (wasm_owned(A380X_WASM_OWNS_AUTOPILOT)) {   /* a stock AP disconnect button disconnects FlyByWire's AP */
+        if (phase==xplm_CommandBegin && !fcu.suppress_native_disconnect) wasm_send_event("A32NX.FCU_AP_DISCONNECT_PUSH",0u,0u);
+        return 1;
+    }
     if (xpap_on()) return 1;   /* X-Plane's own AP: its disconnect is its own */
     if (phase==xplm_CommandBegin && !fcu.suppress_native_disconnect) {
         a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_AP_DISCONNECT,0);
@@ -542,6 +782,45 @@ static void update_guidance(float dt)
     afs_dt=dt;
     a380x_fcu_motion_update(&fcu_motion,dt,XPLMGetElapsedTime(),guidance.altitude_increment_1000);
     read_guidance_inputs(dt);
+    if (afsl_active()) {
+        /* A380XAFS flies (a380x_afs_link.inc): this plugin's AP / A-THR off and every lease released once. */
+        if (afsl_took()) {
+            /* X-Plane's own AP / A-THR: A380XAFS switches them off itself (stock off commands sent from here would
+             * reach A380XAFS's handlers as instinctive disconnects). */
+            if (guidance.ap1||guidance.ap2) a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_AP_DISCONNECT,0);
+            if (guidance.athr_armed||guidance.athr_active) a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_ATHR_DISCONNECT,0);
+            release_guidance_controls();
+            afs_log("A380XAFS takes over the AP/FD/A-THR (FCU, FMA and FD bars from its state wire)");
+        }
+        guidance.simulation_seconds+=dt;   /* the native guidance's flight timers keep running (see below) */
+        guidance.airborne_seconds=guidance_inputs.on_ground?0:guidance.airborne_seconds+dt;
+        guidance_from_afs();
+        publish_guidance();
+        published.fma_a3=afsl_state()->fma_a3;
+        return;
+    }
+    if (afsl_released()) guidance_after_afs();
+    if (wasm_owned(A380X_WASM_OWNS_AUTOPILOT)) {
+        /* FlyByWire's FCU, AP/FD and A/THR (fbw.wasm) fly through its flight-control and engine paths. */
+        if (wasm_took(A380X_WASM_OWNS_AUTOPILOT)) {
+            XPLMCommandRef off;
+            if (guidance.ap1||guidance.ap2) a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_AP_DISCONNECT,0);
+            if (guidance.athr_armed||guidance.athr_active) a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_ATHR_DISCONNECT,0);
+            release_guidance_controls();
+            if (xpap_on()) {   /* X-Plane's AP and A/THR off */
+                ++fcu_authority.internal;
+                if ((off=XPLMFindCommand("sim/autopilot/servos_off_any"))) XPLMCommandOnce(off);
+                if ((off=XPLMFindCommand("sim/autopilot/autothrottle_hard_off"))) XPLMCommandOnce(off);
+                --fcu_authority.internal;
+            }
+            afs_log("FlyByWire's FCU and autopilot take over (A380XWasm)");
+        }
+        guidance.simulation_seconds+=dt;   /* the native guidance's flight timers keep running (see below) */
+        guidance.airborne_seconds=guidance_inputs.on_ground?0:guidance.airborne_seconds+dt;
+        guidance_from_fbw();
+        publish_guidance();
+        return;
+    }
     if (xpap_on()) {   /* X-Plane AP/A/THR fly; the native guidance stands by */
         /* ...but its flight timers keep running (as a380x_guidance_update): the FCOM engage check applied to X-Plane's
          * AP (a380x_guidance_engage_problems, 5 s after liftoff) read a timer that stayed 0 for the whole flight. */

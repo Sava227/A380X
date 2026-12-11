@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Web layers of the reused native ND page (nd.html): TERRAIN on ND (docs/ND_TERRAIN.md) and the FMGC
-pseudo waypoints (docs/AUTOPILOT_DEVELOPMENT.md).
+"""Web layers of the reused native ND page (nd.html): TERRAIN on ND (docs/ND_TERRAIN.md), the FMGC
+pseudo waypoints (docs/AUTOPILOT_DEVELOPMENT.md), the OANS brake to vacate (docs/AUTOBRAKE.md) and the vertical
+display terrain / F-PLN path and the weather radar image (docs/ND_TERRAIN.md).
 
 The ND page is FlyByWire's ND/OANS bundle compiled through xp-kit plus the aircraft bridges, all inlined
 in one nd.html (tools/package_xp_kit_cockpit.py package_nd). The JS build workspace no longer exists,
 so - as tools/patch_xp_kit_sd.py does for the SD - this tool makes one anchored, verified insertion
 into the verified page: the repository's layer scripts (LAYERS, in that order: native/avionics/xp-kit-nd/
-terrain-layer.js, fmgc-pwp-layer.js, fmgc-offset-layer.js), each as its own inline <script>, right after the native-bridge.js
+terrain-layer.js, fmgc-pwp-layer.js, fmgc-offset-layer.js, btv-layer.js, vd-layer.js, wx-layer.js), each as its own inline <script>, right after the native-bridge.js
 block (they wrap that bridge's apply / onUpdate / needsSnapshot). Nothing of the FBW bundle or the
 bridges is changed.
 
@@ -27,8 +28,11 @@ LAYERS = (
     ('terrain-layer.js', '// A380X-ND-TERRAIN v1'),
     ('fmgc-pwp-layer.js', '// A380X-ND-PWP v1'),
     ('fmgc-offset-layer.js', '// A380X-ND-OFFSET v1'),
+    ('btv-layer.js', '// A380X-ND-BTV v1'),
+    ('vd-layer.js', '// A380X-ND-VD v1'),
+    ('wx-layer.js', '// A380X-ND-WX v1'),
 )
-VERSION = 3
+VERSION = 6   # 2: PWP, 3: + OFFSET (main), 5: + BTV / VD / WX, 6: both
 LAYER = LAYER_DIR / LAYERS[0][0]   # the TERRAIN layer (first)
 MARKER = LAYERS[0][1]
 # nd.html of the verified native ND build installed in the aircraft (nd-source-manifest bundle_sha256 e171d9a6...).
@@ -123,7 +127,7 @@ def patch_file(path):
             'layer_sha256': sha256(LAYER.read_bytes()), 'output_sha256': sha256(patched),
             'layers': [{'file': 'native/avionics/xp-kit-nd/' + name, 'marker': marker,
                         'sha256': sha256((LAYER_DIR / name).read_bytes())} for name, marker in LAYERS],
-            'doc': ['docs/ND_TERRAIN.md', 'docs/AUTOPILOT_DEVELOPMENT.md']}
+            'doc': ['docs/ND_TERRAIN.md', 'docs/AUTOPILOT_DEVELOPMENT.md', 'docs/AUTOBRAKE.md']}
 
 
 def main():

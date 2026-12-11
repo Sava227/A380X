@@ -18,7 +18,37 @@
 #include <OpenGL/gl.h>
 #endif
 
+#include "../avionics/a380x_wasm_link.h"
+
 #define PREFIX "a380x/xp12/trim/"
+
+/* FlyByWire's WASM modules (A380XWasm) run the THS when a380x/wasm/owns has PITCH_TRIM: this plugin then leaves
+ * X-Plane's pitch trim to them and sends the pitch trim switches to them (ELEV_TRIM_UP / DN); rudder trim stays. */
+static struct { XPLMDataRef owns; XPLMPluginID plugin; float retry, next_event; } wasm = { NULL, XPLM_NO_PLUGIN_ID, 0, 0 };
+static int wasm_pitch_trim(void)
+{
+#ifdef A380X_TRIM_TEST
+    return 0;
+#else
+    float now = XPLMGetElapsedTime();
+    if ((!wasm.owns || wasm.plugin == XPLM_NO_PLUGIN_ID) && now >= wasm.retry) {
+        wasm.retry = now + 2.0f;
+        if (!wasm.owns) wasm.owns = XPLMFindDataRef(A380X_WASM_OWNS_DATAREF);
+        wasm.plugin = XPLMFindPluginBySignature(A380X_WASM_SIGNATURE);
+    }
+    return wasm.owns && wasm.plugin != XPLM_NO_PLUGIN_ID && XPLMIsPluginEnabled(wasm.plugin)
+        && (XPLMGetDatai(wasm.owns) & (int)A380X_WASM_OWNS_PITCH_TRIM);
+#endif
+}
+#ifndef A380X_TRIM_TEST
+static void wasm_trim_event(int up)
+{
+    A380XWasmEvent e;
+    memset(&e, 0, sizeof(e));
+    e.size = sizeof(e); e.name = up ? "ELEV_TRIM_UP" : "ELEV_TRIM_DN";
+    XPLMSendMessageToPlugin(wasm.plugin, A380X_WASM_MSG_EVENT, &e);
+}
+#endif
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
 enum { PITCH, RUDDER, GROUND, PAUSED, REPLAY, BUS, ELECTRIC, PFAIL, RFAIL,
        UP_LIMIT, DN_LIMIT, YAW_LEFT, YAW_RIGHT, YAW_MIN, YAW_MAX, PITCH_TIME,
@@ -158,6 +188,15 @@ static int command_handler(XPLMCommandRef ref,XPLMCommandPhase phase,void *refco
 {
     Command *c=refcon; (void)ref;
     if(!plugin.enabled || !owned_aircraft())return 1;
+#ifndef A380X_TRIM_TEST
+    if((c->action==TRIM_PITCH_UP || c->action==TRIM_PITCH_DOWN) && wasm_pitch_trim()) {
+        /* FlyByWire's THS: a step every 0.1 s while held (the switch animation still follows) */
+        float now=XPLMGetElapsedTime();
+        if(phase==xplm_CommandBegin || (phase==xplm_CommandContinue && now>=wasm.next_event)) {
+            wasm_trim_event(c->action==TRIM_PITCH_UP); wasm.next_event=now+0.1f;
+        }
+    }
+#endif
     trim_command(&plugin.state,c->action,c->source,(int)phase);
     return 0;
 }
@@ -213,7 +252,7 @@ static float flight_loop(float elapsed,float since_loop,int counter,void *refcon
     if(!plugin.enabled || !plugin.owned) { trim_release(&plugin.state); return -1; }
     read_inputs();
     trim_step(&plugin.state,&plugin.inputs,rawf(TIME_STEP));
-    if(plugin.state.write_pitch)XPLMSetDataf(plugin.raw[PITCH],(float)plugin.state.pitch);
+    if(plugin.state.write_pitch && !wasm_pitch_trim())XPLMSetDataf(plugin.raw[PITCH],(float)plugin.state.pitch);
     if(plugin.state.write_rudder)XPLMSetDataf(plugin.raw[RUDDER],(float)plugin.state.rudder);
     plugin.inputs.pitch=rawf(PITCH);plugin.inputs.rudder=rawf(RUDDER);
     if(plugin.device)XPLMAvionicsNeedsDrawing(plugin.device);

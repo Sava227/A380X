@@ -124,7 +124,9 @@ def png(path, rgba, width, height):
 def view(shared, channel):
     """Handle frozen v4 and the new separated ND storage without hardcoding offsets."""
     if channel in (2, 3) and hasattr(shared, 'nd_pixels'):
-        return shared.nd_pixels[channel - 2], 768, 1024
+        data = shared.nd_pixels[channel - 2]
+        width = int(round(math.sqrt(len(data) // 4 * 3 / 4)))   # 3:4 portrait at the transport's ND scale
+        return data, width, width * 4 // 3
     if channel < 4:
         data = shared.pixels[channel]
         width = 768 if len(data) == 768 * 1024 * 4 else 384

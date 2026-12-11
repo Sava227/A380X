@@ -16,6 +16,7 @@
  *   - publishes a380x/xp12/elec/... (bus, contactor, source, battery, DU, preset datarefs).
  * Unity-build include of a380x_avionics.c after a380x_elec_panel.inc.
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
 #include "a380x_elec.h"
 #include "a380x_elec_presets.h"
 #include "a380x_elec_power.h"
@@ -594,6 +595,32 @@ static void eln_ext_lights(void)
     on[A380X_ELN_LOGO_LIGHT] = logo == 2 || (logo == 1 && (eln_rawi(ENR_ON_GROUND) || eln_rawf(ENR_FLAP_RATIO) > 0.0f));
     if (eln.generic_lights) XPLMSetDatavf(eln.generic_lights, on, 0, A380X_ELN_GENERIC_LIGHTS);
 }
+/* FlyByWire's electrical network (systems.wasm) powers the buses: its ELEC_<bus>_BUS_IS_POWERED L:vars replace the
+ * C network's result, so every consumer (displays with their boot / self-test, FCU, ISIS, X-Plane's battery and
+ * avionics switches through eln_slave_stock) follows FlyByWire. A bus FlyByWire doesn't publish keeps the C state. */
+static void eln_powered_from_fbw(A380XElnState *s)
+{
+    static const struct { int bus; const char *lvar; } map[] = {
+        {A380X_ELN_AC1, "A32NX_ELEC_AC_1_BUS_IS_POWERED"}, {A380X_ELN_AC2, "A32NX_ELEC_AC_2_BUS_IS_POWERED"},
+        {A380X_ELN_AC3, "A32NX_ELEC_AC_3_BUS_IS_POWERED"}, {A380X_ELN_AC4, "A32NX_ELEC_AC_4_BUS_IS_POWERED"},
+        {A380X_ELN_AC_ESS, "A32NX_ELEC_AC_ESS_SHED_BUS_IS_POWERED"}, {A380X_ELN_AC_EMER, "A32NX_ELEC_AC_ESS_BUS_IS_POWERED"},
+        {A380X_ELN_AC_EHA, "A32NX_ELEC_247XP_BUS_IS_POWERED"},
+        {A380X_ELN_DC1, "A32NX_ELEC_DC_1_BUS_IS_POWERED"}, {A380X_ELN_DC2, "A32NX_ELEC_DC_2_BUS_IS_POWERED"},
+        {A380X_ELN_DC_ESS, "A32NX_ELEC_DC_ESS_BUS_IS_POWERED"}, {A380X_ELN_DC_ESS_INFLT, "A32NX_ELEC_108PH_BUS_IS_POWERED"},
+        {A380X_ELN_DC_EHA, "A32NX_ELEC_247PP_BUS_IS_POWERED"}, {A380X_ELN_DC_APU, "A32NX_ELEC_309PP_BUS_IS_POWERED"},
+        {A380X_ELN_HOT1, "A32NX_ELEC_DC_HOT_1_BUS_IS_POWERED"}, {A380X_ELN_HOT2, "A32NX_ELEC_DC_HOT_2_BUS_IS_POWERED"},
+        {A380X_ELN_HOT_ESS, "A32NX_ELEC_DC_HOT_3_BUS_IS_POWERED"}, {A380X_ELN_HOT_APU, "A32NX_ELEC_DC_HOT_4_BUS_IS_POWERED"},
+        {A380X_ELN_DC_GND_SVC, "A32NX_ELEC_DC_GND_FLT_SVC_BUS_IS_POWERED"}, {A380X_ELN_AC_GND_SVC, "A32NX_ELEC_AC_GND_FLT_SVC_BUS_IS_POWERED"},
+    };
+    size_t i;
+    for (i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
+        double v = wasm_get_lvar(map[i].lvar, -1.0);
+        if (v < 0.0) continue;
+        if (v > 0.5) s->powered |= A380X_ELN_BIT(map[i].bus);
+        else s->powered &= ~A380X_ELN_BIT(map[i].bus);
+    }
+}
+
 static void eln_update(float dt_real, const float *brightness)
 {
     double speed, sim_dt;
@@ -628,6 +655,7 @@ static void eln_update(float dt_real, const float *brightness)
     eln_read_inputs(sim_dt);
     eln_controls_from_panel(&eln.ctl);
     a380x_eln_step(&eln.st, &eln.ctl, &eln.in);
+    if (wasm_owned(A380X_WASM_OWNS_ELECTRICS)) eln_powered_from_fbw(&eln.st);
     a380x_eln_du_update(&eln.st, brightness, NULL, sim_dt, eln.selftest_s);
     eln_publish();
     eln_lamps_to_panel();

@@ -24,6 +24,7 @@
  * Unity-build include of a380x_avionics.c after a380x_flaps.inc (speedbrake_feed is declared by
  * a380x_pfd_inputs.inc, which the PFD, FWS, xp-kit and the flyPad presets read).
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
 #include "a380x_speedbrake.h"
 #include "a380x_cockpit_lever.inc"
 
@@ -258,6 +259,25 @@ static void spb_play_clicks(void)
     if (clicks && cockpit_sound_play(&spb.click, spb_click_from_eye, SPB_CLICK_VOLUME)) ++spb.clicks_played;
 }
 
+/* The lever to FlyByWire's spoilers handler (fbw.wasm masks these events), on change. */
+static void spb_to_fbw(void)
+{
+    static int last_armed = -1;
+    static double last_pos = -1.0;
+    const A380XSpeedbrakeLever *l = &spb.core.lever;
+    double pos = a380x_sb_clamp(a380x_sb_lever_position(l), 0.0, 1.0);
+    if (!wasm_link_up()) { last_armed = -1; last_pos = -1.0; return; }
+    if ((int)l->armed != last_armed) {
+        wasm_send_event("SPOILERS_ARM_SET", l->armed ? 1u : 0u, 0u);
+        last_armed = l->armed;
+        last_pos = -1.0;
+    }
+    if (!l->armed && fabs(pos - last_pos) > 1e-3) {
+        wasm_send_event("SPOILERS_SET", (uint32_t)lround(pos * 16384.0), 0u);
+        last_pos = pos;
+    }
+}
+
 /* ---------------------------------------------------------------- frame */
 /* After the thrust levers and the FLAPS lever, before the PFD / FWS / guidance. */
 static void speedbrake_update(float wall_dt)
@@ -310,6 +330,16 @@ static void speedbrake_update(float wall_dt)
         }
     }
     spb.xp_ratio = a380x_sb_xp_ratio(&spb.core.computer, spb.in.on_ground);
+    spb_to_fbw();
+    if (wasm_owned(A380X_WASM_OWNS_SPOILERS)) {
+        /* FlyByWire's PRIMs and spoiler actuators (A380XWasm): mean panel deflection, as the C computer's. */
+        double l = wasm_get_lvar("A32NX_HYD_SPOILERS_LEFT_DEFLECTION", -1.0);
+        double r = wasm_get_lvar("A32NX_HYD_SPOILERS_RIGHT_DEFLECTION", -1.0);
+        if (l >= 0.0 && r >= 0.0) {
+            double max = spb.in.on_ground ? A380X_SB_XP_GROUND_MAX_DEG : A380X_SB_XP_FLIGHT_MAX_DEG;
+            spb.xp_ratio = a380x_sb_clamp(0.5 * (l + r) / max, 0.0, 1.0);
+        }
+    }
     if (fabs(current - spb.xp_ratio) > 1e-6) XPLMSetDataf(spb.raw[SPB_RAW_HANDLE], (float)spb.xp_ratio);
     spb.written = (float)spb.xp_ratio;
     spb_play_clicks();

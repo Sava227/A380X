@@ -17,13 +17,14 @@
     ['home', 'Home', 'Dashboard'], ['ofp', 'OFP', 'SimBrief OFP'], ['ground', 'Ground', 'Ground'],
     ['loading', 'Loading', 'Loading'], ['cabin', 'Cabin', 'Cabin layout'], ['flight', 'Flight', 'Flight'],
     ['ops', 'Ops', 'Operations'], ['failures', 'Failures', 'Failures'], ['aircraft', 'Aircraft', 'Aircraft options'],
-    ['settings', 'Settings', 'Settings']
+    ['announce', 'Announce', 'Announcements'], ['settings', 'Settings', 'Settings']
   ];
   var TABS = {
     ground: [['doors', 'Doors & slides'], ['services', 'Services'], ['push', 'Pushback']],
     loading: [['payload', 'Payload'], ['fuel', 'Fuel'], ['wb', 'Weight & balance']],
     flight: [['perf', 'Performance'], ['nav', 'Charts & nav'], ['comms', 'Comms']],
     ops: [['checklists', 'Checklists'], ['presets', 'Presets']],
+    announce: [['pilot', 'Pilot announcements'], ['purser', 'Purser'], ['ground', 'Ground']],
     settings: [['general', 'General'], ['sounds', 'Sounds']]
   };
   var ICONS = {
@@ -35,6 +36,7 @@
     flight: '<path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/>',
     ops: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
     failures: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>',
+    announce: '<path d="M3 10v4h3l6 4V6l-6 4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
     aircraft: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 4v5.5M12 14.5V20M4 12h5.5M14.5 12H20"/>',
     settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
   };
@@ -557,6 +559,66 @@
         '<div class="note">Presets run on the ground only. Parked presets disarm the slides; departure presets arm the slides of closed doors.</div>') +
       '</div>';
   }
+  /* ---- Announcements (native/avionics/a380x_efb_announce.h: the ids and the purser orders) ---------------- */
+  var PA_PILOT = [['flightinfo', 'General flight information', 'Cruise information from the flight deck'],
+    ['landingprep', 'Landing preparation', 'Start of the descent: the cabin prepares for landing'],
+    ['finalappr', 'Final approach', 'On final approach'], ['diversion', 'Diversion', 'The flight diverts'],
+    ['medical', 'Medical emergency', 'A passenger needs medical help']];
+  var PA_GROUND = [['welcome', 'Welcome aboard', 'At the gate, while boarding'], ['boarding', 'Boarding complete', 'Doors about to close'],
+    ['crewprep', 'Cabin crew preparation', 'Before departure'], ['doors', 'Doors closing', 'Before pushback'],
+    ['safety', 'Safety demonstration', 'Before taxi'], ['afterlanding', 'After landing', 'On the runway or taxiway after landing'],
+    ['afterlanding2', 'After landing, second part', 'The end of the after-landing recording, on its own']];
+  var PA_PURSER = [['p_welcome', 'Welcome', 'Purser to the cabin at boarding'], ['p_descent', 'Descent', 'Purser to the cabin at top of descent'],
+    ['p_safety', 'Safety demonstration', 'The purser\'s full safety briefing (about 2 minutes)']];
+  var PURSER_ORDERS = [['yes', 'Yes', 'Confirm', ''], ['boarding', 'Boarding status?', 'Ask whether boarding is complete', ''],
+    ['prepare', 'Prepare the cabin', 'For departure or landing', ''], ['arm', 'Arm the slides', 'Every closed door', ''],
+    ['disarm', 'Disarm the slides', 'Every door', ''], ['evacuate', 'Evacuate', 'Open the emergency slides', 'danger'],
+    ['cancel', 'Cancel: false alert', 'No evacuation', ''], ['thanks', 'Thank you', 'End the call', '']];
+  function announceState() { return F.announce || {playing: '', remain: 0, line: false, said: '', emerOps: false, missing: 0}; }
+  function paBanner(a) {
+    if (!a.playing) return '';
+    var all = PA_PILOT.concat(PA_GROUND, PA_PURSER), item = all.filter(function (x) { return x[0] === a.playing; })[0];
+    return card('', 'display:flex;align-items:center;justify-content:space-between;gap:16px;border-color:var(--accent)',
+      '<div class="col" style="gap:4px">' + lbl('On the PA') + '<div style="font:700 18px/1.2 var(--sans)">' + esc(item ? item[1] : 'Purser') + '</div>' +
+      '<div class="note">' + (a.remain > 0 ? Math.ceil(a.remain) + ' s left' : '') + '</div></div>' + btn('pastop', 'Stop', 'primary'));
+  }
+  function paGrid(list, a) {
+    return '<div class="grid" style="flex:none;grid-template-columns:repeat(3,minmax(0,1fr))">' + list.map(function (x) {
+      var on = a.playing === x[0];
+      return card('col', 'gap:10px;min-height:128px' + (on ? ';border-color:var(--accent)' : ''),
+        '<div style="font:700 18px/1.2 var(--sans)">' + esc(x[1]) + '</div><div class="muted" style="font-size:14px;flex:1">' + esc(x[2]) + '</div>' +
+        '<div>' + btn('pa ' + x[0], on ? 'Stop' : 'Play', 'primary') + '</div>');
+    }).join('') + '</div>';
+  }
+  function paNote(a) {
+    return a.missing ? '<div class="warntext">' + a.missing + ' recording' + (a.missing > 1 ? 's are' : ' is') + ' not installed (plugins/A380XAvionics/sounds/announcements).</div>' : '';
+  }
+  function viewPaPilot() {
+    var a = announceState();
+    return '<div class="col" style="gap:16px">' + paBanner(a) + lbl('Captain to the cabin, in flight') + paGrid(PA_PILOT, a) + paNote(a) + '</div>';
+  }
+  function viewPaGround() {
+    var a = announceState();
+    return '<div class="col" style="gap:16px">' + paBanner(a) + lbl('Captain to the cabin, on the ground') + paGrid(PA_GROUND, a) + paNote(a) + '</div>';
+  }
+  function viewPurser() {
+    var a = announceState();
+    var orders = PURSER_ORDERS.map(function (o) {
+      return '<button class="tile' + (a.line ? pressed('purser ' + o[0]) : ' disabled') + (o[3] === 'danger' ? ' open' : '') + '"' + (a.line ? act('purser ' + o[0]) : '') +
+        ' style="height:auto;min-height:86px;padding:10px 12px;justify-content:flex-start;text-align:left">' +
+        '<span style="font:700 16px/1.2 var(--sans)">' + esc(o[1]) + '</span><span class="sl">' + esc(o[2]) + '</span></button>';
+    }).join('');
+    return '<div class="col" style="gap:16px">' + paBanner(a) +
+      '<div class="grid" style="flex:none;grid-template-columns:minmax(0,1fr) minmax(0,2fr)">' +
+      card('col', 'gap:12px', lbl('Interphone') + btn('purser call', a.line ? 'Purser on the line' : 'Call the purser', 'primary') +
+        '<div style="font-size:16px;min-height:44px">' + (a.said ? 'Purser: <b>' + esc(a.said) + '</b>' : '<span class="muted">The purser answers when called.</span>') + '</div>' +
+        '<div class="hr"></div><div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span>EMERGENCY OPS</span>' + sw(a.emerOps, 'emerops') + '</div>' +
+        '<div class="note">' + (a.emerOps ? 'On: an evacuation order opens the doors with armed slides.' :
+          'Off: the purser cannot open the emergency slides; an evacuation order is questioned.') + '</div>') +
+      card('col', 'gap:12px', lbl('Orders to the purser' + (a.line ? '' : ' · call the purser first')) +
+        '<div class="grid" style="flex:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">' + orders + '</div>') + '</div>' +
+      lbl('Purser to the cabin') + paGrid(PA_PURSER, a) + paNote(a) + '</div>';
+  }
   function viewFailures() {
     var active = 0, rows = '';
     F.failures.forEach(function (f, i) {
@@ -680,6 +742,7 @@
     loading: {payload: viewPayload, fuel: viewFuel, wb: viewWb},
     flight: {perf: viewPerf, nav: viewNav, comms: viewComms},
     ops: {checklists: viewChecklists, presets: viewPresets},
+    announce: {pilot: viewPaPilot, purser: viewPurser, ground: viewPaGround},
     settings: {general: viewGeneral, sounds: viewSounds}
   };
   function view() {

@@ -349,6 +349,11 @@ SD_DATAREFS = tuple("a380x/xp12/ecam/sd/" + name for name in
 SD_DEVICES = ("a380x.xp12.ecam.sd",)
 # Cockpit aurals (a380x_aurals.inc): GPWS voice new / old A380 recording (also on the EFB).
 AURAL_COMMANDS = ("a380x/xp12/aurals/gpws_voice_toggle",)
+# FBW A380X engine / APU / control sounds (a380x_fbw_sound.inc, docs/FBW_SOUNDS.md). The sound pack itself
+# (plugins/A380XAvionics/sounds/fbw) is generated locally from FBW audio and is not part of this package.
+SOUND_DATAREFS = tuple("a380x/xp12/sound/" + name for name in (
+    "fbw_enabled", "interior_engine_volume", "exterior_volume", "fbw_loaded", "fbw_voices", "fbw_clicks",
+    "interior_wind_volume", "fbw_filters", "fbw_lvars"))   # pack v2: wind volume setting, filtered voices, L:vars
 # A380 hydraulics (a380x_hyd.inc, docs/HYDRAULICS.md).
 HYD_COMMANDS = (*(f"a380x/xp12/hyd/edp_reset_{n}" for n in range(1, 5)), "a380x/xp12/hyd/service")
 HYD_DATAREFS = (*(f"a380x/xp12/hyd/{system}/{name}" for system in ("green", "yellow") for name in (
@@ -371,7 +376,7 @@ AVIONICS_DATAREFS = (*FCU_DATAREFS, *FCU_MOTION_DATAREFS, *FCU_LIGHT_DATAREFS,
                      *COCKPIT_DOOR_DATAREFS, *ADIRS_DATAREFS, *KCCU_DATAREFS, *MFD_DATAREFS,
                      *FMS_DATAREFS, *SURV_DATAREFS, *SD_DATAREFS, *ELEC_DATAREFS, *ELEC_NETWORK_DATAREFS,
                      *OVHD_DATAREFS, *GRVTY_DATAREFS, *THRUST_DATAREFS, *FLAPS_DATAREFS, *SPEEDBRAKE_DATAREFS, *FCTL_DATAREFS,
-                     *HYD_DATAREFS)
+                     *HYD_DATAREFS, *SOUND_DATAREFS)
 
 
 def digest(path: Path) -> str:

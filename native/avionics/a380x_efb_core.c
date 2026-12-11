@@ -11,11 +11,11 @@
 
 /* ---- Sections ---------------------------------------------------------------------------------- */
 static const char *const section_names[A380X_EFB_SECTIONS] = {
-    "home", "ofp", "ground", "loading", "cabin", "flight", "ops", "failures", "aircraft", "settings"
+    "home", "ofp", "ground", "loading", "cabin", "flight", "ops", "failures", "aircraft", "announce", "settings"
 };
 static const char *const section_tabs[A380X_EFB_SECTIONS][A380X_EFB_MAX_TABS] = {
     {NULL}, {NULL}, {"doors", "services", "push"}, {"payload", "fuel", "wb"}, {NULL},
-    {"perf", "nav", "comms"}, {"checklists", "presets"}, {NULL}, {NULL}, {"general", "sounds"}
+    {"perf", "nav", "comms"}, {"checklists", "presets"}, {NULL}, {NULL}, {"pilot", "purser", "ground"}, {"general", "sounds"}
 };
 
 const char *a380x_efb_section_name(int section)

@@ -20,6 +20,8 @@
  *
  * Unity-build include of a380x_avionics.c after a380x_fcu_adapter.inc and a380x_ewd_data.inc.
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
+#include "a380x_afs_stub.h"    /* A380XAFS link: no-ops when built without the plugin (adapter tests) */
 #include "a380x_thrust.h"
 #ifndef A380X_HAVE_XPAP   /* built without the FCU adapter (unit tests): no X-Plane AP bridge */
 __attribute__((unused)) static int xpap_athr_driving(void) { return 0; }
@@ -363,6 +365,13 @@ static void thrust_levers_update(float wall_dt)
     thr_read_inputs();
     thr_limits(&thr.in.limits, a380x_thrust_latch_flex_temp(&thr.core, &thr.in));
     a380x_thrust_update(&thr.core, &thr.in, sim_dt);
+    /* FlyByWire's FADEC / A/THR read the levers as FBW TLA (same scale: IDLE 0, CL 25, FLX/MCT 35, TOGA 45,
+     * reverse negative); its ThrottleAxisMapping writes this L:var only on axis events, so the lever wins. */
+    for (i = 0; i < A380X_THRUST_ENGINES; ++i) {
+        static const char *const tla_lvar[A380X_THRUST_ENGINES] = {"A32NX_AUTOTHRUST_TLA:1", "A32NX_AUTOTHRUST_TLA:2",
+                                                                 "A32NX_AUTOTHRUST_TLA:3", "A32NX_AUTOTHRUST_TLA:4"};
+        wasm_send_lvar(tla_lvar[i], thr.core.tla[i]);
+    }
     if (!thr.replay) thr_write_levers();
     thr_play_clicks();
     a380x_thrust_disc_buttons(&thr.core, wall_dt);
@@ -383,6 +392,22 @@ static void thrust_engines_update(float wall_dt)
     double speed = 1.0, sim_dt = 0.0;
     int i;
     if (!thr.ready || !plugin_enabled) return;
+    if (afsl_athr_driving()) {
+        /* A380XAFS's A/THR writes the engine throttles (its own override_throttles lease, which keeps this plugin's
+         * lease value and restores it): nothing written here, the lease is kept for the hand-back. engine_command_N
+         * stays the FADEC command of the lever's own N1, the A/THR ceiling A380XAFS reads. */
+        for (i = 0; i < A380X_THRUST_ENGINES; ++i)
+            thr.engine_command[i] = (thr.in.limits.valid && thr.in.engine_running[i])
+                ? a380x_thrust_athr_ceiling(&thr.core, i, &thr.in.limits) : a380x_thrust_xp_lever(&thr.core, i).ratio;
+        (void)wall_dt;
+        return;
+    }
+    if (wasm_owned(A380X_WASM_OWNS_ENGINES)) {
+        /* FlyByWire's FADEC and A/THR command the engines (A380XWasm writes ENGN_thro_use): hand them over. */
+        thr_release_lease();
+        for (i = 0; i < A380X_THRUST_ENGINES; ++i) thr.engine_command[i] = a380x_thrust_xp_lever(&thr.core, i).ratio;
+        return;
+    }
     if (fcu.own_throttle) { thr.lease = 0; fcu_thrust_link.lease = 0; return; }   /* A/THR drives */
     if (xpap_athr_driving()) {   /* X-Plane's A/THR drives the engines (A330 style): hand them back */
         thr_release_lease();

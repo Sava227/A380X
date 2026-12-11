@@ -50,6 +50,34 @@ static uint64_t fnv1a(const void *bytes, size_t length) {
  * scale factor set to the view's own capture scale, WebKit paints exactly the texture size and the
  * pixels only need a BGRA -> RGBA channel swap (vImage, straight into shared memory).
  * Measured with the real helper and live-moving PFD/ND content: ND capture 80 -> 14 ms. */
+/* A cockpit display is never hidden, but the helper's windows sit off-screen, so WebKit treats every page as a
+ * hidden page: DOM timers throttled more and more the longer it stays hidden (HiddenPageDOMTimerThrottling-
+ * AutoIncreases), the WebContent process suppressed (App Nap) and rendering updates of the occluded window
+ * deferred. GitHub issue #21: the PFD fine at first, about 3 fps after an hour. These are WebKit's own switches
+ * (private ones checked with respondsToSelector, the public inactiveSchedulingPolicy on macOS 14+); each one
+ * applied is listed once on stderr. */
+static int page_active_switches;
+static void set_webkit_bool(id object, NSString *name, BOOL value) {
+    SEL setter = NSSelectorFromString(name);
+    if (![object respondsToSelector:setter]) return;
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(object, setter, value);
+    if (page_active_switches >= 0) fprintf(stderr, "A380XDisplayHost: %s NO\n", name.UTF8String);
+    ++page_active_switches;
+}
+static void keep_pages_active(WKWebViewConfiguration *configuration) {
+    WKPreferences *preferences = configuration.preferences;
+    set_webkit_bool(preferences, @"_setHiddenPageDOMTimerThrottlingEnabled:", NO);
+    set_webkit_bool(preferences, @"_setHiddenPageDOMTimerThrottlingAutoIncreases:", NO);
+    set_webkit_bool(preferences, @"_setPageVisibilityBasedProcessSuppressionEnabled:", NO);
+    if (@available(macOS 14.0, *)) {
+        preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
+        if (page_active_switches >= 0) fprintf(stderr, "A380XDisplayHost: inactiveSchedulingPolicy None\n");
+    }
+}
+static void keep_view_active(WKWebView *view) {
+    set_webkit_bool(view, @"_setWindowOcclusionDetectionEnabled:", NO);
+    page_active_switches = -1;   /* listed for the first view only */
+}
 static BOOL exact_scale_capture(WKWebView *view, CGFloat scale) {
     SEL setter = NSSelectorFromString(@"_setOverrideDeviceScaleFactor:");
     if (![view respondsToSelector:setter]) return NO;
@@ -292,6 +320,25 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
     else if ([data[@"type"] isEqual:@"a380x-nd-command"] && self.side>=2 && self.side<4) {
         int delta=[data[@"action"] isEqual:@"zoom_in"]?-1:[data[@"action"] isEqual:@"zoom_out"]?1:0;
         atomic_fetch_add(&shared->zoom_delta[self.side-2],delta);
+    } else if ([data[@"type"] isEqual:@"a380x-nd-btv"] && self.side>=2 && self.side<4) {
+        /* v10: the page's OANS brake-to-vacate selection; bounded printable strings, finite numbers. */
+        A380XXpKitNdBtv *btv=&shared->nd_btv[self.side-2];
+        NSString *runway=[data[@"runway"] isKindOfClass:[NSString class]]?data[@"runway"]:@"";
+        NSString *exit=[data[@"exit"] isKindOfClass:[NSString class]]?data[@"exit"]:@"";
+        double lat=[data[@"lat"] isKindOfClass:[NSNumber class]]?[data[@"lat"] doubleValue]:0.0;
+        double lon=[data[@"lon"] isKindOfClass:[NSNumber class]]?[data[@"lon"] doubleValue]:0.0;
+        double manual=[data[@"manual"] isKindOfClass:[NSNumber class]]?[data[@"manual"] doubleValue]:0.0;
+        const char *r=runway.UTF8String?:"",*e=exit.UTF8String?:"";
+        if(strlen(r)>=sizeof(btv->runway)||strlen(e)>=sizeof(btv->exit)||!isfinite(lat)||!isfinite(lon)||!isfinite(manual))return;
+        for(const char *p=r;*p;++p)if((unsigned char)*p<32||(unsigned char)*p>126)return;
+        for(const char *p=e;*p;++p)if((unsigned char)*p<32||(unsigned char)*p>126)return;
+        uint32_t seq=atomic_load_explicit(&btv->sequence,memory_order_relaxed);
+        atomic_store_explicit(&btv->sequence,seq|1u,memory_order_release);
+        atomic_thread_fence(memory_order_release);
+        memset(btv->runway,0,sizeof(btv->runway));memcpy(btv->runway,r,strlen(r));
+        memset(btv->exit,0,sizeof(btv->exit));memcpy(btv->exit,e,strlen(e));
+        btv->exit_lat=lat;btv->exit_lon=lon;btv->manual_m=manual;
+        atomic_store_explicit(&btv->sequence,(seq|1u)+1u,memory_order_release);
     } else if ([data[@"type"] isEqual:@"a380x-nd-status"] && self.side>=2 && self.side<4) {
         NSArray *values=data[@"values"];
         if([values isKindOfClass:[NSArray class]] && values.count==8)
@@ -331,6 +378,14 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
     (void)webView; self.loaded = NO;
     atomic_store_explicit(&shared->ready[self.side], 0, memory_order_release);
     report_error(@"WebKit display process terminated");
+}
+/* PFD/ND: a frame just finished and the simulator already published a newer state: start the next one now
+ * instead of at the next 60 Hz poll (a 20 ms capture otherwise waits up to 13 ms and the views settle at
+ * every second poll, 30 fps). Event-driven views keep their poll. */
+- (void)tickAgainIfNewerThan:(uint32_t)used {
+    if (self.side >= 4) return;
+    uint32_t now = atomic_load_explicit(&shared->state_seq, memory_order_acquire);
+    if (now && !(now & 1) && now != used) dispatch_async(dispatch_get_main_queue(), ^{ [self tick]; });
 }
 - (void)tick {
     if (getppid() == 1) { [NSApp terminate:nil]; return; }
@@ -448,6 +503,7 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
                 }
             }
             self.busy = NO;
+            [self tickAgainIfNewerThan:before];
         }];
     }];
 }
@@ -483,9 +539,18 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         if (argc != 4) { fprintf(stderr, "usage: A380XDisplayHost shared-file assets-directory X-Plane-directory\n"); return 2; }
-        int fd = open(argv[1], O_RDWR | O_NOFOLLOW);
+        /* "fd:N": the plugin's memory-only shared memory object, inherited as descriptor N (its size is rounded up
+         * to whole pages); otherwise a shared file of exactly the region's size (tests, tools, older plugins). */
+        int fd = -1, inherited = 0;
         struct stat st;
-        if (fd < 0 || fstat(fd, &st) || st.st_size != sizeof(A380XXpKitShared)) return 3;
+        if (!strncmp(argv[1], "fd:", 3)) {
+            char *end = NULL;
+            long number = strtol(argv[1] + 3, &end, 10);
+            if (end && !*end && number >= 3 && number < 1024) { fd = (int)number; inherited = 1; }
+        } else fd = open(argv[1], O_RDWR | O_NOFOLLOW);
+        if (fd < 0 || fstat(fd, &st) ||
+            (inherited ? st.st_size < (off_t)sizeof(A380XXpKitShared) : st.st_size != (off_t)sizeof(A380XXpKitShared))) return 3;
+        if (inherited) fcntl(fd, F_SETFD, FD_CLOEXEC);   /* not for the airport reader's python3 */
         shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         close(fd);
         if (shared == MAP_FAILED || shared->magic != XPKIT_MAGIC || shared->version != XPKIT_VERSION) return 4;
@@ -502,9 +567,11 @@ int main(int argc, const char **argv) {
             WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
             configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
             [configuration.userContentController addScriptMessageHandler:owner name:@"a380"];
+            keep_pages_active(configuration);
             int width=xpkit_view_css_width((int)side),height=xpkit_view_css_height((int)side);   /* CSS size */
             owner.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height) configuration:configuration];
             owner.view.navigationDelegate = owner;
+            keep_view_active(owner.view);
             owner.exactScale = exact_scale_capture(owner.view, xpkit_view_scale((int)side));
             owner.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000 - side * 2000, -20000, width, height)
                 styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
