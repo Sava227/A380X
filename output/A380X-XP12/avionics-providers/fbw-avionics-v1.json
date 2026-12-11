@@ -1979,7 +1979,16 @@
     "a380x/xp12/hyd/fail/emp_ovht",
     "a380x/xp12/hyd/fail/rsvr_ovht",
     "a380x/xp12/hyd/fail/leak",
-    "a380x/xp12/hyd/fail/air_leak"
+    "a380x/xp12/hyd/fail/air_leak",
+    "a380x/xp12/sound/fbw_enabled",
+    "a380x/xp12/sound/interior_engine_volume",
+    "a380x/xp12/sound/exterior_volume",
+    "a380x/xp12/sound/fbw_loaded",
+    "a380x/xp12/sound/fbw_voices",
+    "a380x/xp12/sound/fbw_clicks",
+    "a380x/xp12/sound/interior_wind_volume",
+    "a380x/xp12/sound/fbw_filters",
+    "a380x/xp12/sound/fbw_lvars"
   ],
   "stock_xplane_efis_modes_consumed": true,
   "logic_sources": [
@@ -2024,7 +2033,7 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "20babcfc7277696a8851adbe330e0da7c5405b2e5ba6ca7bc398e2f5c407f676"
+      "sha256": "8742415ef04e024f8d1be5a368c1646a8a40bc009473845c5d15f791a85fee2c"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
@@ -2200,7 +2209,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "dec10eb8e3e6207cbebfdd8730df0d4ef27a4ba4bb595cfb2a5c54c00e59175d"
+      "sha256": "37a88836655b36f249a404d81ad81e2157dd52d64b245882d22029f13bbd8082"
     }
   ],
   "runtime_tested": false,
