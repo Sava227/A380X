@@ -200,6 +200,9 @@ static struct {
     } side[2];
 } refs;
 #include "a380x_center_right.inc"
+/* No PRIM brake-to-vacate function here (a380x_btv_adapter.inc): no BTV data reaches the BCU. */
+static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int mode, int active)
+{ (void)in; (void)dt; (void)mode; (void)active; }
 #include "a380x_lg_grvty.inc"
 
 #define GEAR(name) "a380x/xp12/gear/" name

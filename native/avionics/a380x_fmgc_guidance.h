@@ -132,6 +132,7 @@ typedef struct {
     int    clb_armed, des_armed, alt_constraint_mode, speed_managed, des_submode;
     double clb_limit_kt, clb_limit_alt_ft;   /* climb speed limit; 0 = none */
     int    engine_out;              /* hold speed + 25 kt */
+    int    external_sequencer;      /* 1: A380XAFS sequences the ACTIVE plan (a380x/afs/wire/sequence_to); no sequencing here */
 } A380XFmgcInputs;
 
 typedef struct {

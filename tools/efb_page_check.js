@@ -33,6 +33,9 @@ var expected = {
   'ops/presets': ['Ready for pushback', 'Status'],
   'failures': ['Failures', 'GENERATOR 2', 'Active', 'Clear all'],
   'aircraft': ['Aircraft options', 'NO EFFECT YET', 'Engine Alliance GP7270'],
+  'announce/pilot': ['Announcements', 'Pilot announcements', 'General flight information', 'Medical emergency', 'data-a="pa medical"'],
+  'announce/purser': ['Call the purser', 'EMERGENCY OPS', 'Evacuate', 'Purser to the cabin', 'data-a="purser call"', 'data-a="pa p_safety"'],
+  'announce/ground': ['Welcome aboard', 'After landing, second part', 'data-a="pa afterlanding2"'],
   'settings/general': ['Units &amp; time', 'Screen brightness', 'Simulate tablet battery'],
   'settings/sounds': ['Master', 'Warnings', 'Restore values from aircraft load']
 };

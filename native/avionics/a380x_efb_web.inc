@@ -399,10 +399,21 @@ static int efb_arg_int(const A380XEfbAction *a, int index, int lo, int hi, int *
     return 1;
 }
 
+/* flyPad ANNOUNCEMENTS (a380x_efb_announce.inc, included after this file) */
+static int efb_ann_action(const A380XEfbAction *a);
+static void efb_ann_update(float dt);
+static void efb_ann_json(A380XEfbJson *j);
+static void efb_ann_shutdown(void);
+
 static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
 {
     const char *v = a->verb;
-    int n = 0, m = 0;
+    int n = 0, m = 0, announced = efb_ann_action(a);
+    if (announced < 0) return 0;
+    if (announced > 0) {
+        efb_changed();
+        return 1;
+    }
     if (!strcmp(v, "nav")) {
         int section = a->argc > 0 ? a380x_efb_section_find(a->arg[0]) : -1;
         if (section < 0) return 0;
@@ -693,6 +704,8 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_bool(j, "sim", battery_simulation);
     a380x_efbj_end(j, '}');
 
+    efb_ann_json(j);
+
     a380x_efbj_object(j, "settings");
     a380x_efbj_bool(j, "metric", metric_units);
     a380x_efbj_bool(j, "autoCheck", automatic_checklists);
@@ -955,6 +968,7 @@ static void efb_web_update(float dt)
         efb_preset_seen_active = active;
     }
     efb_refuel_update(dt);
+    efb_ann_update(dt);
 }
 
 static void efb_web_init(void)
@@ -982,6 +996,7 @@ static void efb_web_init(void)
 static void efb_web_shutdown(void)
 {
     int i;
+    efb_ann_shutdown();
     for (i = 0; i < A380X_EFB_SLIDES; ++i) {
         if (door_intercepts[i]) XPLMUnregisterCommandHandler(door_intercepts[i], efb_door_intercept, 1, (void *)(intptr_t)i);
         door_intercepts[i] = NULL;

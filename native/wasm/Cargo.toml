@@ -1,0 +1,26 @@
+# FlyByWire A380X WASM modules in X-Plane 12 (docs/WASM_HOST.md).
+#   crates/msfs-host        MSFS WASM host on wasmtime (from the A350 port; generic, no iniBuilds content)
+#   crates/xplm-sys         X-Plane SDK bindings
+#   crates/a380x-wasm-tool  drop tool: probe, precompile, sounds, install
+#   crates/a380x-wasm       X-Plane plugin (A380XWasm.xpl): runs the modules every flight loop
+[workspace]
+resolver = "3"
+members = ["crates/msfs-host", "crates/xplm-sys", "crates/a380x-wasm-tool", "crates/a380x-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation", "anyhow", "backtrace", "addr2line", "demangle"] }
+serde_json = "1"
+mlua = { version = "0.12", features = ["lua54", "vendored", "send"] }
+
+[profile.release]
+opt-level = 3
+# No debug info: three targets with line tables filled the disk (2026-12-01).
+debug = false
+strip = "debuginfo"
+incremental = false
+codegen-units = 16

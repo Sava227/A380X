@@ -169,7 +169,7 @@ def convert(code, lines, source):
 
     add('aerodromereferencepoint', 26, {'type': 'Point', 'coordinates': [0, 0]},
         ident=code, name=catalogue['name'], iata=catalogue['iata'] or '')
-    runway_info = []
+    runway_info, runway_lines = [], []
     for f in runways:
         a, b = project(float(f[9]), float(f[10]), origin), project(float(f[18]), float(f[19]), origin)
         length, width = math.dist(a, b), float(f[1])
@@ -188,6 +188,7 @@ def convert(code, lines, source):
             add('runwaythreshold', 2, {'type':'Point','coordinates':threshold}, idthr=name, lda=round(length-displacement),
                 tora=round(length), brngtrue=bearing, brngmag=bearing)
         runway_info.append({'name': f[8]+'/'+f[17], 'length_m': round(length), 'width_m': width})
+        runway_lines.append((a, b, width, pair))
     kind, nodes, rings, styles, source_name = None, [], [], [], ''
 
     def flush():
@@ -259,11 +260,82 @@ def convert(code, lines, source):
         if len(f) >= 5 and f[0] == '1202' and f[4].startswith('taxiway') and f[1] in taxi_nodes and f[2] in taxi_nodes:
             add('taxiwayguidanceline',16,{'type':'LineString','coordinates':[taxi_nodes[f[1]],taxi_nodes[f[2]]]},
                 idlin=' '.join(f[5:]), source_kind='xplane_atc_taxi_edge')
+    for name, coordinates, pair in runway_exits(lines, taxi_nodes, runway_lines):
+        add('runwayexitline', 19, {'type':'LineString','coordinates':coordinates}, idlin=name, idrwy=pair,
+            source_kind='xplane_atc_taxi_network')
     return {'catalogue': catalogue, 'origin': origin, 'features': features, 'runways': runway_info,
             'stands': stands, 'source': str(source), 'source_block_sha256': hashlib.sha256('\n'.join(lines).encode()).hexdigest(),
-            'limitations': ['Scenery geometry, not operational AMDB', 'Runway distances are geometric, not declared distances',
+            'limitations': ['Scenery geometry, not operational AMDB', 'Runway exits come from the scenery ATC taxi network', 'Runway distances are geometric, not declared distances',
                             'Magnetic variation is zero in the preview fixture', 'No buildings or BTV stopping predictions supplied',
                             'ATC taxi edges are background geometry, not clearances or wingspan approvals; curved ATC edges are drawn straight']}
+
+
+EXIT_LENGTH_M = 120.0      # an exit line follows the taxi network this far from the runway
+EXIT_MAX_EDGES = 6
+EXIT_RUNWAY_MARGIN_M = 3.0 # a taxi node within half the runway width plus this is on the runway
+EXIT_MIN_SPACING_M = 30.0
+
+
+def _on_runway(point, runway_lines):
+    """Index of the runway the projected point lies on, else None."""
+    for index, (a, b, width, _) in enumerate(runway_lines):
+        dx, dy = b[0]-a[0], b[1]-a[1]
+        length = math.hypot(dx, dy)
+        t = ((point[0]-a[0])*dx + (point[1]-a[1])*dy) / length
+        lateral = abs((point[0]-a[0])*dy - (point[1]-a[1])*dx) / length
+        if -EXIT_RUNWAY_MARGIN_M <= t <= length + EXIT_RUNWAY_MARGIN_M and lateral <= width/2 + EXIT_RUNWAY_MARGIN_M:
+            return index
+    return None
+
+
+def runway_exits(lines, taxi_nodes, runway_lines):
+    """Runway exit lines (AMDB feature 19) for FlyByWire's OANS brake-to-vacate exit selection, from the scenery's ATC
+    taxi network: every taxiway edge leaving a runway node for a node off the runways, followed outward along the
+    straightest taxiway continuation for EXIT_LENGTH_M. Named after the first named edge; unnamed exits are left out
+    (the OANS selects an exit by its label). Scenery geometry, not a declared exit or a wingspan approval."""
+    adjacency = {}
+    for line in lines:
+        f = line.split()
+        if len(f) >= 5 and f[0] == '1202' and f[4].startswith('taxiway') and f[1] in taxi_nodes and f[2] in taxi_nodes and f[1] != f[2]:
+            name = ' '.join(f[5:])
+            adjacency.setdefault(f[1], []).append((f[2], name))
+            adjacency.setdefault(f[2], []).append((f[1], name))
+    on_runway = {node: _on_runway(point, runway_lines) for node, point in taxi_nodes.items()}
+    exits, starts = [], []
+    for start in sorted(adjacency):
+        runway = on_runway[start]
+        if runway is None:
+            continue
+        for first, first_name in adjacency[start]:
+            if on_runway[first] is not None:
+                continue
+            path, names, previous, node = [taxi_nodes[start], taxi_nodes[first]], [first_name], start, first
+            length = math.dist(path[0], path[1])
+            for _ in range(EXIT_MAX_EDGES - 1):
+                if length >= EXIT_LENGTH_M:
+                    break
+                heading = math.atan2(path[-1][1]-path[-2][1], path[-1][0]-path[-2][0])
+                best = None
+                for nxt, name in adjacency.get(node, []):
+                    if nxt == previous or on_runway[nxt] is not None:
+                        continue
+                    p = taxi_nodes[nxt]
+                    turn = abs((math.atan2(p[1]-path[-1][1], p[0]-path[-1][0]) - heading + math.pi) % (2*math.pi) - math.pi)
+                    if turn < math.radians(60) and (best is None or turn < best[0]):
+                        best = (turn, nxt, name)
+                if best is None:
+                    break
+                previous, node = node, best[1]
+                path.append(taxi_nodes[node]); names.append(best[2])
+                length += math.dist(path[-2], path[-1])
+            name = next((n for n in names if n.strip()), '').strip().upper()
+            if not name or len(name) > 8:
+                continue
+            if any(n == name and r == runway and math.dist(p, path[0]) < EXIT_MIN_SPACING_M for n, r, p in starts):
+                continue
+            starts.append((name, runway, path[0]))
+            exits.append((name, [list(p) for p in path], runway_lines[runway][3]))
+    return exits
 
 
 def load_airports(wanted=('UAAA', 'EGLL'), root=XP):

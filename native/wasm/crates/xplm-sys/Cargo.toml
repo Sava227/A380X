@@ -1,0 +1,14 @@
+[package]
+name = "xplm-sys"
+description = "Hand-written FFI bindings to the X-Plane 12 XPLM SDK (XPLM430)"
+version.workspace = true
+edition.workspace = true
+publish = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"

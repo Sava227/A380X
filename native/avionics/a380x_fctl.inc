@@ -24,6 +24,7 @@
  * Unity-build include of a380x_avionics.c after a380x_fcu_adapter.inc, a380x_pfd_inputs.inc and
  * a380x_flaps.inc.
  */
+#include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
 #include "a380x_fctl.h"
 #ifndef A380X_HAVE_XPAP   /* built without the FCU adapter (unit tests): no X-Plane AP bridge */
 __attribute__((unused)) static int xpap_servos_active(void) { return 0; }
@@ -247,6 +248,14 @@ static void fctl_update(float dt)
         fctl.tiller_key_value = a380x_fctl_rate(fctl.tiller_key_value, target, rate, in->dt);
     }
     in->tiller = a380x_fctl_clamp((in->tiller_hardware ? value[FCTL_JOY_TILLER] : 0.0) + fctl.tiller_key_value, -1.0, 1.0);
+    {   /* The tiller to FlyByWire's nose wheel steering (AXIS_STEERING_SET is inverted: -16384 = full right). */
+        static double sent = 9.0;
+        if (!wasm_link_up()) sent = 9.0;
+        else if (fabs(in->tiller - sent) > 0.002) {
+            wasm_send_event("AXIS_STEERING_SET", (uint32_t)(int32_t)lround(-in->tiller * 16384.0), 0u);
+            sent = in->tiller;
+        }
+    }
     in->ias_kt = fctl_rawf(FCTLR_IAS); in->tas_kt = fctl_rawf(FCTLR_TAS) * 1.9438444924;
     in->gs_kt = fctl_rawf(FCTLR_GS) * 1.9438444924; in->mach = fctl_rawf(FCTLR_MACH); in->vs_fpm = fctl_rawf(FCTLR_VS);
     in->pitch_deg = fctl_rawf(FCTLR_THETA); in->roll_deg = fctl_rawf(FCTLR_PHI); in->alpha_deg = fctl_rawf(FCTLR_ALPHA);
@@ -267,8 +276,8 @@ static void fctl_update(float dt)
         XPLMSetDataf(fctl.raw[FCTLR_ART_R], (float)fctl.out.artstab_roll);
         XPLMSetDataf(fctl.raw[FCTLR_ART_H], (float)fctl.out.artstab_yaw);
     } else fctl_release_artstab();
-    /* Auto-trim within the ACF stabiliser range (+ nose up = trim up limit). */
-    if (fctl.out.auto_trim && fctl.raw[FCTLR_TRIM] && in->dt > 0) {
+    /* Auto-trim within the ACF stabiliser range (+ nose up = trim up limit); FlyByWire's THS when it owns pitch trim. */
+    if (fctl.out.auto_trim && fctl.raw[FCTLR_TRIM] && in->dt > 0 && !wasm_owned(A380X_WASM_OWNS_PITCH_TRIM)) {
         double up = fctl_rawf(FCTLR_TRIM_UP), dn = fctl_rawf(FCTLR_TRIM_DN), trim = fctl_rawf(FCTLR_TRIM);
         double range = fctl.out.trim_rate_deg_s >= 0 ? up : dn;
         if (!(range > 0.5)) range = 12.0;
@@ -278,6 +287,17 @@ static void fctl_update(float dt)
 
     /* ---- steering ---- */
     foreign_steer = fctl.raw[FCTLR_OVR_STEER] && XPLMGetDatai(fctl.raw[FCTLR_OVR_STEER]) && !fctl.own_steer;
+    if (wasm_owned(A380X_WASM_OWNS_STEERING)) {
+        /* FlyByWire's BSCU and nose wheel actuator steer (A380XWasm): A32NX_NOSE_WHEEL_POSITION is 0..1 over
+         * -70..+70 deg (+ right); the body gears follow the nose as the C law's (opposite, beyond 20 deg, < 20 kt).
+         * Written through this same override, whatever the C law does. */
+        double pos = wasm_get_lvar("A32NX_NOSE_WHEEL_POSITION", 0.5), nose, body = 0.0;
+        if (!isfinite(pos)) pos = 0.5;
+        nose = a380x_fctl_clamp((pos - 0.5) * 140.0, -70.0, 70.0);
+        if (in->on_ground && in->gs_kt < 20.0 && fabs(nose) > 20.0)
+            body = -(nose > 0 ? 1.0 : -1.0) * fmin(15.0, (fabs(nose) - 20.0) * 15.0 / 50.0);
+        fctl.out.nose_deg = nose; fctl.out.body_deg = body; fctl.out.steering = 1;
+    }
     if (fctl.steer_on && fctl.out.steering && fctl.gears_known && !bp && !foreign_steer && fctl.raw[FCTLR_STEER]) {
         float steer[10] = {0};
         int n = XPLMGetDatavf(fctl.raw[FCTLR_STEER], steer, 0, 10);

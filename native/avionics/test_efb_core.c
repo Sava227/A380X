@@ -17,7 +17,8 @@ static void test_sections(void)
 {
     int page, section, tab;
     CHECK(a380x_efb_section_find("home") == A380X_EFB_HOME && a380x_efb_section_find("settings") == A380X_EFB_SETTINGS);
-    CHECK(a380x_efb_section_find("nope") == -1 && a380x_efb_section_find(NULL) == -1 && a380x_efb_section_name(10) == NULL);
+    CHECK(a380x_efb_section_find("nope") == -1 && a380x_efb_section_find(NULL) == -1 && a380x_efb_section_name(A380X_EFB_SECTIONS) == NULL
+          && a380x_efb_section_find("announce") == A380X_EFB_ANNOUNCE && a380x_efb_tab_count(A380X_EFB_ANNOUNCE) == 3);
     CHECK(a380x_efb_tab_count(A380X_EFB_GROUND) == 3 && a380x_efb_tab_count(A380X_EFB_HOME) == 0 && a380x_efb_tab_count(-1) == 0);
     CHECK(!strcmp(a380x_efb_tab_name(A380X_EFB_OPS, 1), "presets") && a380x_efb_tab_name(A380X_EFB_OPS, 2) == NULL);
     CHECK(a380x_efb_tab_find(A380X_EFB_FLIGHT, "comms") == 2 && a380x_efb_tab_find(A380X_EFB_FLIGHT, "doors") == -1);
@@ -181,6 +182,6 @@ int main(void)
     test_json();
     test_actions();
     if (failures) { fprintf(stderr, "%d EFB core check(s) failed\n", failures); return 1; }
-    puts("EFB core: ten sections and legacy pages, door/slide rules, typed payload/radio entries, FQMS tanks, bounded JSON and action grammar passed");
+    puts("EFB core: eleven sections (with ANNOUNCEMENTS) and legacy pages, door/slide rules, typed payload/radio entries, FQMS tanks, bounded JSON and action grammar passed");
     return 0;
 }

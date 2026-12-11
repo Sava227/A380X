@@ -11,6 +11,7 @@
 #include <WebView2.h>
 #include "webview2_mingw_guids.h"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -122,6 +123,21 @@ struct View {
         }
         else if(side>=2&&side<4){
             if(type=="a380x-nd-command"){auto action=data.value("action","");shared->zoom_delta[side-2].fetch_add(action=="zoom_in"?-1:action=="zoom_out"?1:0);}
+            else if(type=="a380x-nd-btv"){
+                // v10: the page's OANS brake-to-vacate selection; bounded printable strings, finite numbers.
+                auto text=[&](const char *k){return data.contains(k)&&data[k].is_string()?data[k].get<std::string>():std::string();};
+                auto number=[&](const char *k){return data.contains(k)&&data[k].is_number()?data[k].get<double>():0.0;};
+                std::string runway=text("runway"),exit=text("exit");double lat=number("lat"),lon=number("lon"),manual=number("manual");
+                auto &btv=shared->nd_btv[side-2];
+                if(runway.size()>=sizeof(btv.runway)||exit.size()>=sizeof(btv.exit)||!std::isfinite(lat)||!std::isfinite(lon)||!std::isfinite(manual))return;
+                for(unsigned char c:runway+exit)if(c<32||c>126)return;
+                uint32_t seq=btv.sequence.load(std::memory_order_relaxed);
+                btv.sequence.store(seq|1u,std::memory_order_release);std::atomic_thread_fence(std::memory_order_release);
+                memset(btv.runway,0,sizeof(btv.runway));memcpy(btv.runway,runway.data(),runway.size());
+                memset(btv.exit,0,sizeof(btv.exit));memcpy(btv.exit,exit.data(),exit.size());
+                btv.exit_lat=lat;btv.exit_lon=lon;btv.manual_m=manual;
+                btv.sequence.store((seq|1u)+1u,std::memory_order_release);
+            }
             else if(type=="a380x-nd-status"&&data.contains("values")&&data["values"].is_array()&&data["values"].size()==8)
                 for(int n=0;n<8;++n)shared->nd_status[side-2][n].store(data["values"][n].get<uint32_t>());
             else if(type=="a380x-airport"&&data.contains("id")&&data["id"].is_number_integer()){

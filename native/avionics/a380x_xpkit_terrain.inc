@@ -22,6 +22,45 @@ static void xpkit_terrain_json(XpKitJson *j) {
     xpkit_append(j,"]}");
 }
 
+/* Vertical display terrain (xp-kit-nd/vd-layer.js): per ND the terrain profile ahead along the ground track out to the
+ * VD range (FBW VerticalDisplay vdRange: ARC 10..160 NM = the ND range, ROSE half of it), VD_SAMPLES points, each
+ * the highest probed elevation across a corridor of +-VD_CORRIDOR (feet, "w" sea, "n" no data). Sampled on that
+ * ND's TERRAIN elevation level when TERR is shown there, else on the TAWS level (0.16 NM nodes, about 15 NM).
+ * Shown only while TAWS terrain is available; "alt" is the aircraft altitude the layer colours the profile by. */
+#define XPKIT_VD_SAMPLES 96
+static inline float xpkit_vd_range(int side) {
+    float range=efis[side].range_nm, vd=efis[side].mode==3?range:range*0.5f;
+    return vd<(efis[side].mode==3?10.0f:5.0f)?(efis[side].mode==3?10.0f:5.0f):vd>160.0f?160.0f:vd;
+}
+static inline void xpkit_vd_json(XpKitJson *j) {
+    /* the ground track once moving (20 m/s, about 40 kt), else the heading */
+    double track=terrain.hpath&&terrain.groundspeed&&XPLMGetDataf(terrain.groundspeed)>20.0f?XPLMGetDataf(terrain.hpath):nd_data.true_heading;
+    int taws=terrain_taws_available();
+    xpkit_append(j,"[");
+    for(int s=0;s<2;++s) {
+        const TerrLevel *L=terrain.side_level[s]?terrain.side_level[s]:terrain.taws_level;
+        float range=xpkit_vd_range(s), corridor=range/80.0f<0.25f?0.25f:range/80.0f>1.0f?1.0f:range/80.0f;
+        if(!taws||!L||!nd_data.position_valid||!isfinite(track)||!isfinite(nd_data.altitude_ft)){xpkit_append(j,"%s{\"on\":0}",s?",":"");continue;}
+        xpkit_append(j,"%s{\"on\":1,\"range\":%.6g,\"alt\":%.0f,\"elev\":\"",s?",":"",range,nd_data.altitude_ft);
+        for(int k=0;k<XPKIT_VD_SAMPLES;++k) {
+            double d=range*k/(XPKIT_VD_SAMPLES-1),lat,lon,clat,clon;
+            int land=0,water=0;float best=-1e9f;
+            terr_destination(nd_data.lat,nd_data.lon,track,d,&clat,&clon);
+            for(int o=-1;o<=1;++o) {
+                float e;int kind;
+                terr_destination(clat,clon,track+90.0,corridor*o,&lat,&lon);
+                kind=terr_level_sample(L,lat,lon,&e);
+                if(kind==TERR_NODE_LAND){land=1;if(e>best)best=e;}
+                else if(kind==TERR_NODE_WATER)water=1;
+            }
+            if(land)xpkit_append(j,"%s%d",k?",":"",(int)lrintf(best));
+            else xpkit_append(j,"%s%s",k?",":"",water?"w":"n");
+        }
+        xpkit_append(j,"\"}");
+    }
+    xpkit_append(j,"]");
+}
+
 /* TAWS / GPWS alerts for the FBW PFD (TawsPublisher: L:A32NX_EGPWS_ALERT_#index#_DISCRETE_WORD_1; the
  * A380 warning group reads index 1, both are published): bit 12 PULL UP (red) for the TAWS warning or
  * GPWS modes 1/2, bit 13 TERRAIN (amber) for the TAWS caution. Word 2 stays 0: its bit 15 is the

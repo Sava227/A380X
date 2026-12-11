@@ -33,3 +33,18 @@
   };
   window.__a380AnimationClock = { advance };
 })();
+// Text simvars (2026-12-01): the plugin's state carries "strings" (NAV IDENT:3, the LS ident on the PFD); the bridge
+// keeps a text map for the page's string reads (getString) but takes only numbers from the state, so they are put
+// there on every state the display helper applies. Nothing else changes.
+(() => {
+  const trial = window.__a380xTrial, host = window.__xphfbw;
+  if (!trial || typeof trial.apply !== 'function' || !host || typeof host.setString !== 'function') return;
+  const apply = trial.apply;
+  trial.apply = (state) => {
+    apply(state);
+    const strings = state && state.strings;
+    if (strings && typeof strings === 'object') {
+      for (const [name, value] of Object.entries(strings)) host.setString(name, String(value));
+    }
+  };
+})();

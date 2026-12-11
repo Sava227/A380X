@@ -153,3 +153,4 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; 
 .key:disabled { opacity: .3; }
 .offscreen { position: absolute; inset: 0; background: #000; }
 .stale { position: absolute; inset: 0; background: rgba(0,0,0,.78); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--amber-text); font: 700 22px/1.3 var(--sans); }
+.tile.disabled { opacity: .45; }

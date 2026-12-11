@@ -1450,6 +1450,7 @@ void a380x_fmgc_update(A380XFmgc *g, A380XFlightPlans *fp, const A380XFmgcInputs
             o->discontinuity = 1;
             break;
         }
+        if (in->external_sequencer) break;   /* A380XAFS is the leg sequencer while it runs (a380x_afs_fpln.inc) */
         if (in->nav_engaged) setup_transition(g, r, a, in);
         else { g->arc_active = 0; g->entry_antic_nm = g->entry_arc_nm = 0.0; }
         if (!a380x_fpln_sequence_to(fp, a + 1)) break;

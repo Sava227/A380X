@@ -1,0 +1,16 @@
+[package]
+name = "a380x-wasm-tool"
+description = "Drop tool for the FlyByWire A380X MSFS package: probe the WASM modules, precompile them, import the sounds, install into X-Plane"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "a380x-wasm-tool"
+path = "src/main.rs"
+
+[dependencies]
+msfs-host = { path = "../msfs-host" }
+serde_json.workspace = true
+sha2 = "0.10"
