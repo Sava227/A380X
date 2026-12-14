@@ -262,7 +262,7 @@ static void sim_refs(void)
         "sim/graphics/view/view_x", "sim/graphics/view/view_y", "sim/graphics/view/view_z",
         "sim/flightmodel/position/true_airspeed", "sim/flightmodel/position/indicated_airspeed", "sim/flightmodel/position/y_agl",
         "sim/cockpit2/electrical/APU_N1_percent", "a380x/xp12/apu/flap_open_ratio", "sim/cockpit2/controls/flap_handle_request_ratio",
-        "a380x/xp12/center_right/gear_lever", "a380x/xp12/glareshield/priority" };
+        "a380x/xp12/center_right/gear_lever", "a380x/xp12/glareshield/priority", "sim/operation/sound/engine_volume_ratio" };
     static const char *const fa[] = {
         "sim/flightmodel2/engines/N1_percent", "sim/flightmodel2/engines/N2_percent",
         "sim/cockpit2/engine/indicators/fuel_flow_kg_sec", "sim/flightmodel2/engines/thrust_reverser_deploy_ratio",
@@ -274,6 +274,7 @@ static void sim_refs(void)
     for (i = 0; i < sizeof(f) / sizeof(f[0]); ++i) sim(f[i], xplmType_Float);
     for (i = 0; i < sizeof(fa) / sizeof(fa[0]); ++i) sim(fa[i], xplmType_FloatArray);
     for (i = 0; i < sizeof(ints) / sizeof(ints[0]); ++i) sim(ints[i], xplmType_Int);
+    setf("sim/operation/sound/engine_volume_ratio", -1, 1.0f);   /* X-Plane's engine slider at full */
     cockpit_sound_bind();
 }
 static void engine(int e, float n1, float n2, float ff_kg_s)
@@ -344,15 +345,54 @@ static void test_common(int real)
     camera(0.0f, 1.8f, -27.5f, 0);   /* the captain's seat (CG-relative, aircraft at the origin, heading north) */
     frames(20, 0.05f);
     assert(live(-1, 0) == 0);
-    /* engine 1 lights up: the cockpit hears the interior layers only */
+    /* engine 1 lights up: the cockpit hears the interior layers, and the exterior engine tone (Engine_1_Front_Ext,
+     * outside-only) through the bleed */
     for (i = 0; i <= 200; ++i) { float n2 = 60.0f * (float)i / 200.0f; engine(0, n2 * 0.33f, n2, n2 > 20.0f ? 0.3f : 0.0f); frames(1, 0.1f); }
     inside = live(xplm_AudioInterior, 1); outside = live(xplm_AudioExteriorAircraft, 1);
-    printf("engine 1 idle, cockpit: %d interior loops, %d exterior loops, %d voices\n", inside, outside, fbs.voices);
-    assert(inside > 0 && outside == 0 && fbs.voices == inside);
-    /* the interior layer has no pitch offset: the recorded pitch, ratio exactly 1 */
+    printf("engine 1 idle, cockpit: %d interior loops, %d exterior loops (bleed), %d voices\n", inside, outside, fbs.voices);
+    assert(inside > 0 && (real ? outside > 0 : outside == 1) && fbs.voices == inside + outside);
+    if (!real) {
+        int e, k, checked = 0;
+        /* the bleed voice: low-passed at 2.5 kHz in the cockpit (its own LPF curve is only 11.9 -> 14.9 kHz) */
+        for (i = 0; i < 1024; ++i)
+            if (channel[i].active && channel[i].bus == xplm_AudioExteriorAircraft && channel[i].loop) {
+                MockDsp *lp = dsp_on(&channel[i], 20);
+                assert(lp && !lp->bypass && fabsf(lp->cutoff - FBS_BLEED_LPF_HZ) < 1.0f);
+                printf("exterior engine tone in the cockpit: low-pass %.0f Hz\n", lp->cutoff);
+            }
+        /* make-up: a quiet pack is lifted, each channel at min(gain * make-up, 2) */
+        printf("make-up gain %+.1f dB (pack level %.1f dB)\n", fbs.makeup_db, 10.0 * log10(fbs.level + 1e-20));
+        assert(fbs.makeup_db > 6.0f && fbs.makeup_db <= FS_MAKEUP_MAX_DB + 1e-3f);
+        for (e = 0; e < fbs.pack.nevent; ++e)
+            for (k = 0; k < fbs.pack.event[e].nlayers; ++k) {
+                int l = fbs.pack.event[e].first_layer + k;
+                MockChannel *m = (MockChannel *)fbs.voice[l].ch;
+                float want;
+                if (!m || !m->loop) continue;
+                want = fbs_apply(NULL, l, fbs.pack.event[e].emit, 0) * fbs.makeup;
+                if (want > FBS_GAIN_MAX) want = FBS_GAIN_MAX;
+                assert(fabsf(m->volume - want) <= 0.01f * want + 1e-6f);
+                ++checked;
+            }
+        assert(checked == inside + outside);
+        /* X-Plane's engine slider (and the flyPad's Sounds page) scales the Engine_* events */
+        {
+            float before = 0.0f, after = 0.0f;
+            for (i = 0; i < 1024; ++i) if (channel[i].active && channel[i].loop) before += channel[i].volume;
+            setf("sim/operation/sound/engine_volume_ratio", -1, 0.25f);
+            frames(1, 0.05f);
+            for (i = 0; i < 1024; ++i) if (channel[i].active && channel[i].loop) after += channel[i].volume;
+            printf("engine slider 1.0 -> 0.25: engine voices %.3f -> %.3f\n", before, after);
+            assert(fabsf(after - 0.25f * before) < 0.02f * before);
+            setf("sim/operation/sound/engine_volume_ratio", -1, 1.0f);
+            frames(1, 0.05f);
+        }
+    }
+    /* the interior layer has no pitch offset: the recorded pitch, ratio exactly 1 (the bleed voice follows N1) */
     for (i = 0; i < 1024; ++i) if (channel[i].active && channel[i].loop) assert(channel[i].placed && channel[i].pitch > 0.0f);
     if (!real)
-        for (i = 0; i < 1024; ++i) if (channel[i].active && channel[i].loop) assert(fabsf(channel[i].pitch - 1.0f) < 1e-6f);
+        for (i = 0; i < 1024; ++i)
+            if (channel[i].active && channel[i].loop && channel[i].bus == xplm_AudioInterior) assert(fabsf(channel[i].pitch - 1.0f) < 1e-6f);
     /* outside, 60 m left of engine 1 */
     camera(-85.0f, 2.0f, 0.0f, 1);
     frames(3, 0.05f);
@@ -410,7 +450,7 @@ static void test_common(int real)
         assert(live(xplm_AudioInterior, 1) == before + 1 && fbs.lvars == 0);
         setf("a380x/xp12/elec/bus/ac1_powered", -1, 0.0f); frames(2, 0.05f);
         assert(live(xplm_AudioInterior, 1) == before);
-        /* the exterior voice stopped in the cockpit: its filters are off the channel */
+        /* no filter is left on a stopped channel */
         for (i = 0; i < 512; ++i) if (dsps[i].live) assert(!dsps[i].on || dsps[i].on->active);
         camera(-85.0f, 2.0f, 0.0f, 1);
         frames(3, 0.05f);

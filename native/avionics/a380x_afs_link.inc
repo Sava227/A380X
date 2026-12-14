@@ -43,7 +43,8 @@ static void afsl_update(float dt)
             if (t.magic == A380X_AFS_STATE_MAGIC && t.wire_version == A380X_AFS_WIRE_VERSION
                 && t.state_size == sizeof(A380XAfsStateWire)) {
                 ok = t.initialized != 0;
-            } else if (!afsl.refused_logged) {
+            } else if (!afsl.refused_logged && (t.magic || t.wire_version || t.state_size)) {
+                /* all zeros: A380XAFS has not published its first frame yet (not a mismatch) */
                 char line[200];
                 afsl.refused_logged = 1;
                 snprintf(line, sizeof(line), "A380X: A380XAFS state wire refused (magic 0x%08x version %u size %u, "

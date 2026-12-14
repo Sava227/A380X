@@ -1,4 +1,4 @@
-A380X Trim Panel - X-Plane 12.1+ / macOS Intel and Apple Silicon
+A380X Trim Panel - X-Plane 12.1+ / macOS Intel and Apple Silicon, Windows x64
 
 Scope
 -----
@@ -79,6 +79,8 @@ Build and installation
 ----------------------
 From the xplane-port project, with a fresh staging directory each time:
 python3 native/trim/build.py --sdk build/sdk/SDK --output build/trim-native-NEW
+With MinGW-w64 (x86_64-w64-mingw32-gcc, or --mingw <path>) it also builds
+win_x64/A380XTrim.xpl (static libgcc, XPLM_64.lib + opengl32) and checks its exports.
 PYTHONPATH=tools python3 -m unittest tools/test_trim_cockpit_panel.py
 python3 tools/trim_cockpit_panel.py --aircraft <installed-aircraft-folder>
   --source <pinned-A380_COCKPIT_LOD00.gltf> --stage build/trim-geometry-NEW

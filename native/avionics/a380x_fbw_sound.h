@@ -38,6 +38,7 @@ typedef struct { int src, param, n; float x[FS_MAX_PTS], y[FS_MAX_PTS]; unsigned
 typedef struct {
     int clip, ext, inside, outside, group, att_n, first_curve, ncurves, event, has_filter;
     float vol_db, pitch_cents, att_max, att_x[FS_MAX_ATT], att_y[FS_MAX_ATT];
+    float bleed;   /* an outside-only layer heard from inside at this gain (0: not heard inside) */
     unsigned char att_shape[FS_MAX_ATT];
 } FsLayer;
 typedef struct { int src, op, n, primed; float v[6]; double last; } FsCond;   /* last: chg */
@@ -325,10 +326,13 @@ static float fs_curve_eval(const FsCurve *c, float v) { return fs_points_eval(c-
 static float fs_layer_gain(const FsPack *p, int index, int view_external, double distance)
 {
     const FsLayer *l = &p->layer[index];
-    float gain;
+    float gain, view = 1.0f;
     int k;
-    if (view_external ? !l->outside : !l->inside) return 0.0f;
-    gain = powf(10.0f, l->vol_db / 20.0f);
+    if (view_external ? !l->outside : !l->inside) {
+        if (view_external || !(l->bleed > 0.0f)) return 0.0f;
+        view = l->bleed;
+    }
+    gain = view * powf(10.0f, l->vol_db / 20.0f);
     for (k = 0; k < l->ncurves; ++k) {
         const FsCurve *c = &p->curve[l->first_curve + k];
         if (c->param == FS_P_VOL) {
@@ -341,6 +345,67 @@ static float fs_layer_gain(const FsPack *p, int index, int view_external, double
         gain *= g > 0.0f ? g : 0.0f;
     }
     return isfinite(gain) ? gain : 0.0f;
+}
+/* FlyByWire hears its engines in the cockpit through dedicated interior layers: low rumble only (nearly all of it
+ * below 400 Hz). The fan / whine tone lives in the exterior "Engine_<n>_Front_Ext" events alone, so from the
+ * cockpit it is let through at gain (the player low-passes it); returns the number of layers marked. */
+static int fs_set_engine_bleed(FsPack *p, float gain)
+{
+    int e, k, n = 0;
+    for (e = 0; e < p->nevent; ++e) {
+        const FsEvent *ev = &p->event[e];
+        size_t len = strlen(ev->name);
+        if (strncmp(ev->name, "Engine_", 7) != 0 || len < 10 || strcmp(ev->name + len - 10, "_Front_Ext") != 0) continue;
+        for (k = 0; k < ev->nlayers; ++k) {
+            FsLayer *l = &p->layer[ev->first_layer + k];
+            if (l->outside && !l->inside) { l->bleed = gain; ++n; }
+        }
+    }
+    return n;
+}
+/* RMS (0..1) of a PCM16 clip with its channels averaged: the basis of the pack's own level estimate. */
+static float fs_clip_rms(const unsigned char *data, uint32_t bytes, int channels)
+{
+    uint32_t frames, i;
+    double sum = 0.0;
+    int k;
+    if (!data || channels < 1) return 0.0f;
+    frames = bytes / (2u * (uint32_t)channels);
+    if (!frames) return 0.0f;
+    for (i = 0; i < frames; ++i) {
+        double v = 0.0;
+        for (k = 0; k < channels; ++k) {
+            const unsigned char *b = data + 2u * (i * (uint32_t)channels + (uint32_t)k);
+            v += (double)(int16_t)(uint16_t)(b[0] | b[1] << 8) / 32768.0;
+        }
+        v /= channels;
+        sum += v * v;
+    }
+    return (float)sqrt(sum / frames);
+}
+/* Make-up gain. FlyByWire's Wwise mix is made for MSFS's output chain; played as is through X-Plane it sits
+ * about -33 dBFS at idle (engines about -36) and about -10 dBFS on the takeoff roll. An upward compressor on the
+ * pack's own estimated level lifts it by (knee - level) * (1 - 1 / ratio), at most FS_MAKEUP_MAX_DB, and leaves it
+ * alone above the knee: idle comes up to about -19 dBFS (engines -22), takeoff is unchanged, the order of loudness
+ * is kept. The player applies it to every layer alike, so FlyByWire's balance between sounds stays as made. */
+#define FS_MAKEUP_KNEE_DB (-10.0f)
+#define FS_MAKEUP_RATIO 2.5f
+#define FS_MAKEUP_MAX_DB 14.0f
+static float fs_makeup_db(float level_db)
+{
+    float m;
+    if (!(level_db < FS_MAKEUP_KNEE_DB)) return isnan(level_db) ? FS_MAKEUP_MAX_DB : 0.0f;
+    m = (FS_MAKEUP_KNEE_DB - level_db) * (1.0f - 1.0f / FS_MAKEUP_RATIO);
+    return m > FS_MAKEUP_MAX_DB ? FS_MAKEUP_MAX_DB : m;
+}
+/* Smoothing: down fast when the pack gets louder (no overshoot as the engines spool up), back up slowly. */
+static float fs_makeup_step(float now_db, float target_db, double dt)
+{
+    double tau;
+    if (!isfinite(now_db)) return target_db;
+    if (!(dt > 0.0)) return now_db;
+    tau = target_db < now_db ? 0.15 : 1.5;
+    return now_db + (target_db - now_db) * (float)(1.0 - exp(-dt / tau));
 }
 static float fs_layer_cents(const FsPack *p, int index)
 {

@@ -69,6 +69,24 @@ the layers play unfiltered.
 **Touchdown.** The vertical speed from the frame before `onground_any` rises is held (`latch` source) and picks
 `a380cabtouchhard` (351 ft/min or more) or `medtouch380` (151..350 ft/min), once per touchdown.
 
+**Level (2026-12-13).** FlyByWire's Wwise mix is made for MSFS's master bus. Played 1:1 through X-Plane it
+was measured at about -36 dBFS for the cockpit idle engines (-33 dBFS for the whole pack, -10 dBFS at
+take-off power), and the cockpit engine layers are almost all below 400 Hz, which laptop speakers barely
+reproduce. Nothing was lost in the conversion: no layer has a Wwise make-up gain or bus volume. Three
+changes:
+- **make-up gain:** every frame the player sums `(clip RMS x layer gain)^2` over the playing loops into an
+  estimate of the pack's level, and an upward compressor (`fs_makeup_db`: knee -10 dBFS, ratio 2.5, at most
+  +14 dB) raises quiet states. It rises over 1.5 s and falls over 0.15 s (`fs_makeup_step`). The same gain
+  goes on every layer, so FlyByWire's balance between sounds is kept. The final channel volume
+  (`XPLMSetAudioVolume`, passed to FMOD unclamped) is capped at 2. Cockpit idle engines come out near
+  -22.5 dBFS; take-off is unchanged;
+- **exterior engine bleed:** the outside-only layers of the `Engine_<n>_Front_Ext` events (38 in the pack,
+  `fs_set_engine_bleed`) also play in the cockpit, at 0.5 (-6 dB) and low-passed at 2.5 kHz, so the fan
+  whine is heard on small speakers;
+- **engine slider:** `Engine_*` events follow `sim/operation/sound/engine_volume_ratio`, which the flyPad
+  Sounds page and X-Plane's Sound settings set (X-Plane's own engine sounds are silenced, so that slider
+  did nothing before).
+
 Not ported:
 - the Wwise effect bypasses and Doppler (off, see above);
 - the seat-belt chime (`a380x_aurals` plays it), the cabin crew's landing announcement (flyPad announcements),
@@ -89,6 +107,7 @@ per frame, and at most 128 loops run.
 | `a380x/xp12/sound/interior_engine_volume` | float, rw | -50 ... 50, default 0 (FBW's EFB "interior engine volume") |
 | `a380x/xp12/sound/exterior_volume` | float, rw | -50 ... 50, default 0 (FBW's EFB "exterior volume") |
 | `a380x/xp12/sound/interior_wind_volume` | float, rw | -50 ... 50, default 0 (FBW's EFB "interior wind volume") |
+| `sim/operation/sound/engine_volume_ratio` | float, rw | X-Plane's engine volume, 0 ... 1: scales the `Engine_*` events |
 | `a380x/xp12/sound/fbw_loaded`, `fbw_voices`, `fbw_clicks` | int, ro | pack loaded, loops playing, clicks played |
 | `a380x/xp12/sound/fbw_filters`, `fbw_lvars` | int, ro | voices with an FMOD filter; FlyByWire L:vars answered |
 

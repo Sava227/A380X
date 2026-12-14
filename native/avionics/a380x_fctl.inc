@@ -176,7 +176,9 @@ static int fctl_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, 
     if (k == FCTLC_TOGGLE) {
         fctl.laws_on = !fctl.laws_on;
         if (!fctl.laws_on) fctl_release_artstab();
-        afs_log("FBW laws %s by the crew", fctl.laws_on ? "ON" : "OFF (X-Plane direct controls)");
+        /* also sent by A380XWasm when FlyByWire's own law takes over (and logs so itself) */
+        afs_log("FBW laws %s (a380x/xp12/fbw/toggle)",
+                fctl.laws_on ? "ON" : "OFF in A380XAvionics (A380XWasm's FlyByWire law if loaded, else X-Plane direct controls)");
     } else if (k == FCTLC_STEER_TOGGLE) {
         fctl.steer_on = !fctl.steer_on;
         if (!fctl.steer_on) fctl_release_steering();

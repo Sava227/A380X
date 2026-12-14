@@ -143,7 +143,7 @@ static void test_flight_phases_and_hysteresis(void)
     a380x_flight_phase_init(&state);
     assert(a380x_flight_phase_update(&state, &in, 0.05) == 1);
     in.running_engines = 2;
-    tick(&state, &in, 3.1, 11);
+    tick(&state, &in, 3.1, 2);   /* first engine started: taxi out */
     in.engines_at_takeoff_power = 1;
     assert(a380x_flight_phase_update(&state, &in, 0.05) == 3);
     in.indicated_airspeed = 84.0;
@@ -164,6 +164,42 @@ static void test_flight_phases_and_hysteresis(void)
     assert(a380x_flight_phase_update(&state, &in, 0.05) == 9);
 }
 
+static void test_flight_phase_after_landing(void)
+{
+    /* Phase 11 only after a landing roll (or a rejected take-off above 80 kt); a new flight starts in phase 2. */
+    A380XFlightPhaseState state;
+    A380XFlightPhaseInputs in = {0, 4, 0, 140.0, 30.0, 145.0};
+    a380x_flight_phase_init(&state);
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 9);
+    in.on_ground = 1; in.radio_height_ft = 0.0;
+    tick(&state, &in, 1.1, 10);                       /* touchdown, landing roll above 80 kt */
+    in.indicated_airspeed = 79.0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 10);   /* 80 kt memory hysteresis (77 .. 83 kt) */
+    in.indicated_airspeed = 20.0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 11);   /* taxi in */
+    in.running_engines = 0; in.indicated_airspeed = 0.0;
+    tick(&state, &in, 3.1, 1);                        /* shutdown */
+    in.running_engines = 2;
+    tick(&state, &in, 3.1, 2);                        /* next flight: taxi out */
+    /* rejected take-off below 80 kt: back to taxi out */
+    in.engines_at_takeoff_power = 1; in.indicated_airspeed = 60.0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 3);
+    in.engines_at_takeoff_power = 0; in.indicated_airspeed = 10.0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 2);
+    /* rejected take-off above 80 kt: phase 10, then 11 */
+    in.engines_at_takeoff_power = 1; in.indicated_airspeed = 120.0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 4);   /* below V1 (145 kt) */
+    in.engines_at_takeoff_power = 0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 10);
+    in.indicated_airspeed = 15.0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 11);
+    /* touch and go: take-off power again clears the memory */
+    in.engines_at_takeoff_power = 1;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 3);
+    in.engines_at_takeoff_power = 0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 2);
+}
+
 static void test_flight_phase_without_v1(void)
 {
     /* No FMS V1 (0 / negative / NaN): never "above V1" (FBW FwsFlightPhases). */
@@ -174,7 +210,7 @@ static void test_flight_phase_without_v1(void)
         A380XFlightPhaseInputs in = {1, 2, 0, 0.0, 0.0, 0.0};
         in.configured_v1 = missing[k];
         a380x_flight_phase_init(&state);
-        tick(&state, &in, 3.1, 11);
+        tick(&state, &in, 3.1, 2);   /* first engine started: taxi out */
         in.engines_at_takeoff_power = 1;
         in.indicated_airspeed = 84.0;
         assert(a380x_flight_phase_update(&state, &in, 0.05) == 4);
@@ -205,6 +241,7 @@ int main(void)
     test_d1d2_priority();
     test_flight_phases_and_hysteresis();
     test_flight_phase_without_v1();
+    test_flight_phase_after_landing();
     test_message_text();
     assert_close(a380x_efb_tod_distance_nm(33000.0, 3000.0, 3.0), 94.2, 0.2);
     assert_close(a380x_efb_average_ground_speed(33000.0, 3000.0, 480.0),

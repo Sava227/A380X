@@ -98,6 +98,7 @@ typedef struct {
     A380XMemoryNode above_80;
     A380XMemoryNode above_v1;
     double shutdown_timer;
+    int after_landing;   /* FBW phase-11 memory: set by a landing roll above 80 kt, reset by T.O power / shutdown */
     int phase;
 } A380XFlightPhaseState;
 

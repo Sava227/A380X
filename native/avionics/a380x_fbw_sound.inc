@@ -23,6 +23,13 @@
  *  aircraft. Random-container alternatives (group 1) pick one layer per trigger.
  *  Nothing plays while paused or with the plugin disabled; one-shots never play in replay or in the first
  *  3 s after loading (state is learned silently).
+ *  Level: FlyByWire's mix is made for MSFS and plays far too quietly in X-Plane (cockpit idle about -36 dBFS), so
+ *  every channel gets the same make-up gain from the pack's own estimated level (fs_makeup_db: up to +14 dB when
+ *  quiet, none at takeoff power), capped at 2. The engine fan / whine tone exists only in the exterior
+ *  Engine_<n>_Front_Ext events; from the cockpit it is let through at -6 dB, low-passed at 2.5 kHz
+ *  (fs_set_engine_bleed), since the interior engine layers are rumble below 400 Hz that laptop speakers do not
+ *  reproduce. The Engine_* events follow X-Plane's engine volume (sim/operation/sound/engine_volume_ratio: X-Plane's
+ *  Sound settings and the flyPad's Sounds page), as X-Plane's own engine sounds are silenced.
  * Sources: datarefs, and FlyByWire L:vars read from A380XWasm (wasm_get_lvar; FlyByWire's own trigger variables,
  * e.g. A32NX_ELEC_AC_1_BUS_IS_POWERED) with an X-Plane fallback while the WASM host is absent.
  * Datarefs (a380x/xp12/sound/): fbw_enabled (rw), interior_engine_volume / exterior_volume / interior_wind_volume
@@ -40,8 +47,11 @@
 
 enum { FBS_MAX_VOICES = 128, FBS_ONESHOTS = 32, FBS_PENDING = 32, FBS_SHOTS_PER_FRAME = 4 };
 #define FBS_AUDIBLE 0.0005f
+#define FBS_BLEED 0.5f              /* exterior engine tone heard from the cockpit: -6 dB ... */
+#define FBS_BLEED_LPF_HZ 2500.0f    /* ... and low-passed */
+#define FBS_GAIN_MAX 2.0f           /* a few FBW layers carry +18 dB; keep the bus out of hard clipping */
 
-typedef struct { unsigned char *file; const unsigned char *data; uint32_t bytes; int channels, rate; } FbsClip;
+typedef struct { unsigned char *file; const unsigned char *data; uint32_t bytes; int channels, rate; float rms; } FbsClip;
 typedef struct {
     FMOD_CHANNEL *ch; unsigned gen; float quiet; int done;   /* done: a one-time layer played */
     A380XFmodDsp *lp, *hp;                                    /* filter pair of a looping layer (kept for the slot) */
@@ -63,6 +73,11 @@ static struct {
     int pending[FBS_PENDING], npending;
     int loaded, enabled, voices, clicks, unresolved, next_shot, filters, lvars;
     float int_volume, ext_volume, wind_volume;
+    float makeup_db, makeup;             /* make-up gain (fs_makeup_db), smoothed; linear */
+    float engine_volume;                 /* X-Plane's engine volume ratio, applied to the Engine_* events */
+    double level;                        /* this frame's estimated pack power (sum of (clip rms * gain)^2) */
+    unsigned char engine_event[FS_MAX_EVENT];
+    XPLMDataRef engine_volume_ref;
     double since_load, clock, retry_at;
     XPLMDataRef out[9];
     unsigned rng;
@@ -142,7 +157,7 @@ static FMOD_CHANNEL *fbs_play(FbsVoice *v, unsigned slot, int l, int loop)
                              layer->ext ? xplm_AudioExteriorAircraft : xplm_AudioInterior, fbs_done,
                              (void *)(((uintptr_t)v->gen << 12) | (uintptr_t)slot));
     a380x_sound_no_doppler(v->ch);
-    if (v->ch && loop && layer->has_filter) {
+    if (v->ch && loop && (layer->has_filter || layer->bleed > 0.0f)) {
         if (!v->lp) v->lp = a380x_fmod_filter_new(v->ch, 0);
         if (!v->hp) v->hp = a380x_fmod_filter_new(v->ch, 1);
         if (v->lp && v->hp && a380x_fmod_filter_attach(v->ch, v->lp)) {
@@ -159,16 +174,19 @@ static void fbs_filter_set(A380XFmodDsp *dsp, float *now, float hz)
     a380x_fmod_filter_set(dsp, hz);
     *now = hz > 0.0f ? hz : 0.0f;
 }
-static int fbs_filter_update(FbsVoice *v, int l)
+static int fbs_filter_update(FbsVoice *v, int l, int external)
 {
-    float lpf, hpf;
+    float lpf, hpf, lp_hz;
     if (!v->fch || v->fch != v->ch) return 0;
     fs_layer_filter(&fbs.pack, l, &lpf, &hpf);
-    fbs_filter_set(v->lp, &v->lp_hz, lpf >= 0.5f ? fs_wwise_cutoff_hz(lpf) : 0.0f);
+    lp_hz = lpf >= 0.5f ? fs_wwise_cutoff_hz(lpf) : 0.0f;
+    if (!external && fbs.pack.layer[l].bleed > 0.0f && !(lp_hz > 0.0f && lp_hz < FBS_BLEED_LPF_HZ)) lp_hz = FBS_BLEED_LPF_HZ;
+    fbs_filter_set(v->lp, &v->lp_hz, lp_hz);
     fbs_filter_set(v->hp, &v->hp_hz, hpf >= 0.5f ? fs_wwise_cutoff_hz(100.0f - hpf) : 0.0f);
     return 1;
 }
-/* Volume, pitch and position of a playing channel; returns the gain. */
+/* Volume, pitch and position of a playing channel; returns the pack's own gain (before make-up and the user's
+ * engine volume: what decides starting / stopping and the level estimate). */
 static float fbs_apply(FMOD_CHANNEL *ch, int l, const float at_cg[3], int external)
 {
     const FsLayer *layer = &fbs.pack.layer[l];
@@ -184,11 +202,14 @@ static float fbs_apply(FMOD_CHANNEL *ch, int l, const float at_cg[3], int extern
         }
     }
     gain = fs_layer_gain(&fbs.pack, l, external, distance);
-    if (gain > 2.0f) gain = 2.0f;   /* a few FBW layers carry +18 dB; keep the bus out of hard clipping */
+    if (gain > FBS_GAIN_MAX) gain = FBS_GAIN_MAX;
     if (ch) {
+        float out = gain * fbs.makeup;
+        if (out > FBS_GAIN_MAX) out = FBS_GAIN_MAX;
+        if (fbs.engine_event[layer->event]) out *= fbs.engine_volume;
         /* a pitch ratio for FMOD setPitch (cents clamped to +-4800: 1/16 .. 16), relative to the clip's own rate */
         pitch = powf(2.0f, fs_layer_cents(&fbs.pack, l) / 1200.0f);
-        XPLMSetAudioVolume(ch, gain);
+        XPLMSetAudioVolume(ch, isfinite(out) && out > 0.0f ? out : 0.0f);
         if (isfinite(pitch) && pitch > 0.0f) XPLMSetAudioPitch(ch, pitch);
     }
     return gain;
@@ -376,13 +397,16 @@ static void fbs_reset_state(void)
     for (i = 0; i < FS_MAX_LAYER; ++i) fbs.voice[i].done = 0;
     fbs.npending = 0;
     fbs.since_load = 0.0;
+    fbs.makeup_db = NAN;   /* the first frame takes the target directly */
+    fbs.makeup = 1.0f;
+    fbs.level = 0.0;
 }
 static void fbs_start(void)
 {
-    char root[1024], path[1300], line[256];
+    char root[1024], path[1300], line[512];
     char *text;
     long length;
-    int i, clips = 0;
+    int i, clips = 0, bleed;
     cockpit_sound_bind();
     if (!fbs.out[0]) { fbs.enabled = 1; fbs.int_volume = fbs.ext_volume = fbs.wind_volume = 0.0f; fbs.rng = 0x2380u; }
     fbs_register();
@@ -403,9 +427,15 @@ static void fbs_start(void)
         FbsClip *c = &fbs.clip[i];
         snprintf(path, sizeof(path), "%s/sounds/fbw/%s", root, fbs.pack.clip[i].file);
         c->file = fbs_read_file(path, 12000000, &length);
-        if (c->file && fs_parse_wav(c->file, (size_t)length, &c->data, &c->bytes, &c->channels, &c->rate)) ++clips;
-        else { free(c->file); memset(c, 0, sizeof(*c)); }
+        if (c->file && fs_parse_wav(c->file, (size_t)length, &c->data, &c->bytes, &c->channels, &c->rate)) {
+            c->rms = fs_clip_rms(c->data, c->bytes, c->channels);
+            ++clips;
+        } else { free(c->file); memset(c, 0, sizeof(*c)); }
     }
+    bleed = fs_set_engine_bleed(&fbs.pack, FBS_BLEED);
+    for (i = 0; i < fbs.pack.nevent; ++i) fbs.engine_event[i] = strncmp(fbs.pack.event[i].name, "Engine_", 7) == 0;
+    fbs.engine_volume_ref = XPLMFindDataRef("sim/operation/sound/engine_volume_ratio");
+    fbs.engine_volume = 1.0f;
     for (i = 0; i < fbs.pack.nsrc; ++i) {
         const FsSource *s = &fbs.pack.src[i];
         fbs.src_ref[i] = s->kind == FS_SRC_DREF ? XPLMFindDataRef(s->ref) : NULL;
@@ -415,9 +445,11 @@ static void fbs_start(void)
     fbs_bind_controls();
     fbs_reset_state();
     snprintf(line, sizeof(line), "A380X FBW sounds: %d events, %d layers, %d/%d clips, %d controls (%d not found yet); "
-             "pitch as FMOD ratio, Doppler %s, Wwise LPF/HPF as FMOD filters when available\n", fbs.pack.nevent,
+             "pitch as FMOD ratio, Doppler %s, Wwise LPF/HPF as FMOD filters when available; make-up gain up to "
+             "+%.0f dB, %d exterior engine layers heard in the cockpit, engine volume %s\n", fbs.pack.nevent,
              fbs.pack.nlayer, clips, fbs.pack.nclip, fbs.pack.nctrl, fbs.unresolved,
-             a380x_fmod_doppler_fn() ? "off" : "control not found (FMOD default)");
+             a380x_fmod_doppler_fn() ? "off" : "control not found (FMOD default)", (double)FS_MAKEUP_MAX_DB, bleed,
+             fbs.engine_volume_ref ? "from X-Plane's engine slider" : "fixed (engine_volume_ratio not found)");
     XPLMDebugString(line);
 }
 static void fbs_stop(void)
@@ -447,6 +479,11 @@ static void fbs_update(float dt)
     allowed = !replay && fbs.since_load > 3.0;
     external = cockpit_sound_value(CS_VIEW_EXTERNAL) != 0.0;
     fbs_pose_update();
+    if (fbs.engine_volume_ref) {
+        float r = XPLMGetDataf(fbs.engine_volume_ref);
+        fbs.engine_volume = isfinite(r) ? (r < 0.0f ? 0.0f : r > 1.0f ? 1.0f : r) : 1.0f;
+    }
+    fbs.level = 0.0;
 
     fbs.lvars = 0;
     for (i = 0; i < fbs.pack.nsrc; ++i) {
@@ -491,7 +528,8 @@ static void fbs_update(float dt)
                     v->quiet = gain < FBS_AUDIBLE ? v->quiet + dt : 0.0f;
                     if (gain <= 0.0f || v->quiet > 0.5f) { fbs_voice_stop(v); continue; }
                 }
-                fbs.filters += fbs_filter_update(v, l);
+                fbs.filters += fbs_filter_update(v, l, external);
+                fbs.level += (double)(fbs.clip[fbs.pack.layer[l].clip].rms * gain) * (fbs.clip[fbs.pack.layer[l].clip].rms * gain);
                 ++voices;
                 continue;
             }
@@ -500,10 +538,18 @@ static void fbs_update(float dt)
             gain = fbs_apply(NULL, l, at, external);
             if (!loop) { v->done = 1; if (!allowed) continue; }   /* a start transient at load is not heard */
             if (gain < FBS_AUDIBLE * 2.0f) continue;
-            if (fbs_play(v, (unsigned)l, l, loop)) { fbs_apply(v->ch, l, at, external); fbs.filters += fbs_filter_update(v, l); ++voices; }
+            if (fbs_play(v, (unsigned)l, l, loop)) {
+                fbs_apply(v->ch, l, at, external);
+                fbs.filters += fbs_filter_update(v, l, external);
+                fbs.level += (double)(fbs.clip[fbs.pack.layer[l].clip].rms * gain) * (fbs.clip[fbs.pack.layer[l].clip].rms * gain);
+                ++voices;
+            }
         }
     }
     fbs.voices = voices;
+    /* make-up gain for the next frame, from what plays now (one-shots excluded: they come and go) */
+    fbs.makeup_db = fs_makeup_step(fbs.makeup_db, fs_makeup_db(fbs.level > 1e-12 ? (float)(10.0 * log10(fbs.level)) : -120.0f), dt);
+    fbs.makeup = powf(10.0f, fbs.makeup_db / 20.0f);
 
     if (!allowed) { fbs.npending = 0; return; }
     for (i = 0; i < act.nfire && shots < FBS_SHOTS_PER_FRAME; ++i) {

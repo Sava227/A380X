@@ -15,7 +15,12 @@
 #include <stdio.h>
 #include <string.h>
 #ifndef A380X_TRIM_TEST
+#if defined(IBM) && IBM
+#include <windows.h>
+#include <GL/gl.h>
+#else
 #include <OpenGL/gl.h>
+#endif
 #endif
 
 #include "../avionics/a380x_wasm_link.h"
@@ -64,7 +69,7 @@ static const char *raw_names[]={
     "sim/aircraft/controls/acf_elev_trim_time", "sim/flightmodel2/wing/elevator1_deg",
     "sim/flightmodel/position/phi", "sim/flightmodel/forces/g_nrml",
     "sim/flightmodel/position/indicated_airspeed", "sim/flightmodel/position/y_agl",
-    "sim/cockpit2/controls/flap_ratio", "sim/operation/override/override_control_surfaces",
+    "sim/cockpit2/controls/flap_handle_request_ratio", "sim/operation/override/override_control_surfaces",
     "sim/cockpit2/autopilot/servos_on", "sim/operation/misc/frame_rate_period"
 };
 enum { OUT_PITCH_SWITCH, OUT_RUDDER_KNOB, OUT_RESET_PRESS, OUT_PITCH, OUT_RUDDER,

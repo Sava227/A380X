@@ -67,7 +67,7 @@ enum { AFS_FPLN_AUTO = 0, AFS_FPLN_NATIVE = 1, AFS_FPLN_XPLANE = 2 };
     X("sim/flightmodel/position/R",                                   DR_R)          /* [XP] deg/s */ \
     X("sim/flightmodel/failures/onground_any",                        DR_ON_GROUND)  /* [XP] */ \
     X("sim/flightmodel/weight/m_total",                               DR_MASS)       /* [XP] kg */ \
-    X("sim/cockpit2/controls/flap_ratio",                             DR_FLAP_HANDLE) /* [XP] 0..1 */ \
+    X("sim/cockpit2/controls/flap_handle_request_ratio",              DR_FLAP_HANDLE) /* [XP] 0..1 */ \
     X("sim/cockpit2/controls/gear_handle_down",                       DR_GEAR_DOWN)  /* [XP] */ \
     X("sim/flightmodel/engine/ENGN_N1_",                              DR_N1)         /* [XP] float[16] % */ \
     X("sim/flightmodel/engine/ENGN_running",                          DR_ENG_RUNNING) /* [XP] int[16] */ \

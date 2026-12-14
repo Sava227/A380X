@@ -293,6 +293,55 @@ static void test_wav(void)
     assert(!fs_parse_wav(b, sizeof(b), &data, &bytes, &channels, &rate));
 }
 
+/* Level: the exterior engine tone heard from the cockpit (bleed), clip RMS, the make-up gain and its smoothing. */
+static void test_level(void)
+{
+    static FsPack p;
+    static const char *text0 =
+        "A380X-FBW-SOUND 2\n"
+        "SRC N1_0 dref sim/flightmodel2/engines/N1_percent 0 1\n"
+        "CLIP clips/a.wav 1 48000 1\n"
+        "EVENT Engine_2_Front_Ext while engines\nCOND N1_0 gt 0.05\n"
+        "LAYER 0 -6 0 1 0 1 300 0\nLAYER 0 -6 0 1 1 1 300 0\nEND\n"
+        "EVENT Engine_2_Rear while engines\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 1 0 1 300 0\nEND\n"
+        "EVENT apuwhineext while apu\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 1 0 1 300 0\nEND\n"
+        "EVENT Engine_2_Front while engines\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 0 1 0 300 0\nEND\n";
+    char *text = strdup(text0);
+    unsigned char pcm[8];
+    float full = powf(10.0f, -6.0f / 20.0f), m;
+    assert(fs_parse(&p, text));
+    /* before: an outside-only layer is silent from the cockpit */
+    assert(fs_layer_gain(&p, 0, 0, -1.0) == 0.0f && fs_layer_gain(&p, 0, 1, -1.0) > 0.0f);
+    /* only Engine_<n>_Front_Ext's outside-only layers are marked; heard inside at the bleed gain, outside unchanged */
+    assert(fs_set_engine_bleed(&p, 0.5f) == 1);
+    assert(p.layer[0].bleed == 0.5f && p.layer[1].bleed == 0.0f && p.layer[2].bleed == 0.0f && p.layer[3].bleed == 0.0f);
+    assert(fabsf(fs_layer_gain(&p, 0, 0, -1.0) - 0.5f * full) < 1e-5f && fabsf(fs_layer_gain(&p, 0, 1, -1.0) - full) < 1e-5f);
+    assert(fabsf(fs_layer_gain(&p, 1, 0, -1.0) - full) < 1e-5f);                  /* inside and outside: as before */
+    assert(fs_layer_gain(&p, 2, 0, -1.0) == 0.0f && fs_layer_gain(&p, 3, 0, -1.0) == 0.0f);   /* rear, APU: not let in */
+    assert(fs_layer_gain(&p, 4, 1, -1.0) == 0.0f);                                  /* inside-only stays inside */
+    /* clip RMS: channels averaged (+0.5 / -0.5 full scale in opposite channels cancel; a square wave of 0.5 is 0.5) */
+    pcm[0] = 0x00; pcm[1] = 0x40; pcm[2] = 0x00; pcm[3] = 0xC0; pcm[4] = 0x00; pcm[5] = 0x40; pcm[6] = 0x00; pcm[7] = 0xC0;
+    assert(fs_clip_rms(pcm, 8, 2) == 0.0f);
+    assert(fabsf(fs_clip_rms(pcm, 8, 1) - 0.5f) < 1e-6f);
+    assert(fs_clip_rms(NULL, 8, 1) == 0.0f && fs_clip_rms(pcm, 1, 1) == 0.0f);
+    /* make-up: (knee - level) * (1 - 1 / ratio), capped; nothing at or above the knee */
+    assert(fs_makeup_db(FS_MAKEUP_KNEE_DB) == 0.0f && fs_makeup_db(0.0f) == 0.0f);
+    assert(fabsf(fs_makeup_db(-32.5f) - 13.5f) < 1e-4f);   /* cockpit idle (measured pack level) */
+    assert(fabsf(fs_makeup_db(-18.8f) - 5.28f) < 1e-3f);   /* cruise */
+    assert(fs_makeup_db(-120.0f) == FS_MAKEUP_MAX_DB && fs_makeup_db(NAN) == FS_MAKEUP_MAX_DB);
+    /* the louder the pack, the louder the result (no inversion) */
+    for (m = -60.0f; m < 0.0f; m += 0.5f) assert(m + fs_makeup_db(m) < m + 0.5f + fs_makeup_db(m + 0.5f));
+    /* smoothing: first value taken directly, down fast (0.15 s), up slowly (1.5 s) */
+    assert(fs_makeup_step(NAN, 12.0f, 0.05) == 12.0f && fs_makeup_step(12.0f, 0.0f, 0.0) == 12.0f);
+    m = 12.0f;
+    { int i; for (i = 0; i < 10; ++i) m = fs_makeup_step(m, 0.0f, 0.05); }   /* 0.5 s */
+    assert(m < 0.5f);
+    m = 0.0f;
+    { int i; for (i = 0; i < 10; ++i) m = fs_makeup_step(m, 12.0f, 0.05); }  /* 0.5 s */
+    assert(m > 2.5f && m < 4.0f);
+    free(text);
+}
+
 static void test_real(const char *path)
 {
     static FsPack p;
@@ -349,9 +398,10 @@ int main(int argc, char **argv)
     test_touchdown();
     test_shapes_and_errors();
     test_wav();
+    test_level();
     if (argc > 1) test_real(argv[1]);
     puts("FBW sound core: pack parsing (v1, v2), curves (Wwise shapes), WAV, while / enter / detent / chg triggers, "
          "derivative, L:var fallback, sum, abs, spool idle learning, touchdown latch, LPF / HPF sums and cutoffs, view and distance gain, "
-         "settings, dataref clicks passed");
+         "settings, dataref clicks, exterior engine bleed, clip RMS, make-up gain and smoothing passed");
     return 0;
 }

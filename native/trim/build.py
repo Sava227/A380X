@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Build/test an independent staged universal Mac trim module; never installs it."""
+"""Build/test an independent staged universal Mac trim module (and, with MinGW-w64, win_x64/A380XTrim.xpl);
+never installs it."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 
 HERE=Path(__file__).resolve().parent
@@ -12,6 +14,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--sdk',required=True,type=Path)
     p.add_argument('--output',required=True,type=Path)
+    p.add_argument('--mingw',default=shutil.which('x86_64-w64-mingw32-gcc') or '/opt/homebrew/bin/x86_64-w64-mingw32-gcc',
+                   help='MinGW-w64 gcc for the Windows build (skipped when missing)')
     a=p.parse_args();out=a.output.resolve();sdk=a.sdk.resolve()
     if out.exists():p.error('Choose a fresh staging directory')
     out.mkdir(parents=True)
@@ -36,8 +40,22 @@ def main():
          '-framework','OpenGL','-Wl,-install_name,A380XTrim.xpl','-o',binary])
     run(['codesign','--force','--sign','-',binary]);run(['codesign','--verify','--strict',binary])
     archs=run(['lipo','-archs',binary]);assert set(archs.split())=={'arm64','x86_64'}
+    win=None;win_dlls=[]
+    if a.mingw and Path(a.mingw).exists():
+        (out/'win_x64').mkdir()
+        win=out/'win_x64'/'A380XTrim.xpl'
+        run([a.mingw,*flags,'-DIBM=1',*[f'-DXPLM{v}=1' for v in (200,210,300,301,302,303,400,410)],'-I',sdk/'CHeaders/XPLM',
+             '-shared',HERE/'trim.c',HERE/'plugin.c',sdk/'Libraries/Win/XPLM_64.lib','-lopengl32','-static-libgcc','-lm',
+             '-Wl,--exclude-all-symbols','-o',win])
+        objdump=Path(a.mingw).with_name(Path(a.mingw).name.replace('gcc','objdump'))
+        if objdump.exists():
+            pe=run([objdump,'-p',win])
+            for sym in ('XPluginStart','XPluginStop','XPluginEnable','XPluginDisable','XPluginReceiveMessage'):assert sym in pe,sym
+            win_dlls=sorted({l.split(':',1)[1].strip() for l in pe.splitlines() if 'DLL Name:' in l})
+    else:print('MinGW not found: Windows binary skipped')
     report=dict(format=1,staged_only=True,simulator_tested=False,minimum_xplane='12.1.0',
         test=test,adapter_test=adapter_test,architectures=archs.split(),sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        windows=dict(file='win_x64/A380XTrim.xpl',sha256=hashlib.sha256(win.read_bytes()).hexdigest(),dependencies=win_dlls) if win else None,
         source_hashes={n:hashlib.sha256((HERE/n).read_bytes()).hexdigest()
                        for n in ('trim.h','trim.c','plugin.c','test_trim.c','test_plugin.c','build.py')},commands=evidence)
     (out/'build-report.json').write_text(json.dumps(report,indent=2)+'\n')

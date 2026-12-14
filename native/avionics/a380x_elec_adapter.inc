@@ -83,9 +83,9 @@ static const char *const eln_raw_names[ENR_COUNT] = {
     "sim/cockpit2/switches/taxi_light_on",
     "sim/cockpit2/oxygen/actuators/o2_valve_on",
     "sim/cockpit2/bleedair/actuators/apu_bleed",
-    "sim/cockpit2/controls/parking_brake_ratio",
-    "sim/cockpit2/controls/flap_ratio",
-    "sim/flightmodel2/controls/flap_handle_deploy_ratio",
+    "sim/flightmodel/controls/parkbrake",                  /* X-Plane 12: parking_brake_ratio is replaced */
+    "sim/cockpit2/controls/flap_handle_request_ratio",   /* X-Plane 12 name of controls/flap_ratio */
+    "sim/cockpit2/controls/flap_system_deploy_ratio",    /* X-Plane 12 name of flightmodel2/controls/flap_handle_deploy_ratio */
     "sim/cockpit2/controls/speedbrake_ratio",
     "sim/cockpit2/controls/rudder_trim",
     "sim/cockpit2/EFIS/EFIS_terrain_on",

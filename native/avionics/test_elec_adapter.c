@@ -371,7 +371,7 @@ static void test_hardware_failures_pause(void)
     {
         MockRef *gen = raw("sim/cockpit2/switches/generic_lights_switch"), *ground = raw("sim/flightmodel/failures/onground_any");
         MockRef *rwy = new_ref("a380x/xp12/cockpit/rwy_turn_off"), *wing = new_ref("a380x/xp12/cockpit/wing_lt"),
-                *logo = new_ref("a380x/xp12/cockpit/logo_lt"), *flaps = raw("sim/cockpit2/controls/flap_ratio");
+                *logo = new_ref("a380x/xp12/cockpit/logo_lt"), *flaps = raw("sim/cockpit2/controls/flap_handle_request_ratio");
         double was_ground = ground->value, was_flaps = flaps->value;
         int was_ext = elec_io.ext_connected;   /* airborne for a moment unplugs ground power */
         frames(0.1f);

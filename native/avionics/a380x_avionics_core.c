@@ -200,9 +200,13 @@ int a380x_flight_phase_update(A380XFlightPhaseState *state,
                              !has_v1 || in->indicated_airspeed < v1 - 3.0);
     if (!one_engine && grounded) {
         state->shutdown_timer += dt;
+        state->after_landing = 0;   /* the next engine start is a new flight (phase 2) */
         state->phase = state->shutdown_timer >= 300.0 ? 12 : 1;
     } else {
         state->shutdown_timer = 0.0;
+        /* FBW FwsFlightPhases: phase 11 (taxi in) only after phase 10 (a landing roll, or a rejected take-off above
+         * 80 kt); take-off power on the ground starts a new take-off. Without it, taxi out reads as phase 11. */
+        if (grounded && in->engines_at_takeoff_power) state->after_landing = 0;
         if (grounded && in->engines_at_takeoff_power && !above_80) state->phase = 3;
         else if (grounded && in->engines_at_takeoff_power && above_80 && !above_v1) state->phase = 4;
         else if (grounded && in->engines_at_takeoff_power && above_v1) state->phase = 5;
@@ -210,8 +214,8 @@ int a380x_flight_phase_update(A380XFlightPhaseState *state,
         else if (!grounded && in->engines_at_takeoff_power && in->radio_height_ft < 1500.0) state->phase = 7;
         else if (!grounded && in->radio_height_ft > 800.0) state->phase = 8;
         else if (!grounded) state->phase = 9;
-        else if (grounded && above_80) state->phase = 10;
-        else if (grounded && one_engine) state->phase = 11;
+        else if (grounded && above_80) { state->phase = 10; state->after_landing = 1; }
+        else if (grounded && one_engine) state->phase = state->after_landing ? 11 : 2;
         else state->phase = 2;
     }
     return state->phase;

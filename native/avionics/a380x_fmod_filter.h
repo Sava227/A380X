@@ -15,8 +15,10 @@
  */
 #ifndef A380X_FMOD_FILTER_H
 #define A380X_FMOD_FILTER_H
+#include <stdio.h>
 #include <string.h>
 #include "XPLMSound.h"
+#include "XPLMUtilities.h"
 #if IBM
 #include <windows.h>
 #else
@@ -74,15 +76,23 @@ static int a380x_ff_resolve(void)
 }
 #undef A380X_FF_LOAD
 
-/* 1 when the filters work (looked up once, with the first channel the plugin plays). */
+/* 1 when the filters work (looked up once, with the first filtered channel the plugin plays; logged once). */
 static int a380x_fmod_filters_ready(FMOD_CHANNEL *channel)
 {
     int type;
+    char line[200];
     if (a380x_ff.looked) return a380x_ff.ok;
     if (!channel) return 0;
     a380x_ff.looked = 1;
     a380x_ff.lp_type = a380x_ff.hp_type = -1;
-    if (!a380x_ff_resolve() || a380x_ff.get_system(channel, &a380x_ff.system) != 0 || !a380x_ff.system) return 0;
+    if (!a380x_ff_resolve()) {
+        XPLMDebugString("A380X sound: FMOD filters off (X-Plane's FMOD C API not found): Wwise LPF / HPF not applied\n");
+        return 0;
+    }
+    if (a380x_ff.get_system(channel, &a380x_ff.system) != 0 || !a380x_ff.system) {
+        XPLMDebugString("A380X sound: FMOD filters off (no FMOD system behind the channel): Wwise LPF / HPF not applied\n");
+        return 0;
+    }
     for (type = 1; type < 64 && (a380x_ff.lp_type < 0 || a380x_ff.hp_type < 0); ++type) {
         A380XFmodDsp *dsp = NULL;
         char name[64];
@@ -96,6 +106,13 @@ static int a380x_fmod_filters_ready(FMOD_CHANNEL *channel)
         a380x_ff.release(dsp);
     }
     a380x_ff.ok = a380x_ff.lp_type > 0 && a380x_ff.hp_type > 0;
+    if (a380x_ff.ok)
+        snprintf(line, sizeof(line), "A380X sound: FMOD filters ready (Lowpass Simple type %d, Highpass Simple type %d)\n",
+                 a380x_ff.lp_type, a380x_ff.hp_type);
+    else
+        snprintf(line, sizeof(line), "A380X sound: FMOD filters off (DSP types missing: lowpass %d, highpass %d): "
+                 "Wwise LPF / HPF not applied\n", a380x_ff.lp_type, a380x_ff.hp_type);
+    XPLMDebugString(line);
     return a380x_ff.ok;
 }
 /* 1 when the channel belongs to the FMOD system the filters are made on. */
