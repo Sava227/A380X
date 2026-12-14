@@ -37,7 +37,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>A380X Installer</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>2.1</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -58,7 +58,8 @@ A380X for X-Plane 12 - installer (FlightCore Simulations)
 3. Start X-Plane and pick the A380X.
 
 Later, open the installer again:
-- Update downloads only what changed on GitHub; Repair checks every file and fixes broken ones;
+- Update downloads only what changed on GitHub (it also updates an A380X installed by hand, without
+  downloading it all again); Repair checks every file and fixes broken ones;
   Reinstall installs everything again; Uninstall removes the A380X (your own liveries stay).
 - The Liveries tab chooses which liveries to install and adds your own.
 TXT

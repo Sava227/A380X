@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * A380X Installer for Windows (FlightCore Simulations), Win32. Same engine and tabs as the Mac app:
- *   Aircraft  X-Plane 12 folder, installed / latest version, Install-Update / Repair / Reinstall / Uninstall,
+ *   Aircraft  X-Plane 12 folder, installed / latest version, Install / Update / Repair / Reinstall / Uninstall,
  *             progress and an activity log
  *   Liveries  GitHub liveries to install (check boxes), the user's own liveries, add / recycle / open folder
  *   Help      what each button does, links
@@ -29,7 +29,7 @@
 int a3i_win_recycle(const char *path);   /* a3i_win.c */
 
 enum {
-    ID_TABS = 100, ID_FOLDER, ID_BROWSE, ID_SHOW, ID_PRIMARY, ID_REPAIR, ID_REINSTALL, ID_UNINSTALL, ID_CANCEL,
+    ID_TABS = 100, ID_FOLDER, ID_BROWSE, ID_SHOW, ID_INSTALL, ID_UPDATE, ID_REPAIR, ID_REINSTALL, ID_UNINSTALL, ID_CANCEL,
     ID_LIST, ID_ADD, ID_TRASH, ID_OPEN, ID_REFRESH, ID_APPLY, ID_GITHUB, ID_ISSUES, ID_TIMER = 1
 };
 #define WM_INFO (WM_APP + 1)
@@ -46,7 +46,7 @@ static HWND window, tabs;
 static HWND pages[3][32];
 static int page_count[3], current_tab;
 static HWND folder_box, browse_button, show_button, installed_value, latest_value, badge_value, location_value;
-static HWND primary_button, repair_button, reinstall_button, uninstall_button, cancel_button, bar, status_value, detail_value, log_edit;
+static HWND install_button, update_button, repair_button, reinstall_button, uninstall_button, cancel_button, bar, status_value, detail_value, log_edit;
 static HWND list, add_button, trash_button, open_button, refresh_button, apply_button, help_edit;
 static HWND secondary[16];
 static int secondary_count;
@@ -268,8 +268,11 @@ static void update_buttons(void)
     int usable = state == A3I_TARGET_NEW || state == A3I_TARGET_OURS || state == A3I_TARGET_FOREIGN;
     int ours = state == A3I_TARGET_OURS, pending = pending_changes(), selected = ListView_GetNextItem(list, -1, LVNI_SELECTED);
     wchar_t apply[64];
-    SetWindowTextW(primary_button, ours ? L"Update" : L"Install");
-    EnableWindow(primary_button, !busy && usable);
+    EnableWindow(install_button, !busy && state == A3I_TARGET_NEW);
+    EnableWindow(update_button, !busy && (ours || state == A3I_TARGET_FOREIGN));
+    /* the highlighted button: Install for a new folder, Update otherwise */
+    SendMessageW(install_button, BM_SETSTYLE, state == A3I_TARGET_NEW ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
+    SendMessageW(update_button, BM_SETSTYLE, state == A3I_TARGET_NEW ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON, TRUE);
     EnableWindow(repair_button, !busy && ours);
     EnableWindow(reinstall_button, !busy && (ours || state == A3I_TARGET_FOREIGN));
     EnableWindow(uninstall_button, !busy && ours);
@@ -336,7 +339,7 @@ static void apply_info(A3iInfo *fresh)
         snprintf(text, sizeof(text), "Version %.7s - %s - %s%s", info->installed, info->installed_date, size,
                  info->installed_complete ? "" : " - unfinished: press Update");
         break;
-    case A3I_TARGET_FOREIGN: snprintf(text, sizeof(text), "An A380X-XP12 folder not made by this installer (Install updates it)"); break;
+    case A3I_TARGET_FOREIGN: snprintf(text, sizeof(text), "An A380X-XP12 folder not made by this installer: press Update"); break;
     case A3I_TARGET_LINK: snprintf(text, sizeof(text), "Aircraft\\A380X-XP12 is a link to another folder: rename or remove it first"); break;
     case A3I_TARGET_BAD_XP: snprintf(text, sizeof(text), "This is not an X-Plane 12 folder"); break;
     default: snprintf(text, sizeof(text), "Not installed"); break;
@@ -378,7 +381,7 @@ static void apply_info(A3iInfo *fresh)
                      info->online ? "A new version is available: press Update." : "Installed. Connect to the internet to look for updates.");
             break;
         case A3I_TARGET_NEW: set_text(status_value, "Ready to install: press Install to download the A380X (about 2.5 GB)."); break;
-        case A3I_TARGET_FOREIGN: set_text(status_value, "An A380X-XP12 folder is there already: Install updates it to the latest version."); break;
+        case A3I_TARGET_FOREIGN: set_text(status_value, "An A380X-XP12 folder is there already: press Update to bring it to the latest version (only what changed is downloaded)."); break;
         case A3I_TARGET_LINK: set_text(status_value, "Aircraft\\A380X-XP12 is a link: the installer will not write into it."); break;
         default: set_text(status_value, "Choose your X-Plane 12 folder."); break;
         }
@@ -580,10 +583,12 @@ static void command(int id)
         if (target[0] && a3i_is_dir(target)) open_path(target);
         else { selected_folder(target, sizeof(target)); if (target[0]) open_path(target); }
         break;
-    case ID_PRIMARY:
+    case ID_INSTALL: run(A3I_MODE_UPDATE); break;
+    case ID_UPDATE:
         if (info && info->state == A3I_TARGET_FOREIGN &&
-            !ask(L"A380X-XP12 already exists", L"A folder called A380X-XP12 already exists. Its A380X files will be replaced by the "
-                 L"latest ones from GitHub; your own extra files stay.\n\nInstall?", MB_ICONQUESTION)) break;
+            !ask(L"Update", L"Update this A380X-XP12 folder?\n\nIt was not installed by this installer. Update compares every file with "
+                 L"GitHub (this reads the whole folder once) and downloads only the ones that are missing or different. Your liveries, "
+                 L"X-Plane preferences and other extra files stay.", MB_ICONQUESTION)) break;
         run(A3I_MODE_UPDATE);
         break;
     case ID_REPAIR: run(A3I_MODE_REPAIR); break;
@@ -623,11 +628,11 @@ static void create_controls(void)
     TCITEMW tab;
     LVCOLUMNW column;
     static const wchar_t *tab_names[3] = {L"Aircraft", L"Liveries", L"Help"};
-    static const wchar_t *captions[4] = {L"Download the A380X, or only what changed", L"Check every file, fix broken ones",
-                                         L"Install again: download everything", L"Remove the A380X files"};
-    static const wchar_t *titles[4] = {L"Install", L"Repair", L"Reinstall", L"Uninstall"};
-    static const int ids[4] = {ID_PRIMARY, ID_REPAIR, ID_REINSTALL, ID_UNINSTALL};
-    HWND made[4], icon;
+    static const wchar_t *captions[5] = {L"Download the A380X (about 2.5 GB)", L"Download only what changed",
+                                         L"Check every file, fix broken ones", L"Download everything again", L"Remove the A380X files"};
+    static const wchar_t *titles[5] = {L"Install", L"Update", L"Repair", L"Reinstall", L"Uninstall"};
+    static const int ids[5] = {ID_INSTALL, ID_UPDATE, ID_REPAIR, ID_REINSTALL, ID_UNINSTALL};
+    HWND made[5], icon;
     int i;
     metrics.cbSize = sizeof(metrics);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
@@ -644,7 +649,7 @@ static void create_controls(void)
     /* header (all tabs) */
     make(-1, L"STATIC", L"A380X for X-Plane 12", SS_LEFT, 90, 14, 560, 34, 0, title_font);
     note(-1, L"FlightCore Simulations", 91, 52, 400, 20, 0);
-    note(-1, L"Installer 2.0", 700, 22, 176, 18, SS_RIGHT);
+    note(-1, L"Installer 2.1", 700, 22, 176, 18, SS_RIGHT);
 
     /* Aircraft */
     make(0, L"STATIC", L"X-Plane 12 folder", SS_LEFT, 30, 126, 300, 20, 0, bold_font);
@@ -659,11 +664,11 @@ static void create_controls(void)
     make(0, L"STATIC", L"Location", SS_LEFT, 46, 278, 140, 20, 0, bold_font);
     location_value = make(0, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS, 190, 278, 500, 20, 0, font);
     show_button = make(0, L"BUTTON", L"Open Folder", BS_PUSHBUTTON | WS_TABSTOP, 710, 272, 150, 30, ID_SHOW, font);
-    for (i = 0; i < 4; ++i) {
-        made[i] = make(0, L"BUTTON", titles[i], (i == 0 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, 30 + 212 * i, 330, 200, 40, ids[i], heading_font);
-        note(0, captions[i], 34 + 212 * i, 374, 192, 34, SS_CENTER);
+    for (i = 0; i < 5; ++i) {
+        made[i] = make(0, L"BUTTON", titles[i], (i == 1 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, 30 + 170 * i, 330, 160, 40, ids[i], heading_font);
+        note(0, captions[i], 32 + 170 * i, 374, 156, 34, SS_CENTER);
     }
-    primary_button = made[0]; repair_button = made[1]; reinstall_button = made[2]; uninstall_button = made[3];
+    install_button = made[0]; update_button = made[1]; repair_button = made[2]; reinstall_button = made[3]; uninstall_button = made[4];
     make(0, L"BUTTON", L"Progress", BS_GROUPBOX, 30, 412, 840, 116, 0, bold_font);
     bar = make(0, PROGRESS_CLASSW, L"", PBS_SMOOTH, 46, 440, 650, 20, 0, font);
     SendMessageW(bar, PBM_SETRANGE32, 0, 1000);
@@ -709,12 +714,16 @@ static void create_controls(void)
     icon = make(2, L"STATIC", L"", SS_ICON | SS_REALSIZECONTROL, 40, 130, 96, 96, 0, font);
     if (logo_large) SendMessageW(icon, STM_SETICON, (WPARAM)logo_large, 0);
     make(2, L"STATIC", L"FlightCore Simulations", SS_LEFT, 150, 132, 500, 30, 0, heading_font);
-    note(2, L"A380X for X-Plane 12 - Installer 2.0 - downloads from github.com/" A3I_OWNER L"/" A3I_REPO, 151, 166, 700, 20, 0);
+    note(2, L"A380X for X-Plane 12 - Installer 2.1 - downloads from github.com/" A3I_OWNER L"/" A3I_REPO, 151, 166, 700, 20, 0);
     make(2, L"BUTTON", L"GitHub Page", BS_PUSHBUTTON | WS_TABSTOP, 150, 194, 150, 30, ID_GITHUB, font);
     make(2, L"BUTTON", L"Report a Problem", BS_PUSHBUTTON | WS_TABSTOP, 310, 194, 170, 30, ID_ISSUES, font);
     help_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT",
-        L"INSTALL / UPDATE\r\nDownloads the A380X from GitHub into X-Plane 12\\Aircraft\\A380X-XP12. When it is installed, the same "
-        L"button updates it: only the files that changed on GitHub are downloaded. Every file is checked against GitHub's checksum.\r\n\r\n"
+        L"INSTALL\r\nDownloads the A380X from GitHub into X-Plane 12\\Aircraft\\A380X-XP12 (about 2.5 GB). Every file is checked "
+        L"against GitHub's checksum.\r\n\r\n"
+        L"UPDATE\r\nBrings an installed A380X to the latest version without installing it again: only the files that changed on GitHub "
+        L"are downloaded, and your liveries and X-Plane preferences for the aircraft stay. It also works on an A380X-XP12 folder installed "
+        L"by hand: the first update compares every file with GitHub (this reads the whole folder once) and then downloads only the ones "
+        L"that differ.\r\n\r\n"
         L"REPAIR\r\nChecks the checksum of every installed file and downloads the ones that are missing or damaged. Use it if the "
         L"aircraft behaves oddly after a crash or an interrupted download.\r\n\r\n"
         L"REINSTALL\r\nInstalls again: downloads every file (about 2.5 GB) and replaces what is there. Your X-Plane preferences for the "

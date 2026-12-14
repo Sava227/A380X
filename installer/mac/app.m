@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * A380X Installer for macOS (FlightCore Simulations). Tabs:
- *   Aircraft  X-Plane 12 folder, installed / latest version, Install-Update / Repair / Reinstall / Uninstall,
+ *   Aircraft  X-Plane 12 folder, installed / latest version, Install / Update / Repair / Reinstall / Uninstall,
  *             progress and an activity log
  *   Liveries  GitHub liveries to install (tick boxes), the user's own liveries, add / remove / open folder
  *   Help      what each button does, links
@@ -42,7 +42,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
 @property(strong) NSTabView *tabs;
 /* Aircraft */
 @property(strong) NSPopUpButton *folders;
-@property(strong) NSButton *choose, *showFolder, *primary, *repair, *reinstall, *uninstall, *cancel;
+@property(strong) NSButton *choose, *showFolder, *install, *update, *repair, *reinstall, *uninstall, *cancel;
 @property(strong) NSTextField *installedValue, *latestValue, *badge, *locationValue, *status, *detail;
 @property(strong) NSProgressIndicator *bar, *spinner;
 @property(strong) NSTextView *log;
@@ -119,7 +119,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     [self label:@"FlightCore Simulations" in:content frame:NSMakeRect(mark ? 91 : 25, 608, 400, 18) size:13 bold:NO].textColor =
         NSColor.secondaryLabelColor;
     {
-        NSTextField *v = [self label:@"Installer 2.0" in:content frame:NSMakeRect(660, 636, 196, 18) size:11 bold:NO];
+        NSTextField *v = [self label:@"Installer 2.1" in:content frame:NSMakeRect(660, 636, 196, 18) size:11 bold:NO];
         v.alignment = NSTextAlignmentRight; v.textColor = NSColor.tertiaryLabelColor;
     }
     self.tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(14, 10, 852, 594)];
@@ -145,11 +145,11 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     NSBox *box;
     NSView *b;
     NSScrollView *scroll;
-    NSString *titles[4] = {@"Install", @"Repair", @"Reinstall", @"Uninstall"};
-    NSString *captions[4] = {@"Download the A380X, or only what changed", @"Check every file, fix broken ones",
-                             @"Install again: download everything", @"Remove the A380X files"};
-    SEL actions[4] = {@selector(doPrimary:), @selector(doRepair:), @selector(doReinstall:), @selector(doUninstall:)};
-    NSButton *made[4];
+    NSString *titles[5] = {@"Install", @"Update", @"Repair", @"Reinstall", @"Uninstall"};
+    NSString *captions[5] = {@"Download the A380X (about 2.5 GB)", @"Download only what changed",
+                             @"Check every file, fix broken ones", @"Download everything again", @"Remove the A380X files"};
+    SEL actions[5] = {@selector(doInstall:), @selector(doUpdate:), @selector(doRepair:), @selector(doReinstall:), @selector(doUninstall:)};
+    NSButton *made[5];
     int i;
     [self label:@"X-Plane 12 folder" in:v frame:NSMakeRect(16, H - 34, 300, 18) size:12 bold:YES];
     self.folders = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(12, H - 66, W - 168, 28) pullsDown:NO];
@@ -172,8 +172,8 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     self.locationValue = [self label:@"" in:b frame:NSMakeRect(150, 22, W - 350, 18) size:12 bold:NO];
     self.showFolder = [self button:@"Show in Finder" in:b frame:NSMakeRect(W - 190, 14, 150, 32) action:@selector(showInFinder:)];
 
-    x = 12; bw = (W - 24) / 4;
-    for (i = 0; i < 4; ++i) {
+    x = 12; bw = (W - 24) / 5;
+    for (i = 0; i < 5; ++i) {
         NSTextField *caption;
         made[i] = [self button:titles[i] in:v frame:NSMakeRect(x, H - 262, bw - 8, 40) action:actions[i]];
         made[i].font = [NSFont systemFontOfSize:14];
@@ -181,8 +181,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
         caption.alignment = NSTextAlignmentCenter;
         x += bw;
     }
-    self.primary = made[0]; self.repair = made[1]; self.reinstall = made[2]; self.uninstall = made[3];
-    self.primary.keyEquivalent = @"\r";
+    self.install = made[0]; self.update = made[1]; self.repair = made[2]; self.reinstall = made[3]; self.uninstall = made[4];
 
     box = [self box:@"Progress" in:v frame:NSMakeRect(10, H - 418, W - 20, 116)];
     b = box.contentView;
@@ -256,7 +255,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
         [v addSubview:logo];
     }
     [self label:@"FlightCore Simulations" in:v frame:NSMakeRect(128, H - 58, 500, 28) size:20 bold:YES];
-    [self note:@"A380X for X-Plane 12 · Installer 2.0 · downloads from github.com/Sava227/A380X"
+    [self note:@"A380X for X-Plane 12 · Installer 2.1 · downloads from github.com/Sava227/A380X"
             in:v frame:NSMakeRect(129, H - 82, 600, 18)];
     [self button:@"GitHub Page" in:v frame:NSMakeRect(126, H - 120, 140, 32) action:@selector(openGitHub:)];
     [self button:@"Report a Problem" in:v frame:NSMakeRect(272, H - 120, 160, 32) action:@selector(openIssues:)];
@@ -268,8 +267,12 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     text.font = [NSFont systemFontOfSize:13];
     {
         NSArray *sections = @[
-            @"Install / Update", (@"Downloads the A380X from GitHub into X-Plane 12/Aircraft/A380X-XP12. When it is installed, the same "
-                @"button updates it: only the files that changed on GitHub are downloaded. Every file is checked against GitHub's checksum."),
+            @"Install", (@"Downloads the A380X from GitHub into X-Plane 12/Aircraft/A380X-XP12 (about 2.5 GB). Every file is checked "
+                @"against GitHub's checksum."),
+            @"Update", (@"Brings an installed A380X to the latest version without installing it again: only the files that changed on "
+                @"GitHub are downloaded, and your liveries and X-Plane preferences for the aircraft stay. It also works on an "
+                @"A380X-XP12 folder installed by hand: the first update compares every file with GitHub (this reads the whole "
+                @"folder once) and then downloads only the ones that differ."),
             @"Repair", (@"Checks the checksum of every installed file and downloads the ones that are missing or damaged. Use it if the "
                 @"aircraft behaves oddly after a crash or an interrupted download."),
             @"Reinstall", (@"Installs again: downloads every file (about 2.5 GB) and replaces what is there. Your X-Plane preferences for "
@@ -404,7 +407,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
                                            str(info->installed_date), bytes_text(info->installed_bytes),
                                            info->installed_complete ? @"" : @" · unfinished: press Update"];
         break;
-    case A3I_TARGET_FOREIGN: self.installedValue.stringValue = @"An A380X-XP12 folder not made by this installer (Install updates it)"; break;
+    case A3I_TARGET_FOREIGN: self.installedValue.stringValue = @"An A380X-XP12 folder not made by this installer: press Update"; break;
     case A3I_TARGET_LINK: self.installedValue.stringValue = @"Aircraft/A380X-XP12 is a link to another folder: rename or remove it first"; break;
     case A3I_TARGET_BAD_XP: self.installedValue.stringValue = @"This is not an X-Plane 12 folder"; break;
     default: self.installedValue.stringValue = @"Not installed"; break;
@@ -450,7 +453,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
                 info->online ? @"A new version is available: press Update." : @"Installed. Connect to the internet to look for updates.";
             break;
         case A3I_TARGET_NEW: self.status.stringValue = @"Ready to install: press Install to download the A380X (about 2.5 GB)."; break;
-        case A3I_TARGET_FOREIGN: self.status.stringValue = @"An A380X-XP12 folder is there already: Install updates it to the latest version."; break;
+        case A3I_TARGET_FOREIGN: self.status.stringValue = @"An A380X-XP12 folder is there already: press Update to bring it to the latest version (only what changed is downloaded)."; break;
         case A3I_TARGET_LINK: self.status.stringValue = @"Aircraft/A380X-XP12 is a link: the installer will not write into it."; break;
         default: self.status.stringValue = @"Choose your X-Plane 12 folder."; break;
         }
@@ -472,8 +475,10 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     BOOL ours = state == A3I_TARGET_OURS;
     int pending = [self pendingLiveryChanges];
     NSInteger row = self.table.selectedRow;
-    self.primary.title = ours ? @"Update" : @"Install";
-    self.primary.enabled = !busy && usable;
+    self.install.enabled = !busy && state == A3I_TARGET_NEW;
+    self.update.enabled = !busy && (ours || state == A3I_TARGET_FOREIGN);
+    self.install.keyEquivalent = state == A3I_TARGET_NEW ? @"\r" : @"";
+    self.update.keyEquivalent = state == A3I_TARGET_NEW ? @"" : @"\r";
     self.repair.enabled = !busy && ours;
     self.reinstall.enabled = !busy && (ours || state == A3I_TARGET_FOREIGN);
     self.uninstall.enabled = !busy && ours;
@@ -508,13 +513,16 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
         if (r == NSAlertFirstButtonReturn) then();
     }];
 }
-- (void)doPrimary:(id)sender
+- (void)doInstall:(id)sender { (void)sender; [self run:A3I_MODE_UPDATE]; }
+- (void)doUpdate:(id)sender
 {
     (void)sender;
     if (self.info && self.info->state == A3I_TARGET_FOREIGN) {
-        [self confirm:@"A folder called A380X-XP12 already exists"
-                 text:@"Its A380X files will be replaced by the latest ones from GitHub. Your own extra files stay."
-               button:@"Install" destructive:NO then:^{ [self run:A3I_MODE_UPDATE]; }];
+        [self confirm:@"Update this A380X-XP12 folder?"
+                 text:@"It was not installed by this installer. Update compares every file with GitHub (this reads the whole folder "
+                      @"once) and downloads only the ones that are missing or different. Your liveries, X-Plane preferences and "
+                      @"other extra files stay."
+               button:@"Update" destructive:NO then:^{ [self run:A3I_MODE_UPDATE]; }];
         return;
     }
     [self run:A3I_MODE_UPDATE];

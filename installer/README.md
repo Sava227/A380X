@@ -24,8 +24,11 @@ On a file's GitHub page, press **Download raw file**.
 **Aircraft tab**
 - **X-Plane 12 folder:** found automatically from X-Plane's install list, Steam and its library folders, and the
   usual places. **Choose… / Browse…** picks another one.
-- **Install / Update:** the first install downloads about 2.5 GB. Afterwards the same button updates: only the files
-  that changed on GitHub are downloaded. The status card shows the installed and the latest version.
+- **Install:** the first install downloads about 2.5 GB.
+- **Update:** brings an installed A380X to the latest version without installing it again: only the files that changed
+  on GitHub are downloaded, and your liveries and X-Plane preferences for the aircraft stay. It also works on an
+  `A380X-XP12` folder installed by hand: the first update compares every file with GitHub (it reads the whole folder
+  once) and then downloads only the ones that differ. The status card shows the installed and the latest version.
 - **Repair:** checks every file and downloads the missing or damaged ones.
 - **Reinstall:** installs again, downloading every file.
 - **Uninstall:** removes the A380X files. Your own liveries stay.
@@ -37,7 +40,7 @@ On a file's GitHub page, press **Download raw file**.
 - Tick the GitHub liveries to install and press **Apply Changes**. Unticked ones are removed and skipped by later
   updates.
 - **Add Livery…** copies your own livery folder into the aircraft.
-- Your own liveries are never touched by Install / Update / Uninstall.
+- Your own liveries are never touched by Install, Update or Uninstall.
 
 **Help tab:** what each button does, and links.
 
