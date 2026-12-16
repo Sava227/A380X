@@ -3,7 +3,7 @@
 // The bundle's own OansBrakeToVacateSelection publishes the crew's runway / exit selection on the page bus
 // (oansSelectedLandingRunway "EGLL27R", oansSelectedExit "A6", oansExitCoordinates {lat,long}) and the OANS panel the
 // BTV STOP DISTANCE (oansManualStoppingDistance, m). In MSFS the PRIM (BrakeToVacate.ts) reads them; here this layer
-// sends them to the aircraft (a380x-nd-btv message, shared protocol v10 nd_btv, native/avionics/a380x_btv_adapter.inc).
+// sends them to the aircraft (a380x-nd-btv message, shared protocol v10 nd_btv, native/avionics/a380x_xwb_btv_adapter.inc).
 // Back from the aircraft, state.nav.btv carries the PRIM / BCU values the bundle reads as L:vars (requested stopping
 // distance, runway length / bearing, remaining distances, dry / wet / stop-bar distances, ROT, turnaround, state),
 // the ND message (ndBtvMessage) and a clear counter: when the PRIM clears BTV after the landing the OANS drops its

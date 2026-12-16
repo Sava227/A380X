@@ -175,7 +175,7 @@ static struct {
 #include "a380x_clock.inc"
 static void afs_log(const char *format, ...) { (void)format; }   /* a380x_fcu_adapter.inc in the plugin */
 #include "a380x_center_right.inc"
-/* No PRIM brake-to-vacate function here (a380x_btv_adapter.inc): no BTV data reaches the BCU. */
+/* No brake-to-vacate core here (a380x_xwb_btv_adapter.inc): no BTV data reaches the BCU. */
 static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int mode, int active)
 { (void)in; (void)dt; (void)mode; (void)active; }
 static int mock_ground_spoilers;

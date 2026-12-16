@@ -65,7 +65,7 @@ FLAPS_ADAPTER_TEST = HERE / "test_flaps_adapter.c"
 # intercepts are checked below). It reuses the thrust detent click.
 SPEEDBRAKE_TEST = HERE / "test_speedbrake.c"
 AUTOBRAKE_TEST = HERE / "test_autobrake.c"      # A380 BCU autobrake core a380x_autobrake.h (FBW A380AutobrakeController)
-BTV_TEST = HERE / "test_btv.c"                  # PRIM brake to vacate a380x_btv.h (FBW BrakeToVacate.ts)
+BTV_TEST = HERE / "test_xwb_btv.c"              # brake to vacate, ROW/ROP a380x_xwb_btv.h (Project XWB port)
 XPKIT_SUPERVISOR = HERE / "a380x_xpkit_supervisor.h"           # display helper restart / watchdog policy
 XPKIT_SUPERVISOR_TEST = HERE / "test_xpkit_supervisor.c"
 SPEEDBRAKE_ADAPTER_TEST = HERE / "test_speedbrake_adapter.c"
@@ -412,10 +412,10 @@ def main() -> None:
     if autobrake_result != "autobrake core tests passed":
         raise RuntimeError("A380 autobrake core test failed: " + autobrake_result)
     run([mingw, *warnings, "-c", str(AUTOBRAKE_TEST), "-o", str(output / "test_autobrake_win_check.o")])
-    btv_binary = output / "test_btv"
+    btv_binary = output / "test_xwb_btv"
     run([clang, *warnings, str(BTV_TEST), "-lm", "-o", str(btv_binary)])
     btv_result = run([str(btv_binary)]).strip().splitlines()[-1]
-    run([mingw, *warnings, "-c", str(BTV_TEST), "-o", str(output / "test_btv_win_check.o")])
+    run([mingw, *warnings, "-c", str(BTV_TEST), "-o", str(output / "test_xwb_btv_win_check.o")])
     supervisor_binary = output / "test_xpkit_supervisor"
     run([clang, *warnings, str(XPKIT_SUPERVISOR_TEST), "-o", str(supervisor_binary)])
     supervisor_result = run([str(supervisor_binary)]).strip().splitlines()[-1]

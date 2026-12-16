@@ -310,7 +310,7 @@ static int xpkit_draw_sd(void);
 #include "a380x_eng_wobble.inc"        /* engine pylon wobble; reads the wing flex nodes */
 #include "a380x_eng_start.inc"        /* ENG START selector + FADEC automatic start (after the feedback selector) */ /* key travel, SWITCHING / SURV / ECAM CP lamps (after SD, ADIRS, FMS) */
 #include "a380x_fws_adapter.inc"
-#include "a380x_btv_adapter.inc"         /* brake to vacate: OANS / FMS runway and exit -> BCU autobrake (after FMS, FWS) */
+#include "a380x_xwb_btv_adapter.inc"     /* brake to vacate, ROW/ROP (Project XWB port) -> BCU autobrake (after FMS, FWS, EFIS airport) */
 #include "a380x_aurals.inc"            /* cockpit aurals: callouts, CRC, C-chord, stall, V1 (after FWS, FMS, guidance) */
 #include "a380x_fbw_sound.inc"         /* FBW A380X engine, APU and cockpit-control sounds (sounds/fbw pack) */
 #include "a380x_terrain_adapter.inc"   /* TERRAIN on ND: probes, cache, sweep (after SURV, EFIS, ND data) */
@@ -777,6 +777,7 @@ PLUGIN_API void XPluginStop(void)
     fcu_font_shutdown();
     mfd_gl_shutdown();
     a380x_efb_shutdown();
+    btva_shutdown();   /* joins the airport loader thread */
     efis_airport_shutdown();
     efis_nd_shutdown();
     efis_shutdown();

@@ -128,25 +128,59 @@ static void xpkit_nd_json(XpKitJson *j) {
         for(int k=0;k<(n>1?n:0);++k)xpkit_append(j,"%s[%.3f,%.0f]",k?",":"",dist[k],alt[k]);
         xpkit_append(j,"]");
     }
-    /* Brake to vacate (a380x_btv_adapter.inc): FBW's OANS BTV L:vars for the pages (native-bridge.js), null = no
-     * computed data; clear bumps when the PRIM cleared BTV so the OANS drops its selection. */
+    /* Brake to vacate (a380x_xwb_btv_adapter.inc): FBW's OANS BTV L:vars for the pages (btv-layer.js), null = no
+     * value; distances from the landing threshold; clear bumps after BTV braking so the OANS drops its selection. */
     {
-        const A380XBtvPrim *p=&btva.prim;
-        const A380XAutobrake *ab=&center_right.ab;
-        int ta_max=0,ta_idle=0,rot=a380x_btv_rot_s(&ab->btv);
-        a380x_btv_turnaround_min(&ab->btv,&ta_max,&ta_idle);
-        xpkit_append(j,",\"btv\":{\"msg\":");xpkit_string(j,p->nd_message);
-        xpkit_append(j,",\"runway\":");xpkit_string(j,p->runway.valid?p->runway.ident:"");
-        xpkit_append(j,",\"reqStop\":");xpkit_scalar(j,p->req_stop.valid?p->req_stop.value:NAN);
-        xpkit_append(j,",\"rwyLength\":");xpkit_scalar(j,p->rwy_length.valid?p->rwy_length.value:NAN);
-        xpkit_append(j,",\"rwyBearing\":");xpkit_scalar(j,p->rwy_bearing.valid?p->rwy_bearing.value:NAN);
-        xpkit_append(j,",\"remExit\":");xpkit_scalar(j,p->rem_exit.valid?p->rem_exit.value:NAN);
-        xpkit_append(j,",\"remEnd\":");xpkit_scalar(j,p->rem_end.valid?p->rem_end.value:NAN);
-        xpkit_append(j,",\"rot\":");xpkit_scalar(j,rot>0?(double)rot:NAN);
-        xpkit_append(j,",\"taMax\":");xpkit_scalar(j,ta_max>0?(double)ta_max:NAN);
-        xpkit_append(j,",\"taIdle\":");xpkit_scalar(j,ta_idle>0?(double)ta_idle:NAN);
-        xpkit_append(j,",\"dry\":%.1f,\"wet\":%.1f,\"stopBar\":%.1f,\"state\":%d,\"exitMissed\":%d,\"differentRunway\":%d,\"clear\":%u}}",
-            ab->dist.dry_m,ab->dist.wet_m,ab->dist.current_m>0.0?a380x_btv_stop_bar_m(&ab->dist):0.0,ab->btv.state,
-            a380x_btv_exit_missed(&ab->btv),p->appr_different_runway,btva.clear_generation);
+        const XwbBtv *b=&btva.b;
+        const XwbEnd *E=b->rwy;
+        int armable=xwb_armable(b),ground=E&&btva.on_ground,state;
+        double disp=E?E->disp:0.0,stop=NAN;
+        char ident[16]="",msg[40]="";
+        if(E)snprintf(ident,sizeof(ident),"%.7s%.3s",btva.apt.icao,E->id);
+        if(armable)snprintf(msg,sizeof(msg),"BTV %.3s/%.15s",E->id,b->manual_dist>0?"MANUAL":b->exits[b->exit_idx].name);
+        if(armable)stop=b->manual_dist>0?b->manual_dist:b->exits[b->exit_idx].dist;
+        state=b->mode==XWB_ARMED?1:b->mode==XWB_ENGAGED?(b->braking?3:2):b->mode==XWB_RELEASE||b->mode==XWB_DONE?4:0;
+        xpkit_append(j,",\"btv\":{\"msg\":");xpkit_string(j,msg);
+        xpkit_append(j,",\"runway\":");xpkit_string(j,ident);
+        xpkit_append(j,",\"reqStop\":");xpkit_scalar(j,stop);
+        xpkit_append(j,",\"rwyLength\":");xpkit_scalar(j,E?E->len-disp:NAN);
+        xpkit_append(j,",\"rwyBearing\":");xpkit_scalar(j,E?E->hdg:NAN);
+        xpkit_append(j,",\"remExit\":");xpkit_scalar(j,ground&&b->has_target?b->t_s+XWB_LEAD_M-btva.s:NAN);
+        xpkit_append(j,",\"remEnd\":");xpkit_scalar(j,ground?E->len-btva.s:NAN);
+        xpkit_append(j,",\"rot\":null,\"taMax\":null,\"taIdle\":null");
+        xpkit_append(j,",\"dry\":%.1f,\"wet\":%.1f,\"stopBar\":%.1f,\"state\":%d,\"exitMissed\":%d,\"differentRunway\":0,\"clear\":%u",
+            E?b->row_dry_s-disp:0.0,E?b->row_wet_s-disp:0.0,
+            ground&&b->mode==XWB_ENGAGED&&b->a_meas>0.3?btva.s-disp+btva.v*btva.v/(2.0*b->a_meas):0.0,state,
+            (b->mode==XWB_ENGAGED||b->mode==XWB_RELEASE)&&b->has_target&&b->exit_idx>=0&&strcmp(b->t_name,b->exits[b->exit_idx].name),
+            btva.clear_generation);
+        /* The XWB OANS map (oans-xwb-layer.js): core state, the runway end, exits as runway (s, d) paths, ROW lines. */
+#define F(v) (isfinite(v)?(v):0.0)
+        xpkit_append(j,",\"mode\":%d,\"air\":%d,\"icao\":",b->mode,!btva.on_ground);xpkit_string(j,btva.apt.icao);
+        xpkit_append(j,",\"id\":");xpkit_string(j,E?E->id:"");
+        xpkit_append(j,",\"sel\":%d,\"rec\":%d,\"manual\":%.1f,\"braking\":%d,\"rop\":%d,\"rowOn\":%d,\"cond\":",
+            b->exit_idx,b->rec_idx,F(b->manual_dist),b->braking,b->rop,b->row_on);
+        xpkit_string(j,btva.cond_name?btva.cond_name:"DRY");
+        xpkit_append(j,",\"condCode\":%d,\"aMeas\":%.3f,\"aCmd\":%.3f,\"s\":%.1f,\"v\":%.2f,\"rowDry\":%.1f,\"rowWet\":%.1f,\"rowPri\":%.1f",
+            btva.oans_cond,F(b->a_meas),F(b->a_cmd),F(btva.s),F(btva.v),F(b->row_dry_s),F(b->row_wet_s),
+            btva.cond_max>0?F(b->row_td+b->row_v*b->row_v/(2.0*btva.cond_max)):0.0);
+        xpkit_append(j,",\"target\":");
+        if(b->has_target){xpkit_append(j,"[%.1f,",F(b->t_s));xpkit_string(j,b->t_name);xpkit_append(j,"]");}
+        else xpkit_append(j,"null");
+        xpkit_append(j,",\"exits\":[");
+        for(int i=0;E&&i<b->n_exits;++i){
+            const XwbExit *x=&b->exits[i];
+            xpkit_append(j,"%s{\"n\":",i?",":"");xpkit_string(j,x->name);
+            xpkit_append(j,",\"s\":%.1f,\"d\":%.1f,\"t0\":%.1f,\"pl\":%.1f,\"sh\":%d,\"p\":[",F(x->s),F(x->dist),F(x->t0),F(x->plen),x->too_short);
+            for(int k=0;k<x->n_pts;++k)xpkit_append(j,"%s%.1f,%.1f",k?",":"",F(x->pts[k].s),F(x->pts[k].d));
+            xpkit_append(j,"]}");
+        }
+        xpkit_append(j,"]}");
+        {
+            const A380XFplnPlan *plan=fmsa_fpln?a380x_fpln_plan(fmsa_fpln,A380X_PLAN_ACTIVE):NULL;
+            xpkit_append(j,",\"fms\":{\"from\":");xpkit_string(j,plan?plan->pri.origin_icao:"");
+            xpkit_append(j,",\"dest\":");xpkit_string(j,plan?plan->pri.dest_icao:"");
+            xpkit_append(j,",\"altn\":");xpkit_string(j,plan?plan->alt.dest_icao:"");xpkit_append(j,"}}");
+        }
+#undef F
     }
 }
