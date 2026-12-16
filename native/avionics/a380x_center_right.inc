@@ -126,7 +126,7 @@ static void center_right_brake_add(float value)
     XPLMSetDataf(center_right.brake_add_ref[0],value);
     XPLMSetDataf(center_right.brake_add_ref[1],value);
 }
-static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int autobrake_mode, int autobrake_active);  /* a380x_btv_adapter.inc */
+static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int autobrake_mode, int autobrake_active);  /* a380x_xwb_btv_adapter.inc */
 /* One BCU autobrake step (dt 0 from a click: edges only). */
 static void center_right_autobrake_step(float dt, const float *pedal)
 {
@@ -156,7 +156,6 @@ static void center_right_autobrake_step(float dt, const float *pedal)
     center_right.rto_arm=center_right.ab.mode==A380X_AB_RTO;
     center_right.autobrake_active=a380x_ab_active(&center_right.ab);
     center_right.autobrake_decel=center_right.ab.decel_light;
-    center_right.btv_reverted=center_right.ab.btv_reverted;
     {   /* AFS log: autobrake state changes, and the braking every 2 s while engaged (RTO diagnosis). */
         static const char *const names[]={"DISARM","BTV","LO","2","3","HI","RTO"};
         float vx=XPLMGetDataf(center_right.local_v_ref[0]), vz=XPLMGetDataf(center_right.local_v_ref[1]);

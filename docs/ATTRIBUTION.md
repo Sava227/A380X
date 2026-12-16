@@ -17,6 +17,34 @@ The development `.acf` and airfoil starting structure comes from the open-source
 
 Reference project: https://github.com/mSparks43/747-400
 
+Brake to vacate and ROW/ROP (`native/avionics/a380x_xwb_btv.h`, `a380x_xwb_btv_adapter.inc`) are a C port of the logic in Project XWB 2.18.0 (`Project_XWB.lua`, a FlyWithLua add-on), used under its MIT licence. The OANS airport map follows the same add-on's map rules and colours (`tools/nd_airport_preview.py`, `native/avionics/xp-kit-nd/oans-map-layer.js`, `oans-xwb-layer.js`). Its callout recordings are not included. The licence:
+
+```text
+MIT License
+
+Copyright (c) 2026 Jason R. / Geijapi28 and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+OANS airport buildings are OpenStreetMap data, © OpenStreetMap contributors, available under the Open Database Licence (https://www.openstreetmap.org/copyright). They are downloaded on the user's computer at the first visit to an airport and are not shipped with the aircraft.
+
 No affiliation with or endorsement by FlyByWire Simulations, Laminar Research, Airbus, or Microsoft is implied. Airbus A380 is a trademark of Airbus. X-Plane is a trademark of Laminar Research.
 
 ## Imported A380 flight-guidance laws

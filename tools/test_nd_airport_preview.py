@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen, Request
 
-from nd_airport_preview import (project, unproject, flatten, convert, airport_blocks, scenery_sources, load_airports, amdb,
+from nd_airport_preview import (project, unproject, flatten, convert, airport_blocks, scenery_sources, load_airports, amdb, add_buildings,
                                 CURVE_TOLERANCE_M, CURVE_MAX_DEPTH, _curve_endpoints)
 from serve_xp_kit_nd_trial import Handler
 
@@ -57,7 +57,7 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(thresholds[0]['properties']['idthr'],'09')
 
     def test_hole_preserved(self):
-        rings = self.airport['features']['taxiwayelement']['features'][0]['geometry']['coordinates']
+        rings = self.airport['features']['apronelement']['features'][0]['geometry']['coordinates']
         self.assertEqual(len(rings),2)
         for ring in rings:
             self.assertEqual(ring[0],ring[-1])
@@ -127,9 +127,85 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual([line['properties']['source_line_codes'] for line in lines],[[1],[7],[57]])
         self.assertTrue(all(line['properties']['source_kind'] == 'xplane_painted_centerline' for line in lines))
         self.assertTrue(all(line['properties']['source_name'] == 'Sourced centerline' for line in lines))
-        self.assertEqual(data['features']['taxiwayelement']['features'][0]['properties']['source_name'],'Main pavement')
+        self.assertEqual(data['features']['apronelement']['features'][0]['properties']['source_name'],'Main pavement')
         # Source descriptions are not promoted to operational taxiway IDs.
         self.assertTrue(all('idlin' not in line['properties'] for line in lines))
+
+    def test_apron_taxiway_shoulder_and_line_classes(self):
+        rows = FIXTURE + ['110 1 0.25 0 Taxiway K','111 43.002 77.0','111 43.003 77.0','111 43.003 77.001','113 43.002 77.001',
+                          '110 1 0.25 0 Cargo Ramp','111 43.004 77.0','111 43.005 77.0','111 43.005 77.001','113 43.004 77.001',
+                          '120 Paint','111 43.0 77.0 2','111 43.0001 77.0 4','111 43.0002 77.0 60','115 43.0003 77.0']
+        features = convert('KTES',rows,Path('/fixture/apt.dat'))['features']
+        name = lambda layer: [f['properties'].get('source_name') for f in features[layer]['features'] if 'source_kind' not in f['properties']]
+        self.assertEqual(name('apronelement'),['Main pavement','Cargo Ramp'])   # holds a stand / named
+        self.assertEqual(name('taxiwayelement'),['Taxiway K'])
+        self.assertEqual(len(features['taxiwayshoulder']['features']),2)   # Taxiway K and the runway
+        kinds = {layer: [f['properties']['source_line_codes'] for f in features[layer]['features'] if f['properties'].get('source_name') == 'Paint']
+                 for layer in ('taxiwayintersectionmarking','taxiwayholdingposition','taxiwayguidanceline')}
+        self.assertEqual(kinds,{'taxiwayintersectionmarking':[[2]],'taxiwayholdingposition':[[4]],'taxiwayguidanceline':[[60]]})
+
+    def test_runway_markings(self):
+        # 09/27: 45 m wide, 1627 m, precision both ends, 100 m displaced 09 threshold.
+        marks = self.airport['features']['runwaymarking']['features']
+        boxes = [f['geometry']['coordinates'][0] for f in marks]
+        widths = sorted({round(math.dist(b[0],b[3]),2) for b in boxes})
+        self.assertEqual(widths,[.9,1.8,9])   # stripes + centreline, bars, aiming points
+        bars = [b for b in boxes if round(math.dist(b[0],b[1])) == 30 and round(math.dist(b[0],b[3]),1) == 1.8]
+        self.assertEqual(len(bars),24)   # 12 threshold bars at each end
+        self.assertTrue(min(min(p[0] for p in b) for b in bars) > 100)   # 09 bars after the displaced threshold
+        self.assertTrue(all(-22.5 <= p[1] <= 22.5 for b in boxes for p in b))
+
+    def test_osm_buildings_cached_and_offline(self):
+        square = lambda lat, lon, d: [{'lat': lat, 'lon': lon}, {'lat': lat+d, 'lon': lon}, {'lat': lat+d, 'lon': lon+d},
+                                       {'lat': lat, 'lon': lon+d}, {'lat': lat, 'lon': lon}]
+        queries = []
+
+        def fetch(query, deadline):
+            queries.append(query)
+            if 'area[' in query:
+                return []   # no aerodrome tag: the bounding box is asked next
+            return [{'type': 'way', 'tags': {'aeroway': 'terminal'}, 'geometry': square(43.0005, 77.0005, .0005)},
+                    {'type': 'way', 'tags': {'building': 'hangar'}, 'geometry': square(43.002, 77.002, .0005)},
+                    {'type': 'way', 'tags': {'building': 'shed'}, 'geometry': square(43.003, 77.003, .0005)},
+                    {'type': 'way', 'tags': {'building': 'yes'}, 'geometry': square(43.004, 77.004, .00005)},   # 20 m2
+                    {'type': 'relation', 'tags': {'building': 'yes'}, 'members': [
+                        {'type': 'way', 'role': 'outer', 'geometry': square(43.005, 77.005, .0005)},
+                        {'type': 'way', 'role': 'inner', 'geometry': square(43.0051, 77.0051, .0001)}]}]
+
+        with tempfile.TemporaryDirectory(prefix='a380-nd-osm-') as directory:
+            offline = convert('KTES', FIXTURE, Path('/fixture/apt.dat'))
+            self.assertEqual(add_buildings(offline, directory, lambda query, deadline: None), 0)
+            self.assertFalse(list(Path(directory).iterdir()))   # a failure is not cached
+            airport = convert('KTES', FIXTURE, Path('/fixture/apt.dat'))
+            self.assertEqual(add_buildings(airport, directory, fetch), 3)
+            self.assertEqual(len(queries), 2)
+            kinds = [f['properties']['plysttyp'] for f in airport['features']['verticalpolygonalstructure']['features']]
+            self.assertEqual(kinds, [1, 4, 4])
+            again = convert('KTES', FIXTURE, Path('/fixture/apt.dat'))
+            self.assertEqual(add_buildings(again, directory, None), 3)   # from the cache, no query
+            json.dumps(amdb(again, 'EPSG:4326'), allow_nan=False)
+
+    def test_xwb_geometry(self):
+        """XWB build_geo port: runway ends, apron by stand, line classes, stand box / label / lead-in, vacate points."""
+        network = ['1201 43.0 77.01 both 1 rwy_a', '1201 43.0 77.011 both 2 rwy_b', '1201 43.0006 77.0105 both 3 off',
+                   '1202 1 2 twoway runway 09/27', '1202 1 3 twoway taxiway_E B1', '1202 3 2 twoway taxiway_E B1',
+                   '1300 43.0009 77.0009 0 gate heavy|jets 12A', '1300 43.0009 77.00092 0 gate heavy|jets 12B',
+                   '120 hold', '111 43.0001 77.003 4', '115 43.0001 77.004 4']
+        x = convert('KTES', FIXTURE + network, Path('/fixture/apt.dat'))['xwb']
+        r = x['rwys'][0]
+        self.assertEqual((r['id1'], r['id2'], r['disp1'], r['w']), ('09', '27', 100.0, 45.0))
+        self.assertTrue(1600 < math.hypot(r['x2'] - r['x1'], r['y2'] - r['y1']) < 1700)
+        self.assertEqual(x['polys'][0][0], 1)                 # holds a stand: apron
+        self.assertEqual(len(x['polys'][0]), 3)               # outer ring + hole
+        self.assertEqual(len(x['hold']), 1)
+        self.assertTrue(x['cl'])                              # painted centreline (+ stand lead-ins)
+        self.assertEqual([l[2] for l in x['stand_lbls']], ['Gate A1', '12A_12B'])   # MARS pair shares one label
+        self.assertTrue(all(len(a) >= 6 for a in x['stand_areas']))
+        self.assertEqual([v[4] for v in x['vac']], ['B1', 'B1'])   # each edge with one end on the runway, 81 m apart
+        for vx, vy, ux, uy, _ in x['vac']:
+            self.assertAlmostEqual(math.hypot(ux, uy), 1, places=2)
+            self.assertGreater(uy, 0)                         # pointing off the runway (north)
+        self.assertEqual([e[5] for e in x['edges'] if e[4]], ['09/27'])
 
     def test_metadata_stands_and_wgs84(self):
         self.assertEqual(self.airport['catalogue']['name'],'Test Airport')
@@ -166,8 +242,15 @@ class GeometryTests(unittest.TestCase):
                         '1202 0 1 twoway taxiway_D A','1202 0 1 twoway runway 09/27',
                         '1206 0 1 twoway Road','1202 0 999 twoway taxiway A']
         data = convert('KTES',rows,Path('/fixture/apt.dat'))
-        edges = [f for f in data['features']['taxiwayguidanceline']['features'] if f['properties'].get('source_kind') == 'xplane_atc_taxi_edge']
+        # Painted centrelines exist, so the edge only carries the name (an unfilled line taxiway element).
+        edges = [f for f in data['features']['taxiwayelement']['features'] if f['properties'].get('source_kind') == 'xplane_atc_taxi_edge']
         self.assertEqual(len(edges),1)
+        self.assertEqual(edges[0]['geometry']['type'],'LineString')
+        # The edge midpoint lies on the apron (it holds Gate A1): a light 18 m (class D) lane over it.
+        lanes = [f for f in data['features']['taxiwayelement']['features'] if f['properties'].get('source_kind') == 'xplane_apron_taxi_lane']
+        self.assertEqual(len(lanes),1)
+        lane = lanes[0]['geometry']['coordinates'][0]
+        self.assertAlmostEqual(math.dist(lane[0],lane[3]),18,places=6)
         self.assertEqual(edges[0]['properties']['idlin'],'A')
         self.assertEqual(edges[0]['geometry']['coordinates'][0],[0,0])
 

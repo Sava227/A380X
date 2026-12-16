@@ -17,8 +17,8 @@
 #define XPKIT_ND_TERRAIN_OVERLAY(side) ((void)0)
 #endif
 #define XPKIT_ND_EVENTS 32
-#define XPKIT_ND_ZOOM_MAX 6
-#define XPKIT_ND_ZOOM_DEFAULT 1 /* 0.1 NM compass diameter: close airport/stand view. */
+#define XPKIT_ND_ZOOM_MAX 4 /* zoom 0.1 / 0.25 / 0.5 / 1 / 2.5 NM (xp-kit-nd/oans-map-layer.js) */
+#define XPKIT_ND_ZOOM_DEFAULT 0 /* 0.1 NM: close airport/stand view. */
 typedef struct { unsigned seq; int type,x,y,amount; } XpKitNdEvent;
 typedef struct {
     int side,x,y,inside,down,zoom,seen,draw_live,draw_powered;

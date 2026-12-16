@@ -114,6 +114,12 @@ def reuse_verified_assets(source, destination):
         manifest['asset_hashes']=dict(manifest['asset_hashes'])
         manifest['asset_hashes']['nd.html']=manifest['nd_html_sha256']=nd_patch['output_sha256']
         manifest['nd_terrain_patch']=nd_patch
+    # OANS scenery reader (docs/ND_TERRAIN.md "OANS map"): always the repository's, as package_nd copies it.
+    manifest['asset_hashes']=dict(manifest['asset_hashes'])
+    for name,path in (('airport_worker.py',ROOT/'native/avionics/xp-kit-nd/airport_worker.py'),
+                      ('nd_airport_preview.py',ROOT/'tools/nd_airport_preview.py')):
+        data=path.read_bytes();(destination/name).write_bytes(data)
+        manifest['asset_hashes'][name]=hashlib.sha256(data).hexdigest()
     # PFD CSS animations (FBW blinking warnings: PULL UP, TERRAIN ...) on the native frame clock
     # (docs/ND_TERRAIN.md "Terrain alerts"): the repository's clock after the bridge of the verified page.
     pfd_patch=patch_pfd_html(destination/'pfd.html')
@@ -193,7 +199,9 @@ def package_nd(destination):
              (source/'fmgc-offset-layer.js').read_text(),   # FMS OFFSET
              (source/'btv-layer.js').read_text(),   # OANS brake to vacate (docs/AUTOBRAKE.md)
              (source/'vd-layer.js').read_text(),   # VD terrain + F-PLN vertical path (docs/ND_TERRAIN.md)
-             (source/'wx-layer.js').read_text(),runtime]   # weather radar image (docs/ND_TERRAIN.md)
+             (source/'wx-layer.js').read_text(),   # weather radar image (docs/ND_TERRAIN.md)
+             (source/'oans-map-layer.js').read_text(),   # OANS map look / zoom / drag (docs/ND_TERRAIN.md)
+             (source/'oans-xwb-layer.js').read_text(),runtime]   # XWB OANS map + panel over the ZOOM range
     scripts.extend((build/'runtime/msfs'/name).read_text() for name in ('coherent.js','simvar.js','environment.js','instrument.js'))
     html='<!doctype html><html><head><meta charset="utf-8"><title>A380X cockpit ND/OANS</title>'
     html+='<meta http-equiv="Content-Security-Policy" content="default-src \'self\' data: file:; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\'; style-src \'self\' \'unsafe-inline\'; connect-src \'none\'">'

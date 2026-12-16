@@ -293,3 +293,36 @@ weather in the VD.
 
 Neither the VD nor the radar has been checked in X-Plane yet. Both come from code paths tested off-simulator: the
 plugin compiles, and the page layers pass the ND page patch tests.
+
+## OANS map (2026-12-16)
+
+**Now drawn by `native/avionics/xp-kit-nd/oans-xwb-layer.js`:** a JavaScript port of Project XWB's OANS (map, compass,
+header, MAP DATA / LANDING / ARPT SEL / STATUS panel, context menu, BTV exits and ROW bars) on a canvas over the ND while
+the range is ZOOM, from the worker's `xwb` block (`xwb_geometry`, a port of XWB build_geo: stand areas, stand labels,
+vacate points). BTV state comes from `nav.btv` (exits as runway s/d paths); runway, exit, BTV STOP DISTANCE and LDG PERF
+CODE go back as `a380x-nd-btv` (runway "EGLL27R/<code>"). No keyboard on the ND: airport and stop distance are picked from
+lists. Not ported: traffic, chrono, GPS PRIMARY / TA ONLY, runway-ahead advisory, taxi route. The FlyByWire renderer
+described below still runs underneath (hidden).
+
+The airport map is FlyByWire's OANS renderer fed with the airport from the X-Plane scenery
+(`tools/nd_airport_preview.py`, run by `airport_worker.py`). Its look and controls follow Project XWB 2.18.0 (MIT),
+whose colours come from pictures of the real A350 OANS.
+
+- Zoom: 0.1, 0.25, 0.5, 1 and 2.5 NM (the figure on the ring; FlyByWire's internal ranges are twice that). It opens at 0.1.
+- Pavement: a polygon is apron (dark) when its name says apron, ramp, gate, stand, park or cargo, or when a parking
+  stand is inside it. Every other polygon is taxiway (light) with a brown shoulder. ATC taxi edges that cross an apron are
+  drawn as light lanes, as wide as their ICAO class (A 7.5 m to F 25 m). Grass islands inside pavement stay black.
+- Runways: light grey with a brown shoulder and white paint from the runway marking code: side stripes, centreline
+  dashes, threshold bars, aiming points and touchdown-zone bars. There are no painted numbers or displaced-threshold
+  arrows; the labels name the runway ends.
+- Lines (0.1 and 0.25 NM only): yellow centrelines and stand lead-ins (line types 1, 7, 51, 57, 60), thin dashed
+  yellow lanes (2, 8, 9, 52, 58, 59) and red hold lines (4, 5, 6, 54, 55, 56). Where the scenery has painted
+  centrelines, the ATC taxi network only supplies taxiway names.
+- Buildings: from OpenStreetMap, terminals cyan and other buildings blue. They are downloaded once per airport (up to
+  40 s, on the first visit) and cached in `X-Plane 12/Output/caches/A380X OANS buildings/`. If the download fails, the map
+  has no buildings, and the plugin tries again on the next visit.
+- Labels: in ARC, the runway and single-letter taxiway names stay at 1 and 2.5 NM.
+- Dragging the map: only in PLAN.
+
+Not done: runway numbers painted on the surface, displaced-threshold arrows, stand areas, roads, and drawing lights where
+a scenery has no painted lines.

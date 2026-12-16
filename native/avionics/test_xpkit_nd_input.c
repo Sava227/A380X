@@ -142,14 +142,14 @@ int main(void) {
     web_possible=0;views=0;xpkit_nd_draw_device(d);assert(fallbacks==1&&views==0&&matrices==0);
     web_possible=1;
     assert(!atomic_load(&memory.nd_profile[0].snapshot_count)&&!atomic_load(&memory.nd_profile[0].upload_count));
-    assert(XPKIT_ND_ZOOM_DEFAULT==1&&XPKIT_ND_ZOOM_MAX==6);
+    assert(XPKIT_ND_ZOOM_DEFAULT==0&&XPKIT_ND_ZOOM_MAX==4);
     d->zoom=XPKIT_ND_ZOOM_DEFAULT;
     d->command[3]=(XPLMCommandRef)3;d->command[4]=(XPLMCommandRef)4;
     for(int i=0;i<10;++i)xpkit_nd_command(d->command[4],xplm_CommandBegin,d);
-    assert(d->zoom==6);
+    assert(d->zoom==4);
     for(int i=0;i<10;++i)xpkit_nd_command(d->command[3],xplm_CommandBegin,d);
     assert(d->zoom==0);
-    atomic_store(&memory.zoom_delta[0],99);xpkit_nd_poll();assert(d->zoom==6);
+    atomic_store(&memory.zoom_delta[0],99);xpkit_nd_poll();assert(d->zoom==4);
     atomic_store(&memory.zoom_delta[0],-99);xpkit_nd_poll();assert(d->zoom==0);
     /* Pop-up: 3:4 at 80 % of the screen height instead of X-Plane's full-screen default. */
     mfda_av.set_popup_visible=show_popup;mfda_av.is_popup_visible=popup_visible;
@@ -175,6 +175,6 @@ int main(void) {
     views=0;xpkit_pfd_draw_device(f);assert(pfd_natives==1&&views==0);
     web_possible=1;
     puts("Native PFD devices: bound = active, held web frame (black before the first) while a web renderer can run, native PFD every frame only without one passed");
-    puts("Native ND input: ordered clicks, seven airport zoom levels, native cursor geometry, separate texture/presentation scheduling, no cursor uploads, held frame while the helper restarts, native ND only without a web renderer and 3:4 pop-up passed");
+    puts("Native ND input: ordered clicks, five airport zoom levels, native cursor geometry, separate texture/presentation scheduling, no cursor uploads, held frame while the helper restarts, native ND only without a web renderer and 3:4 pop-up passed");
     return 0;
 }
