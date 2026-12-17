@@ -88,6 +88,8 @@ SIMBRIEF_SOURCES = [HERE / name for name in ("a380x_json.c", "a380x_simbrief.c",
 SIMBRIEF_TEST = HERE / "test_simbrief.c"
 SIMBRIEF_FIXTURE = HERE / "testdata/simbrief_ofp.json"
 SIMBRIEF_UPLINK_TEST = HERE / "test_simbrief_uplink.c"   # on the X-Plane navigation data, like the closed-loop flight
+PERF_SOURCES = [HERE / "a380x_wb.c", HERE / "a380x_toperf.c"]   # weight & balance, T.O speeds (a380x_perf_adapter.inc)
+PERF_TEST = HERE / "test_toperf.c"
 EFB_ADAPTER_TEST = HERE / "test_efb_adapter.c"
 EFB_PAGE_SOURCES = [HERE / "xp-kit-efb" / name for name in ("efb.html", "efb.css", "efb.js")] + [
     HERE / "xp-kit-efb/Fonts/efb" / name for name in ("Manrope-Regular.ttf", "Manrope-Medium.ttf", "Manrope-SemiBold.ttf",
@@ -192,7 +194,7 @@ MFD_TESTS = (("test_mfd_formats", "core"), ("test_fms_core", "core"), ("test_nav
 MFD_OPTIONAL_TESTS = (("test_mfd_pages_a", "render"), ("test_mfd_page_perf", "render"),
                       ("test_mfd_page_fpln", "render"), ("test_mfd_pages_h", "render"))
 EXTRA_INPUTS = [TERRAIN_TEST, TERRAIN_ADAPTER_TEST, TAWS_TEST, PFD_ANIMATION_CLOCK, TERRAIN_LAYER, PWP_LAYER, HERE / "xp-kit/bridge.js", HERE / "xp-kit-nd/native-bridge.js",
-    FMGC_FLIGHT_TEST, EFB_CORE, EFB_CORE_TEST, EFB_ANNOUNCE_TEST, EFB_ADAPTER_TEST, *SIMBRIEF_SOURCES, SIMBRIEF_TEST, SIMBRIEF_FIXTURE, SIMBRIEF_UPLINK_TEST, *EFB_PAGE_SOURCES, *FWS_SOURCES, *(test for test, _ in FWS_TESTS.values()), HERE / "test_xpkit_nd_input.c", HERE / "a380x_xpkit_host.m", HERE / "test_xpkit_host.c", HERE / "test_xpkit_zero_copy.c", XPKIT_SURFACE, ADIRS, ADIRS_TEST, ADIRS_ADAPTER_TEST, ADIRS_WINDOW_TEST, ELEC_TEST, ELEC_ADAPTER_TEST, *ELEC_NETWORK_SOURCES, ELEC_NETWORK_TEST, ELEC_NETWORK_ADAPTER_TEST, OVHD_TEST, OVHD_ADAPTER_TEST, LG_GRVTY_TEST, LG_GRVTY_ADAPTER_TEST, THRUST_TEST, THRUST_ADAPTER_TEST, DETENT_CLICK, FLAPS_TEST, FLAPS_ADAPTER_TEST, SPEEDBRAKE_TEST, SPEEDBRAKE_ADAPTER_TEST, *SPEEDBRAKE_SOURCES, FCTL_TEST, FCTL_ADAPTER_TEST, *FCTL_SOURCES, GUIDANCE, GUIDANCE_TEST, *AUTOLAND_SOURCES, AUTOLAND_TEST, AUTOLAND_SIM_TEST, AURALS, AURALS_TEST, BTV_TEST, XPKIT_SUPERVISOR, XPKIT_SUPERVISOR_TEST, FBW_SOUND_TEST, FBW_SOUND_ADAPTER_TEST, PFD_TEST, EFB_TEST, ADAPTER_TEST, CONTROL_LIFECYCLE_TEST, CLOCK_RENDER_TEST, EFIS_TEST, EFIS_ND_TEST, EFIS_AIRPORT_TEST,
+    FMGC_FLIGHT_TEST, EFB_CORE, EFB_CORE_TEST, EFB_ANNOUNCE_TEST, EFB_ADAPTER_TEST, *SIMBRIEF_SOURCES, SIMBRIEF_TEST, SIMBRIEF_FIXTURE, SIMBRIEF_UPLINK_TEST, *PERF_SOURCES, PERF_TEST, HERE / "a380x_perf_adapter.inc", *EFB_PAGE_SOURCES, *FWS_SOURCES, *(test for test, _ in FWS_TESTS.values()), HERE / "test_xpkit_nd_input.c", HERE / "a380x_xpkit_host.m", HERE / "test_xpkit_host.c", HERE / "test_xpkit_zero_copy.c", XPKIT_SURFACE, ADIRS, ADIRS_TEST, ADIRS_ADAPTER_TEST, ADIRS_WINDOW_TEST, ELEC_TEST, ELEC_ADAPTER_TEST, *ELEC_NETWORK_SOURCES, ELEC_NETWORK_TEST, ELEC_NETWORK_ADAPTER_TEST, OVHD_TEST, OVHD_ADAPTER_TEST, LG_GRVTY_TEST, LG_GRVTY_ADAPTER_TEST, THRUST_TEST, THRUST_ADAPTER_TEST, DETENT_CLICK, FLAPS_TEST, FLAPS_ADAPTER_TEST, SPEEDBRAKE_TEST, SPEEDBRAKE_ADAPTER_TEST, *SPEEDBRAKE_SOURCES, FCTL_TEST, FCTL_ADAPTER_TEST, *FCTL_SOURCES, GUIDANCE, GUIDANCE_TEST, *AUTOLAND_SOURCES, AUTOLAND_TEST, AUTOLAND_SIM_TEST, AURALS, AURALS_TEST, BTV_TEST, XPKIT_SUPERVISOR, XPKIT_SUPERVISOR_TEST, FBW_SOUND_TEST, FBW_SOUND_ADAPTER_TEST, PFD_TEST, EFB_TEST, ADAPTER_TEST, CONTROL_LIFECYCLE_TEST, CLOCK_RENDER_TEST, EFIS_TEST, EFIS_ND_TEST, EFIS_AIRPORT_TEST,
     EWD_DATA_TEST, EWD_RENDER_TEST, FCU_MOTION_TEST, FCU_LIGHT_TEST, ISIS_TEST, CONTROL_MOTION_TEST, ENG_FAN_TEST, WING_FLEX_TEST, ENG_WOBBLE_TEST, GL_BATCH_TEST, HYD_TEST,
     HERE.parent / "afs" / "a380x_afs_wire.h",   # A380XAFS wire format (a380x_afs_link.inc)
     *CXX_SOURCES, *[p for p in HERE.glob("*.h") if not p.name.startswith("._")],
@@ -547,6 +549,12 @@ def main() -> None:
     simbrief_result = run([str(simbrief_binary), str(SIMBRIEF_FIXTURE)]).strip()
     for source in (*SIMBRIEF_SOURCES, SIMBRIEF_TEST):   # gcc-only warnings must not first appear at the Windows link
         run([mingw, *warnings, "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
+    toperf_binary = output / "test_toperf"
+    run([clang, *warnings, "-I", str(HERE), str(PERF_TEST), *map(str, PERF_SOURCES), str(HERE / "a380x_fms_speeds.c"), "-lm",
+         "-o", str(toperf_binary)])
+    toperf_result = run([str(toperf_binary)]).strip()
+    for source in (*PERF_SOURCES, PERF_TEST):
+        run([mingw, *warnings, "-I", str(HERE), "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
     for source in (EFB_CORE, EFB_CORE_TEST):   # gcc-only warnings must not first appear at the Windows link
         run([mingw, *warnings, "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
     run([mingw, *warnings, "-Wno-deprecated-declarations", "-DIBM=1", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1",
@@ -953,7 +961,7 @@ def main() -> None:
          "-mmacosx-version-min=11.0", "-dynamiclib", str(PLUGIN), str(CORE), str(EFB), str(EFB_CORE), str(GUIDANCE), str(AURALS), str(ADIRS),
          *([str(XPKIT_SURFACE)] if args.xpkit else []),
          *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
-         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *mac_laws, "-lc++", "-lcurl",
+         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *mac_laws, "-lc++", "-lcurl",
          "-F", str(sdk / "Libraries/Mac"), "-framework", "XPLM",
          "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "CoreFoundation",
          "-Wl,-install_name,A380XAvionics.xpl",
@@ -1000,7 +1008,7 @@ def main() -> None:
     windows = output / "win.xpl"
     run([mingw, *common, *(["-DA380X_XPKIT=1"] if args.xpkit_windows else []), "-DIBM=1", "-shared", str(PLUGIN), str(CORE), str(EFB), str(EFB_CORE), str(GUIDANCE), str(AURALS), str(ADIRS),
          *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
-         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *windows_laws, "-static", "-lstdc++", "-lwinpthread",
+         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *windows_laws, "-static", "-lstdc++", "-lwinpthread",
          str(import_library), "-lopengl32", "-lwinhttp", "-static-libgcc", "-lm",
          "-Wl,--exclude-all-symbols", "-o", str(windows)])
     windows_headers = run([objdump, "-p", str(windows)])
@@ -1310,6 +1318,7 @@ def main() -> None:
         "fmgc_guidance_test_result": mfd_test_results["test_fmgc_guidance"],
         "fmgc_closed_loop_flight_result": fmgc_flight_result,
         "simbrief_uplink_test_result": simbrief_uplink_result,
+        "toperf_test_result": toperf_result,
         "fmgc_nd_pseudo_waypoints": {
             "web_layer": {"file": "xp-kit-nd/fmgc-pwp-layer.js", "sha256": digest(PWP_LAYER)},
             "web_layer_check_result": pwp_layer_result,

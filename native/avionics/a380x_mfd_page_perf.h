@@ -49,6 +49,15 @@ MFD_PAGE_STATE_CHECK(MfdPerfState);
 /* Register fms/ * /perf (ACTIVE and SEC1..3). */
 void a380x_mfd_page_perf_register(void);
 
+/* CPNY T.O REQUEST (PERF T.O tab): the plugin's take-off calculation (a380x_toperf.c) stands in for the
+ * company performance uplink. available: a request is possible now; request fills the plan's T.O data. */
+typedef struct {
+    void *ctx;
+    int  (*available)(void *ctx, int plan);
+    void (*request)(void *ctx, int plan);
+} A380XMfdCpnyToHooks;
+void a380x_mfd_cpny_to_set_hooks(const A380XMfdCpnyToHooks *hooks); /* NULL = none (button disabled) */
+
 /* Tab for a URI extra ("to", "clb", "crz", "des", "appr", "ga"); -1 if none/unknown. */
 int mfd_perf_tab_from_extra(const char *extra);
 

@@ -30,7 +30,8 @@ following FlyByWire's A380X (`SimBriefUplinkAdapter`, `FlightManagementComputer.
 | **STEP ALTs** | `general.stepclimb_string` (`LANOP/0300` = step to FL300 at LANOP) | VERT REV STEP ALTs on those waypoints |
 | FLT NBR, CI, CRZ FL, TROPO | ATC callsign, cost index, initial altitude, average tropopause | INIT |
 | TRANS ALT / TRANS FL | origin transition altitude, destination transition level | PERF |
-| PAX, TAXI, RTE RSV, ALTN, FINAL, BLOCK | passengers, taxi, contingency, alternate, reserve, ramp fuel | FUEL & LOAD (ZFW / ZFWCG stay crew entries: the loaded aircraft, not the OFP estimate) |
+| PAX, TAXI, RTE RSV, ALTN, FINAL, BLOCK | passengers, taxi, contingency, alternate, reserve, ramp fuel | FUEL & LOAD |
+| ZFW / ZFWCG | the loaded aircraft's weight & balance, not the OFP estimate (docs/TAKEOFF_PERF.md) | FUEL & LOAD |
 | Winds | navlog wind_data: 5 climb levels, 4 cruise levels per waypoint (initial + step levels, spread), 5 descent levels, SAT at CRZ FL, alternate wind | WIND page |
 
 Same-named fixes resolve to the one nearest SimBrief's position. A fix or airway missing from X-Plane's navigation
@@ -50,4 +51,5 @@ data is left out (the X-Plane log names it) and the route keeps going.
 SimBrief is only contacted on a crew action (it asks clients not to poll), at
 `https://www.simbrief.com/api/xml.fetcher.php?userid=<id>&json=1&client=a380x-xp12`.
 
-Not done: SimBrief take-off performance (TLR), and per-waypoint ALT/SPD constraints (SimBrief gives none).
+SimBrief's take-off performance (TLR) is empty for the A380 profile: the take-off speeds come from the aircraft's own
+calculator (MFD PERF T.O CPNY T.O REQUEST, docs/TAKEOFF_PERF.md). Not done: per-waypoint ALT/SPD constraints (SimBrief gives none).

@@ -8,11 +8,26 @@
 // there and the warning is never visible. On every native frame each running animation whose time
 // did not move by itself is advanced by the frame interval (at most 250 ms); one that runs on its own
 // (an ordinary browser) is left alone. Nothing of the page's content or styles is changed.
+// Timers: WebKit also throttles an offscreen page's intervals to about one per second. FBW's hi-frequency
+// ticker (simTimeHiFreq, a 0 ms setInterval) drives the PFD altitude filter, so the altitude readout
+// stepped every second or two while the speed tape (requestAnimationFrame) was smooth. Intervals of a
+// frame or less (<= 16 ms) run once per native frame instead; longer ones keep the browser's timer.
 (() => {
   if (!window.__A380_NATIVE || typeof window.__a380NativeFrame !== 'function' ||
       typeof document.getAnimations !== 'function') return;
   const frame = window.__a380NativeFrame;
   const seen = new WeakMap();
+  const frameIntervals = new Map();
+  const browserSetInterval = window.setInterval, browserClearInterval = window.clearInterval;
+  let nextInterval = 1e9;   // apart from the browser's own timer ids
+  if (typeof browserSetInterval === 'function' && typeof browserClearInterval === 'function') {
+    window.setInterval = function (callback, delay, ...args) {
+      if (typeof callback !== 'function' || Number(delay) > 16) return browserSetInterval.apply(window, arguments);
+      frameIntervals.set(++nextInterval, () => callback(...args));
+      return nextInterval;
+    };
+    window.clearInterval = (id) => { if (!frameIntervals.delete(id)) browserClearInterval.call(window, id); };
+  }
   let last = null;
   const advance = (now) => {
     const dt = last === null ? 0 : Math.min(Math.max(now - last, 0), 250);
@@ -28,10 +43,13 @@
     }
   };
   window.__a380NativeFrame = () => {
+    for (const run of [...frameIntervals.values()]) {
+      try { run(); } catch (error) { /* a failing timer must not stop the others or the frame */ }
+    }
     try { advance(performance.now()); } catch (error) { /* never break the frame clock */ }
     frame();
   };
-  window.__a380AnimationClock = { advance };
+  window.__a380AnimationClock = { advance, intervals: frameIntervals };
 })();
 // Text simvars (2026-12-01): the plugin's state carries "strings" (NAV IDENT:3, the LS ident on the PFD); the bridge
 // keeps a text map for the page's string reads (getString) but takes only numbers from the state, so they are put

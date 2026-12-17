@@ -20,6 +20,13 @@
 #include <stdio.h>
 #include <string.h>
 
+static A380XMfdCpnyToHooks perf_cpny_to;
+void a380x_mfd_cpny_to_set_hooks(const A380XMfdCpnyToHooks *hooks)
+{
+    if (hooks) perf_cpny_to = *hooks;
+    else memset(&perf_cpny_to, 0, sizeof(perf_cpny_to));
+}
+
 #define PID(n) MFD_ID(MFD_PAGE_ID_PERF, (n))
 #define PERF_NBSP "\xC2\xA0"
 #define PERF_DEG "\xC2\xB0"
@@ -628,9 +635,11 @@ static void perf_tab_to(PerfCtx *p)
     if (p->at && !to_inactive) {
         MfdButtonDesc bd;
         mfd_button_desc_init(&bd, "CPNY T.O\nREQUEST");
-        bd.flags = MFD_BTN_DISABLED; /* [FBW-PH] */
+        bd.flags = perf_cpny_to.available && perf_cpny_to.available(perf_cpny_to.ctx, p->plan) ? 0u : MFD_BTN_DISABLED;
         w = perf_w("CPNY T.O", 22.0f) + 64.0f;
-        mfd_button_ex(ui, PID(PERF_ID_TO + 62), mfd_rect(752.0f - w, 806.0f, w, 62.0f), &bd);
+        if (mfd_button_ex(ui, PID(PERF_ID_TO + 62), mfd_rect(752.0f - w, 806.0f, w, 62.0f), &bd) == MFD_BUTTON_CLICKED &&
+            perf_cpny_to.request)
+            perf_cpny_to.request(perf_cpny_to.ctx, p->plan);
     }
 }
 

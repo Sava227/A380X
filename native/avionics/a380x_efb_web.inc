@@ -843,7 +843,21 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_int(j, "mtow", 510000); a380x_efbj_int(j, "mlw", 395000); a380x_efbj_int(j, "mzfw", 373000);
     a380x_efbj_number(j, "maxFuel", MAX_FUEL_KG, 0);
     a380x_efbj_number(j, "maxPayload", A380X_EFB_MAX_PAYLOAD_KG, 0);
-    a380x_efbj_null(j, "cg");   /* Phase 2: real weight & balance */
+    {   /* weight & balance of the avionics plugin (a380x_perf_adapter.inc) */
+        static XPLMDataRef wb[4];
+        static const char *const names[4] = {"a380x/xp12/wb/zfw_cg_pct", "a380x/xp12/wb/gw_cg_pct", "a380x/xp12/wb/to_ths_deg",
+                                             "a380x/xp12/wb/split_from_flypad"};
+        float v[4];
+        for (i = 0; i < 4; ++i) v[i] = native_lookup(&wb[i], names[i]) ? XPLMGetDataf(wb[i]) : 0.0f;
+        if (v[1] > 0.0f) {
+            a380x_efbj_object(j, "cg");
+            a380x_efbj_number(j, "zfw", efb_round(v[0], 0.1), 1);
+            a380x_efbj_number(j, "gw", efb_round(v[1], 0.1), 1);
+            a380x_efbj_number(j, "ths", efb_round(v[2], 0.1), 1);
+            a380x_efbj_bool(j, "flypad", v[3] > 0.5f);
+            a380x_efbj_end(j, '}');
+        } else a380x_efbj_null(j, "cg");
+    }
     a380x_efbj_end(j, '}');
 
     a380x_efbj_object(j, "load");
@@ -1082,4 +1096,16 @@ static void efb_web_shutdown(void)
         door_intercepts[i] = NULL;
     }
     refuel_active = 0;
+}
+
+int a380x_efb_payload_split(int pax[4], double cargo_kg[3])
+{
+    A380XEfbLoad load;
+    float live = refs.payload ? XPLMGetDataf(refs.payload) : 0.0f;
+    int i, own = load_applied_kg >= 0 && fabsf(live - load_applied_kg) < 1.0f;
+    if (own) load = load_plan;
+    else a380x_efb_load_distribute(live > 0 ? (int)lroundf(live / (float)A380X_EFB_PAX_KG) : 0, 0.0, &load);
+    for (i = 0; i < A380X_EFB_CLASSES; ++i) pax[i] = load.pax[i];
+    for (i = 0; i < A380X_EFB_HOLDS; ++i) cargo_kg[i] = load.cargo_kg[i];
+    return own;
 }
