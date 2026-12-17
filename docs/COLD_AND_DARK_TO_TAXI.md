@@ -58,6 +58,7 @@ ENG START selector NORM, wipers OFF.
    MASTER ON the starter and igniter engage and stay on until the engine is at idle (Log.txt: "A380X ENG
    START: engine N at idle ... s after MASTER ON"). Then ENG MASTER 3 and 4. The spool-up itself is
    X-Plane's engine model (FBW's comes from MSFS's engine model), so the time to idle is X-Plane's.
+   The ACF's starter, fuel introduction and inertia put N2 at 25 % about 20 s and idle about 55 s after MASTER ON.
 3. Starting needs bleed air: APU BLEED ON with the APU available, or an engine already running. Without
    it the starters do not turn (Log.txt: "A380X ENG START: no bleed air").
 4. A start that does not reach idle within 120 s is aborted and ENG MASTER FAULT lights; cycle the

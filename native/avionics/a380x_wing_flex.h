@@ -18,6 +18,7 @@
 
 #define A380X_WF_NODES 5
 #define A380X_WF_LINKS 4
+#define A380X_WF_BEND_GAIN 1.15f   /* published bend vs FBW's, up and down: 15 % more by user request (2026-12-16) */
 
 typedef struct { double fuel, speed, pos, sum, offset; } A380XWfNode;
 typedef struct { double prev_len, damping; } A380XWfLink;
@@ -134,6 +135,7 @@ static inline void a380x_wing_flex_update(A380XWingFlex *f, const A380XWingFlexI
                 double heights[A380X_WF_NODES] = {0.};
                 for (int i = 1; i < A380X_WF_NODES; ++i) heights[i] = wing->n[i].pos + wing->n[i].offset;
                 a380x_wf_angles(heights, a380x_wf_x, f->angle_deg[w]);
+                for (int i = 0; i < A380X_WF_LINKS; ++i) f->angle_deg[w][i] *= A380X_WF_BEND_GAIN;
             }
         }
     }

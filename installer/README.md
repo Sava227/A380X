@@ -44,6 +44,10 @@ On a file's GitHub page, press **Download raw file**.
 
 **Help tab:** what each button does, and links.
 
+**Sounds that are not on GitHub:** after an install or update the installer adds the A330 sounds from your own X-Plane 12,
+and the FlyByWire sounds if the folder `A380X sounds` is in your X-Plane 12 folder (the developers share it as
+`A380X-sounds.zip`). See `docs/A330_SOUND_FILL.md`.
+
 **Safety**
 - It refuses to run while X-Plane is open.
 - It never writes through a linked `Aircraft/A380X-XP12` folder.

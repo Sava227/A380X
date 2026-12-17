@@ -238,6 +238,11 @@ int main(void)
     assert(!ewd.engine[1].reverse_deployed);
     mock[ER_REV_DEPLOY].vf[1]=1.0f;
     ewd_update(0,1);assert(ewd.engine[1].reverse_deployed);
+    /* Stowed: REV stays while the doors travel and clears on the small residue X-Plane leaves. */
+    mock[ER_REV_MODE].vi[1]=1;mock[ER_REV_DEPLOY].vf[1]=0.02f;
+    ewd_update(0,1);assert(ewd.engine[1].reverse && !ewd.engine[1].reverse_deployed);
+    mock[ER_REV_DEPLOY].vf[1]=0.005f;
+    ewd_update(0,1);assert(!ewd.engine[1].reverse && !ewd.engine[1].reverse_deployed);
 
     /* Exact memo wording, APU condition, phase inhibition and caution color. */
     setup();

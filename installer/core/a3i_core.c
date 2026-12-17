@@ -866,6 +866,128 @@ static int name_listed(char names[][256], int count, const char *name)
     return 0;
 }
 
+/* ---- sounds that are not on GitHub ------------------------------------------------------------ */
+static int copy_file(const char *from, const char *to)
+{
+    unsigned char buffer[1 << 14];
+    char part[A3I_PATH_MAX + 16], dir[A3I_PATH_MAX];
+    FILE *in, *out;
+    size_t n;
+    int ok = 1;
+    parent_dir(to, dir, sizeof(dir));
+    if (a3i_mkdirs(dir) != 0 || !(in = a3i_fopen(from, "rb"))) return 0;
+    snprintf(part, sizeof(part), "%s.part", to);
+    if (!(out = a3i_fopen(part, "wb"))) { fclose(in); return 0; }
+    while (ok && (n = fread(buffer, 1, sizeof(buffer), in)) > 0) ok = fwrite(buffer, 1, n, out) == n;
+    if (ferror(in)) ok = 0;
+    fclose(in);
+    if (fclose(out) != 0) ok = 0;
+    if (!ok || a3i_replace(part, to) != 0) { a3i_remove(part); return 0; }
+    a3i_finish_file(to, 0);
+    return 1;
+}
+/* Does the bank have every event of the sound list? A later X-Plane may rename them. */
+static int bank_has_events(const char *list_path, const char *guids_path, char *missing, size_t size)
+{
+    char *list = read_file(list_path, 8u << 20), *guids = read_file(guids_path, 8u << 20);
+    const char *s;
+    int ok = list && guids;
+    snprintf(missing, size, "%s", ok ? "" : "its GUIDS.txt");
+    for (s = ok ? strstr(list, "_NAME ") : NULL; s; s = strstr(s, "_NAME ")) {
+        char name[256], key[260];
+        s += 6;
+        if (sscanf(s, "%255s", name) != 1) continue;
+        snprintf(key, sizeof(key), ":%s", name);
+        if (!strstr(guids, key)) { snprintf(missing, size, "%s", name); ok = 0; break; }
+    }
+    free(list);
+    free(guids);
+    return ok;
+}
+void a3i_add_local_sounds(const char *xplane_dir, int own_bank, A3iProgress *p)
+{
+    static const char *const bank_files[] = {"Master Bank.bank", "GUIDS.txt"};
+    char target[A3I_PATH_MAX], folder[A3I_PATH_MAX], bank_dir[A3I_PATH_MAX], from[A3I_PATH_MAX], to[A3I_PATH_MAX];
+    char missing[256], *list, *line, *next;
+    int i, ok = 1;
+    a3i_target_path(xplane_dir, target, sizeof(target));
+
+    /* 1. <X-Plane 12>/A380X sounds, shared between the developers: files.txt lists what to copy */
+    join(folder, sizeof(folder), xplane_dir, A3I_SOUNDS_DIR);
+    join(from, sizeof(from), folder, "files.txt");
+    if ((list = read_file(from, 1u << 20)) != NULL) {
+        int copied = 0, failed = 0;
+        for (line = list; line && *line; line = next) {
+            next = strchr(line, '\n');
+            if (next) *next++ = 0;
+            line[strcspn(line, "\r")] = 0;
+            if (!safe_relative(line)) { ++failed; continue; }
+            join(from, sizeof(from), folder, line);
+            join(to, sizeof(to), target, line);
+            if (copy_file(from, to)) ++copied; else ++failed;
+        }
+        free(list);
+        logf_(p, "Added %d files from \"%s\"%s", copied, A3I_SOUNDS_DIR, failed ? " (some could not be copied)" : "");
+    } else logf_(p, "No \"%s\" folder in X-Plane 12: its sounds were not added", A3I_SOUNDS_DIR);
+
+    /* 2. the helper script mutes the plugin's own beeps, so only together with the FBW sound pack */
+    join(to, sizeof(to), target, "plugins/A380XAvionics/sounds/fbw/events.txt");
+    join(folder, sizeof(folder), xplane_dir, "Resources/plugins/FlyWithLua/Scripts");
+    if (a3i_is_file(to) && a3i_is_dir(folder)) {
+        join(from, sizeof(from), target, A3I_EXTRA_DIR "/" A3I_SOUND_SCRIPT);
+        join(to, sizeof(to), folder, A3I_SOUND_SCRIPT);
+        if (a3i_is_file(from) && !copy_file(from, to)) logf_(p, "Cannot copy %s to FlyWithLua", A3I_SOUND_SCRIPT);
+    }
+
+    /* 3. Laminar's A330-300 bank from this computer's X-Plane; not once the A380X has a bank of its own */
+    if (own_bank) return;
+    join(from, sizeof(from), target, A3I_EXTRA_DIR "/" A3I_SOUND_LIST);
+    if (!a3i_is_file(from)) return;
+    join(folder, sizeof(folder), xplane_dir, "Aircraft/Laminar Research/Airbus A330-300/fmod");
+    join(to, sizeof(to), folder, "GUIDS.txt");
+    if (!a3i_is_file(to)) { logf_(p, "X-Plane's A330-300 was not found: its sounds were not added"); return; }
+    if (!bank_has_events(from, to, missing, sizeof(missing))) {
+        logf_(p, "The A330 sounds were not added: the bank lacks %s", missing);
+        return;
+    }
+    join(bank_dir, sizeof(bank_dir), target, "fmod");
+    for (i = 0; i < 2 && ok; ++i) {
+        char bank[A3I_PATH_MAX];
+        join(bank, sizeof(bank), folder, bank_files[i]);
+        join(to, sizeof(to), bank_dir, bank_files[i]);
+        ok = copy_file(bank, to);
+    }
+    join(to, sizeof(to), bank_dir, A3I_SOUND_LIST);                 /* last: it makes X-Plane use the bank */
+    ok = ok && copy_file(from, to);
+    logf_(p, ok ? "Added the A330 sounds from this X-Plane" : "Copying the A330 sounds failed");
+}
+/* Uninstall: what a3i_add_local_sounds copied. */
+static void remove_local_sounds(const char *xplane_dir, const char *target)
+{
+    char path[A3I_PATH_MAX], *text, *line, *next;
+    join(path, sizeof(path), xplane_dir, A3I_SOUNDS_DIR "/files.txt");
+    if ((text = read_file(path, 1u << 20)) != NULL) {
+        for (line = text; line && *line; line = next) {
+            next = strchr(line, '\n');
+            if (next) *next++ = 0;
+            line[strcspn(line, "\r")] = 0;
+            if (safe_relative(line)) remove_with_folders(target, line);
+        }
+        free(text);
+    }
+    join(path, sizeof(path), target, "fmod/" A3I_SOUND_LIST);
+    if ((text = read_file(path, 8u << 20)) != NULL) {
+        if (strstr(text, "EVENT_NAME /a330/")) {                /* ours, not a bank the user made */
+            remove_with_folders(target, "fmod/Master Bank.bank");
+            remove_with_folders(target, "fmod/GUIDS.txt");
+            remove_with_folders(target, "fmod/" A3I_SOUND_LIST);
+        }
+        free(text);
+    }
+    join(path, sizeof(path), xplane_dir, "Resources/plugins/FlyWithLua/Scripts/" A3I_SOUND_SCRIPT);
+    if (a3i_is_file(path)) a3i_remove(path);
+}
+
 int a3i_install(const char *xplane_dir, A3iProgress *p, const A3iOptions *options)
 {
     static const char *const mode_names[] = {"Update", "Repair", "Reinstall", "Uninstall"};
@@ -914,6 +1036,7 @@ int a3i_install(const char *xplane_dir, A3iProgress *p, const A3iOptions *option
             a3i_lock(); p->files_done++; a3i_unlock();
         }
         if (p->cancel) { marker_free(&old); return fail(p, "", NULL); }
+        remove_local_sounds(xplane_dir, target);
         join(marker, sizeof(marker), target, A3I_MARKER);
         a3i_remove(marker);
         progress_current(p, "");
@@ -1041,6 +1164,14 @@ int a3i_install(const char *xplane_dir, A3iProgress *p, const A3iOptions *option
     if (!write_marker(target, commit, &l, !testing, excluded, excluded_count)) {
         entries_free(&l); marker_free(&old);
         return fail(p, "Cannot write %s.", A3I_MARKER);
+    }
+
+    /* 6. the sounds that may not be on GitHub, from this computer */
+    if (!testing && !(options && options->only)) {
+        int own_bank = 0;
+        for (i = 0; i < l.count; ++i) if (!strncmp(l.items[i].path, "fmod/", 5)) own_bank = 1;
+        progress_current(p, "Sounds");
+        a3i_add_local_sounds(xplane_dir, own_bank, p);
     }
     {
         char done[32];

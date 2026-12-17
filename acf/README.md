@@ -19,6 +19,19 @@ schedule of both files identically: the seven detents become FBW's SFCC configur
 slats 0/20/20/20/23/23/23), FBW travel times, no X-Plane auto-slats or flap extension protection, and
 Vfe 263/182 kt; every changed key is listed in that document.
 
+Engine start and spool-up timing (2026-12-16, active ACF only). The old values reached idle 18 s after
+MASTER ON and take-off thrust 1.7 s after the levers. Timed in X-Plane 12.4.4 at KSEA, 15 C:
+
+| Key | Before | Now | Effect |
+| --- | --- | --- | --- |
+| `_spool_time_compressor_jet` | 1.2 | 3.0 | 15 to 95 % static take-off thrust in 4.6 s (was 1.5 s) |
+| `_starter_torque_rat` | 0.24 | 0.052 | 25 % N2 at 20 s (was 3 s) |
+| `_fuel_intro_time_jet` | 25 | 45 | idle at 56 s (was 18 s) |
+| `_fadec_prevents_temp_EGT` | 0 | 1 | in-flight go-around EGT peak 742 C, no caution |
+| `_red_hi_EGT` | 754.8 | 900 | same as the EWD's red threshold |
+
+Idle and take-off N1/N2 are unchanged, and full-throttle N1 and thrust at FL350 are the same with the limiter on or off.
+
 The preceding versions and original installation hashes are recorded in
 `output/A380X-XP12/.acf-backups/supplied-acf-airfoils-20261020-84400826/`.
 The pre-alignment ACFs and simulator log are backed up in

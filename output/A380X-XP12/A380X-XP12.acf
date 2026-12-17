@@ -72714,7 +72714,7 @@ P acf/_fadec_EQ_mixture 1
 P acf/_fadec_EQ_rpm_limit 0
 P acf/_fadec_parameter 0
 P acf/_fadec_prevents_overboost 1
-P acf/_fadec_prevents_temp_EGT 0
+P acf/_fadec_prevents_temp_EGT 1
 P acf/_fadec_prevents_temp_ITT 0
 P acf/_fadec_target/0 0.000000000
 P acf/_fadec_target/1 0.000000000
@@ -72905,7 +72905,7 @@ P acf/_fuel_2/0 0.000000000
 P acf/_fuel_2/1 0.000000000
 P acf/_fuel_2/2 0.000000000
 P acf/_fuel_2/count 3
-P acf/_fuel_intro_time_jet 25.000000000
+P acf/_fuel_intro_time_jet 45.000000000
 P acf/_fuel_intro_time_prop 5.000000000
 P acf/_fuel_sel_cmnd_valid_pos_lft/0 0
 P acf/_fuel_sel_cmnd_valid_pos_lft/1 1
@@ -73368,7 +73368,7 @@ P acf/_radiator_frontal_area 0.000000000
 P acf/_radiator_in_propwash 0
 P acf/_radio_alt_callout_advance 0.000000000
 P acf/_red_hi_CHT 390.000000000
-P acf/_red_hi_EGT 754.799987793
+P acf/_red_hi_EGT 900.000000000
 P acf/_red_hi_EPR 1.889999986
 P acf/_red_hi_FF 9999.000000000
 P acf/_red_hi_ITT 1024.800048828
@@ -73593,7 +73593,7 @@ P acf/_spoi2_v2 999.000000000
 P acf/_spoi2_with_flit_sbrk 25.000000000
 P acf/_spoi2_with_grnd_pitch 0.000000000
 P acf/_spoi2_with_grnd_sbrk 50.000000000
-P acf/_spool_time_compressor_jet 1.200000048
+P acf/_spool_time_compressor_jet 3.000000000
 P acf/_spool_time_compressor_prop 7.000000000
 P acf/_spot1_3d_rgb/0 0.990000010
 P acf/_spot1_3d_rgb/1 0.939999998
@@ -73657,7 +73657,7 @@ P acf/_starter_engages_ignition 0
 P acf/_starter_is_air_driven 1
 P acf/_starter_max_rpm_rat 0.289999992
 P acf/_starter_requires_mode_sel 0
-P acf/_starter_torque_rat 0.239999995
+P acf/_starter_torque_rat 0.052000001
 P acf/_steerdeg_castor 0.000000000
 P acf/_ster_hi_speed_use 20.000000000
 P acf/_stickshaker 1

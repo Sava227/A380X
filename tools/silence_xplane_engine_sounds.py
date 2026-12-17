@@ -26,6 +26,9 @@ SOUNDS = (
     "engine/STARTER_JET_inn", "engine/STARTER_JET_out",
     "engine/REVERSE_THRUST_inn", "engine/REVERSE_THRUST_out",
     "systems/APU", "systems/click",
+    # X-Plane looks up engine and starter sounds per engine, not by the type name above.
+    *(f"engine/{kind}{n}_{side}" for kind in ("engn", "star") for n in range(1, 5) for side in ("inn", "out")),
+    "engine/AFTERBURNER_inn", "engine/AFTERBURNER_out",
 )
 # Played by version 2 packs only (systems events): muted only when the installed pack has them.
 SOUNDS_V2 = ("systems/flap", "systems/gear", "systems/avionics")
