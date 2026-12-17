@@ -116,12 +116,23 @@ function Anim(running, selfTimed) { this.playState = running ? 'running' : 'fini
 Object.defineProperty(Anim.prototype, 'currentTime', {get: function () { return this.t; }, set: function (v) { this.t = v; this.sets = (this.sets || 0) + 1; }});
 var suspended = new Anim(true, false), live = new Anim(true, true), done = new Anim(false, false);
 var document = {getAnimations: function () { return [suspended, live, done]; }};
+var browserTimers = [];
+window.setInterval = function (f, d) { browserTimers.push(d); return browserTimers.length; };
+window.clearInterval = function (id) { browserTimers[id - 1] = 'cleared'; };
 load(arguments[0]);
+var ticks = 0, slowTicks = 0, failing = window.setInterval(function () { throw new Error('timer'); }, 0);
+var hiFreq = window.setInterval(function (step) { ticks += step; }, 0, 1);
+var slow = window.setInterval(function () { ++slowTicks; }, 5000);
+if (browserTimers.length !== 1 || browserTimers[0] !== 5000 || slow !== 1) throw new Error('a 5 s interval left the browser timer');
 for (var k = 0; k < 50; ++k) {
   now += 20; if (live.self) live.t += 20;   // an ordinary timeline moves by itself
   window.__a380NativeFrame();
 }
 if (frames !== 50) throw new Error('frame clock not chained: ' + frames);
+if (ticks !== 50 || slowTicks !== 0) throw new Error('0 ms interval not on the frame clock: ' + ticks);
+window.clearInterval(hiFreq); window.clearInterval(failing); window.clearInterval(slow); window.__a380NativeFrame();
+if (ticks !== 50 || browserTimers[0] !== 'cleared') throw new Error('clearInterval');
+frames -= 1;
 if (Math.abs(suspended.t - 48 * 20) > 1e-9) throw new Error('suspended animation at ' + suspended.t);
 if (live.sets) throw new Error('a running timeline was touched');
 if (done.t !== 0) throw new Error('finished animation advanced');

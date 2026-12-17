@@ -24,7 +24,7 @@ var expected = {
   'ground/push': ['Pushback', 'Nose left', 'Before pushback', '14 / 16', '3 OPEN'],
   'loading/payload': ['Economy', 'Forward hold', 'Load payload', 'Planned ZFW'],
   'loading/fuel': ['LEFT WING', 'FEED 2', 'TRIM', 'Start refuel'],
-  'loading/wb': ['Weight &amp; balance arrives in the next update'],
+  'loading/wb': ['CG (%MAC)', 'Weight &amp; balance unavailable', 'THS for take-off'],
   'cabin': ['Cabin layout', 'PREVIEW · applies in a later update', 'Fill rest economy'],
   'flight/perf': ['Top of descent', 'Take-off performance', 'NEXT UPDATE'],
   'flight/nav': ['Present position', 'X-Plane map', 'Chart viewer'],
@@ -56,6 +56,17 @@ var home = frames['home'];
 efb.apply(home, true);
 check(core.view().indexOf('lbl">CG</div><div class="val na">—') >= 0, 'CG unavailable on Home');
 check(core.view().indexOf('needs OFP trip fuel') >= 0, 'LW needs the OFP');
+
+/* Weight & balance present: CG on Home, scale + THS on the W&B tab. */
+var withCg = JSON.parse(JSON.stringify(frames['loading/wb']));
+withCg.weights.cg = {zfw: 30.8, gw: 35.5, ths: 3.6, flypad: true};
+efb.apply(withCg, true);
+var wbView = core.view();
+['ZFW 30.8', 'GW 35.5', 'T.O trim band 29–43 %', 'UP 3.6°', 'From the flyPad load'].forEach(function (s) {
+  check(wbView.indexOf(s) >= 0, 'W&B tab shows "' + s + '"');
+});
+withCg.weights.cg.ths = -0.2; withCg.weights.cg.flypad = false; efb.apply(withCg, true);
+check(core.view().indexOf('DN 0.2°') >= 0 && core.view().indexOf('assumed evenly filled') >= 0, 'nose-down THS and the assumed split');
 
 /* SimBrief OFP loaded: summary, fuel, step climbs, actions; LW from the trip fuel; pilot ID keypad. */
 var withOfp = JSON.parse(JSON.stringify(frames['ofp']));

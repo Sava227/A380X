@@ -197,7 +197,7 @@
         '<div>' + lbl('Gross wt') + '<div class="val">' + mass(w.gw) + '</div></div>' +
         '<div>' + lbl('Fuel on board') + '<div class="val">' + mass(w.fob) + '</div></div>' +
         '<div>' + lbl('Zero-fuel wt') + '<div class="val">' + mass(w.zfw) + '</div></div>' +
-        '<div>' + lbl('CG') + '<div class="val na">—</div></div>') +
+        '<div>' + lbl('CG') + (F.weights.cg ? '<div class="val">' + F.weights.cg.gw.toFixed(1) + ' %MAC</div>' : '<div class="val na">—</div>') + '</div>') +
       card('col', 'gap:12px', lbl('Doors &amp; slides') +
         '<div style="display:flex;align-items:baseline;gap:10px"><span class="mono" style="font-size:34px;font-weight:600;color:#F2A93B">' + F.doors.open + '</span><span class="muted">of 20 doors open</span></div>' +
         '<div style="display:flex;align-items:baseline;gap:10px"><span class="mono" style="font-size:34px;font-weight:600;color:' + ACC + '">' + F.doors.armed + '</span><span class="muted">of 16 slides armed</span></div>' +
@@ -413,13 +413,34 @@
         '. Real ≈ 3 t/min and Fast ≈ 15 t/min are approximations; Instant sets the tanks at once.</div>') +
       '</div>';
   }
+  /* Weight & balance (a380x_perf_adapter.inc, FBW A380 loadsheet): CG scale 23..48 %MAC with the take-off
+   * trim band 29..43 % (PitchTrimUtils), ZFW and gross-weight CG markers. */
+  function ths(deg) { return isNum(deg) ? (deg >= 0 ? 'UP ' : 'DN ') + Math.abs(deg).toFixed(1) + '°' : '—'; }
   function viewWb() {
+    var c = F.weights.cg, lo = 23, hi = 48;
+    function at(p) { return ((Math.max(lo, Math.min(hi, p)) - lo) / (hi - lo) * 100).toFixed(2) + '%'; }
+    function mark(p, color, text, top) {
+      return '<div style="position:absolute;left:' + at(p) + ';top:' + top + 'px;transform:translateX(-50%);text-align:center;white-space:nowrap">' +
+        '<div class="mono" style="font-size:14px;color:' + color + '">' + text + '</div>' +
+        '<div style="width:3px;height:44px;margin:4px auto 0;background:' + color + '"></div></div>';
+    }
+    var scale = c ? '<div style="position:relative;height:150px;margin:8px 26px 0">' +
+        '<div style="position:absolute;left:0;right:0;top:62px;height:22px;border:1px solid var(--muted);border-radius:4px"></div>' +
+        '<div style="position:absolute;left:' + at(29) + ';width:calc(' + at(43) + ' - ' + at(29) + ');top:62px;height:22px;background:rgba(80,200,120,.25)"></div>' +
+        mark(c.zfw, 'var(--text)', 'ZFW ' + c.zfw.toFixed(1), 0) + mark(c.gw, ACC, 'GW ' + c.gw.toFixed(1), 0) +
+        '<div class="mono muted" style="position:absolute;left:0;top:96px;font-size:13px">23 %</div>' +
+        '<div class="mono muted" style="position:absolute;right:0;top:96px;font-size:13px">48 %MAC</div>' +
+        '<div class="muted" style="position:absolute;left:' + at(29) + ';top:118px;font-size:13px">T.O trim band 29–43 %</div></div>' +
+        '<div class="note">' + (c.flypad ? 'From the flyPad load: passengers by cabin section, bags and freight by hold, fuel by tank.'
+          : 'Payload not set from the flyPad: the cabin is assumed evenly filled, no freight.') + '</div>'
+      : '<div class="placeholder" style="min-height:200px"><div style="font-weight:600">Weight &amp; balance unavailable</div></div>';
     return '<div class="grid" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)">' +
-      card('col', 'gap:10px', lbl('CG envelope') + '<div class="placeholder" style="min-height:360px"><div style="font-weight:600">Weight &amp; balance arrives in the next update</div>' +
-        '<div class="muted" style="font-size:14px;max-width:380px">The CG envelope, ZFW / TOW CG and trim settings need the real weight-and-balance model (Phase 2). Nothing is estimated here.</div></div>') +
+      card('col', 'gap:10px', lbl('CG (%MAC)') + scale) +
       card('col', 'gap:12px', lbl('Live weights') + kv('Gross weight', mass(F.weights.gw)) + kv('Zero-fuel weight', mass(F.weights.zfw)) +
-        kv('Fuel on board', mass(F.weights.fob)) + kv('ZFW CG', '<span class="na">—</span>') + kv('TOW CG', '<span class="na">—</span>') +
-        kv('THS for take-off', '<span class="na">—</span>')) +
+        kv('Fuel on board', mass(F.weights.fob)) + kv('ZFW CG', c ? c.zfw.toFixed(1) + ' %' : '<span class="na">—</span>') +
+        kv('TOW CG', c ? c.gw.toFixed(1) + ' %' : '<span class="na">—</span>') +
+        kv('THS for take-off', c ? ths(c.ths) : '<span class="na">—</span>') +
+        '<div class="note">MFD PERF T.O: CPNY T.O REQUEST fills V1 / VR / V2, FLAPS and THS FOR.</div>') +
       '</div>';
   }
 

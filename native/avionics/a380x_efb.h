@@ -28,5 +28,8 @@ void a380x_efb_needs_drawing(int tablet);                 /* a new web frame for
 int a380x_efb_gpws_voice(void);
 void a380x_efb_set_gpws_voice(int old_voice);
 int a380x_efb_atlas_needed(void);                         /* legacy panel-atlas tablet still needed */
+/* Payload split for weight & balance: the flyPad's applied load while X-Plane's payload still equals it
+ * (returns 1), else the live payload as passengers over the cabin, no freight (returns 0). */
+int a380x_efb_payload_split(int pax[4], double cargo_kg[3]);
 
 #endif

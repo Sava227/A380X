@@ -159,6 +159,9 @@ static int sbu_steps(int plan, const A380XOfp *o)
     return n;
 }
 
+/* Loaded ZFW / ZFWCG (a380x_perf_adapter.inc perf_zfw; set by the plugin, NULL in the uplink test). */
+static int (*sbu_zfw_source)(double *kg, double *cg);
+
 static void sbu_set(int plan, A380XFmsField f, double v)
 {
     MfdFmsError err;
@@ -184,6 +187,13 @@ static void sbu_perf(int plan, const A380XOfp *o)
     if (o->altn[0]) sbu_set(plan, A380X_FMS_F_ALTN_FUEL, o->altn_fuel);
     sbu_set(plan, A380X_FMS_F_FINAL_FUEL, o->final_fuel);
     if (!a380x_fms_engines_were_started(&fmsa_fms)) sbu_set(plan, A380X_FMS_F_BLOCK, o->block);
+    {   /* ZFW / ZFWCG of the loaded aircraft (weight & balance), not the OFP's estimate */
+        double kg, cg;
+        if (sbu_zfw_source && sbu_zfw_source(&kg, &cg)) {
+            sbu_set(plan, A380X_FMS_F_ZFW, kg);
+            sbu_set(plan, A380X_FMS_F_ZFWCG, cg);
+        }
+    }
 }
 
 /* CLB / DES profiles, CRZ levels per waypoint, SAT and ALTN wind (the WIND page draft, then inserted). */

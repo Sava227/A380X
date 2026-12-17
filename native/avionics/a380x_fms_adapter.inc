@@ -55,6 +55,7 @@ static XPLMDataRef fmsa_raw[FMSA_IN_COUNT];
 
 static A380XFms fmsa_fms;
 static A380XNavdata *fmsa_nav;
+static int perf_gw_cg(double *pct);   /* a380x_perf_adapter.inc (included after this file) */
 static A380XFlightPlans *fmsa_fpln;
 static A380XFplnAircraft fmsa_aircraft;
 static A380XFmsInputs fmsa_in;
@@ -581,7 +582,7 @@ static void fmsa_read_inputs(int powered)
     in->fqms_gw_kg = gw;
     in->fqms_fob_valid = isfinite(fob) && fob >= 0.0;
     in->fqms_fob_kg = fob;
-    in->fqms_cg_valid = 0; /* no W&B CG source yet (spec 07 section 4.1) */
+    in->fqms_cg_valid = perf_gw_cg(&in->fqms_cg_pct); /* FBW loadsheet CG (a380x_perf_adapter.inc) */
     if (fmsa_raw[FMSA_IN_N2]) XPLMGetDatavf(fmsa_raw[FMSA_IN_N2], n2, 0, 4);
     if (fmsa_raw[FMSA_IN_STARTER]) XPLMGetDatavi(fmsa_raw[FMSA_IN_STARTER], starting, 0, 4);
     for (i = 0; i < 4; ++i) {
