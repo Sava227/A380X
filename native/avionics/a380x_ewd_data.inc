@@ -400,7 +400,9 @@ static void ewd_update(float dt, int powered)
             int mode_known=ewd_integer(ER_REV_MODE,i,0,3,&prop_mode);
             int deploy_known=ewd_float(ER_REV_DEPLOY,i,0.0f,1.0f,&deploy);
             engine->reverse_valid=mode_known && deploy_known;
-            engine->reverse=(mode_known && prop_mode==3) || (deploy_known && deploy>0.0f);
+            /* X-Plane eases the deploy ratio towards 0 and may never reach it exactly, so a stowed
+             * reverser is one below 1 %; testing for > 0 left REV displayed after stowing. */
+            engine->reverse=(mode_known && prop_mode==3) || (deploy_known && deploy>0.01f);
             engine->reverse_deployed=deploy_known && deploy>=0.99f;
         } else engine->reverse_valid=1;
         reverse_any=reverse_any || engine->reverse;

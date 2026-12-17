@@ -20,6 +20,11 @@
 #define A3I_MARKER "A380X-installer.txt"
 #define A3I_USER_AGENT "A380X-Installer/1.0"
 #define A3I_PATH_MAX 2048
+/* Sounds that may not be on GitHub (docs/A330_SOUND_FILL.md) */
+#define A3I_SOUNDS_DIR "A380X sounds"          /* in the X-Plane 12 folder: files.txt and the files it lists */
+#define A3I_EXTRA_DIR "sounds/extra"           /* in the aircraft */
+#define A3I_SOUND_LIST "A380X-XP12.snd"
+#define A3I_SOUND_SCRIPT "A380X_fbw_sounds.lua"
 
 typedef enum {
     A3I_IDLE, A3I_LISTING, A3I_CHECKING, A3I_DOWNLOADING, A3I_DONE, A3I_FAILED, A3I_CANCELLED
@@ -103,6 +108,9 @@ int a3i_install(const char *xplane_dir, A3iProgress *p, const A3iOptions *option
 void a3i_check(const char *xplane_dir, A3iInfo *info);
 /* Copies a livery folder into the aircraft's liveries folder; 0 = done (err otherwise). */
 int a3i_import_livery(const char *xplane_dir, const char *folder, char *err, size_t err_size);
+/* After an install: adds the FBW sound pack from <xplane>/A380X sounds, and the sounds of X-Plane's own A330-300
+ * unless own_bank (the A380X has its own FMOD bank). Both are optional. p may be NULL. */
+void a3i_add_local_sounds(const char *xplane_dir, int own_bank, A3iProgress *p);
 void a3i_progress_copy(A3iProgress *to, const A3iProgress *from);
 /* Human readable size ("1.6 GB"). */
 void a3i_format_bytes(long long bytes, char *out, size_t size);

@@ -88,6 +88,9 @@ segments.
 
 The 10 cm band covers every opening.
 
+The table is FBW's own bend. The plugin now publishes 1.15 times these values (`A380X_WF_BEND_GAIN` in
+`a380x_wing_flex.h`), up in flight and down on the ground.
+
 **Format:** `tools/obj8_numbers.py --check` reports 0 numbers in exponent notation.
 
 **Renders:**

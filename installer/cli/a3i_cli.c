@@ -31,6 +31,68 @@ static void make_xplane(const char *dir)
     snprintf(p, sizeof(p), "%s/Aircraft", dir); mkdir(p, 0755);
     snprintf(p, sizeof(p), "%s/Resources", dir); mkdir(p, 0755);
 }
+static A3iProgress progress;
+static A3iOptions options;
+static void put_file(const char *root, const char *rel, const char *text)
+{
+    char path[2048], dir[2048];
+    FILE *f;
+    snprintf(path, sizeof(path), "%s/%s", root, rel);
+    snprintf(dir, sizeof(dir), "%s", path);
+    *strrchr(dir, '/') = 0;
+    assert(a3i_mkdirs(dir) == 0);
+    f = fopen(path, "w"); assert(f); fputs(text, f); fclose(f);
+}
+static int has_text(const char *root, const char *rel, const char *text)
+{
+    char path[2048], got[256] = "";
+    FILE *f;
+    snprintf(path, sizeof(path), "%s/%s", root, rel);
+    if (!(f = fopen(path, "r"))) return 0;
+    got[fread(got, 1, sizeof(got) - 1, f)] = 0;
+    fclose(f);
+    return !strcmp(got, text);
+}
+/* The sounds that are not on GitHub: xplane has an Aircraft/A380X-XP12 folder. */
+static void test_local_sounds(const char *xplane)
+{
+    static const char *const list_file = "Aircraft/A380X-XP12/fmod/A380X-XP12.snd";
+    static const char *const script = "Resources/plugins/FlyWithLua/Scripts/A380X_fbw_sounds.lua";
+    static const char *const guids = "Aircraft/Laminar Research/Airbus A330-300/fmod/GUIDS.txt";
+    put_file(xplane, "Aircraft/A380X-XP12/sounds/extra/A380X-XP12.snd", "\tEVENT_NAME /a330/rain\n");
+    put_file(xplane, "Aircraft/A380X-XP12/sounds/extra/A380X_fbw_sounds.lua", "lua");
+    put_file(xplane, "Resources/plugins/FlyWithLua/Scripts/other.lua", "other");
+    put_file(xplane, "Aircraft/Laminar Research/Airbus A330-300/fmod/Master Bank.bank", "bank");
+    put_file(xplane, guids, "{1} event:/a330/other\n");
+    a3i_add_local_sounds(xplane, 0, NULL);          /* the bank lacks the event, no FBW pack: nothing */
+    assert(!has_text(xplane, list_file, "\tEVENT_NAME /a330/rain\n") && !has_text(xplane, script, "lua"));
+    put_file(xplane, guids, "{1} event:/a330/rain\r\n");
+    a3i_add_local_sounds(xplane, 1, NULL);          /* the A380X has its own bank: not the A330's */
+    assert(!has_text(xplane, list_file, "\tEVENT_NAME /a330/rain\n"));
+    put_file(xplane, "outside.txt", "outside");
+    put_file(xplane, "A380X sounds/files.txt", "plugins/A380XAvionics/sounds/fbw/events.txt\r\n../outside.txt\nsounds/new.wav\n");
+    put_file(xplane, "A380X sounds/plugins/A380XAvionics/sounds/fbw/events.txt", "events");
+    put_file(xplane, "A380X sounds/sounds/new.wav", "new");
+    put_file(xplane, "Aircraft/A380X-XP12/sounds/new.wav", "old");
+    a3i_add_local_sounds(xplane, 0, NULL);
+    assert(has_text(xplane, list_file, "\tEVENT_NAME /a330/rain\n") && has_text(xplane, script, "lua"));
+    assert(has_text(xplane, "Aircraft/A380X-XP12/fmod/Master Bank.bank", "bank"));
+    assert(has_text(xplane, "Aircraft/A380X-XP12/plugins/A380XAvionics/sounds/fbw/events.txt", "events"));
+    assert(has_text(xplane, "Aircraft/A380X-XP12/sounds/new.wav", "new"));
+    assert(!has_text(xplane, "Aircraft/outside.txt", "outside"));
+
+    /* uninstall removes them and nothing else */
+    put_file(xplane, "Aircraft/A380X-XP12/" A3I_MARKER, "A380X\ncommit 0123456789abcdef0123456789abcdef01234567\n"
+             "file sounds/extra/A380X-XP12.snd\nfile sounds/extra/A380X_fbw_sounds.lua\n");
+    memset(&progress, 0, sizeof(progress));
+    memset(&options, 0, sizeof(options));
+    options.mode = A3I_MODE_UNINSTALL;
+    assert(a3i_install(xplane, &progress, &options) == A3I_DONE);
+    assert(a3i_target_state(xplane, NULL, 0) == A3I_TARGET_NEW);
+    assert(!has_text(xplane, script, "lua") && has_text(xplane, "Resources/plugins/FlyWithLua/Scripts/other.lua", "other"));
+    memset(&progress, 0, sizeof(progress));
+    memset(&options, 0, sizeof(options));
+}
 static int selftest(void)
 {
     char tmp[256], a[512], b[512], text[2048], commit[48];
@@ -64,17 +126,16 @@ static int selftest(void)
         assert(a3i_target_state(a, commit, sizeof(commit)) == A3I_TARGET_OURS && !strcmp(commit, "0123456789abcdef0123456789abcdef01234567"));
     }
     snprintf(text, sizeof(text), "%s/Aircraft/link", a); symlink("/tmp", text);
+    test_local_sounds(a);
     snprintf(text, sizeof(text), "rm -rf '%s'", tmp); system(text);
     {
         char size[32];
         a3i_format_bytes(2534567890LL, size, sizeof(size)); assert(!strcmp(size, "2.53 GB"));
     }
-    puts("installer selftest: SHA-1, SHA-256, install txt, Steam libraries, target states passed");
+    puts("installer selftest: SHA-1, SHA-256, install txt, Steam libraries, target states, local sounds passed");
     return 0;
 }
 
-static A3iProgress progress;
-static A3iOptions options;
 static const char *install_dir;
 static void *worker(void *arg)
 {
