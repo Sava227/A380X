@@ -353,7 +353,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     });
     Com<ICoreWebView2EnvironmentOptions> options(new Options());
     if(!okay(create(nullptr,cache.c_str(),options.get(),ready.get()),"Locate WebView2 Evergreen Runtime"))return 9;
-    SetTimer(message_window,1,50,nullptr);MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    SetTimer(message_window,1,15,nullptr);/* ~64 Hz: at 50 ms the PFD/ND moved in steps (<20 frames/s) */MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
     closing=true;for(auto &worker:workers)if(worker.joinable())worker.join();
     for(int i=0;i<XPKIT_VIEWS;++i)shared->ready[i].store(0);
     views.clear();if(environment)environment->Release();imaging->Release();CoUninitialize();

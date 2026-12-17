@@ -408,7 +408,11 @@ static void fbs_start(void)
     long length;
     int i, clips = 0, bleed;
     cockpit_sound_bind();
-    if (!fbs.out[0]) { fbs.enabled = 1; fbs.int_volume = fbs.ext_volume = fbs.wind_volume = 0.0f; fbs.rng = 0x2380u; }
+    if (!fbs.out[0]) {
+        fbs.enabled = 1; fbs.int_volume = fbs.ext_volume = 0.0f; fbs.rng = 0x2380u;
+        /* -50 = the wind slider's minimum (-6 dB): with the make-up gain the airflow drowned the flight deck. */
+        fbs.wind_volume = -50.0f;
+    }
     fbs_register();
     if (fbs.loaded) return;
     if (!fbs_root(root, sizeof(root))) return;

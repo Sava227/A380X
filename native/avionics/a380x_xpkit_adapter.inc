@@ -63,8 +63,8 @@ enum { XPKIT_WEB_NONE, XPKIT_WEB_RUNNING, XPKIT_WEB_RESTARTING };
 #include "a380x_xpkit_supervisor.h"   /* restart / watchdog policy */
 #define XPKIT_STATE_PERIOD (1.0 / 75.0)   /* PFD/ND state publication */
 #define XPKIT_SLOW_PERIOD .045            /* MFD/SD/EFB publishers (unchanged) */
-#define XPKIT_UPLOADS_PER_FRAME 2         /* upload path: PFD/ND uploads per simulator frame... */
-#define XPKIT_UPLOAD_BYTES_PER_FRAME (16u << 20)   /* ...and bytes (one PFD or ND frame is 7.1 MB) */
+#define XPKIT_UPLOADS_PER_FRAME 4         /* upload path: PFD/ND uploads per simulator frame (all four; 2 halved their rate)... */
+#define XPKIT_UPLOAD_BYTES_PER_FRAME (32u << 20)   /* ...and bytes (one PFD or ND frame is 7.1 MB) */
 static int xpkit_web;
 static int xpkit_hold_native;   /* a lost helper's last frame held long enough (a380x_xpkit_sup_hold_expired) */
 static int xpkit_web_possible(void) { return xpkit_web != XPKIT_WEB_NONE && !xpkit_hold_native; }
