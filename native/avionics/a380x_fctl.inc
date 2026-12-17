@@ -39,7 +39,7 @@ enum { FCTLR_YOKE_P, FCTLR_YOKE_R, FCTLR_YOKE_H, FCTLR_ART_P, FCTLR_ART_R, FCTLR
        FCTLR_JOY_AVAIL, FCTLR_JOY_VALUE, FCTLR_IAS, FCTLR_TAS, FCTLR_GS, FCTLR_MACH, FCTLR_VS, FCTLR_THETA, FCTLR_PHI, FCTLR_ALPHA,
        FCTLR_Q, FCTLR_P, FCTLR_R, FCTLR_NZ, FCTLR_ON_GROUND, FCTLR_PAUSED, FCTLR_REPLAY, FCTLR_TRIM, FCTLR_TRIM_UP, FCTLR_TRIM_DN,
        FCTLR_GEAR_X, FCTLR_GEAR_Z, FCTLR_GEAR_TYPE, FCTLR_VNE, FCTLR_MMO, FCTLR_FLIGHT_TIME, FCTLR_FC_P, FCTLR_FC_P_RIGHT, FCTLR_FO_P, FCTLR_OVR_SURF, FCTLR_OVR_ALL,
-       FCTLR_TAIL_X, FCTLR_TAIL_Y, FCTLR_TAIL_Z, FCTLR_TAIL_HDG, FCTLR_CONTACTS, FCTLR_BETA, FCTLR_FO_H, FCTLR_FC_H, FCTLR_COUNT };
+       FCTLR_TAIL_X, FCTLR_TAIL_Y, FCTLR_TAIL_Z, FCTLR_TAIL_HDG, FCTLR_CONTACTS, FCTLR_BETA, FCTLR_FO_H, FCTLR_FC_H, FCTLR_AUTO_TRIM_EQ, FCTLR_XP_DIRECT, FCTLR_COUNT };
 static const char *const fctl_raw_names[FCTLR_COUNT] = {
     "sim/joystick/yoke_pitch_ratio", "sim/joystick/yoke_roll_ratio", "sim/joystick/yoke_heading_ratio",
     "sim/joystick/artstab_pitch_ratio", "sim/joystick/artstab_roll_ratio", "sim/joystick/artstab_heading_ratio",
@@ -61,6 +61,7 @@ static const char *const fctl_raw_names[FCTLR_COUNT] = {
     "sim/flightmodel/position/local_x", "sim/flightmodel/position/local_y", "sim/flightmodel/position/local_z",
     "sim/flightmodel/position/psi", "sim/flightmodel2/gear/on_ground",
     "sim/flightmodel/position/beta", "sim/joystick/yoke_heading_ratio_copilot", "sim/joystick/FC_hdng",
+    "sim/aircraft/overflow/acf_auto_trimEQ", "sim/operation/failures/rel_airbus_direct",
 };
 
 enum { FCTLC_TOGGLE, FCTLC_STEER_TOGGLE, FCTLC_TILLER_LEFT, FCTLC_TILLER_RIGHT, FCTLC_COUNT };
@@ -102,6 +103,9 @@ static struct {
     A380XFctlInputs in;
     A380XFctlOutputs out;
     int last_law, last_mode, last_prot;
+    int own_xp_fbw, saved_auto_trim, saved_xp_direct;
+    float last_theta, last_phi, last_psi;
+    int attitude_known;
 } fctl;
 
 static float fctl_rawf(int k) { return fctl.raw[k] ? XPLMGetDataf(fctl.raw[k]) : 0.0f; }
@@ -136,8 +140,33 @@ static float fctl_get_float(void *refcon)
 }
 static double fctl_get_double(void *refcon) { return fctl_get_float(refcon); }
 
+/* This ACF has X-Plane's own Airbus FBW (acf _airbus_FBW 2) and auto-trim (_auto_trim_EQ 1). Both act on the
+ * same elevator and THS as this law: logged artstab_pitch reached -2.0 (this law clamps to +-1) whenever the
+ * stock g protection woke up, and the two laws then drove a 1.3 s, 0..2.5 g pitch limit cycle. While this law
+ * flies, X-Plane's FBW is held in direct law (failure rel_airbus_direct = 6) and its auto-trim off. */
+static void fctl_release_xp_fbw(void)
+{
+    if (!fctl.own_xp_fbw) return;
+    if (fctl.raw[FCTLR_AUTO_TRIM_EQ]) XPLMSetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ], fctl.saved_auto_trim);
+    if (fctl.raw[FCTLR_XP_DIRECT]) XPLMSetDatai(fctl.raw[FCTLR_XP_DIRECT], fctl.saved_xp_direct);
+    fctl.own_xp_fbw = 0;
+}
+static int fctl_hold_xp_fbw(void)
+{
+    if (!fctl.raw[FCTLR_AUTO_TRIM_EQ] || !fctl.raw[FCTLR_XP_DIRECT]) return 0;
+    if (!fctl.own_xp_fbw) {
+        fctl.saved_auto_trim = XPLMGetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ]);
+        fctl.saved_xp_direct = XPLMGetDatai(fctl.raw[FCTLR_XP_DIRECT]);
+        fctl.own_xp_fbw = 1;
+    }
+    if (XPLMGetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ])) XPLMSetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ], 0);
+    if (XPLMGetDatai(fctl.raw[FCTLR_XP_DIRECT]) != 6) XPLMSetDatai(fctl.raw[FCTLR_XP_DIRECT], 6);
+    return 1;
+}
+
 static void fctl_release_artstab(void)
 {
+    fctl_release_xp_fbw();
     if (!fctl.own_artstab) return;
     if (fctl.raw[FCTLR_ART_P]) XPLMSetDataf(fctl.raw[FCTLR_ART_P], 0.0f);
     if (fctl.raw[FCTLR_ART_R]) XPLMSetDataf(fctl.raw[FCTLR_ART_R], 0.0f);
@@ -397,7 +426,18 @@ static void fctl_update(float dt, int takeoff_power)
         in->alpha_deg = adirs_sample[adr_source].alpha;
     }
     in->ir_valid = in->ir_valid && isfinite(in->pitch_deg) && isfinite(in->roll_deg);
-    in->q_dps = fctl_rawf(FCTLR_Q); in->p_dps = fctl_rawf(FCTLR_P); in->r_dps = fctl_rawf(FCTLR_R); in->nz = fctl_rawf(FCTLR_NZ);
+    in->q_dps = fctl_rawf(FCTLR_Q);
+    {   /* X-Plane 12.4 sometimes reports Q as exactly 0 for frames or seconds while the aircraft pitches; the PI
+         * loop then kicked the elevator every such frame. Fall back to the body rate from the attitude change. */
+        float th = fctl_rawf(FCTLR_THETA), ph = fctl_rawf(FCTLR_PHI), ps = fctl_rawf(FCTLR_TAIL_HDG);
+        if (fctl.attitude_known && in->dt > 0.0 && in->q_dps == 0.0) {
+            double dpsi = remainder((double)ps - fctl.last_psi, 360.0), r2d = 57.29577951308232;
+            double est = ((th - fctl.last_theta) * cos(ph / r2d) + dpsi * cos(th / r2d) * sin(ph / r2d)) / in->dt;
+            if (isfinite(est) && fabs(fctl.last_phi - ph) < 10.0) in->q_dps = est;
+        }
+        fctl.last_theta = th; fctl.last_phi = ph; fctl.last_psi = ps; fctl.attitude_known = in->dt > 0.0;
+    }
+    in->p_dps = fctl_rawf(FCTLR_P); in->r_dps = fctl_rawf(FCTLR_R); in->nz = fctl_rawf(FCTLR_NZ);
     in->ra_valid = refs.side[0].radio_altitude_valid; in->ra_ft = refs.side[0].radio_altitude_value;
     in->flap_index = pfd_aircraft.flap_handle_index;
     in->vmo_kt = fctl_rawf(FCTLR_VNE); in->mmo = fctl_rawf(FCTLR_MMO);
@@ -420,6 +460,9 @@ static void fctl_update(float dt, int takeoff_power)
         if (!fctl.own_artstab) { XPLMSetDatai(fctl.raw[FCTLR_OVR_ART], 1); fctl.own_artstab = 1; }
         int manual_rotation = rotation_channel && in->rotation_dt > 0 &&
             !in->ap_pitch_roll && (fctl.out.rotation_active || fctl.core.rotation_handover);
+        /* Takeoff rotation and ground keep X-Plane's FBW: their FC orders are built on its mode-2 behaviour. */
+        int xp_direct = !in->on_ground && !manual_rotation && fctl.core.blend >= 0.999 ? fctl_hold_xp_fbw() : 0;
+        if (!xp_direct) fctl_release_xp_fbw();
         XPLMSetDataf(fctl.raw[FCTLR_ART_P], manual_rotation ? 0.0f : (float)fctl.out.artstab_pitch);
         if (manual_rotation) {
             /* In the parked 12.4.4 phase test, physics moved an injected FC
@@ -443,7 +486,7 @@ static void fctl_update(float dt, int takeoff_power)
         /* In mode 2 the physics frames replaced the beta loop's artstab
          * request. Deliver the total yaw order through the yaw-only FC slot;
          * the installed airframe still allocates the individual surfaces. */
-        const int manual_beta = in->yaw_channel_valid && fctl.out.beta_active;
+        const int manual_beta = in->yaw_channel_valid && fctl.out.beta_active && !xp_direct;   /* direct: artstab is ours */
         XPLMSetDataf(fctl.raw[FCTLR_ART_H], manual_beta ? 0.0f : (float)fctl.out.artstab_yaw);
         if (manual_beta && in->rotation_dt > 0.0) {
             /* On the stock mode-2 fixture, heading FC reverts toward the

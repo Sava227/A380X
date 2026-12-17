@@ -48,7 +48,8 @@ static int sim_type(const char *name)
     if (strstr(name, "joy_mapped_axis_avail") || strstr(name, "acf_gear_type") || strstr(name, "gear/on_ground")) return xplmType_IntArray;
     if (strstr(name, "joy_mapped_axis_value") || strstr(name, "tire_steer") || strstr(name, "gear_xnodef")
         || strstr(name, "gear_znodef")) return xplmType_FloatArray;
-    if (strstr(name, "override") || strstr(name, "paused") || strstr(name, "replay") || strstr(name, "onground"))
+    if (strstr(name, "override") || strstr(name, "paused") || strstr(name, "replay") || strstr(name, "onground")
+        || strstr(name, "auto_trimEQ") || strstr(name, "rel_airbus_direct"))
         return xplmType_Int;
     return xplmType_Float;
 }
@@ -577,9 +578,24 @@ static void test_simulator_beta_channel(void)
     MockRef *fo=ref("sim/joystick/yoke_heading_ratio_copilot");
     MockRef *surface=ref("sim/operation/override/override_control_surfaces");
     const char *wow="sim/flightmodel/failures/onground_any";
+    MockRef *direct=ref("sim/operation/failures/rel_airbus_direct"), *xp_trim=ref("sim/aircraft/overflow/acf_auto_trimEQ");
+    XPLMDataRef held=fctl.raw[FCTLR_XP_DIRECT];
     fctl_plane_loaded();
     ref(wow)->value=0;
     ref("sim/flightmodel/position/indicated_airspeed")->value=260;
+    xp_trim->value=1;
+    {   /* Airborne normal law holds X-Plane's FBW in direct law, auto-trim off, and yaw goes through artstab. */
+        int writes;
+        pedal->value=.18; beta->value=0;
+        tick(110);
+        assert(fctl.own_xp_fbw && direct->value==6 && xp_trim->value==0);
+        writes=fc->writes; tick(1);   /* FC only during the liftoff blend */
+        assert(fctl.out.beta_active && fc->writes==writes && fabs(correction->value-(fctl.out.yaw-pedal->value))<1e-6);
+        ref(wow)->value=1; tick(1);
+        assert(!fctl.own_xp_fbw && direct->value==0 && xp_trim->value==1);
+        ref(wow)->value=0; fctl_plane_loaded();
+    }
+    fctl.raw[FCTLR_XP_DIRECT]=NULL;   /* the FC yaw path, for X-Plane builds without the direct-law failure */
     ref("sim/flightmodel/position/R")->value=0;
     ref("sim/flightmodel/position/phi")->value=0;
     pedal->value=.18; beta->value=0;
@@ -624,7 +640,24 @@ static void test_simulator_beta_channel(void)
     ref(OVR_ART)->value=0;
     ref(wow)->value=1; pedal->value=beta->value=0;
     fctl_plane_loaded(); tick(1);
+    fctl.raw[FCTLR_XP_DIRECT]=held;
     puts("Yaw adapter: beta feedback uses only writable FC yaw; AP, copilot, foreign-owner and ground gates passed.");
+}
+
+/* X-Plane sometimes reads Q as exactly 0 while pitching: the law then uses the attitude rate. */
+static void test_q_dropout(void)
+{
+    MockRef *q=ref("sim/flightmodel/position/Q"), *th=ref("sim/flightmodel/position/theta");
+    fctl_plane_loaded();
+    ref("sim/flightmodel/failures/onground_any")->value=0;
+    q->value=0; th->value=2; tick(1);
+    th->value=2.1; tick(1);                       /* 0.1 deg in one 0.05 s frame = 2 deg/s */
+    assert(fabs(fctl.in.q_dps-2.0)<.01);
+    q->value=1.5; th->value=2.2; tick(1);
+    assert(fctl.in.q_dps==1.5);                   /* a live Q is used as is */
+    q->value=0; th->value=0;
+    ref("sim/flightmodel/failures/onground_any")->value=1; fctl_plane_loaded(); tick(1);
+    puts("Q dropout: attitude-rate fallback passed.");
 }
 
 static void test_replay_disable_shutdown(void)
@@ -663,6 +696,7 @@ int main(int argc, char **argv)
     test_tail_scene_channel();
     test_flare_contact_channel();
     test_simulator_beta_channel();
+    test_q_dropout();
     test_replay_disable_shutdown();
     puts("Flight-control adapter: registry, nose/body gear identification, tiller + pedal steering, keyboard tiller, "
          "BetterPushback / foreign-override stand-down, artstab law channel, AP bypass, auto-trim, A.FLOOR link, "
