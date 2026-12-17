@@ -59,22 +59,23 @@ BEGIN_SOUND_ATTACHMENT
 	EVENT_AUTO_END_FROM_START_COND
 END_SOUND_ATTACHMENT
 
+# Speedbrake drag only (> 5 deg): roll spoilers twitching off 0 restarted this whoosh every few seconds.
 BEGIN_SOUND_ATTACHMENT
 	EVENT_NAME /a330/environment/air/spoiler_drag
 	VEH_XYZ -14.000 1.300 6.200
 	PARAM_DREF_IDX 0
-	EVENT_START_COND sim/flightmodel2/wing/spoiler1_deg[0] != 0
+	EVENT_START_COND sim/flightmodel2/wing/spoiler1_deg[0] > 5
 	EVENT_START_COND sim/flightmodel/position/true_airspeed > 2
-	EVENT_AUTO_END_FROM_START_COND
+	EVENT_END_COND sim/flightmodel2/wing/spoiler1_deg[0] < 1
 END_SOUND_ATTACHMENT
 
 BEGIN_SOUND_ATTACHMENT
 	EVENT_NAME /a330/environment/air/spoiler_drag
 	VEH_XYZ 14.000 1.300 6.200
 	PARAM_DREF_IDX 1
-	EVENT_START_COND sim/flightmodel2/wing/spoiler1_deg[1] != 0
+	EVENT_START_COND sim/flightmodel2/wing/spoiler1_deg[1] > 5
 	EVENT_START_COND sim/flightmodel/position/true_airspeed > 2
-	EVENT_AUTO_END_FROM_START_COND
+	EVENT_END_COND sim/flightmodel2/wing/spoiler1_deg[1] < 1
 END_SOUND_ATTACHMENT
 
 BEGIN_SOUND_ATTACHMENT
