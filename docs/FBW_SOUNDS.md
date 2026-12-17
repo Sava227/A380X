@@ -6,9 +6,10 @@ FBW sound pack installed, the avionics plugin plays FlyByWire's A380X sounds its
 sound API (XPLMSound, X-Plane 12).
 
 **Rights:** FlyByWire's licence names its code (GPLv3) and its 3D assets (CC BY-NC 4.0), but not its audio. The
-sound pack is therefore local development material and is **not in this repository**. The code that plays it
-(`native/avionics/a380x_fbw_sound.*`) and the tool that builds it (`tools/fbw_sound_pack.py`) are in the
-repository. Without the pack, the plugin stays silent and X-Plane's own sounds remain.
+pack is in `output/A380X-XP12/plugins/A380XAvionics/sounds/fbw/` (2026-12-16) for the group's private proof of
+concept, at the user's decision, without FlyByWire's permission yet. Get that permission, or remove the pack,
+before any public release. The code that plays it (`native/avionics/a380x_fbw_sound.*`) and the tool that builds
+it (`tools/fbw_sound_pack.py`) are in the repository.
 
 ## What plays
 
