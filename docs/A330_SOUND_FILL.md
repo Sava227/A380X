@@ -1,8 +1,11 @@
-# Sounds that are not in this repository
+# FlyByWire and A330 sounds
 
-The repository is public and the installer downloads from it without signing in, so recordings without
-redistribution rights cannot be in it. The installer adds them on each computer after every Install, Update, Repair
-and Reinstall (`a3i_add_local_sounds` in `installer/core/a3i_core.c`), and Uninstall removes them.
+Since 2026-12-16 both sound sets are committed in `output/A380X-XP12` for the group's private proof of concept, at
+the user's decision: FlyByWire's pack (no permission from FlyByWire yet) and Laminar Research's A330-300 bank in
+`fmod/` (Laminar's files, not ours to redistribute). Replace or remove both before any public release.
+
+The installer can still add them from each computer instead (`a3i_add_local_sounds` in
+`installer/core/a3i_core.c`); it skips the A330 bank while the repository has its own `fmod/` files.
 
 | Sounds | Where the installer gets them |
 | --- | --- |

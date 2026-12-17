@@ -44,5 +44,3 @@ venv/
 /output/A380X-XP12/**/._*
 /output/A380X-XP12/**/.DS_Store
 
-# Laminar Research's A330 sound bank, which the installer copies in on each computer. Never commit it.
-/output/A380X-XP12/fmod/

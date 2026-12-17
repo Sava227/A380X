@@ -1,0 +1,3648 @@
+A
+1000
+ACF_SOUNDS
+
+# A380X-XP12: sounds FlyByWire has no recording for (or the FBW pack has no room for), played from
+# Laminar Research's A330-300 sound bank. FlyByWire's pack (plugins/A380XAvionics/sounds/fbw) plays everything else.
+# The bank belongs to Laminar Research and is not in this repository: the installer copies it from your own X-Plane.
+
+REF_POINT_ACF 0.8534 30.2081
+
+DISABLE_LEGACY_ALERT_SOUNDS
+
+# Spaces and mixing
+#############################################################################################
+
+BEGIN_SOUND_SPACE
+	SOUND_INDEX 0
+	AABB -2.600 0.300 -30.500 2.600 4.000 -25.330
+END_SOUND_SPACE
+
+BEGIN_SOUND_SPACE
+	SOUND_INDEX 1
+	AABB -3.300 -2.000 -25.330 3.300 5.800 28.000
+END_SOUND_SPACE
+
+BEGIN_SOUND_ATTACHMENT
+	SNAPSHOT_NAME /in_cockpit
+	VEH_XYZ 0.000 1.980 -25.330
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/operation/sound/inside_ratio[0] != 0
+	EVENT_END_COND sim/operation/sound/inside_ratio[0] == 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	SNAPSHOT_NAME /in_cabin
+	VEH_XYZ 0.000 1.980 -25.330
+	PARAM_DREF_IDX 1
+	EVENT_START_COND sim/operation/sound/inside_ratio[1] != 0
+	EVENT_END_COND sim/operation/sound/inside_ratio[1] == 0
+END_SOUND_ATTACHMENT
+
+# Weather, airflow, tyres and contact
+#############################################################################################
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/rain_int
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/weather/aircraft/precipitation_on_aircraft_ratio != 0
+	EVENT_END_COND sim/weather/aircraft/precipitation_on_aircraft_ratio == 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/air/flaps_drag
+	VEH_XYZ 0.000 0.000 0.000
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/flightmodel2/wing/flap1_deg[0] != 0
+	EVENT_START_COND sim/flightmodel/position/true_airspeed > 2
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/air/spoiler_drag
+	VEH_XYZ -14.000 1.300 6.200
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/flightmodel2/wing/spoiler1_deg[0] != 0
+	EVENT_START_COND sim/flightmodel/position/true_airspeed > 2
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/air/spoiler_drag
+	VEH_XYZ 14.000 1.300 6.200
+	PARAM_DREF_IDX 1
+	EVENT_START_COND sim/flightmodel2/wing/spoiler1_deg[1] != 0
+	EVENT_START_COND sim/flightmodel/position/true_airspeed > 2
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/touch_down_1
+	VEH_PART tire 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/graphics/view/view_is_external == 1
+	EVENT_START_COND sim/flightmodel2/gear/total_deflection_rate[0] > 1
+	EVENT_START_COND sim/flightmodel2/gear/tire_vertical_deflection_mtr[0] > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/tire_roll
+	VEH_PART tire 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/graphics/view/view_is_external == 1
+	EVENT_START_COND sim/flightmodel2/gear/tire_rotation_speed_rad_sec[0] > 0.2
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/touch_down_2
+	VEH_PART tire 3
+	PARAM_DREF_IDX 3
+	EVENT_START_COND sim/graphics/view/view_is_external == 1
+	EVENT_START_COND sim/flightmodel2/gear/total_deflection_rate[3] > 1
+	EVENT_START_COND sim/flightmodel2/gear/tire_vertical_deflection_mtr[3] > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/tire_roll
+	VEH_PART tire 3
+	PARAM_DREF_IDX 3
+	EVENT_START_COND sim/graphics/view/view_is_external == 1
+	EVENT_START_COND sim/flightmodel2/gear/tire_rotation_speed_rad_sec[3] > 0.2
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/touch_down_3
+	VEH_PART tire 4
+	PARAM_DREF_IDX 4
+	EVENT_START_COND sim/graphics/view/view_is_external == 1
+	EVENT_START_COND sim/flightmodel2/gear/total_deflection_rate[4] > 1
+	EVENT_START_COND sim/flightmodel2/gear/tire_vertical_deflection_mtr[4] > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/tire_roll
+	VEH_PART tire 4
+	PARAM_DREF_IDX 4
+	EVENT_START_COND sim/graphics/view/view_is_external == 1
+	EVENT_START_COND sim/flightmodel2/gear/tire_rotation_speed_rad_sec[4] > 0.2
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/crash
+	VEH_XYZ 0.000 0.000 0.000
+	EVENT_START_COND sim/flightmodel/failures/onground_any == 1
+	EVENT_START_COND sim/flightmodel/ground/surface_texture_type == 1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/crash
+	VEH_XYZ 0.000 0.000 0.000
+	EVENT_START_COND sim/flightmodel/failures/onground_any == 1
+	EVENT_START_COND sim/flightmodel/ground/surface_texture_type == 7
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/crash
+	VEH_XYZ 0.000 0.000 0.000
+	EVENT_START_COND sim/flightmodel2/misc/has_crashed == 1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/water_land
+	VEH_XYZ 0.000 0.000 0.000
+	EVENT_START_COND sim/flightmodel/failures/onground_any == 1
+	EVENT_START_COND sim/flightmodel/ground/surface_texture_type == 1
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/water_land
+	VEH_XYZ 0.000 0.000 0.000
+	EVENT_START_COND sim/flightmodel/failures/onground_any == 1
+	EVENT_START_COND sim/flightmodel/ground/surface_texture_type == 7
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/environment/ground/belly_land
+	VEH_XYZ 0.000 0.000 0.000
+	EVENT_START_COND sim/aircraft/parts/acf_gear_deploy[0] < 0.2
+	EVENT_START_COND sim/aircraft/parts/acf_gear_deploy[1] < 0.2
+	EVENT_START_COND sim/flightmodel/failures/onground_any == 1
+	EVENT_START_COND sim/flightmodel/ground/surface_texture_type != 7
+	EVENT_START_COND sim/flightmodel/ground/surface_texture_type != 1
+	EVENT_AUTO_END_FROM_START_COND
+END_SOUND_ATTACHMENT
+
+# Predictive windshear
+#############################################################################################
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/egpws/monitor_radar_display
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/cockpit2/annunciators/windshear_warning_systems == 1
+	EVENT_END_COND sim/cockpit2/annunciators/windshear_warning_systems != 1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/egpws/monitor_radar_display
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/cockpit2/annunciators/windshear_warning_systems == 2
+	EVENT_END_COND sim/cockpit2/annunciators/windshear_warning_systems != 2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/egpws/windshear_ahead
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/cockpit2/annunciators/windshear_warning_systems == 3
+	EVENT_END_COND sim/cockpit2/annunciators/windshear_warning_systems != 3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/egpws/go_around_windshear_ahead
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/cockpit2/annunciators/windshear_warning_systems == 4
+	EVENT_END_COND sim/cockpit2/annunciators/windshear_warning_systems != 4
+END_SOUND_ATTACHMENT
+
+# Reactive windshear, and stick priority
+#############################################################################################
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/egpws/windshear
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND sim/cockpit2/annunciators/windshear_warning_systems == 5
+	EVENT_END_COND sim/cockpit2/annunciators/windshear_warning_systems != 5
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/egpws/prio_left
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND a380x/xp12/glareshield/priority == 1
+	EVENT_END_COND a380x/xp12/glareshield/priority != 1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/egpws/prio_right
+	VEH_PART cockpit 0
+	PARAM_DREF_IDX 0
+	EVENT_START_COND a380x/xp12/glareshield/priority == 2
+	EVENT_END_COND a380x/xp12/glareshield/priority != 2
+END_SOUND_ATTACHMENT
+
+# Cabin and cargo doors
+#############################################################################################
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -2.751 1.290 -23.821
+	PARAM_DREF_IDX 0
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[0] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[0] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -2.751 1.290 -23.821
+	PARAM_DREF_IDX 0
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[0] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[0] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 2.751 1.290 -23.821
+	PARAM_DREF_IDX 1
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[1] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[1] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 2.751 1.290 -23.821
+	PARAM_DREF_IDX 1
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[1] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[1] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -3.414 1.268 -13.644
+	PARAM_DREF_IDX 2
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[2] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[2] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -3.414 1.268 -13.644
+	PARAM_DREF_IDX 2
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[2] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[2] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 3.414 1.268 -13.644
+	PARAM_DREF_IDX 3
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[3] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[3] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 3.414 1.268 -13.644
+	PARAM_DREF_IDX 3
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[3] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[3] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -3.409 1.268 2.566
+	PARAM_DREF_IDX 4
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[4] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[4] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -3.409 1.268 2.566
+	PARAM_DREF_IDX 4
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[4] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[4] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 3.409 1.268 2.566
+	PARAM_DREF_IDX 5
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[5] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[5] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 3.409 1.268 2.566
+	PARAM_DREF_IDX 5
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[5] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[5] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -3.404 1.268 14.661
+	PARAM_DREF_IDX 6
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[6] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[6] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -3.404 1.268 14.661
+	PARAM_DREF_IDX 6
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[6] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[6] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 3.404 1.268 14.661
+	PARAM_DREF_IDX 7
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[7] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[7] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 3.404 1.268 14.661
+	PARAM_DREF_IDX 7
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[7] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[7] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -3.057 1.256 23.584
+	PARAM_DREF_IDX 8
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[8] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[8] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -3.057 1.256 23.584
+	PARAM_DREF_IDX 8
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[8] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[8] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 3.057 1.257 23.584
+	PARAM_DREF_IDX 9
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[9] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[9] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 3.057 1.257 23.584
+	PARAM_DREF_IDX 9
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[9] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[9] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -2.919 3.942 -9.225
+	PARAM_DREF_IDX 10
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[10] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[10] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -2.919 3.942 -9.225
+	PARAM_DREF_IDX 10
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[10] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[10] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 2.919 3.942 -9.225
+	PARAM_DREF_IDX 11
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[11] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[11] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 2.919 3.942 -9.225
+	PARAM_DREF_IDX 11
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[11] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[11] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -2.913 3.939 10.193
+	PARAM_DREF_IDX 12
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[12] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[12] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -2.913 3.939 10.193
+	PARAM_DREF_IDX 12
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[12] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[12] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 2.912 3.938 10.193
+	PARAM_DREF_IDX 13
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[13] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[13] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 2.912 3.938 10.193
+	PARAM_DREF_IDX 13
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[13] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[13] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ -2.910 3.937 19.099
+	PARAM_DREF_IDX 14
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[14] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[14] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ -2.910 3.937 19.099
+	PARAM_DREF_IDX 14
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[14] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[14] >= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_open
+	VEH_XYZ 2.910 3.937 19.099
+	PARAM_DREF_IDX 15
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[15] > 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[15] <= 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/doors/door_close
+	VEH_XYZ 2.910 3.937 19.099
+	PARAM_DREF_IDX 15
+	EVENT_START_COND DELTA=sim/flightmodel2/misc/door_open_ratio[15] < 0
+	EVENT_END_COND DELTA=sim/flightmodel2/misc/door_open_ratio[15] >= 0
+END_SOUND_ATTACHMENT
+
+# Cockpit controls without a FlyByWire click
+#############################################################################################
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.227 2.802 -26.941
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/aesu1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.249 2.837 -26.857
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/aesu2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.187 2.793 -26.973
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/aicu1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.289 2.818 -26.884
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/aicu2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.228 2.840 -26.859
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/arpt_nav_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.268 2.811 -26.910
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/atc_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.248 2.828 -26.882
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/avs1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.228 2.868 -26.800
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/avs2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.247 2.786 -26.969
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/bscs1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.228 2.826 -26.888
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/bscs2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.288 2.766 -26.996
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/cids1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.188 2.817 -26.919
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/cids2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.268 2.769 -26.998
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/cids3_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.268 2.825 -26.881
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/cpcs1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.208 2.870 -26.802
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/cpcs2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.249 2.823 -26.886
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/dsms_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.288 2.795 -26.938
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/dtlnkrouter_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.247 2.771 -26.999
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.227 2.774 -27.000
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.269 2.863 -26.798
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty3_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.289 2.861 -26.797
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty4_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.208 2.856 -26.831
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty5_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.249 2.851 -26.828
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty6_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.289 2.832 -26.855
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty7_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.208 2.814 -26.917
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/empty8_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.269 2.807 -26.914
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/eng1_eipm2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.207 2.776 -27.001
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/eng2_eipm1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.289 2.804 -26.913
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/eng3_eipm2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.187 2.779 -27.002
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/eng4_eipm1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.248 2.800 -26.940
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/ess_tr_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.187 2.821 -26.915
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/flaps1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.289 2.846 -26.826
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/flaps2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.248 2.814 -26.911
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/fmc_a_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.228 2.854 -26.830
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/fmc_b_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.227 2.816 -26.913
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/fmc_c_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.288 2.781 -26.967
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/fqms1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.188 2.831 -26.890
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/fqms2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.207 2.805 -26.942
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/fws1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.269 2.835 -26.856
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/fws2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.187 2.807 -26.944
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/gcu_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.268 2.783 -26.968
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/lgcis1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.208 2.828 -26.889
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/lgcis2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.228 2.812 -26.916
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/nss_avncs_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.249 2.809 -26.915
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/nss_flt_ops_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.288 2.823 -26.880
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/pack1_ctl_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.188 2.873 -26.803
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/pack2_ctl_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.188 2.845 -26.861
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/pax_bband_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.288 2.809 -26.909
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/scs1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.188 2.859 -26.832
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/scs2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.227 2.788 -26.970
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/sdf1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.269 2.821 -26.885
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/sdf2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.207 2.790 -26.972
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/sdf3_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.269 2.849 -26.827
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/slat2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.207 2.818 -26.914
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/slats1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.207 2.833 -26.884
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/tcs1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.187 2.835 -26.885
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/tcs2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.268 2.797 -26.939
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/tr1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.208 2.842 -26.860
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/tr_2a_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.227 2.830 -26.883
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/vcs1_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.249 2.865 -26.799
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cb/vcs2_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ 0.148 1.535 -27.198
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/acms_trigger
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 0.460 2.326 -25.952
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/aft_oit_door > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 0.460 2.326 -25.952
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/aft_oit_door < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 0.604 1.552 -26.038
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/aft_oxy_door > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 0.604 1.552 -26.038
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/aft_oxy_door < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.277 2.592 -27.349
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/bulk_temp_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.277 2.592 -27.349
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/bulk_temp_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.956 1.586 -27.207
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/captain_armrest_height_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.956 1.586 -27.207
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/captain_armrest_height_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -0.911 1.587 -26.896
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_armrest_stow > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -0.911 1.587 -26.896
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_armrest_stow < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.893 1.584 -27.304
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/captain_armrest_tilt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ -0.893 1.584 -27.304
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/captain_armrest_tilt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -0.530 1.678 -27.946
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_footrest > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -0.530 1.678 -27.946
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_footrest < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -0.529 1.673 -28.122
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_keyboard > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -0.529 1.673 -28.122
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_keyboard < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -1.403 1.480 -27.336
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/captain_laptop_power_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -0.530 1.533 -28.198
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_meal_table > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -0.530 1.533 -28.198
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_meal_table < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -1.078 1.680 -27.580
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_side_handle > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -1.078 1.680 -27.580
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_side_handle < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -0.355 1.673 -27.059
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_small_armrest_fwd > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -0.355 1.673 -27.059
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_small_armrest_fwd < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -0.380 1.659 -26.960
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_small_armrest_stow > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -0.380 1.659 -26.960
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/captain_small_armrest_stow < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.047 1.546 -27.265
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/captain_wxr_vd_azim_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_hat_hold
+	VEH_XYZ -0.047 1.546 -27.265
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/captain_wxr_vd_azim_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.047 1.546 -27.265
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/captain_wxr_vd_azim_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ 0.283 2.550 -27.459
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/cargo_smoke_test
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -1.181 1.674 -25.965
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/cas_lh_door > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -1.181 1.674 -25.965
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/cas_lh_door < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 1.174 1.654 -25.985
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/cas_rh_door > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 1.174 1.654 -25.985
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/cas_rh_door < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.059 2.558 -27.461
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/cockpit_temp_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.059 2.558 -27.461
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/cockpit_temp_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -1.172 1.481 -27.261
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/cpt_oxy_fwd_door > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -1.172 1.481 -27.261
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/cpt_oxy_fwd_door < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ 0.187 1.535 -27.197
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/dfdr_event
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.044 2.855 -26.845
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/door_locking_sys
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ -0.203 2.748 -27.048
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/elt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ -0.203 2.748 -27.048
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/elt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.223 2.586 -27.402
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/emer_elec_rat
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ 0.134 2.471 -27.653
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/emer_exit_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ 0.134 2.471 -27.653
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/emer_exit_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ -0.205 2.600 -27.359
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/evac_capt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ -0.205 2.600 -27.359
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/evac_capt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.233 2.603 -27.353
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/evac_horn_off
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.951 1.588 -27.207
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/first_officer_armrest_height_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.951 1.588 -27.207
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/first_officer_armrest_height_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.888 1.587 -27.304
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/first_officer_armrest_tilt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.888 1.587 -27.304
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/first_officer_armrest_tilt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 0.529 1.678 -27.946
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_footrest > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 0.529 1.678 -27.946
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_footrest < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 0.529 1.673 -28.122
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_keyboard > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 0.529 1.673 -28.122
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_keyboard < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ 1.404 1.480 -27.089
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/first_officer_laptop_power_toggle
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 0.528 1.533 -28.198
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_meal_table > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 0.528 1.533 -28.198
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_meal_table < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 1.027 1.680 -27.624
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_side_handle > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 1.027 1.680 -27.624
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_side_handle < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 0.349 1.673 -27.059
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_small_armrest_fwd > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 0.349 1.673 -27.059
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_small_armrest_fwd < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ 0.374 1.659 -26.960
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_small_armrest_stow > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ 0.374 1.659 -26.960
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/first_officer_small_armrest_stow < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.048 1.546 -27.265
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/first_officer_wxr_vd_azim_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_hat_hold
+	VEH_XYZ 0.048 1.546 -27.265
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/first_officer_wxr_vd_azim_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.048 1.546 -27.265
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/first_officer_wxr_vd_azim_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.064 2.558 -27.460
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/fwd_cabin_temp_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.064 2.558 -27.460
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/fwd_cabin_temp_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.201 2.601 -27.354
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/fwd_cargo_temp_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.201 2.601 -27.354
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/fwd_cargo_temp_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.076 2.855 -26.845
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/gnd_hf_datalink
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.046 2.510 -27.568
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/ldg_elev_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.046 2.510 -27.568
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/ldg_elev_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_open
+	VEH_XYZ -1.524 1.245 -26.345
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/lg_pin_door_door > 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/guard_close
+	VEH_XYZ -1.524 1.245 -26.345
+	EVENT_START_COND DELTA=a380x/xp12/cockpit/lg_pin_door_door < 0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.037 2.489 -27.615
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/logo_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.037 2.489 -27.615
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/logo_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.027 2.834 -26.887
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/maint_gnd_connection
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.139 2.510 -27.568
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/man_vs_ctl_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.139 2.510 -27.568
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/man_vs_ctl_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.073 2.814 -26.929
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/ovhd_pa
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ 0.233 2.571 -27.430
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/ovhd_pb_035
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ 0.106 2.481 -27.651
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/ovhd_pb_037
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.255 2.546 -27.474
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/oxygen_mask_man_on
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.139 2.875 -26.802
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/oxygen_tmr_reset
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ -0.126 2.557 -27.466
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/pack_flow_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ -0.126 2.557 -27.466
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/pack_flow_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.100 1.548 -27.159
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_ambient_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.100 1.548 -27.159
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_ambient_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.100 1.548 -27.201
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_flood_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.100 1.548 -27.201
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_flood_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.146 1.548 -27.216
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_glareshield_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.146 1.548 -27.216
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_glareshield_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.192 1.548 -27.216
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_panel_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.192 1.548 -27.216
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/pedestal_panel_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.193 2.952 -26.597
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/read_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.193 2.952 -26.597
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/read_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.355 2.609 -27.378
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/reading_light_left_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ -0.355 2.609 -27.378
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/reading_light_left_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.355 2.614 -27.381
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/reading_light_right_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_med_single
+	VEH_XYZ 0.355 2.614 -27.381
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/cockpit/reading_light_right_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.101 2.473 -27.652
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/rwy_turn_off_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.101 2.473 -27.652
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/rwy_turn_off_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ 0.029 2.490 -27.615
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/stby_compass_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ 0.029 2.490 -27.615
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/stby_compass_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ 0.061 2.489 -27.615
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/storm_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ 0.061 2.489 -27.615
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/storm_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ 0.201 2.545 -27.500
+	EVENT_CMND_HOLD_CUE a380x/xp12/cockpit/ventilation_smoke
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.134 2.472 -27.653
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/wing_lt_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.134 2.472 -27.653
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/wing_lt_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.031 2.536 -27.510
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/xbleed_left
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.031 2.536 -27.510
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/cockpit/xbleed_right
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.087 2.848 -26.834
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/elec/bat_selector_left
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.087 2.848 -26.834
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/elec/bat_selector_right
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.036 2.475 -27.641
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/elec/lights/nose_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_paddle
+	VEH_XYZ -0.036 2.475 -27.641
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/elec/lights/nose_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_round_hold
+	VEH_XYZ -0.145 1.857 -28.053
+	EVENT_CMND_HOLD_CUE a380x/xp12/isis2/ls
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_round_hold
+	VEH_XYZ -0.174 1.787 -28.027
+	EVENT_CMND_HOLD_CUE a380x/xp12/isis2/menu
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_round_hold
+	VEH_XYZ -0.197 1.809 -28.035
+	EVENT_CMND_HOLD_CUE a380x/xp12/isis2/minus
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_round_hold
+	VEH_XYZ -0.174 1.857 -28.053
+	EVENT_CMND_HOLD_CUE a380x/xp12/isis2/mode
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_round_hold
+	VEH_XYZ -0.197 1.836 -28.045
+	EVENT_CMND_HOLD_CUE a380x/xp12/isis2/plus
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.130 1.799 -28.019
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/isis2/set_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_hat_hold
+	VEH_XYZ -0.130 1.802 -28.010
+	EVENT_CMND_HOLD_CUE a380x/xp12/isis2/set_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.130 1.799 -28.019
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/isis2/set_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.026 1.649 -27.741
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.050 1.652 -27.727
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/enter
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.055 1.657 -27.737
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/esc
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.039 1.653 -27.740
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/left
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.064 1.654 -27.718
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/ois_menu
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.070 1.658 -27.728
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/ois_xfr
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.019 1.651 -27.752
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/right
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -1.032 1.654 -27.751
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/acd/up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.467 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.616 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.599 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.582 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.566 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/4
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.549 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/5
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.533 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/6
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.516 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/7
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.499 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/8
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.483 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/9
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.609 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/a
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.599 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/alt_lh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.461 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/alt_rh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.409 1.695 -28.022
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/arrow_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.425 1.695 -28.022
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/arrow_left
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.393 1.695 -28.022
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/arrow_right
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.409 1.690 -28.036
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/arrow_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.546 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/b
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.426 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/backslash
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.413 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/backspace
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.430 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/brace_close
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.446 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/brace_open
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.579 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/c
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.392 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/caps
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.629 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/capslock
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.496 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/comma
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.633 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/ctrl_lh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.427 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/ctrl_rh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.576 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/d
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.392 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/del
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.579 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/e
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.443 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/ellipsis
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.411 1.675 -28.076
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/enter
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.633 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/esc
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.559 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.668 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.652 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f10
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.668 1.695 -28.023
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f11
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.652 1.695 -28.023
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f12
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.652 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.668 1.672 -28.083
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.652 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f4
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.668 1.678 -28.068
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f5
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.652 1.678 -28.068
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f6
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.668 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f7
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.652 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f8
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.668 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/f9
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.479 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/fullstop
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.543 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/g
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.526 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/h
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.496 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/i
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.392 1.672 -28.083
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/ins
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.509 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/j
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.493 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/k
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.476 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/l
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.575 1.694 -28.023
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/lh_mouse
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.512 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/m
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.450 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/minus
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.529 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/n
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.479 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/o
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.630 1.695 -28.023
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/ois_menu
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.453 1.695 -28.023
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/ois_xfr
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.463 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/p
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.433 1.667 -28.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/plus
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.612 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/q
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.562 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/r
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.485 1.694 -28.023
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/rh_mouse
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.593 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/s
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.460 1.678 -28.069
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/semicolon
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.631 1.684 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/shift_lh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.413 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/shift_rh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.392 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/skip_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.392 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/skip_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.463 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/slash
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.577 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/space_lh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.483 1.689 -28.038
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/space_rh
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.446 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/swung_dash
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.545 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/t
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.631 1.672 -28.083
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/tab
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.512 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/u
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.562 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/v
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.596 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/w
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.596 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/x
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.529 1.672 -28.084
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/y
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ -0.612 1.683 -28.054
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/captain/kbd/z
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.753 1.861 -28.041
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/oit/captain_brightness_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.753 1.861 -28.041
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/oit/captain_brightness_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ -0.821 1.876 -27.988
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/oit/captain_side_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ -0.821 1.876 -27.988
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/oit/captain_side_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.026 1.649 -27.741
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.049 1.652 -27.727
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/enter
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.055 1.656 -27.737
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/esc
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.018 1.650 -27.752
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/left
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.064 1.653 -27.718
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/ois_menu
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.069 1.658 -27.728
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/ois_xfr
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.039 1.653 -27.740
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/right
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 1.032 1.654 -27.751
+	EVENT_CMND_HOLD_CUE a380x/xp12/oit/first_officer/acd/up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.752 1.861 -28.041
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/oit/first_officer_brightness_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.752 1.861 -28.041
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/oit/first_officer_brightness_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ 0.821 1.876 -27.988
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/oit/first_officer_side_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal
+	VEH_XYZ 0.821 1.876 -27.988
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/oit/first_officer_side_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.165 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/cab_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.165 1.555 -27.389
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/cab_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.165 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/cab_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.217 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/hf1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.217 1.559 -27.443
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/hf1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.217 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/hf1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.217 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/hf2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.217 1.557 -27.407
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/hf2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.217 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/hf2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.182 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/int_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.182 1.555 -27.390
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/int_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.182 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/int_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.147 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/pa_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.147 1.555 -27.389
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/pa_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.147 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/pa_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.199 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/tel1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.199 1.559 -27.443
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/tel1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.199 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/tel1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.200 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/tel2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.200 1.557 -27.407
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/tel2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.200 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/tel2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.233 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/vhf1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.233 1.559 -27.443
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/vhf1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.233 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/vhf1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.233 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/vhf2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.233 1.557 -27.407
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/vhf2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.233 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/vhf2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ -0.233 1.543 -27.390
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/vhf3_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.233 1.549 -27.372
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/vhf3_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.233 1.554 -27.372
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/vhf3_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.233 1.549 -27.372
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/vhf3_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ -0.127 1.544 -27.408
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/voice_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.127 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/voice_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ -0.127 1.555 -27.389
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/1/voice_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ -0.127 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/1/voice_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.195 1.547 -27.424
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.180 1.550 -27.462
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.195 1.550 -27.461
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.209 1.550 -27.461
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.180 1.549 -27.449
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/4
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.195 1.549 -27.449
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/5
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.209 1.549 -27.449
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/6
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.180 1.548 -27.437
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/7
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.195 1.548 -27.437
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/8
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.209 1.548 -27.437
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/9
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.118 1.554 -27.530
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/adk1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.118 1.552 -27.512
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/adk2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.118 1.551 -27.493
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/adk3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.230 1.556 -27.453
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/brightness_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.230 1.556 -27.453
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/brightness_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.198 1.544 -27.408
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/cab_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.199 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/cab_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.199 1.555 -27.389
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/cab_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.199 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/cab_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.209 1.547 -27.424
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/clr
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.180 1.547 -27.424
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/dot
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.223 1.545 -27.425
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.148 1.555 -27.551
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/hf
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.147 1.549 -27.462
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/hf1_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.146 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/hf1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.146 1.559 -27.443
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/hf1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.146 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/hf1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.147 1.546 -27.427
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/hf2_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.146 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/hf2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.146 1.557 -27.407
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/hf2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.146 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/hf2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.181 1.544 -27.408
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/int_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.182 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/int_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.182 1.555 -27.390
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/int_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.182 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/int_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.146 1.547 -27.382
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/2/int_rad_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.146 1.547 -27.382
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/2/int_rad_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.245 1.554 -27.529
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/lsk1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.245 1.552 -27.511
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/lsk2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.245 1.551 -27.492
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/lsk3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.215 1.555 -27.551
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/menu
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.118 1.550 -27.479
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/msg_clr
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.232 1.555 -27.551
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/nav
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.224 1.549 -27.372
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/2/nav_sel_left
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.224 1.549 -27.372
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/2/nav_sel_right
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.215 1.544 -27.408
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/pa_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.216 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/pa_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.216 1.555 -27.389
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/pa_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.216 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/pa_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.245 1.549 -27.477
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/rst
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.182 1.555 -27.551
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/sqwk
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.187 1.542 -27.372
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/stby_nav
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.165 1.555 -27.551
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/tel
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.164 1.549 -27.462
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/tel1_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.164 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/tel1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.164 1.559 -27.443
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/tel1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.164 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/tel1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.164 1.546 -27.427
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/tel2_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.164 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/tel2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.164 1.557 -27.407
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/tel2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.164 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/tel2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.223 1.546 -27.438
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.131 1.555 -27.551
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/vhf
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.130 1.549 -27.462
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/vhf1_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.130 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/vhf1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.130 1.559 -27.443
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/vhf1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.130 1.555 -27.443
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/vhf1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.130 1.546 -27.427
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/vhf2_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.130 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/vhf2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.130 1.557 -27.407
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/vhf2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.130 1.552 -27.407
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/vhf2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.130 1.543 -27.390
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/vhf3_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.130 1.549 -27.372
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/vhf3_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.130 1.554 -27.372
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/vhf3_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.130 1.549 -27.372
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/vhf3_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.236 1.544 -27.408
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/voice_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.236 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/voice_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.236 1.555 -27.389
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/2/voice_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.236 1.551 -27.390
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/2/voice_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.250 2.678 -27.180
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/0
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.235 2.695 -27.147
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.250 2.694 -27.146
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.264 2.692 -27.145
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.235 2.690 -27.158
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/4
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.250 2.689 -27.157
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/5
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.264 2.687 -27.156
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/6
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.235 2.685 -27.169
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/7
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.250 2.683 -27.169
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/8
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.264 2.682 -27.168
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/9
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.174 2.733 -27.089
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/adk1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.174 2.725 -27.106
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/adk2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.174 2.718 -27.123
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/adk3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.284 2.680 -27.149
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/brightness_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.284 2.680 -27.149
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/brightness_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.253 2.672 -27.195
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/cab_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.253 2.658 -27.208
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/cab_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.252 2.654 -27.206
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/cab_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.253 2.658 -27.208
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/cab_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.264 2.676 -27.179
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/clr
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_round_hold
+	VEH_XYZ 0.235 2.680 -27.181
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/dot
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.278 2.677 -27.179
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.204 2.738 -27.068
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/hf
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.203 2.701 -27.149
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/hf1_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.201 2.686 -27.162
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/hf1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.200 2.682 -27.161
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/hf1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.201 2.686 -27.162
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/hf1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.202 2.686 -27.181
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/hf2_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.201 2.672 -27.195
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/hf2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.200 2.667 -27.193
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/hf2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.201 2.672 -27.195
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/hf2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.237 2.674 -27.196
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/int_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.236 2.660 -27.209
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/int_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.235 2.656 -27.207
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/int_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.236 2.660 -27.209
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/int_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.201 2.664 -27.219
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/3/int_rad_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/switch_metal_small
+	VEH_XYZ 0.201 2.664 -27.219
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/3/int_rad_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.300 2.717 -27.082
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/lsk1
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.300 2.709 -27.099
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/lsk2
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_lat_hold
+	VEH_XYZ 0.300 2.702 -27.116
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/lsk3
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.270 2.730 -27.064
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/menu
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.174 2.711 -27.136
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/msg_clr
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.287 2.728 -27.063
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/nav
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.277 2.648 -27.223
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/3/nav_sel_left
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/sel_white
+	VEH_XYZ 0.277 2.648 -27.223
+	EVENT_POLYPHONIC
+	EVENT_CMND_DOWN a380x/xp12/rmp/3/nav_sel_right
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.270 2.670 -27.194
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/pa_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.270 2.656 -27.207
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/pa_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.269 2.652 -27.205
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/pa_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.270 2.656 -27.207
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/pa_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.300 2.696 -27.129
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/rst
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.237 2.734 -27.066
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/sqwk
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.242 2.659 -27.229
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/stby_nav
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.220 2.736 -27.067
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/tel
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.219 2.699 -27.148
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/tel1_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.218 2.684 -27.162
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/tel1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.217 2.680 -27.160
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/tel1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.218 2.684 -27.162
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/tel1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.219 2.684 -27.180
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/tel2_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.218 2.669 -27.194
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/tel2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.217 2.665 -27.192
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/tel2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.218 2.669 -27.194
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/tel2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.278 2.682 -27.167
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_fmc_main_hold
+	VEH_XYZ 0.187 2.740 -27.068
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/vhf
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.186 2.703 -27.150
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/vhf1_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.185 2.688 -27.163
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/vhf1_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.184 2.684 -27.162
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/vhf1_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.185 2.688 -27.163
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/vhf1_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.186 2.688 -27.182
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/vhf2_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.184 2.674 -27.196
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/vhf2_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.184 2.670 -27.194
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/vhf2_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.184 2.674 -27.196
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/vhf2_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.186 2.674 -27.215
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/vhf3_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.184 2.659 -27.228
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/vhf3_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.184 2.655 -27.226
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/vhf3_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.184 2.659 -27.228
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/vhf3_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_mic_hold
+	VEH_XYZ 0.291 2.668 -27.193
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/voice_call
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.290 2.653 -27.206
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/voice_knob_down
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_audio_on_hold
+	VEH_XYZ 0.289 2.649 -27.204
+	EVENT_CMND_HOLD_CUE a380x/xp12/rmp/3/voice_knob_push
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/rot_small_single
+	VEH_XYZ 0.290 2.653 -27.206
+	EVENT_POLYPHONIC
+	EVENT_CMND_UP a380x/xp12/rmp/3/voice_knob_up
+END_SOUND_ATTACHMENT
+
+BEGIN_SOUND_ATTACHMENT
+	EVENT_NAME /a330/equipment/switches/pb_square_hold
+	VEH_XYZ -0.287 2.543 -27.476
+	EVENT_CMND_HOLD_CUE sim/oxy/crew_valve_toggle
+END_SOUND_ATTACHMENT
+
