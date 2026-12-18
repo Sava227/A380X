@@ -50,7 +50,8 @@ class PatchNdPage(unittest.TestCase):
         bridge_end = text.index('</script>', text.index(patcher.BRIDGE_HEAD)) + len('</script>')
         self.assertTrue(text.startswith(''.join('<script>' + s + '</script>' for s in sources), bridge_end))
         self.assertEqual(patcher.original_of(patched), original)
-        self.assertEqual(len(patched), len(original) + sum(map(len, sources)) + len(sources) * len('<script></script>'))
+        # bytes, not characters: oans-xwb-layer.js has a degree sign
+        self.assertEqual(len(patched), len(original) + sum(len(s.encode()) for s in sources) + len(sources) * len('<script></script>'))
 
     def test_a_terrain_only_page_gets_the_pseudo_waypoint_layer(self):
         original = original_page()

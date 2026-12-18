@@ -477,11 +477,46 @@ static void sys_tune(int receiver, int f10k)
     else XPLMSetDatavi(sys_raw[SYS_IN_NAV_FREQ], &f10k, receiver == A380X_POS_RCV_VOR2 ? 1 : 0, 1);
 }
 
+/* FMS LS auto-tuning: the departure runway's LS on the ground (RWY at take-off thrust needs the localizer:
+ * no RWY on an ILS runway, 2026-12-15), the landing runway's LS in descent / approach. A manual LS entry on
+ * POSITION/NAVAIDS holds until it is cleared there; nothing is retuned while LOC or G/S is engaged. */
+static struct { int manual; char tuned[16]; double timer; } lsat;
+
+static void sys_ls_autotune(double dt)
+{
+    const A380XFmsOutputs *o = &fmsa_fms.out;
+    const char *icao, *rwy;
+    const A380XNavAirport *apt;
+    const A380XNavRunway *r;
+    char key[16];
+    if ((lsat.timer -= dt) > 0.0) return;
+    lsat.timer = 2.0;
+    if (lsat.manual || !fmsa_nav || !o->valid || sys_ls_locked() || !sys_raw[SYS_IN_NAV_FREQ]) return;
+    if (fmsa_in.on_ground && o->flight_phase <= A380X_FMS_PHASE_TAKEOFF) { icao = o->origin; rwy = o->dep_runway; }
+    else if (o->flight_phase == A380X_FMS_PHASE_DESCENT || o->flight_phase == A380X_FMS_PHASE_APPROACH ||
+             o->flight_phase == A380X_FMS_PHASE_GOAROUND) { icao = o->destination; rwy = o->ldg_runway; }
+    else return;
+    if (!icao[0] || !rwy[0]) return;
+    snprintf(key, sizeof(key), "%s/%s", icao, rwy);
+    if (!strcmp(key, lsat.tuned)) return;          /* once per runway: the crew may retune after it */
+    snprintf(lsat.tuned, sizeof(lsat.tuned), "%s", key);
+    apt = a380x_nav_airport(fmsa_nav, icao);
+    r = apt ? a380x_nav_runway(apt, rwy) : NULL;
+    if (!r || !(r->ls_freq_mhz > 100.0f)) return;
+    sys_tune(A380X_POS_RCV_LS, (int)lround(r->ls_freq_mhz * 100.0));
+    if (isfinite(r->ls_course_mag)) {
+        if (sys_raw[SYS_IN_NAV1_CRS_PILOT]) XPLMSetDataf(sys_raw[SYS_IN_NAV1_CRS_PILOT], r->ls_course_mag);
+        if (sys_raw[SYS_IN_NAV2_CRS_COPILOT]) XPLMSetDataf(sys_raw[SYS_IN_NAV2_CRS_COPILOT], r->ls_course_mag);
+    }
+    afs_log("FMS: LS %s %.2f auto-tuned for %s %s", r->ls_ident, r->ls_freq_mhz, icao, r->ident);
+}
+
 static int pos_tune_freq(void *ctx, int receiver, double mhz)
 {
     int f10k;
     (void)ctx;
     if (receiver == A380X_POS_RCV_LS && sys_ls_locked()) return A380X_POS_TUNE_NOT_ALLOWED;
+    if (receiver == A380X_POS_RCV_LS) { lsat.manual = isfinite(mhz); if (!lsat.manual) lsat.tuned[0] = 0; }
     if (!isfinite(mhz)) return A380X_POS_TUNE_OK; /* back to auto: keep the current tuning */
     f10k = (int)lround(mhz * 100.0);
     sys_tune(receiver, f10k);
@@ -494,6 +529,8 @@ static int pos_tune_ident(void *ctx, int receiver, const char *ident)
     unsigned mask;
     int i;
     (void)ctx;
+    if (receiver == A380X_POS_RCV_LS && !sys_ls_locked())
+        { lsat.manual = ident && *ident; if (!lsat.manual) lsat.tuned[0] = 0; }   /* "" = back to auto */
     if (!ident || !*ident) return A380X_POS_TUNE_OK;
     if (receiver == A380X_POS_RCV_LS && sys_ls_locked()) return A380X_POS_TUNE_NOT_ALLOWED;
     for (i = 0; i < 6; ++i) {
@@ -778,6 +815,7 @@ static void sys_fms_reset(void)
 static void sys_update(double dt, int powered)
 {
     survh_update(powered, fmsa_in.on_ground);
+    if (powered) sys_ls_autotune(dt);
     fmsa_epu_update(dt);
     /* F-PLN pages: the plan store and the aircraft state for DIR TO / TMPY INSERT. */
     sys_fpln_env.plans = fmsa_fpln;

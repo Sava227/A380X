@@ -339,7 +339,11 @@ static void fwsa_read_inputs(FwsInputs *in)
         in->gnd_splr_armed = (unsigned char)(speedbrake_feed.armed != 0);
         in->speedbrake_lever_out = (unsigned char)(speedbrake_feed.lever_out != 0);
     } else if (fwsa_f(FR_SPEEDBRAKE, &f)) { in->gnd_splr_armed = f < -0.01f; in->speedbrake_lever_out = f > 0.05f; }
-    if (fwsa_f(FR_STAB, &f)) { in->pitch_trim_valid = 1; in->pitch_trim_deg = f; }
+    {   /* the THS as the PFD / SD show it (+ nose up; a380x_to_trim.inc), not stabilizer_deflection_degrees */
+        double ths;
+        if (fctl_ths_deg(&ths)) { in->pitch_trim_valid = 1; in->pitch_trim_deg = (float)ths; }
+        else if (fwsa_f(FR_STAB, &f)) { in->pitch_trim_valid = 1; in->pitch_trim_deg = f; }
+    }
     if (fwsa_f(FR_RUDDER_TRIM, &f)) { in->rudder_trim_valid = 1; in->rudder_trim_deg = f * 25.0f; }
     {
         float p = 0, r = 0, h = 0;

@@ -611,7 +611,12 @@ static int rebuild(A380XFlightPlans *fp, A380XFplnPlan *p, int altn, int do_dep,
         int j = -1;
         if (has_fix(first) && !a380x_leg_starts_at_fix(first->type))
             for (int k = 0; k < ne; k++) if (is_leg(&enr[k]) && same_fix(&enr[k].fix, &first->fix)) { j = k; break; }
-        if (j >= 0) ne = j;
+        if (j >= 0) {
+            ne = j;
+            /* strung after an enroute leg, the STAR's IF is an ordinary leg to its fix (FBW: IF -> TF when the
+             * segments join). Left an IF, the ND drew no line to it (tester 2026-12-15: AGNAV - LOMKI missing). */
+            if (ne > 0 && is_leg(&enr[ne - 1]) && arr[0].type == A380X_LEG_IF) arr[0].type = A380X_LEG_TF;
+        }
         else if (ne && !a380x_fpln_is_disco(&enr[ne - 1])) disco_init(&enr[ne++], A380X_SEG_ENROUTE, 1);
     }
     if (ne == 0 && nd > 0 && na > 0 && (do_dep || do_arr)) {

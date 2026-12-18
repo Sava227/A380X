@@ -201,7 +201,8 @@ def package_nd(destination):
              (source/'vd-layer.js').read_text(),   # VD terrain + F-PLN vertical path (docs/ND_TERRAIN.md)
              (source/'wx-layer.js').read_text(),   # weather radar image (docs/ND_TERRAIN.md)
              (source/'oans-map-layer.js').read_text(),   # OANS map look / zoom / drag (docs/ND_TERRAIN.md)
-             (source/'oans-xwb-layer.js').read_text(),runtime]   # XWB OANS map + panel over the ZOOM range
+             (source/'oans-xwb-layer.js').read_text(),   # XWB OANS map + panel over the ZOOM range
+             (source/'chrono-layer.js').read_text(),runtime]   # glareshield CHRONO -> ND chrono
     scripts.extend((build/'runtime/msfs'/name).read_text() for name in ('coherent.js','simvar.js','environment.js','instrument.js'))
     html='<!doctype html><html><head><meta charset="utf-8"><title>A380X cockpit ND/OANS</title>'
     html+='<meta http-equiv="Content-Security-Policy" content="default-src \'self\' data: file:; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\'; style-src \'self\' \'unsafe-inline\'; connect-src \'none\'">'

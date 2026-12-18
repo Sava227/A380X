@@ -569,8 +569,14 @@ static void go_around_start(AfsState *a, const AfsSensors *s, const AfsPlan *p, 
     if (p->valid && p->first_missed >= 0 && p->first_missed < p->count) *force_leg = p->first_missed;
 }
 
-static void touchdown(AfsState *a, const AfsSensors *s)
+static void touchdown(AfsState *a, const AfsSensors *s, double air_t)
 {
+    /* A main-gear touch within seconds of the take-off lift-off (a bounce during the rotation, 2026-12-17 log)
+     * is not a landing: SRS / RWY stay, or the AP then engages in V/S without the FD modes. */
+    if (a->takeoff && !a->go_around && !a->land && air_t >= 0.0 && air_t < 15.0 && s->ias > 80.0) {
+        lg(a, "main gear touched %.1f s after lift-off: take-off modes kept", air_t);
+        return;
+    }
     lg(a, "touchdown");
     a->landed = 1;
     if (a->land || a->flare || a->vert == AFS_VERT_GS || a->vert == AFS_VERT_FLARE) {
@@ -598,7 +604,7 @@ static void ground_reset(AfsState *a)
 static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
     int force_leg = -1, eo = engine_out(s, p);
-    double mx = tla_max(s);
+    double mx = tla_max(s), air_t = a->airborne_t;
 
     if (a->was_on_ground && !s->on_ground) {
         a->airborne_t = 0.0;
@@ -609,7 +615,7 @@ static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     } else {
         a->airborne_t = -1.0;
     }
-    if (!a->was_on_ground && s->on_ground) touchdown(a, s);
+    if (!a->was_on_ground && s->on_ground) touchdown(a, s, air_t);
     a->was_on_ground = s->on_ground;
 
     /* takeoff thrust on ground (manual p.22) */

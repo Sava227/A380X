@@ -189,8 +189,8 @@ static void test_glareshield_lighting(void) {
     setup();
     assert(lighting_init());
     panel=XPLMFindDataRef("sim/cockpit2/switches/panel_brightness_ratio");
-    assert(fabsf(r(panel)->array_f[1]-1.0f)<.001f);
-    assert(fabsf(r(panel)->array_f[2]-1.0f)<.001f);
+    assert(fabsf(r(panel)->array_f[1])<.001f);   /* floods start OFF (cockpit spill lights) */
+    assert(fabsf(r(panel)->array_f[2])<.001f);
     for(i=0;i<ARRAY_LEN(lighting);++i) {
         LightingChannel *channel=&lighting[i];
         assert(channel->handle&&channel->up&&channel->down);

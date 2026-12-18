@@ -82,7 +82,8 @@ static int lighting_init(void)
     if (!lighting_panel_brightness) return 0;
     for (i = 0; i < ARRAY_LEN(lighting); ++i) {
         LightingChannel *channel = &lighting[i];
-        channel->value = 1.0f;
+        /* the flood knobs start OFF: they now light the panel (generic lights, a380x_elec_adapter.inc) */
+        channel->value = (i == 0 || i == 3) ? 0.0f : 1.0f;
         snprintf(name, sizeof(name), "a380x/xp12/lighting/%s", channel->name);
         if (XPLMFindDataRef(name)) { lighting_shutdown(); return 0; }
         channel->handle = XPLMRegisterDataAccessor(name, xplmType_Int | xplmType_Float, 0,

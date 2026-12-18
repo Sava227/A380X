@@ -588,6 +588,21 @@ static void test_fpln_arrival(A380XNavdata *nav)
     CHECK(a380x_fpln_delete_element(fp, A380X_PLAN_SEC2, 0, i_d) == 0);   /* fix + its hold */
     CHECK(find_ident(&p->pri, "DONNA") < 0);
     a380x_fpln_destroy(fp);
+
+    /* enroute ... SAM LAM, then STAR LAM1Z (IF LAM): the STAR joins at LAM without a disco and its IF becomes a TF
+     * from SAM, so the ND draws SAM - LAM (tester 2026-12-15: AGNAV - LOMKI missing on the ND) */
+    fp = a380x_fpln_create(nav);
+    CHECK(a380x_fpln_new_city_pair(fp, A380X_PLAN_SEC2, "EGKK", "EGLL", NULL) == 0);
+    p = a380x_fpln_plan(fp, A380X_PLAN_SEC2);
+    A380XNavFix lam = fixof(nav, "LAM", "EG");
+    CHECK(a380x_fpln_next_waypoint(fp, A380X_PLAN_SEC2, 0, 0, &sam) == 0);
+    CHECK(a380x_fpln_next_waypoint(fp, A380X_PLAN_SEC2, 0, find_ident(&p->pri, "SAM"), &lam) == 0);
+    CHECK(a380x_fpln_set_star(fp, A380X_PLAN_SEC2, 0, "LAM1Z") == 0);
+    r = &p->pri;
+    int j_sam = find_ident(r, "SAM"), j_lam = find_ident(r, "LAM");
+    CHECK(j_sam > 0 && j_lam == j_sam + 1 && r->el[j_lam].segment == A380X_SEG_STAR);
+    CHECK(r->el[j_lam].type == A380X_LEG_TF && isfinite(r->el[j_lam].start_lat) && r->el[j_lam].leg_dist_nm > 1.0f);
+    a380x_fpln_destroy(fp);
 }
 
 static void test_fpln_dirto_sequencing(A380XNavdata *nav)

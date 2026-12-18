@@ -8,7 +8,7 @@ in one nd.html (tools/package_xp_kit_cockpit.py package_nd). The JS build worksp
 so - as tools/patch_xp_kit_sd.py does for the SD - this tool makes one anchored, verified insertion
 into the verified page: the repository's layer scripts (LAYERS, in that order: native/avionics/xp-kit-nd/
 terrain-layer.js, fmgc-pwp-layer.js, fmgc-offset-layer.js, btv-layer.js, vd-layer.js, wx-layer.js,
-oans-map-layer.js), each as its own inline <script>, right after the native-bridge.js
+oans-map-layer.js, oans-xwb-layer.js, chrono-layer.js), each as its own inline <script>, right after the native-bridge.js
 block (they wrap that bridge's apply / onUpdate / needsSnapshot). Nothing of the FBW bundle or the
 bridges is changed.
 
@@ -34,8 +34,9 @@ LAYERS = (
     ('wx-layer.js', '// A380X-ND-WX v1'),
     ('oans-map-layer.js', '// A380X-ND-OANS v1'),
     ('oans-xwb-layer.js', '// A380X-ND-OANS-XWB v1'),
+    ('chrono-layer.js', '// A380X-ND-CHRONO v1'),
 )
-VERSION = 8   # 2: PWP, 3: + OFFSET (main), 5: + BTV / VD / WX, 6: both, 7: + OANS map, 8: + XWB OANS
+VERSION = 9   # 2: PWP, 3: + OFFSET (main), 5: + BTV / VD / WX, 6: both, 7: + OANS map, 8: + XWB OANS, 9: + CHRONO
 LAYER = LAYER_DIR / LAYERS[0][0]   # the TERRAIN layer (first)
 MARKER = LAYERS[0][1]
 # nd.html of the verified native ND build installed in the aircraft (nd-source-manifest bundle_sha256 e171d9a6...).

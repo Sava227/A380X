@@ -41,7 +41,10 @@ enum {
     ENR_COUNT, ENR_REQUIRED = ENR_GPU_CALLABLE
 };
 /* generic light indices of the exterior lights the plugin switches (tools/exterior_lights.py GENERIC) */
-enum { A380X_ELN_TO_LIGHT, A380X_ELN_RWY_LIGHT, A380X_ELN_WING_LIGHT, A380X_ELN_LOGO_LIGHT, A380X_ELN_GENERIC_LIGHTS };
+enum { A380X_ELN_TO_LIGHT, A380X_ELN_RWY_LIGHT, A380X_ELN_WING_LIGHT, A380X_ELN_LOGO_LIGHT,
+       /* cockpit lights (objects/interior/cockpit/a380x_cockpit_lights.obj, tools/cockpit_lights.py) */
+       A380X_ELN_FLOOD_CAPT_LIGHT, A380X_ELN_FLOOD_FO_LIGHT, A380X_ELN_DOME_LIGHT, A380X_ELN_READING_CAPT_LIGHT,
+       A380X_ELN_READING_FO_LIGHT, A380X_ELN_CONSOLE_CAPT_LIGHT, A380X_ELN_CONSOLE_FO_LIGHT, A380X_ELN_GENERIC_LIGHTS };
 static const char *const eln_raw_names[ENR_COUNT] = {
     "sim/cockpit2/engine/indicators/N1_percent",
     "sim/flightmodel/engine/ENGN_N2_",
@@ -122,6 +125,7 @@ static struct {
     int nose_taxi;                    /* taxi_light_on as last written from nose (0 OFF, 1 TAXI, 2 T.O.) */
     XPLMDataRef generic_lights;       /* sim/cockpit2/switches/generic_lights_switch */
     XPLMDataRef rwy_sw, wing_sw, logo_sw;   /* the cockpit feedback switches (0 = bottom), found on first use */
+    XPLMDataRef storm_sw, console_sw[2], flood_knob[2], reading_knob[2];   /* cockpit light controls, same */
     char preset_text[64];
     XPLMCommandRef flaps_down, to_config;
     int to_config_held;
@@ -593,6 +597,35 @@ static void eln_ext_lights(void)
     on[A380X_ELN_RWY_LIGHT] = eln_switch(&eln.rwy_sw, "a380x/xp12/cockpit/rwy_turn_off") >= 1;
     on[A380X_ELN_WING_LIGHT] = eln_switch(&eln.wing_sw, "a380x/xp12/cockpit/wing_lt") >= 1;
     on[A380X_ELN_LOGO_LIGHT] = logo == 2 || (logo == 1 && (eln_rawi(ENR_ON_GROUND) || eln_rawf(ENR_FLAP_RATIO) > 0.0f));
+    {   /* Cockpit lights (testers: flood and dome lights did nothing, 2026-12-15). The glareshield FLOOD knobs
+         * (a380x_lighting.inc), the STORM switch (all floods and the dome at full; the model has no DOME
+         * switch), the READING LT knobs and the CONSOLE & FLOOR LT switches (OFF / DIM / BRT). X-Plane's
+         * electrical system powers the generic lights. */
+        static const char *const side_name[2] = {"captain", "first_officer"};
+        static const char *const reading_name[2] = {"left", "right"};
+        int storm = eln_switch(&eln.storm_sw, "a380x/xp12/cockpit/storm_lt") >= 1, k;
+        for (k = 0; k < 2; ++k) {
+            char name[96];
+            float flood, reading;
+            int console;
+            if (!eln.flood_knob[k]) {
+                snprintf(name, sizeof(name), "a380x/xp12/lighting/%s_flood", side_name[k]);
+                eln.flood_knob[k] = XPLMFindDataRef(name);
+            }
+            if (!eln.reading_knob[k]) {
+                snprintf(name, sizeof(name), "a380x/xp12/cockpit/reading_light_%s", reading_name[k]);
+                eln.reading_knob[k] = XPLMFindDataRef(name);
+            }
+            snprintf(name, sizeof(name), "a380x/xp12/lighting/%s_console_floor", side_name[k]);
+            console = eln_switch(&eln.console_sw[k], name);
+            flood = eln.flood_knob[k] ? XPLMGetDataf(eln.flood_knob[k]) : 0.0f;
+            reading = eln.reading_knob[k] ? XPLMGetDataf(eln.reading_knob[k]) : 0.0f;
+            on[A380X_ELN_FLOOD_CAPT_LIGHT + k] = storm ? 1.0f : fminf(1.0f, fmaxf(0.0f, isfinite(flood) ? flood : 0.0f));
+            on[A380X_ELN_READING_CAPT_LIGHT + k] = fminf(1.0f, fmaxf(0.0f, isfinite(reading) ? reading : 0.0f));
+            on[A380X_ELN_CONSOLE_CAPT_LIGHT + k] = console >= 2 ? 1.0f : console == 1 ? 0.4f : 0.0f;
+        }
+        on[A380X_ELN_DOME_LIGHT] = storm ? 1.0f : 0.0f;
+    }
     if (eln.generic_lights) XPLMSetDatavf(eln.generic_lights, on, 0, A380X_ELN_GENERIC_LIGHTS);
 }
 /* FlyByWire's electrical network (systems.wasm) powers the buses: its ELEC_<bus>_BUS_IS_POWERED L:vars replace the

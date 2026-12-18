@@ -301,6 +301,7 @@ static int xpkit_draw_sd(void);
 #include "a380x_afs_fpln.inc"      /* the ACTIVE plan and FM values for A380XAFS, its leg sequencing */
 #include "a380x_wasm_feed.inc"     /* native FMS -> FlyByWire fbw.wasm FMGC L:vars (A380XWasm link) */
 #include "a380x_perf_adapter.inc"      /* W&B CG, CPNY T.O REQUEST (after the FMS adapter) */
+#include "a380x_to_trim.inc"           /* THS angle, automatic take-off pitch trim (after the FMS / W&B) */
 #include "a380x_simbrief_uplink.inc"   /* SimBrief company F-PLN on MFD INIT (after the FMS adapter) */
 #include "a380x_hyd.inc"              /* A380 hydraulics (GREEN / YELLOW): after OVHD lamps, center right, FMS */
 #include "a380x_isis_adapter.inc"
@@ -374,7 +375,9 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     ground_track_degrees = XPLMGetDataf(refs.ground_track);
     for (i = 0; i < 4; ++i) {
         if (n1_values[i] > 15.0f) ++running;
-        if (throttle_values[i] >= 0.85f || thrust_takeoff_power(i)) ++takeoff;
+        /* The lever (TLA >= FLX) when the thrust model runs: X-Plane's throttle_ratio also reads 1 in full
+         * REVERSE, which made a landing roll "take-off power" (rotation law ACTIVE on the rollout, 2026-12-17 log). */
+        if (thr.ready ? thrust_takeoff_power(i) : throttle_values[i] >= 0.85f) ++takeoff;
     }
     read_side(&refs.side[0], a380x_power_du_on(A380X_ELN_DU_CAPT_PFD, powered));
     read_side(&refs.side[1], a380x_power_du_on(A380X_ELN_DU_FO_PFD, powered));
@@ -404,6 +407,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     update_guidance(dt);
     /* Flight-control laws after the AP decided (its own actuator path), before the next physics step. */
     fctl_update(dt, phase_inputs.engines_at_takeoff_power && running >= 2);
+    fctl_takeoff_trim(dt, running, phase_inputs.engines_at_takeoff_power);
     /* FADEC N1 command to the engines unless A/THR (just decided above) drives them. */
     thrust_engines_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
     efis_update(dt);

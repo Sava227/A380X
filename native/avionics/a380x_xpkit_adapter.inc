@@ -466,6 +466,11 @@ static void xpkit_pfd_inputs(XpKitJson *j) {
         xpkit_word(j,"L:A32NX_FM1_","TRANS_LVL",tl,tl>0);   /* FL (the PFD compares it x 100 in descent) */
         xpkit_word(j,"L:A32NX_FM2_","TRANS_LVL",tl,tl>0);
     }
+    /* FMA "FLX +nn" (FBW PFD flexTemp; 0 = none, 0.1 = FLEX 0 degC): it showed "FLX +0" with 50 entered (2026-12-15) */
+    if(fmsa_initialized) {
+        A380XFmsValue fx=a380x_fms_get(&fmsa_fms,A380X_FMS_PLAN_ACTIVE,A380X_FMS_F_FLEX_TEMP);
+        xpkit_number(j,"L:A32NX_AIRLINER_TO_FLEX_TEMP",fx.has && isfinite(fx.v) ? (fx.v==0.0 ? 0.1 : fx.v) : 0.0);
+    } else xpkit_number(j,"L:A32NX_AIRLINER_TO_FLEX_TEMP",0.0);
     xpkit_number(j,"L:A32NX_FM1_HEALTHY_DISCRETE",fms_feed.valid);
     xpkit_number(j,"L:A32NX_FM2_HEALTHY_DISCRETE",fms_feed.valid);
     xpkit_number(j,"L:A32NX_SPEEDS_MANAGED_PFD",fms_feed.valid && fms_feed.managed_speed_valid ? fms_feed.managed_speed_knots : 0);
@@ -1011,6 +1016,9 @@ static void xpkit_publish_state(double now) {
         xpkit_number(&j,name,s->radio_altitude_value);
         snprintf(name,sizeof(name),"sim/operation/failures/rel_%s_radalt",side?"cop":"pil");
         xpkit_number(&j,name,failed(s->fail_radio_altitude)?6:0);
+        /* glareshield CHRONO (start / stop / reset): the ND's chrono follows it (native-bridge.js) */
+        snprintf(name,sizeof(name),"a380x/xp12/glareshield/chrono_%s_mode",side?"right":"left");
+        xpkit_number(&j,name,glare.chrono_mode[side]);
     }
     xpkit_append(&j,"\"_end\":0},\"words\":{");
     xpkit_guidance_words(&j);

@@ -80,7 +80,8 @@ static void xpkit_nd_json(XpKitJson *j) {
         xpkit_append(j,",\"lat\":%.10g,\"lon\":%.10g,\"active\":%s",leg->term_lat,leg->term_lon,n==plan->active_leg_index?"true":"false");
         /* Only the native FMS's calculated straight segments are represented;
          * AF/RF/holds are not turned into invented straight guidance. */
-        if((leg->type==A380X_LEG_TF||leg->type==A380X_LEG_DF||leg->type==A380X_LEG_CF)&&isfinite(leg->start_lat)&&isfinite(leg->start_lon)) {
+        /* an IF with a start point follows a leg (no disco): it is flown as a TF (A380XAFS), so it is drawn */
+        if((leg->type==A380X_LEG_TF||leg->type==A380X_LEG_DF||leg->type==A380X_LEG_CF||leg->type==A380X_LEG_IF)&&isfinite(leg->start_lat)&&isfinite(leg->start_lon)) {
             double olat[4],olon[4];
             int on=a380x_fpln_offset_polyline(plan,n,olat,olon);
             xpkit_append(j,",\"start\":[%.10g,%.10g]",leg->start_lat,leg->start_lon);

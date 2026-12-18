@@ -553,6 +553,45 @@ static void athr_speed_case(const char *name, double alt, double ias0, double gu
     }
 }
 
+/* ---------------------------------------------------------------------------------------------- */
+/* Scenario 1b: main gear back on the runway 2 s after lift-off (tester log, December 2026)         */
+/* ---------------------------------------------------------------------------------------------- */
+static void scn_rotation_bounce(void)
+{
+    double dt = 0.05, t_bounce = -1.0;
+    int i, bounced = 0, srs_after = 0, cleared = 0;
+    g_scn = "bounce";
+    printf("[1b] Take-off with a main-gear bounce 2 s after lift-off: SRS / take-off modes stay\n");
+    world_init();
+    place(0, 0, 0, 0, 90, 1);
+    W.ac.flaps = 0.4; W.ac.gear = 1;
+    add_leg(A380X_AFS_LEG_IF, "RW09", 0, 0)->flags |= A380X_AFS_LEGF_ORIGIN;
+    W.p.leg[0].segment = A380X_AFS_SEG_ORIGIN;
+    add_leg(A380X_AFS_LEG_TF, "W1", 0, 20);
+    finish_plan();
+    W.p.active = 1;
+    W.p.v2 = 150; W.p.thr_red_valid = 1; W.p.thr_red_alt = 1500; W.p.acc_valid = 1; W.p.acc_alt = 3000;
+    W.p.cruise_alt = 35000; W.p.flex_temp = 50;
+    fm_climb_speeds();
+    for (i = 0; i < 20; ++i) step(dt);
+    W.afs.fcu_alt = 10000;
+    set_levers(AFS_TLA_FLX);
+    for (; W.t < 300.0 && W.ac.h < 1000.0; ) {
+        if (W.ac.on_ground && W.s.ias > 145.0) W.ac.stick_p = 0.35;
+        if (!bounced && !W.ac.on_ground && W.afs.airborne_t > 2.0) {
+            W.ac.h = W.ac.gnd; W.ac.on_ground = 1; bounced = 1; t_bounce = W.t;   /* back on the mains */
+        }
+        if (bounced && W.ac.on_ground && W.t - t_bounce > 1.0) { W.ac.on_ground = 0; W.ac.gam = 0.5 * AFS_D2R; }
+        if (bounced && W.afs.vert == AFS_VERT_NONE) cleared = 1;
+        fm_climb_speeds();
+        step(dt);
+        if (bounced && !W.ac.on_ground && W.afs.vert == AFS_VERT_SRS) srs_after = 1;
+    }
+    CHECK(bounced, "bounce simulated");
+    CHECK(!cleared && srs_after, "SRS kept through the bounce (cleared %d, SRS after %d)", cleared, srs_after);
+    CHECK(W.afs.takeoff && !W.afs.landed, "still in the take-off phase after the bounce (landed %d)", W.afs.landed);
+}
+
 static void scn_athr(void)
 {
     printf("[2] A/THR speed / Mach hold (SPEED / MACH, ALT), steps, gusts, model variations\n");
@@ -959,6 +998,7 @@ int main(int argc, char **argv)
     scn_arrival(1);
     scn_protections();
     scn_selected();
+    scn_rotation_bounce();   /* last: the gust scenarios depend on the random sequence */
     printf("\n%d checks passed, %d failed\n", g_pass, g_fail);
     return g_fail;
 }

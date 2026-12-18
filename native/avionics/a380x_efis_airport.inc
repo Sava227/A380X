@@ -121,7 +121,9 @@ static int efis_airport_parse_line(const char *line)
 }
 
 #ifndef EFIS_AIRPORT_PARSER_ONLY
-#define EFIS_AIRPORT_PATHS 128
+/* Only packs that have an Earth nav data/apt.dat take a slot (libraries, ortho and mesh do not), and the default
+ * airports are always added: with 200+ packs, *GLOBAL_AIRPORTS* used to fall past the end (no LKPR for BTV/OANS). */
+#define EFIS_AIRPORT_PATHS 512
 #define EFIS_AIRPORT_PATH_SIZE 1024
 static struct {
     char paths[EFIS_AIRPORT_PATHS][EFIS_AIRPORT_PATH_SIZE];
@@ -137,8 +139,11 @@ static void efis_airport_add_path(const char *root, const char *pack)
     const char *suffix = "Earth nav data/apt.dat";
     size_t n;
     int i, written;
-    if (airport_source.path_count >= EFIS_AIRPORT_PATHS) return;
-    if (!strcmp(pack, "*GLOBAL_AIRPORTS*")) pack = "Global Scenery/Global Airports/";
+    int global = !strcmp(pack, "*GLOBAL_AIRPORTS*");
+    FILE *probe;
+    /* the last slot is kept for the default airports */
+    if (airport_source.path_count >= (global ? EFIS_AIRPORT_PATHS : EFIS_AIRPORT_PATHS - 1)) return;
+    if (global) pack = "Global Scenery/Global Airports/";
     n = strlen(pack);
     if (!n) return;
     written = snprintf(path, sizeof(path), "%s%s%s%s", (pack[0]=='/' || (n>1 && pack[1]==':')) ? "" : root,
@@ -146,6 +151,8 @@ static void efis_airport_add_path(const char *root, const char *pack)
     if (written < 0 || written >= (int)sizeof(path)) return;
     for (i = 0; i < airport_source.path_count; ++i)
         if (!strcmp(path, airport_source.paths[i])) return;
+    if (!(probe = fopen(path, "rb"))) return;          /* no airports in this pack */
+    fclose(probe);
     snprintf(airport_source.paths[airport_source.path_count++], EFIS_AIRPORT_PATH_SIZE, "%s", path);
 }
 static void efis_airport_shutdown(void)

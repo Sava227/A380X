@@ -34,6 +34,7 @@ static struct {
     double timer, now, s, v;
     int on_ground, last_mode;
     char last_msg[48];
+    char missing[8];               /* the last airport no scenery pack has: not asked for again (was every 2 s) */
     unsigned clear_generation;
     /* worker */
     pthread_t thread;
@@ -89,7 +90,7 @@ static void *btva_load(void *arg)
 static void btva_request(const char *icao)
 {
     BtvaJob *job;
-    if (btva.busy || !icao[0] || !strcmp(icao, btva.apt.icao) || airport_source.path_count <= 0) return;
+    if (btva.busy || !icao[0] || !strcmp(icao, btva.apt.icao) || !strcmp(icao, btva.missing) || airport_source.path_count <= 0) return;
     job = (BtvaJob *)calloc(1, sizeof(*job));
     if (!job) return;
     job->paths = (char (*)[EFIS_AIRPORT_PATH_SIZE])malloc((size_t)airport_source.path_count * EFIS_AIRPORT_PATH_SIZE);
@@ -121,7 +122,10 @@ static int btva_collect(int wait)
         xwb_apt_free(&btva.apt);
         btva.apt = btva.job->apt;
     } else {
-        if (!wait) afs_log("BTV: airport %s not in the scenery", btva.job->icao);
+        if (!wait) {
+            afs_log("BTV: airport %s not in the scenery (%d apt.dat files searched)", btva.job->icao, btva.job->path_count);
+            snprintf(btva.missing, sizeof(btva.missing), "%s", btva.job->icao);
+        }
         xwb_apt_free(&btva.job->apt);
     }
     free(btva.job->paths); free(btva.job);
