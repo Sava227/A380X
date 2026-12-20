@@ -24,7 +24,7 @@ On a file's GitHub page, press **Download raw file**.
 **Aircraft tab**
 - **X-Plane 12 folder:** found automatically from X-Plane's install list, Steam and its library folders, and the
   usual places. **Choose… / Browse…** picks another one.
-- **Install:** the first install downloads about 2.5 GB.
+- **Install:** the first install downloads about 3.1 GB.
 - **Update:** brings an installed A380X to the latest version without installing it again: only the files that changed
   on GitHub are downloaded, and your liveries and X-Plane preferences for the aircraft stay. It also works on an
   `A380X-XP12` folder installed by hand: the first update compares every file with GitHub (it reads the whole folder

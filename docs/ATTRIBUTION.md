@@ -78,8 +78,9 @@ FlyByWire's files are listed one by one in `xp-kit-flypad/patches`, this aircraf
 and `xp-kit-flypad/README.md` tells how to build the page again. `native/avionics/a380x_efb_flypad.inc` ports the
 behaviour behind it (boarding, refuelling, ground services, tug, weight and balance) from the same revision.
 
-The libraries inside the page are under the MIT, ISC, BSD and GPL-3.0 licences; the build writes all their notices to
-`flypad-licenses.txt` beside the page. Fonts: Inter, Manrope and JetBrains Mono under the SIL Open Font License 1.1
+The libraries inside the page are under the MIT, ISC, BSD, Hippocratic 2.1 and GPL-3.0 licences. The build writes the notices
+of the packages it bundles to `flypad-licenses.txt` beside the page; libraries already inside such a package (Leaflet,
+react-leaflet, Leaflet.PolylineMeasure, core-js, axios) are in `output/A380X-XP12/licenses/THIRD-PARTY-NOTICES.txt`. Fonts: Inter, Manrope and JetBrains Mono under the SIL Open Font License 1.1
 (`Fonts/efb/OFL.txt`), AirbusRMP from FlyByWire's repository.
 
 ## TERRAIN on ND

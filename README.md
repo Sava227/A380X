@@ -10,7 +10,7 @@ Mac and Windows: open the A380X Installer ([`installer/download/`](installer/dow
 
 ## Complete X-Plane aircraft
 
-The complete installable aircraft is in [`output/A380X-XP12/`](output/A380X-XP12/). Models, textures, liveries, and runtime plugins are stored with Git LFS because the package is approximately 2.6 GB and contains files larger than GitHub's normal 100 MiB limit.
+The complete installable aircraft is in [`output/A380X-XP12/`](output/A380X-XP12/). Models, textures, liveries, and runtime plugins are stored with Git LFS because the package is approximately 3.1 GB and contains files larger than GitHub's normal 100 MiB limit.
 
 Clone it with Git LFS enabled:
 

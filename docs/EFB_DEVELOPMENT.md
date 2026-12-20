@@ -362,6 +362,7 @@ window shows its weights in KG or LB accordingly.
 The flyPad page **Announcements** (megaphone). Everything plays on X-Plane's interior bus, one recording at a time: a new
 one replaces the running one, a second tap or **Stop** ends it. The bar at the top of all three tabs shows what is heard
 now and the time left. A recording that is not installed is shown disabled ("Not installed").
+The public aircraft carries silent 10 ms files instead of the recordings: its buttons look normal but nothing is heard.
 
 | Tab | Content |
 |---|---|

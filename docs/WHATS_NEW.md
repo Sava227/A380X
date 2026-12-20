@@ -6,12 +6,15 @@
 flown in X-Plane yet, and the Windows version has not been run on a Windows PC. Treat the first flight as a test flight, and
 keep your `Log.txt` if something goes wrong: X-Plane overwrites it at the next start.
 
-**How to get it:** open the A380X Installer and press **Update**. Only the files that changed are downloaded. X-Plane must be closed.
+**How to get it:** open the A380X Installer and press **Update**. X-Plane must be closed.
+This update downloads about 105 MB. If you edited `fcu-calibration.ini` or `plugins/A380XDoors/door_timing.ini`, keep a copy:
+the update restores the original files. If you ever saved your own autopilot gains, delete `plugins/A380XAFS/gains.ini`.
 
 ### Flying
 
 - **Fly-by-wire and autopilot:** our own control law and autopilot, both softer than before. The up and down wiggle is gone in our tests.
 - **Autoland:** the aircraft flares and stays on the centreline through the roll-out. LAND, FLARE and ROLL OUT show on the PFD.
+  Pull the thrust levers to idle at RETARD. **Switch the autopilot off before you leave the runway:** until then it steers, and your pedals do nothing.
 - **Take-off and engines:** FLEX no longer gives too little thrust, the take-off trim follows the centre of gravity, and the engines accelerate more realistically.
 
 ### Ram air turbine (new)
@@ -24,22 +27,25 @@ keep your `Log.txt` if something goes wrong: X-Plane overwrites it at the next s
 ### flyPad
 
 - Both tablets run FlyByWire's A380X flyPad, with extra pages for doors and slides and for announcements. Tap a dark tablet to wake it.
-- Boarding and refuelling run in real time. Choose Fast or Instant on the Ground page if you don't want to wait.
+- Boarding and refuelling run in real time. Choose Fast or Instant on the Ground page if you don't want to wait. Real and Fast need all engines off.
 - Enter your SimBrief ID in Settings. Use an empty weight of 277.0 t in your SimBrief airframe.
-- Some cabin announcements are silent in the public version. Details: [EFB_DEVELOPMENT.md](EFB_DEVELOPMENT.md).
+- The Announcements page works, but all announcements and the purser's voice are silent in the public version, because the recordings are not published. The purser's answers appear as text.
+- Details: [EFB_DEVELOPMENT.md](EFB_DEVELOPMENT.md).
 
 ### Ground handling
 
-- 39 own vehicles, with chocks and cones, made for this aircraft: stairs, catering, loaders, fuel, power, air, water and a tug. They replace X-Plane's own. Details: [GROUND_EQUIPMENT.md](GROUND_EQUIPMENT.md).
+- 39 own vehicles, with chocks and cones, made for this aircraft: stairs, catering, loaders, fuel, power, air, water and a tug. Call them on the flyPad: Ground, Services.
+  X-Plane's own trucks no longer come; only the airport's jet bridge is still X-Plane's. Details: [GROUND_EQUIPMENT.md](GROUND_EQUIPMENT.md).
 
 ### Displays, systems and lights
 
 - MFD: new WIND page. Vertical display: the missing waypoints are there. ND: waypoints, VOR, NDB, constraints, airports and the DIR TO line are drawn.
-- 233 failures to choose from, with their ECAM messages. The ECAM control panel keys (CLR, RCL and the others) work again. Details: [FAILURES.md](FAILURES.md).
+  The EFIS keys switch them on; they are off at the start of a flight, and WPT, VOR D and NDB replace each other.
+- 233 failures to choose from; 206 of them bring an ECAM message. The ECAM control panel keys (CLR, RCL and the others) work again. Details: [FAILURES.md](FAILURES.md).
 - Corrected cockpit lights and knobs, and new lamp glow on the exterior lights.
 
 ### Known limits
 
-- Values typed on the MFD's FCU backup page do nothing while our autopilot is flying.
-- The aircraft holds 255.5 t of fuel; the flyPad's Fuel page goes up to 259.8 t.
+- Values typed on the MFD's FCU backup page have no effect. Its arrow, push and pull buttons work.
+- The aircraft holds 255.5 t of fuel (the real one 259.8 t). Set 255.5 t as maximum fuel in your SimBrief airframe too.
 - The flyPad's landing calculation is our own estimate.
