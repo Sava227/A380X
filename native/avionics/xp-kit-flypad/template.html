@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A380X flyPad</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src 'self' file:; connect-src 'none'">
+<style>/*FLYPAD_CSS*/
+html, body { margin: 0; background: #000; }
+/* the tablet is one screen: FlyByWire's Failures page is taller, and nothing may ever scroll to that */
+#MSFS_REACT_MOUNT { height: 100vh; overflow: hidden; overflow: clip; }</style>
+</head>
+<body>
+<div id="MSFS_REACT_MOUNT"></div>
+<script>
+(function () {
+  function start() {
+/*FLYPAD_JS*/
+  }
+  function post(message) {
+    try { window.webkit.messageHandlers.a380.postMessage(message); } catch (ignored) {}
+  }
+  /* Until the first frame arrives only this much of the page runs; src/bridge.ts then takes over. */
+  var asked = 0;
+  window.__a380Efb = {
+    idle: function () { return false; },
+    apply: function (frame, valid) {
+      if (!frame || !frame.fp || !frame.fp.store) return false;
+      if (!frame.fp.store.values) {   /* this page was loaded again, and the plugin sent the settings to the one before */
+        if (Date.now() - asked > 500) { asked = Date.now(); post({ type: 'a380x-efb-action', id: frame.ack + 1, action: 'fp storerev 0' }); }
+        return false;
+      }
+      window.__a380First = frame;
+      try {
+        start();
+      } catch (e) {
+        /* Seen once in about a hundred starts: the browser had read the file incompletely. Load it again, twice at most;
+         * until it runs (or for good) the plugin shows its own simple flyPad on the tablet. */
+        window.__a380BootError = 'flyPad start: ' + (e && e.message ? e.message + ' ' + (e.stack || '') : e);
+        window.__a380Efb = { idle: function () { return false; }, apply: function () { return false; } };
+        post({ type: 'a380x-error', text: window.__a380BootError.slice(0, 400) });
+        post({ type: 'a380x-loaded', ok: false });
+        /* counted in the address: neither window.name nor a storage outlives the reload of a file */
+        var tries = location.search.split('&again').length - 1;
+        if (tries < 2) setTimeout(function () { location.replace(location.pathname + (location.search || '?') + '&again'); }, 500);
+        return false;
+      }
+      return window.__a380Efb.apply(frame, valid);
+    }
+  };
+  post({ type: 'a380x-loaded', ok: true });
+}());
+</script>
+</body>
+</html>

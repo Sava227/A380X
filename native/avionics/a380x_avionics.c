@@ -46,6 +46,7 @@
 #include "a380x_avionics_core.h"
 #include "a380x_du_scale.h"
 #include "a380x_efb.h"
+#include "a380x_failures.h"      /* every failure of this aircraft: flyPad, FWS, models, A380XWasm */
 #include "a380x_guidance.h"
 #include "a380x_pfd_data.h"
 #include "a380x_mfd.h"
@@ -302,6 +303,7 @@ static int xpkit_draw_sd(void);
 #include "a380x_wasm_feed.inc"     /* native FMS -> FlyByWire fbw.wasm FMGC L:vars (A380XWasm link) */
 #include "a380x_perf_adapter.inc"      /* W&B CG, CPNY T.O REQUEST (after the FMS adapter) */
 #include "a380x_to_trim.inc"           /* THS angle, automatic take-off pitch trim (after the FMS / W&B) */
+#include "a380x_to_report.inc"         /* one log line per take-off: time, distance, thrust, simulator rate */
 #include "a380x_simbrief_uplink.inc"   /* SimBrief company F-PLN on MFD INIT (after the FMS adapter) */
 #include "a380x_hyd.inc"              /* A380 hydraulics (GREEN / YELLOW): after OVHD lamps, center right, FMS */
 #include "a380x_isis_adapter.inc"
@@ -337,6 +339,21 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     /* Which systems FlyByWire's WASM runs this frame (a380x_wasm_owns.inc): each gated system below checks it. */
     wasm_owns_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
     afsl_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);   /* A380XAFS present this frame? */
+    {   /* armed and random failures, and the state of all failures for the systems below */
+        A380XFailureFlight f;
+        f.sim_dt = eln_rawi(ENR_PAUSED) || eln_rawi(ENR_REPLAY) ? 0.0f : dt * (eln.raw[ENR_SPEED] ? eln_rawf(ENR_SPEED) : 1.0f);
+        f.ias_kt = eln_rawf(ENR_IAS);
+        f.airborne = !eln_rawi(ENR_ON_GROUND);
+        f.altitude_ft = adirs_sample[0].altitude_ref ? XPLMGetDataf(adirs_sample[0].altitude_ref) : 0.0f;
+        a380x_failures_update(dt, &f);
+        for (int zone = 0; zone < 4; ++zone)
+            a380x_failures_extinguish(zone, fwsa.in.eng_fire_pb_released[zone], fwsa.in.eng_agent_discharged[zone][0] + fwsa.in.eng_agent_discharged[zone][1], f.sim_dt);
+        a380x_failures_extinguish(4, fwsa.in.apu_fire_pb_released, fwsa.in.apu_agent_discharged, f.sim_dt);
+        a380x_failures_extinguish(5, 1, ovhd_in.pb[A380X_OVHD_PB_CARGO_SMOKE_FWD] != 0, f.sim_dt);
+        a380x_failures_extinguish(6, 1, ovhd_in.pb[A380X_OVHD_PB_CARGO_SMOKE_AFT] != 0, f.sim_dt);   /* aft and bulk share their agent */
+        a380x_failures_extinguish(7, 1, ovhd_in.pb[A380X_OVHD_PB_CARGO_SMOKE_AFT] != 0, f.sim_dt);
+        wasm_send_failures(dt);
+    }
     /* The A380 network runs first (spec 9.5.6): every consumer below reads its per-bus power.
      * The ELEC pbs (wall-time press animation) are stepped just before it. */
     elec_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
@@ -407,7 +424,8 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     update_guidance(dt);
     /* Flight-control laws after the AP decided (its own actuator path), before the next physics step. */
     fctl_update(dt, phase_inputs.engines_at_takeoff_power && running >= 2);
-    fctl_takeoff_trim(dt, running, phase_inputs.engines_at_takeoff_power);
+    fctl_takeoff_trim(dt, running, phase_inputs.engines_at_takeoff_power, ground_speed_knots);
+    to_report_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt, phase_inputs.engines_at_takeoff_power);
     /* FADEC N1 command to the engines unless A/THR (just decided above) drives them. */
     thrust_engines_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
     efis_update(dt);
@@ -427,7 +445,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
         ewd.thr_lk=published.fma_a3==A380X_A3_THR_LK;
     }
     /* Native FWS: alerts, memos, ECL and master lights; it replaces the legacy EWD lists. */
-    fwsa_update(dt, a380x_power_du_on(A380X_ELN_DU_EWD, powered));
+    fwsa_update(dt, fwsa_powered(dt, a380x_power_du_on(A380X_ELN_DU_EWD, powered), powered));
     fwsa_publish_ewd();
     /* Wall time of this callback (elapsed_since_last_loop counts from ANY plugin callback). */
     aurals_update_frame(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
@@ -687,6 +705,8 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
     /* Overhead annunciator lamp datarefs before the aircraft OBJs bind them (ATTR_light_level). */
     if (!ovhd_init()) XPLMDebugString("A380X OVHD lamps: registration failed; overhead legends stay dark\n");
     if (!hyda_init()) XPLMDebugString("A380X HYD: registration failed; X-Plane's native hydraulics remain\n");
+    a380x_failures_on_repair(hyda_repaired);
+    a380x_failures_seed((unsigned)time(NULL));
     if (fwsa_init()) {
         char fws_line[160];
         snprintf(fws_line, sizeof(fws_line), "A380X FWS: native flight warning system ready (%d alert definitions, "
@@ -852,11 +872,19 @@ PLUGIN_API void XPluginDisable(void)
 PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int message, void *param)
 {
     (void)from;
+    /* A new flight: the aircraft is loaded, or stands at another airport. Liveries and scenery have their own messages:
+     * the flyPad keeps its loading, tug and ground services then. */
+    if ((message == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) || message == XPLM_MSG_AIRPORT_LOADED) {
+        a380x_flight_phase_init(&phase_state);   /* phase 12 belongs to the last flight */
+        a380x_efb_plane_loaded();
+    }
+    if (message == XPLM_MSG_AIRPORT_LOADED) eln_new_flight();
     if (message == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) {
         /* Panel reset, then the network decides the spawn (cold & dark / ready) before the
          * consumers re-initialise from it. */
         elec_plane_loaded();
         eln_plane_loaded();
+        a380x_failures_plane_loaded();   /* a new aircraft is a healthy one */
         ovhd_plane_loaded();
         hyda_plane_loaded();   /* hydraulics re-seeded (pressurised if the engines run) */
         fwsa_plane_loaded();
@@ -873,6 +901,8 @@ PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int message, void *para
         fctl_plane_loaded();       /* laws reset, nose / body gears re-identified */
     }
     if (message == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) { engs_release(); cfb_reset(); rmpa_reset(); }
+    /* also a new flight with the same aircraft: the EFIS panels' pressure unit for that place, as set on the flyPad */
+    if ((message == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) || message == XPLM_MSG_AIRPORT_LOADED) efis_new_flight();
     if (message == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0 && guidance.initialized) {
         adirs_reset();
         release_guidance_controls();

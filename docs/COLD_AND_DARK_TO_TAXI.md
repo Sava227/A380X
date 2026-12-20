@@ -24,7 +24,7 @@ ENG START selector NORM, wipers OFF.
 
 ## 2. Power up (overhead ELEC)
 1. BAT 1, ESS BAT, BAT 2, APU BAT → ON (pushed in, OFF lights out).
-2. flyPad → Ground Services → **GPU** on, then EXT PWR 2, 3, 1, 4 → ON when AVAIL shows.
+2. flyPad → Ground → Services → **Ground Power Unit** on, then EXT PWR 2, 3, 1, 4 → ON when AVAIL shows.
 3. Cockpit lighting as required. ANN LT on the INT LT panel → TEST checks every overhead light, then BRT.
 
 ## 3. Fire test and APU
@@ -44,13 +44,14 @@ ENG START selector NORM, wipers OFF.
 4. MFD FMS: INIT (flight number, FROM / TO, CI, CRZ FL) → DEPARTURE (runway, SID) → F-PLN (route, then
    INSERT TMPY) → ARRIVAL (runway, approach, STAR) → FUEL&LOAD (ZFW, ZFWCG, block fuel) → T.O PERF
    (V1 / VR / V2, FLEX, flaps, THS) as in FBW's chapter 3.
-5. flyPad → **Fuel and Payload**: load the fuel and payload you entered (SimBrief import if available).
+5. flyPad → **Ground → Fuel** and **Ground → Payload**: load the fuel and payload you entered (the cloud buttons fill in
+   the SimBrief plan).
 
 ## 5. Before start
-1. EXT PWR 1-4 off and flyPad GPU disconnected (APU carries the network).
-2. BEACON → ON; flyPad → **Doors and Load**: doors closed (SD DOOR page).
+1. EXT PWR 1-4 off and flyPad Ground Power Unit disconnected (APU carries the network).
+2. BEACON → ON; flyPad → **Doors & Slides**: doors closed (SD DOOR page).
 3. Thrust levers IDLE, PARK BRK as required, ECP **C/L** → BEFORE START checklist.
-4. Pushback: flyPad → **Pushback** (ground only).
+4. Pushback: flyPad → **Ground → Pushback** (ground only).
 
 ## 6. Engine start (pedestal ENG panel)
 1. ENG START selector → **IGN START**: the SD shows the ENGINE page by itself.
@@ -58,7 +59,8 @@ ENG START selector NORM, wipers OFF.
    MASTER ON the starter and igniter engage and stay on until the engine is at idle (Log.txt: "A380X ENG
    START: engine N at idle ... s after MASTER ON"). Then ENG MASTER 3 and 4. The spool-up itself is
    X-Plane's engine model (FBW's comes from MSFS's engine model), so the time to idle is X-Plane's.
-   The ACF's starter, fuel introduction and inertia put N2 at 25 % about 20 s and idle about 55 s after MASTER ON.
+   The ACF's starter, fuel introduction and inertia put N2 at 25 % about 13 s and idle about 50 s after MASTER ON
+   (calculated for the values of 2026-12-20, not yet timed in the simulator; 20 s and 56 s were measured before).
 3. Starting needs bleed air: APU BLEED ON with the APU available, or an engine already running. Without
    it the starters do not turn (Log.txt: "A380X ENG START: no bleed air").
 4. A start that does not reach idle within 120 s is aborted and ENG MASTER FAULT lights; cycle the

@@ -464,6 +464,12 @@ void fws_update(Fws *f, const FwsInputs *in, const FwsCycleInput *cycle, int pow
     fws_signals_update(&f->sig, &sig_in, clock_s, dt);
     fws_signals_outputs(&f->sig, &f->out);
     fws_master_buttons(f, in, &caution_pressed);
+    if (cycle->emer_canc) {   /* not in FlyByWire: silences every aural warning and puts the lights out while the condition lasts */
+        f->request_master_warning_from_faults = f->request_master_caution_from_faults = 0;
+        f->aural_crc_active = 0;
+        f->single_chime_timer = 0;
+        caution_pressed = 1;
+    }
     fws_fill_ecl_input(f, in, cycle);
     events |= fws_ecl_clear_and_recall(&f->ecl, &f->lists, &f->ecl_in);
     fws_life_cycle(f, caution_pressed, dt);

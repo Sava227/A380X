@@ -9,76 +9,6 @@
 
 #define EFB_COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
-/* ---- Sections ---------------------------------------------------------------------------------- */
-static const char *const section_names[A380X_EFB_SECTIONS] = {
-    "home", "ofp", "ground", "loading", "cabin", "flight", "ops", "failures", "aircraft", "announce", "settings"
-};
-static const char *const section_tabs[A380X_EFB_SECTIONS][A380X_EFB_MAX_TABS] = {
-    {NULL}, {NULL}, {"doors", "services", "push"}, {"payload", "fuel", "wb"}, {NULL},
-    {"perf", "nav", "comms"}, {"checklists", "presets"}, {NULL}, {NULL}, {"pilot", "purser", "ground"}, {"general", "sounds"}
-};
-
-const char *a380x_efb_section_name(int section)
-{
-    return section >= 0 && section < A380X_EFB_SECTIONS ? section_names[section] : NULL;
-}
-
-int a380x_efb_section_find(const char *name)
-{
-    int i;
-    if (name == NULL) return -1;
-    for (i = 0; i < A380X_EFB_SECTIONS; ++i) if (!strcmp(name, section_names[i])) return i;
-    return -1;
-}
-
-int a380x_efb_tab_count(int section)
-{
-    int n = 0;
-    if (section < 0 || section >= A380X_EFB_SECTIONS) return 0;
-    while (n < A380X_EFB_MAX_TABS && section_tabs[section][n] != NULL) ++n;
-    return n;
-}
-
-const char *a380x_efb_tab_name(int section, int tab)
-{
-    return tab >= 0 && tab < a380x_efb_tab_count(section) ? section_tabs[section][tab] : NULL;
-}
-
-int a380x_efb_tab_find(int section, const char *name)
-{
-    int i, n = a380x_efb_tab_count(section);
-    if (name == NULL) return -1;
-    for (i = 0; i < n; ++i) if (!strcmp(name, section_tabs[section][i])) return i;
-    return -1;
-}
-
-/* Legacy page order: DASHBOARD DISPATCH GROUND PERFORMANCE NAVIGATION ATC FAILURES CHECKLISTS
- * PRESETS SETTINGS (a380x_efb.c PAGE_*). */
-void a380x_efb_legacy_page_target(int page, int *section, int *tab)
-{
-    static const int target[10][2] = {
-        {A380X_EFB_HOME, 0}, {A380X_EFB_LOADING, 0}, {A380X_EFB_GROUND, 0}, {A380X_EFB_FLIGHT, 0},
-        {A380X_EFB_FLIGHT, 1}, {A380X_EFB_FLIGHT, 2}, {A380X_EFB_FAILURES, 0}, {A380X_EFB_OPS, 0},
-        {A380X_EFB_OPS, 1}, {A380X_EFB_SETTINGS, 0}
-    };
-    if (page < 0 || page >= 10) page = 0;
-    if (section) *section = target[page][0];
-    if (tab) *tab = target[page][1];
-}
-
-int a380x_efb_section_legacy_page(int section, int tab)
-{
-    switch (section) {
-    case A380X_EFB_OFP: case A380X_EFB_LOADING: case A380X_EFB_CABIN: return 1;
-    case A380X_EFB_GROUND: return 2;
-    case A380X_EFB_FLIGHT: return tab == 1 ? 4 : tab == 2 ? 5 : 3;
-    case A380X_EFB_FAILURES: return 6;
-    case A380X_EFB_OPS: return tab == 1 ? 8 : 7;
-    case A380X_EFB_AIRCRAFT: case A380X_EFB_SETTINGS: return 9;
-    default: return 0;
-    }
-}
-
 /* ---- Doors ------------------------------------------------------------------------------------- */
 static const char *const door_names[A380X_EFB_DOORS] = {
     "M1L", "M1R", "M2L", "M2R", "M3L", "M3R", "M4L", "M4R", "M5L", "M5R",
@@ -152,8 +82,6 @@ int a380x_efb_doors_open(const float open_ratio[A380X_EFB_DOORS])
 /* ---- Payload ----------------------------------------------------------------------------------- */
 const int a380x_efb_class_seats[A380X_EFB_CLASSES] = {14, 76, 56, 338};
 const int a380x_efb_hold_max_kg[A380X_EFB_HOLDS] = {28577, 20310, 2513};
-const char *const a380x_efb_class_names[A380X_EFB_CLASSES] = {"First", "Business", "Premium economy", "Economy"};
-const char *const a380x_efb_hold_names[A380X_EFB_HOLDS] = {"Forward hold", "Aft hold", "Bulk hold"};
 
 A380XEfbEntry a380x_efb_parse_count(const char *text, long maximum, long *value)
 {
@@ -168,36 +96,6 @@ A380XEfbEntry a380x_efb_parse_count(const char *text, long maximum, long *value)
     if (result > maximum) return A380X_EFB_ENTRY_TOO_LARGE;
     if (value) *value = result;
     return A380X_EFB_ENTRY_OK;
-}
-
-A380XEfbEntry a380x_efb_parse_cargo(const char *text, int hold, int pounds, int *kilograms)
-{
-    long typed = 0, limit;
-    A380XEfbEntry result;
-    if (hold < 0 || hold >= A380X_EFB_HOLDS) return A380X_EFB_ENTRY_NOT_A_NUMBER;
-    limit = pounds ? (long)floor(a380x_efb_hold_max_kg[hold] * A380X_EFB_LB_PER_KG + 1e-6) : a380x_efb_hold_max_kg[hold];
-    result = a380x_efb_parse_count(text, limit, &typed);
-    if (result != A380X_EFB_ENTRY_OK) return result;
-    if (kilograms) {
-        long kg = pounds ? lround(typed / A380X_EFB_LB_PER_KG) : typed;
-        *kilograms = (int)(kg > a380x_efb_hold_max_kg[hold] ? a380x_efb_hold_max_kg[hold] : kg);
-    }
-    return A380X_EFB_ENTRY_OK;
-}
-
-int a380x_efb_load_pax(const A380XEfbLoad *load)
-{
-    int i, n = 0;
-    for (i = 0; i < A380X_EFB_CLASSES; ++i) n += load->pax[i];
-    return n;
-}
-
-double a380x_efb_load_kg(const A380XEfbLoad *load)
-{
-    double kg = a380x_efb_load_pax(load) * A380X_EFB_PAX_KG;
-    int i;
-    for (i = 0; i < A380X_EFB_HOLDS; ++i) kg += load->cargo_kg[i];
-    return kg;
 }
 
 /* Largest-remainder split of `total` over `n` slots in proportion to `cap`, each slot capped. */
@@ -321,6 +219,16 @@ static void efbj_raw(A380XEfbJson *j, const char *text, size_t n)
 
 static void efbj_text(A380XEfbJson *j, const char *text) { efbj_raw(j, text, strlen(text)); }
 
+/* Bytes of the UTF-8 character at p; 0 when it is none (a name cut in the middle, or text in another encoding): one such
+ * byte would make the whole frame unreadable. */
+static int utf8_bytes(const unsigned char *p)
+{
+    int n = *p < 0x80 ? 1 : *p >= 0xC2 && *p < 0xE0 ? 2 : *p >= 0xE0 && *p < 0xF0 ? 3 : *p >= 0xF0 && *p < 0xF5 ? 4 : 0, i;
+    for (i = 1; i < n; ++i) if ((p[i] & 0xC0) != 0x80) return 0;
+    if ((*p == 0xE0 && p[1] < 0xA0) || (*p == 0xED && p[1] >= 0xA0) || (*p == 0xF0 && p[1] < 0x90) || (*p == 0xF4 && p[1] >= 0x90)) return 0;
+    return n;
+}
+
 static void efbj_quoted(A380XEfbJson *j, const char *text)
 {
     const unsigned char *p;
@@ -329,7 +237,10 @@ static void efbj_quoted(A380XEfbJson *j, const char *text)
         char escape[8];
         if (*p == '"' || *p == '\\') { escape[0] = '\\'; escape[1] = (char)*p; efbj_raw(j, escape, 2); }
         else if (*p < 32) { snprintf(escape, sizeof(escape), "\\u%04x", *p); efbj_text(j, escape); }
-        else efbj_raw(j, (const char *)p, 1);
+        else {
+            int n = utf8_bytes(p);
+            if (n) { efbj_raw(j, (const char *)p, (size_t)n); p += n - 1; } else efbj_raw(j, "?", 1);
+        }
     }
     efbj_raw(j, "\"", 1);
 }
@@ -381,6 +292,15 @@ void a380x_efbj_int(A380XEfbJson *j, const char *key, long value)
     char text[32];
     efbj_member(j, key);
     snprintf(text, sizeof(text), "%ld", value);
+    efbj_text(j, text);
+}
+
+/* A whole number beyond a long on Windows (seat flags: up to 51 bits, exact in the page's double). */
+void a380x_efbj_u64(A380XEfbJson *j, const char *key, unsigned long long value)
+{
+    char text[32];
+    efbj_member(j, key);
+    snprintf(text, sizeof(text), "%llu", value);
     efbj_text(j, text);
 }
 

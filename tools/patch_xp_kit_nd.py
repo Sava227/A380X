@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Web layers of the reused native ND page (nd.html): TERRAIN on ND (docs/ND_TERRAIN.md), the FMGC
-pseudo waypoints (docs/AUTOPILOT_DEVELOPMENT.md), the OANS brake to vacate (docs/AUTOBRAKE.md) and the vertical
-display terrain / F-PLN path and the weather radar image (docs/ND_TERRAIN.md).
+pseudo waypoints (docs/AUTOPILOT_DEVELOPMENT.md), the OANS brake to vacate (docs/AUTOBRAKE.md), the vertical display
+terrain, the weather radar image and the flight plan, constraints and option symbols (docs/ND_TERRAIN.md).
 
 The ND page is FlyByWire's ND/OANS bundle compiled through xp-kit plus the aircraft bridges, all inlined
 in one nd.html (tools/package_xp_kit_cockpit.py package_nd). The JS build workspace no longer exists,
 so - as tools/patch_xp_kit_sd.py does for the SD - this tool makes one anchored, verified insertion
 into the verified page: the repository's layer scripts (LAYERS, in that order: native/avionics/xp-kit-nd/
 terrain-layer.js, fmgc-pwp-layer.js, fmgc-offset-layer.js, btv-layer.js, vd-layer.js, wx-layer.js,
-oans-map-layer.js, oans-xwb-layer.js, chrono-layer.js), each as its own inline <script>, right after the native-bridge.js
-block (they wrap that bridge's apply / onUpdate / needsSnapshot). Nothing of the FBW bundle or the
-bridges is changed.
+oans-map-layer.js, oans-xwb-layer.js, chrono-layer.js, fpln-layer.js), each as its own inline <script>, right after the
+native-bridge.js block (they wrap that bridge's apply / onUpdate / needsSnapshot; the last one is the outermost). Nothing
+of the FBW bundle or the bridges is changed.
 
 Every input must be a known original page, or a page this tool patched (its layer blocks removed, it
 must hash to a known original). A patched page whose layers differ from the repository's (an older
@@ -35,8 +35,9 @@ LAYERS = (
     ('oans-map-layer.js', '// A380X-ND-OANS v1'),
     ('oans-xwb-layer.js', '// A380X-ND-OANS-XWB v1'),
     ('chrono-layer.js', '// A380X-ND-CHRONO v1'),
+    ('fpln-layer.js', '// A380X-ND-FPLN v1'),   # last: it replaces messages of the bridge and of the layers above
 )
-VERSION = 9   # 2: PWP, 3: + OFFSET (main), 5: + BTV / VD / WX, 6: both, 7: + OANS map, 8: + XWB OANS, 9: + CHRONO
+VERSION = 10   # 2: PWP, 3: + OFFSET (main), 5: + BTV / VD / WX, 6: both, 7: + OANS map, 8: + XWB OANS, 9: + CHRONO, 10: + FPLN
 LAYER = LAYER_DIR / LAYERS[0][0]   # the TERRAIN layer (first)
 MARKER = LAYERS[0][1]
 # nd.html of the verified native ND build installed in the aircraft (nd-source-manifest bundle_sha256 e171d9a6...).

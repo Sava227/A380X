@@ -4,7 +4,7 @@ All 16 passenger doors have a 3D escape slide: the 10 main-deck doors and the 6 
 
 ## How to use it
 
-1. **Arm the slides:** use the flyPad doors page, the "ready for departure" preset, or the command `a380x/xp12/efb/slides_arm_all` (`slides_disarm_all` disarms). Only closed doors can be armed.
+1. **Arm the slides:** use the flyPad's **Doors & Slides** page, its presets **Ready for Pushback** and later, or the command `a380x/xp12/efb/slides_arm_all` (`slides_disarm_all` disarms). Only closed doors can be armed.
 2. **Check the SD:** the DOOR page shows a white **SLIDE** beside each armed, closed door.
 3. **Open an armed door:** use its inside or outside handle, or `sim/flight_controls/door_toggle_N`. The slide deploys once the door is out of the way: at 25 % of the door travel on the main deck, 35 % on the upper deck. It takes about 6 s.
 4. **Stow:** close the door (the slide repacks in 3 s), or use `a380x/xp12/doors/slides_stow_all`.

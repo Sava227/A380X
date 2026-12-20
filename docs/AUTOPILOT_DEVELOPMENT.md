@@ -298,7 +298,7 @@ command, the 20° transition bank, NAV capture zone, DES thresholds, SRS on the
 X-Plane model, and the existing AP servo gains. The hold radius (20° bank at the TAS when
 the hold leg activates) and the teardrop angle, the T/C climb-rate model and
 the ND symbol scale/colours need checking in the sim. Not done: PI procedure
-turns (flown as TF), RNP/offsets, APP DES / FINAL APP, engine-out, step climbs,
+turns (flown as TF), RNP/offsets, APP DES / FINAL APP, engine-out,
 fuel/wind predictions, speed-change symbols at descent speed constraints,
 FLAP1/FLAP2 and time markers, holding-pattern predictions (the profile takes
 the hold exit at the fix), missed-approach sequencing outside the FMS GOAROUND

@@ -641,11 +641,150 @@ static void test_engine_start_messages(void)
     /* PACKS after engine start -> CHECK T.O. DATA */
     CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_PACKS, A380X_FMS_PACKS_ON, &e));
     CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_TO_DATA));
-    /* message shown once per power-up */
+    /* message shown once per flight */
     mfd_msg_reset(&f.msgs);
     in.engine_starting[2] = 1;
     run(&f, &in, 0.5);
     CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+    /* a new flight (FMS reset) shows it again at its engine start */
+    in.engine_starting[2] = 0;
+    for (int i = 0; i < 4; i++) in.n2_pct[i] = 0;
+    a380x_fms_reset(&f);
+    run(&f, &in, 0.5);
+    in.engine_starting[0] = 1;
+    run(&f, &in, 0.3);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+    in.n2_pct[0] = 60;
+    run(&f, &in, 0.3);
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+    /* whichever engine is started first */
+    for (int k = 0; k < 4; k++) {
+        make_fms(&f, 1);
+        in = base_inputs();
+        run(&f, &in, 0.3);
+        in.n2_pct[k] = 60;              /* running without a start: spawned with the engines on */
+        run(&f, &in, 0.3);
+        CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+        in.engine_starting[k] = 1;
+        run(&f, &in, 0.3);
+        CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+        CHECK(mfd_msg_defs[MFD_MSG_INITIALIZE_ZFW_ZFWCG].type2 && mfd_msg_defs[MFD_MSG_INITIALIZE_ZFW_ZFWCG].amber);
+        mfd_msg_remove_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG);       /* cleared by the pilot: the next engines are silent */
+        in.engine_starting[k] = 0;
+        in.engine_starting[(k + 1) % 4] = 1;
+        run(&f, &in, 0.5);
+        CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+    }
+    /* FUEL&LOAD completed before the start: nothing */
+    make_fms(&f, 1);
+    in = base_inputs();
+    run(&f, &in, 0.3);
+    CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_ZFW, 300000, &e));
+    CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_ZFWCG, 36, &e));
+    in.engine_starting[1] = 1;
+    in.n2_pct[1] = 60;
+    run(&f, &in, 0.5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+}
+
+/* CHECK WEIGHT: in flight the gross weight is more than 7 t away from the entered ZFW plus the fuel on board.
+ * One flight to its end, with the INITIALIZE ZFW / ZFWCG of the next one. */
+static void test_check_weight(void)
+{
+    A380XFms f;
+    MfdFmsError e;
+    make_fms(&f, 1);
+    A380XFmsInputs in = base_inputs();
+    run(&f, &in, 0.3);
+    city_pair(&f, 0, "EGLL", "KJFK");
+    in.engine_starting[1] = 1;
+    for (int i = 0; i < 4; i++) in.n2_pct[i] = 60;
+    run(&f, &in, 0.3);
+    in.engine_starting[1] = 0;
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+    CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_ZFW, 300000, &e));
+    CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_ZFWCG, 36, &e));
+    CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_CRZ_FL, 350, &e));
+    in.fqms_gw_valid = in.fqms_fob_valid = 1;
+    in.fqms_fob_kg = 100000;
+    in.fqms_gw_kg = 420000;
+    run(&f, &in, 0.5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));          /* on the ground */
+    in.vertical_mode = A380X_FMS_VM_SRS;
+    in.n1_pct[0] = in.n1_pct[1] = 85;
+    run(&f, &in, 0.5);
+    CHECK(a380x_fms_phase(&f) == A380X_FMS_PHASE_TAKEOFF);
+    in.on_ground = 0;
+    in.cas_kt = in.ground_speed_kt = 170;
+    in.baro_alt_ft = in.pressure_alt_ft = 1000;
+    run(&f, &in, 0.5);
+    CHECK(a380x_fms_phase(&f) == A380X_FMS_PHASE_TAKEOFF);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));          /* not during the takeoff */
+    in.baro_alt_ft = in.pressure_alt_ft = 1700;
+    run(&f, &in, 0.6);
+    CHECK(a380x_fms_phase(&f) == A380X_FMS_PHASE_CLIMB);
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    CHECK(!strcmp(mfd_msg_defs[MFD_MSG_CHECK_WEIGHT].text, "CHECK WEIGHT"));
+    CHECK(mfd_msg_defs[MFD_MSG_CHECK_WEIGHT].type2 && mfd_msg_defs[MFD_MSG_CHECK_WEIGHT].amber);
+    /* cleared by the pilot: not again for the same difference */
+    mfd_msg_remove_id(&f.msgs, MFD_MSG_CHECK_WEIGHT);
+    run(&f, &in, 5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    /* 7 t is tolerated, in both directions */
+    in.fqms_gw_kg = 407000;
+    run(&f, &in, 0.5);
+    in.fqms_gw_kg = 393000;
+    run(&f, &in, 0.5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    in.fqms_gw_kg = 392999;
+    run(&f, &in, 0.5);
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    /* the fuel burned changes both sides alike */
+    in.fqms_fob_kg = 40000;
+    in.fqms_gw_kg = 332999;
+    run(&f, &in, 0.5);
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    /* corrected ZFW: the message goes */
+    CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_ZFW, 293000, &e));
+    run(&f, &in, 0.5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    /* without a measured weight or fuel nothing can be compared */
+    in.fqms_gw_kg = 350000;
+    in.fqms_gw_valid = 0;
+    run(&f, &in, 0.5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    in.fqms_gw_valid = 1;
+    in.fqms_fob_valid = 0;
+    run(&f, &in, 0.5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    in.fqms_fob_valid = 1;
+    run(&f, &in, 0.5);
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    /* a go-around keeps it, the landing ends it */
+    CHECK(a380x_fms_activate_approach(&f));
+    in.vertical_mode = A380X_FMS_VM_SRS_GA;
+    run(&f, &in, 0.5);
+    CHECK(a380x_fms_phase(&f) == A380X_FMS_PHASE_GOAROUND);
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    CHECK(a380x_fms_activate_approach(&f));
+    in.vertical_mode = A380X_FMS_VM_FLARE;
+    in.on_ground = 1;
+    in.baro_alt_ft = in.pressure_alt_ft = 13;
+    in.ground_speed_kt = in.cas_kt = 0;
+    run(&f, &in, 0.5);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_CHECK_WEIGHT));
+    run(&f, &in, 31);
+    CHECK(a380x_fms_phase(&f) == A380X_FMS_PHASE_DONE);
+    /* the next flight starts without a ZFW: its engine start asks for it again */
+    in.mfd_on_active_init_fuel_perf = 1;
+    for (int i = 0; i < 4; i++) in.n2_pct[i] = in.n1_pct[i] = 0;
+    run(&f, &in, 0.5);
+    CHECK(a380x_fms_phase(&f) == A380X_FMS_PHASE_PREFLIGHT);
+    CHECK(!mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
+    in.engine_starting[3] = 1;
+    in.n2_pct[3] = 60;
+    run(&f, &in, 0.5);
+    CHECK(mfd_msg_has_id(&f.msgs, MFD_MSG_INITIALIZE_ZFW_ZFWCG));
 }
 
 static void test_vspeeds_and_runway_change(void)
@@ -702,6 +841,9 @@ static void test_vspeeds_and_runway_change(void)
     CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_THS_FOR, 28.5, &e));
     CHECK(!a380x_fms_clear(&f, 0, A380X_FMS_F_THS_FOR, &e));
     CLOSE(getv(&f, 0, A380X_FMS_F_THS_FOR), 28.5, 0);
+    CHECK(!a380x_fms_enter(&f, 0, A380X_FMS_F_THS_FOR, 74.0, &e) && e.type == MFD_ERR_ENTRY_OUT_OF_RANGE);
+    CHECK(!a380x_fms_enter(&f, 0, A380X_FMS_F_THS_FOR, 27.9, &e) && e.type == MFD_ERR_ENTRY_OUT_OF_RANGE);
+    CHECK(a380x_fms_enter(&f, 0, A380X_FMS_F_THS_FOR, 44.0, &e) && a380x_fms_enter(&f, 0, A380X_FMS_F_THS_FOR, 28.5, &e));
     /* FLEX: var written only while FLEX is selected (quirk 19) */
     CHECK(a380x_fms_field_flags(&f, 0, A380X_FMS_F_FLEX_TEMP, A380X_FMS_PAGE_PERF_TO) & A380X_FMS_FF_HIDDEN);
     CHECK(!a380x_fms_enter(&f, 0, A380X_FMS_F_FLEX_TEMP, 40, &e) && e.type == MFD_ERR_NOT_ALLOWED);
@@ -1209,6 +1351,7 @@ int main(void)
     test_fuel();
     test_init_entries();
     test_engine_start_messages();
+    test_check_weight();
     test_vspeeds_and_runway_change();
     test_approach();
     test_phases();

@@ -66,3 +66,21 @@
     }
   };
 })();
+// Excessive LOC / G/S deviation in an automatic landing (2026-12-20): the index and its scale flash, as on the aircraft. FlyByWire's
+// page has no flashing scale. The plugin sends when each is dark (L:A380X_XP_LS_DARK: bit 0 LOC, bit 1 G/S, in step with the
+// AUTOLAND light); both symbol groups of the page have the same id, LOC first.
+(() => {
+  const trial = window.__a380xTrial;
+  if (!trial || typeof trial.apply !== 'function') return;
+  const apply = trial.apply;
+  let shown = 0;
+  trial.apply = (state) => {
+    apply(state);
+    const dark = (state && state.numbers && state.numbers['L:A380X_XP_LS_DARK']) | 0;
+    if (!dark && !shown) return;
+    shown = dark;
+    document.querySelectorAll('#LocalizerSymbolsGroup').forEach((group, index) => {
+      group.style.visibility = dark & (1 << index) ? 'hidden' : '';
+    });
+  };
+})();

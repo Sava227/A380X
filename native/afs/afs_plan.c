@@ -84,6 +84,13 @@ int afs_plan_from_wire(AfsPlan *p, const void *buf, size_t len)
     p->trans_alt = nz0(h->trans_alt_ft);
     p->dest_elev = fin(h->landing_elev_ft) ? h->landing_elev_ft : (fin(h->dest_elev_ft) ? h->dest_elev_ft : 0.0);
     p->flex_temp = fin(h->flex_temp_c) ? h->flex_temp_c : 0.0;
+    p->rwy_valid = h->rwy_valid && fin(h->rwy_lat) && fin(h->rwy_lon) && fin(h->rwy_course_true) &&
+                   fabs(h->rwy_lat) <= 90.0 && fabs(h->rwy_lon) <= 180.0;
+    p->rwy_lat = p->rwy_valid ? h->rwy_lat : 0.0;
+    p->rwy_lon = p->rwy_valid ? h->rwy_lon : 0.0;
+    p->rwy_course = p->rwy_valid ? afs_wrap360(h->rwy_course_true) : 0.0;
+    p->rwy_length_m = p->rwy_valid && fin(h->rwy_length_m) ? h->rwy_length_m : 0.0;
+    for (i = 0; i < 3; ++i) p->rwy_ls_freq[i] = p->rwy_valid && fin(h->rwy_ls_mhz[i]) && h->rwy_ls_mhz[i] > 100.0f ? (int)lround(h->rwy_ls_mhz[i] * 100.0) : 0;
 
     for (i = 0; i < n; ++i) {
         const A380XAfsWireLeg *s = &w->leg[i];

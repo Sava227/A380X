@@ -115,7 +115,7 @@ static void efb_draw_aircraft(void)
     snprintf(value, sizeof(value), "%.0f HPA", get_float(refs.qnh) / 100.0f);
     efb_pair(524, 779, "QNH", value);
     snprintf(value, sizeof(value), "%03.0f / %.0f KT",
-             get_float(refs.wind_direction), get_float(refs.wind_speed));
+             get_float(refs.wind_direction), get_float(refs.wind_speed) * 1.943844f);
     efb_pair(524, 747, "WIND", value);
     efb_note(706, "FLIGHT PLAN IMPORT REQUIRES AN EXTERNAL CLIENT");
 }
@@ -138,7 +138,7 @@ static void efb_draw_loading(void)
     efb_group(524, "FUEL AND PAYLOAD");
     snprintf(value, sizeof(value), "%.0f %s", fuel * factor, unit);
     efb_pair(524, 843, "FUEL ON BOARD", value);
-    snprintf(value, sizeof(value), "%.0f %s", MAX_FUEL_KG * factor, unit);
+    snprintf(value, sizeof(value), "%.0f %s", max_fuel_kg() * factor, unit);
     efb_pair(524, 811, "MAX FUEL", value);
     efb_pair(524, 779, "LOAD CHANGES", on_ground() && engines_off() ? "AVAILABLE" : "BLOCKED");
     efb_pair(524, 747, "CONDITION", "PARKED / ENG OFF");
@@ -237,12 +237,11 @@ static void efb_draw_radios(void)
 static void efb_draw_faults(void)
 {
     char value[100];
-    int failed = refs.failures[selected_failure]
-        && XPLMGetDatai(refs.failures[selected_failure]) >= 6;
+    int failed = a380x_failure_state(selected_failure) == A380X_FAIL_ACTIVE;
     efb_group(170, "SELECTED SYSTEM");
-    snprintf(value, sizeof(value), "%d / 20", selected_failure + 1);
+    snprintf(value, sizeof(value), "%d / %d", selected_failure + 1, a380x_failure_count());
     efb_pair(170, 843, "INDEX", value);
-    efb_pair(170, 811, "SYSTEM", failure_names[selected_failure]);
+    efb_pair(170, 811, "SYSTEM", a380x_failure_name(selected_failure));
     efb_pair(170, 779, "STATE", failed ? "FAILED" : "OPERATIONAL");
     efb_group(524, "FAULT CONTROL");
     efb_pair(524, 843, "SOURCE", "X-PLANE FAILURES");
@@ -377,8 +376,7 @@ static void efb_render_shared(void)
     }
     efb_rule(170, 526, 858, 526, EFB_STATUS);
     efb_label(170, 518, "NATIVE A380 / X-PLANE 12", EFB_GREEN);
-    if (active_page == PAGE_FAILURES && refs.failures[selected_failure]
-            && get_int(refs.failures[selected_failure]) >= 6)
+    if (active_page == PAGE_FAILURES && a380x_failure_state(selected_failure) == A380X_FAIL_ACTIVE)
         efb_label(750, 518, "FAULT ACTIVE", EFB_RED);
 }
 

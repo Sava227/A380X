@@ -4,8 +4,10 @@
  * only starts a new helper process on it. Windows never uses the v9 zero-copy surfaces.
  */
 static wchar_t xpkit_windows_exe[2304],xpkit_windows_root[2304],xpkit_windows_xp[2048];
-static int xpkit_windows_wide(const char *utf8,wchar_t *out,int count) {
-    return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,utf8,-1,out,count)>0;
+/* A path from X-Plane: UTF-8, or else the system's code page (a folder named "Jürgen" may come in either). */
+static int xpkit_windows_wide(const char *path,wchar_t *out,int count) {
+    return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,out,count)>0 ||
+           MultiByteToWideChar(CP_ACP,0,path,-1,out,count)>0;
 }
 /* Watchdog: end an unresponsive helper now (its handles are closed by the caller). */
 static void xpkit_windows_kill(void) {

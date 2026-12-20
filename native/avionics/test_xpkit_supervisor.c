@@ -31,6 +31,15 @@ int main(void)
     s = (A380XXpKitSupervisor){0};
     a380x_xpkit_sup_spawned(&s, 0.0, 0, 0.0);
 
+    /* X-Plane loads for 515 s between the helper's start and the first flight loop (tester log 2026-12-18): not its
+     * fault. The startup allowance runs from the first loop. */
+    a380x_xpkit_sup_spawned(&s, 420.0, 0, 0.0);
+    CHECK(!a380x_xpkit_sup_watch(&s, 935.0, 0, 0.0, a380x_xpkit_sup_sim_stalled(0.0, 935.0), &recovered));
+    CHECK(!a380x_xpkit_sup_watch(&s, 1020.0, 0, 0.0, a380x_xpkit_sup_sim_stalled(1019.98, 1020.0), &recovered));
+    CHECK(a380x_xpkit_sup_watch(&s, 1026.0, 0, 0.0, a380x_xpkit_sup_sim_stalled(1025.98, 1026.0), &recovered));
+    s = (A380XXpKitSupervisor){0};
+    a380x_xpkit_sup_spawned(&s, 0.0, 0, 0.0);
+
     /* Frames from t = 5 s at 30 Hz until the stall at 300 s. */
     for (t = 5.0; t < 300.0; t += 1.0 / 30.0) {
         seq += 2; progress = t;

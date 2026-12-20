@@ -19,6 +19,7 @@ enum {DU_CHANNELS_PER_SIDE=3,DU_PFD=0,DU_ND=1};
 static int plugin_enabled=1,xpkit_health[26];
 static unsigned xpkit_uploaded[XPKIT_VIEWS];
 static struct {int powered,zoom;} efis[2]={{1,1},{1,1}};
+static struct {int sync;} efis_flypad;   /* the flyPad's "Sync EFIS ..." (a380x_efis.inc) */
 static struct {float level;} du_channels[6]={{1},{1},{1},{1},{1},{1}};
 static A380XXpKitShared memory;
 static A380XXpKitShared *xpkit_shared=&memory;
@@ -151,6 +152,15 @@ int main(void) {
     assert(d->zoom==0);
     atomic_store(&memory.zoom_delta[0],99);xpkit_nd_poll();assert(d->zoom==4);
     atomic_store(&memory.zoom_delta[0],-99);xpkit_nd_poll();assert(d->zoom==0);
+    /* Each ND has its own step; with the panels synced on the flyPad a new step applies to both. */
+    XpKitNd *fo=&xpkit_nd[1];
+    atomic_store(&memory.zoom_delta[1],2);xpkit_nd_poll();assert(d->zoom==0&&fo->zoom==2);
+    efis_flypad.sync=1;xpkit_nd_poll();assert(d->zoom==0&&fo->zoom==2);   /* switching it on copies nothing */
+    xpkit_nd_command(d->command[3],xplm_CommandBegin,d);assert(d->zoom==0&&fo->zoom==2);   /* already the closest: no change */
+    xpkit_nd_command(d->command[4],xplm_CommandBegin,d);assert(d->zoom==1&&fo->zoom==1);
+    atomic_store(&memory.zoom_delta[1],1);xpkit_nd_poll();assert(d->zoom==2&&fo->zoom==2);
+    atomic_store(&memory.zoom_delta[0],1);xpkit_nd_poll();xpkit_nd_poll();assert(d->zoom==3&&fo->zoom==3);
+    efis_flypad.sync=0;atomic_store(&memory.zoom_delta[0],-1);xpkit_nd_poll();assert(d->zoom==2&&fo->zoom==3);
     /* Pop-up: 3:4 at 80 % of the screen height instead of X-Plane's full-screen default. */
     mfda_av.set_popup_visible=show_popup;mfda_av.is_popup_visible=popup_visible;
     mfda_av.get_geometry=get_geom;mfda_av.set_geometry=set_geom;
@@ -175,6 +185,6 @@ int main(void) {
     views=0;xpkit_pfd_draw_device(f);assert(pfd_natives==1&&views==0);
     web_possible=1;
     puts("Native PFD devices: bound = active, held web frame (black before the first) while a web renderer can run, native PFD every frame only without one passed");
-    puts("Native ND input: ordered clicks, five airport zoom levels, native cursor geometry, separate texture/presentation scheduling, no cursor uploads, held frame while the helper restarts, native ND only without a web renderer and 3:4 pop-up passed");
+    puts("Native ND input: ordered clicks, five airport zoom levels (on both NDs with the panels synced), native cursor geometry, separate texture/presentation scheduling, no cursor uploads, held frame while the helper restarts, native ND only without a web renderer and 3:4 pop-up passed");
     return 0;
 }

@@ -32,7 +32,9 @@ EFB_COMMANDS = ('a380x/xp12/efb/slides_arm_all', 'a380x/xp12/efb/slides_disarm_a
 EFB_DATAREFS = tuple('a380x/xp12/efb/' + name for name in (
     'slide_armed', 'slides_armed_count', 'doors_open_count', 'devices_active',
     'captain/device_bound', 'first_officer/device_bound', 'captain/web_live', 'first_officer/web_live',
-    'actions_processed', 'actions_rejected', 'touch_events', 'emergency_ops'))
+    'actions_processed', 'actions_rejected', 'touch_events', 'emergency_ops')) + (
+    'a380x/xp12/pushback/nw_strg_disc', 'a380x/xp12/pushback/steer_deg',
+    'a380x/xp12/ground/in', 'a380x/xp12/ground/out')          # for A380XGround (docs/GROUND_EQUIPMENT.md)
 MARKER = '# A380X NATIVE EFB DEVICE QUADS V1'
 RETIRED = '# A380X EFB DEVICE V1 RETIRED '
 VISIBLE_LIFT = .003              # the retired atlas face's offset from the authored glass

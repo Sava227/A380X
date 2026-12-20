@@ -29,7 +29,7 @@ Page numbers below are the printed `Page N` footers of the manual. In a PDF view
 |---|---|
 | AFS = Flight Envelope (FE) + Flight Guidance (FG) + Flight Management (FM) (p.2). | FE: `afs_fg.c` characteristic-speed limits and alpha floor. FG: `afs_fg.c` modes, `afs_laws.c` laws. FM guidance: `afs_lnav.c`, `afs_vnav.c` on the plan from `afs_plan.c`. |
 | The FCU gives short-term orders, the MFD/KCCU long-term orders (p.4, p.22). | The FCU is A380XAvionics' FCU. This plugin handles its commands `a380x/xp12/fcu/*` without consuming them, so the knobs still animate. The flight plan comes from the native FMS (MFD). |
-| The AFS acts through the flight controls and the FADECs. Sidesticks and levers do not move (p.4, p.14). | **AP:** a virtual sidestick (`sim/joystick/yoke_*_ratio` under the override). The fly-by-wire normal law turns it into surface orders: FlyByWire's law through A380XWasm, or the A380XAvionics C law. **A/THR:** `ENGN_thro_use` under `override_throttles`. The physical levers stay where the pilot put them. |
+| The AFS acts through the flight controls and the FADECs. Sidesticks and levers do not move (p.4, p.14). | **AP:** a load factor, a bank angle and a sideslip on the state wire, which the flight law of A380XAvionics flies (`docs/FLIGHT_CONTROLS.md`). The sidesticks and the pedals stay where they are. Only without A380XAvionics the plugin moves a virtual sidestick (`sim/joystick/yoke_*_ratio` under the override). **A/THR:** `ENGN_thro_use` under `override_throttles`. The physical levers stay where the pilot put them. |
 | "The A/THR does not manage a throttle displacement but a thrust value" (p.12). | The A/THR commands thrust directly, capped by the thrust the lever position allows (`engine_command_N`, the FADEC ceiling of the lever). |
 
 ### AP (p.14, p.22)
@@ -110,7 +110,8 @@ The manual does not describe these. They follow Airbus practice and every one is
 - Managed speed lost: selected speed = present speed.
 - LOC and G/S capture laws.
 - LAND below 400 ft locks the modes; only a go-around changes them.
-- FLARE between 30 and 60 ft (sink-rate based), RETARD at 20 ft (autoland).
+- FLARE between 30 and 75 ft (where the exponential flare meets the sink rate), ALIGN at 35 ft, RETARD at 30 ft (autoland).
+- LAND, FLARE and ROLL OUT stay through a bounce.
 - Go-around: TOGA in flight with slats/flaps out and an approach mode gives SRS GA + GA TRK. NAV engages above
   100 ft.
 - THR LK after an FCU-pb disconnection, until a lever moves.
@@ -122,19 +123,21 @@ The manual does not describe these. They follow Airbus practice and every one is
 
 | File | Content |
 |---|---|
-| `afs_config.h` | **The single config section:** every dataref and command name (tagged `[XP]` standard, `[A380]` this aircraft, `[AFS]` own), the flight-plan source, the TLA detents, and **all gains and limits** (`AFS_GAINS`, 59 entries). |
+| `afs_config.h` | **The single config section:** every dataref and command name (tagged `[XP]` standard, `[A380]` this aircraft, `[AFS]` own), the flight-plan source, the TLA detents, and **all gains and limits** (`AFS_GAINS`). |
 | `afs_core.h` | Types: sensors, FCU, mode enums, the state machine state, outputs. |
 | `afs_fg.c` | The FG state machine: engagement, FCU events, lateral / vertical / thrust modes, transitions and reversions, protections, landing capability, FMA and outputs. |
 | `afs_lnav.c` | FM lateral guidance. ARINC 424 legs IF, TF, CF, DF, FA, FC, FD, FM, CA, CD, CI, CR, VA, VD, VI, VM, VR, AF, RF, HA, HF, HM (PI: see the TODOs). Fly-by turn anticipation, overfly, sequencing, hold entries and racetrack. |
 | `afs_vnav.c` | FM vertical guidance: the constraint profile (`@`, `+`, `-`, `B`) and the descent path. |
-| `afs_laws.c` | Control laws: FPA → load factor → virtual sidestick; bank → roll rate; the A/THR speed loop (gain-scheduled, complementary-filtered). |
+| `afs_laws.c` | Control laws: FPA → load factor, limited in size and in rate; bank; the flare; the virtual sidestick as fallback; the A/THR speed loop (gain-scheduled, complementary-filtered). |
 | `afs_plan.c` | Flight-plan sources: the native FMS wire, or X-Plane's FMS (XPLMNavigation). |
 | `afs_geo.c` | Great-circle geometry. |
 | `afs_plugin.c` | The X-Plane boundary: datarefs, commands, override leases, own datarefs, gains.ini, logging. |
-| `a380x_afs_wire.h` | The wire format shared with A380XAvionics (flight plan in, state out). |
-| `test/afs_sim.c` | Closed-loop simulator: 6 flights, 107 checks. |
-| `test/test_plugin.c` | The plugin against a mock XPLM: leases, commands, sources, state wire, gains (55 checks). |
-| `build.py` | Runs both tests, then builds the universal Mac and Windows `A380XAFS.xpl` and `build-report.json`. |
+| `a380x_afs_wire.h` | The wire format shared with A380XAvionics (flight plan and runway in, state and orders out). |
+| `a380x_motion.h` | Simulated time and body rates, shared with A380XAvionics. |
+| `test/afs_sim.c` | Closed-loop simulator of the modes: 6 flights, 110 checks. |
+| `test/test_plugin.c` | The plugin against a mock XPLM: leases, commands, sources, state wire, flight law, gains (62 checks). |
+| `test/flight_bench.c` | The autopilot and the flight law of A380XAvionics on a strip model of the aircraft (`bench_airframe.h`): cruise modes, 15 automatic landings, flying by hand (110 checks). |
+| `build.py` | Runs the three tests, then builds the universal Mac and Windows `A380XAFS.xpl` and `build-report.json`. |
 
 ### Changes to A380XAvionics (`native/avionics`)
 
@@ -155,25 +158,14 @@ If A380XAFS is not loaded, A380XAvionics works exactly as before.
 ## 3. Install
 
 1. Close X-Plane.
-2. From `Output/A380X-XP12 backups/afs-20261210`, run the installer:
-   ```bash
-   python3 install.py
-   ```
-   It does three things:
-   - It copies `A380XAFS/{mac_x64,win_x64}/A380XAFS.xpl`, `README.md` and `build-report.json` to
-     `Aircraft/A380X-XP12 Latest/plugins/A380XAFS/`. X-Plane loads aircraft plugins from the aircraft's
-     `plugins` folder, so nothing else is needed.
-   - It installs the rebuilt `A380XAvionics.xpl` (Mac and Windows) and its build report.
-   - It removes `"autopilot"` and `"engines"` from `plugins/A380XWasm/config.json` `owns`. FlyByWire's
-     autopilot and its engine-thrust writes would otherwise fight the AFS. FlyByWire keeps the fly-by-wire laws
-     that fly the AFS's sidestick orders.
-
-   Everything it replaces is saved first in `afs-20261210/original`.
-3. To undo:
-   ```bash
-   python3 install.py --undo
-   ```
-4. In X-Plane, `Log.txt` shows these lines when it works:
+2. Copy `A380XAFS/{mac_x64,win_x64}/A380XAFS.xpl`, `README.md` and `build-report.json` to the aircraft's
+   `plugins/A380XAFS/`. X-Plane loads plugins from the aircraft's own folder; nothing else is needed.
+3. Install the `A380XAvionics.xpl` of the same build with it: the two share the order wire (version 2), and an AFS
+   with an older A380XAvionics, or the other way round, falls back to the virtual sidestick.
+4. With A380XWasm in the aircraft, `plugins/A380XWasm/config.json` `owns` must not contain `autopilot`, `engines`,
+   `flight_controls`, `pitch_trim`, `spoilers` or `brakes`: the AFS gives its orders to A380XAvionics' flight law.
+   FlyByWire's modules keep the hydraulics, electrics, fuel, gear, flaps, steering, air data and displays.
+5. In X-Plane, `Log.txt` shows these lines when it works:
    - `A380X AFS: started`, `enabled`, `flight plan source: native FMS`
    - `A380XAFS takes over the AP/FD/A-THR`
 
@@ -234,7 +226,7 @@ Read-only `a380x/afs/fpln_source_active` says which source is in use. The compil
 
 **Vertical gains:** `fpa_k`, `nz_max`, `alt_k`, `alt_cap_*`, `gs_k`, `des_*`, `flare_*`.
 
-**Live state:** 36 `a380x/afs/debug/*` datarefs, e.g. `lat_mode`, `vert_mode`, `thr_mode`, `speed_target_kt`,
+**Live state:** 38 `a380x/afs/debug/*` datarefs, e.g. `lat_mode`, `vert_mode`, `thr_mode`, `speed_target_kt`,
 `throttle_cmd`, `xtk_nm`, `to_leg`, `dtg_nm`, `path_alt_ft`, `loc_dev_deg`, `gs_dev_ft`.
 
 ### Datarefs to confirm in DataRefTool
@@ -259,11 +251,12 @@ The manual is a Level I overview: it names functions and engagement rules but gi
 Every value below is a tunable gain or a `TODO` in the code.
 
 **Values not in the manual (all tunable):**
-- Bank limits: 30° in HDG/TRK/NAV, 25° nominal for managed turns.
-- Roll rate 5°/s.
-- Load-factor limits: 0.12 g, and 0.20 g in SRS, go-around and flare.
+- Bank limits: 25° in HDG/TRK/NAV, 17° from FL280 up. Turns and holds are planned with 90 % of the limit at that altitude.
+- Roll rate 3°/s, 4°/s on the localizer, built up gently.
+- Load-factor limits: 0.07 g; 0.10 g on the glide slope and while the elevator holds the speed; 0.20 g in SRS and
+  go-around; 0.25 g in the flare. Each has a rate limit too.
 - SRS: pitch limit 18°, V2 + 10.
-- Alpha-floor AoA: 9.5° clean, 13° with slats/flaps, inhibited below 100 ft RA and above M 0.6 (all three are Airbus-consistent guesses).
+- Alpha-floor AoA: 11.8° clean, 12.6° with slats/flaps, inhibited below 100 ft RA and above M 0.6 (all three are Airbus-consistent guesses).
 - AP takeover thresholds: stick or pedal 20 % off centre.
 - Overspeed disconnection at VMO + 6 kt.
 - FCU preview time 10 s.
@@ -272,9 +265,18 @@ Every value below is a tunable gain or a `TODO` in the code.
 - A/THR disconnect warning 9 s.
 
 **Flight-phase laws (TODO):**
-- **Flare, ALIGN, ROLL OUT:** an exponential flare (τ 3.5 s, touchdown sink 180 fpm target), RETARD at 20 ft,
-  a decrab integral, and pedal on heading and centreline. These are tested in the simulator, but the A380 values
-  are unknown.
+- **Flare, ALIGN, ROLL OUT:** an exponential flare (τ 4.2 s, aimed at 110 fpm; about 170 fpm on the bench), RETARD at
+  30 ft, a sideslip of up to 8° that turns the nose onto the runway with the bank into the wind, then rudder and nose
+  wheel on heading and centreline. The A380 values are unknown.
+- **Centreline:** from 8.7 to 2.9 km before the threshold the AFS changes from the localizer to the runway of the flight
+  plan (threshold and course from the navigation data). Some localizers in X-Plane's data do not lie on the runway: at WMKK
+  32R the course is 0.18° off, 12 m at the touchdown point. In 57 cases the two are more than 40 m apart (offset localizers
+  up to 4°, such as KDTW 22R, and wrong data), and there the scenery agrees with the runway data, not with the localizer.
+  A380XAvionics sends the frequencies of the runway's own localizers: with another one tuned (a parallel runway) the AFS
+  follows the beam alone. The runway is kept from LAND to the end of ROLL OUT, because the FMS clears its plan 30 s after
+  the touchdown. `flight_bench -ils < list` flies any list of localizers (name, antenna past the threshold in m, beside the
+  centreline in m, beam minus runway in degrees); all 256 of X-Plane's that lie 10 m or more beside the runway pass.
+- **Touch-and-go:** take-off thrust after the touchdown ends LAND, RETARD and ROLL OUT and begins a new take-off.
 - **Managed descent:** a constant `des_fpa` (2.8°) behind each constraint. **The FM's idle path and deceleration
   segments are not modelled (TODO).**
 - **Holds:** the leg time is 1 min at or below 14 000 ft and 1.5 min above, at true airspeed. There is no wind
@@ -311,7 +313,7 @@ Every value below is a tunable gain or a `TODO` in the code.
 
 ## 5. Offline test results (`build-report.json` has the exact output)
 
-`afs_sim` passes 107/107 checks across six flights:
+`afs_sim` passes 110/110 checks across six flights:
 
 | Flight | Results |
 |---|---|
@@ -322,7 +324,12 @@ Every value below is a tunable gain or a `TODO` in the code.
 | 5. Protections and disconnects | Alpha floor → TOGA LK; instinctive pbs; sidestick takeover with warning; last-selected AP; levers at idle; VMO + 6. |
 | 6. Selected guidance | HDG turns (bank 29.9° max), OP CLB, OP DES (THR IDLE), V/S −1500 (128 fpm max error), altitude captures, selected SPD, TRK/FPA. |
 
-`test_plugin` passes 55/55 checks:
+`flight_bench` passes 186/186 checks. Automatic landings touch down at about 170 fpm in calm air, 205 fpm with 25 kt of
+crosswind and up to 420 fpm in strong turbulence, within 2 m of the centreline without turbulence.
+
+`test_plugin` passes 69/69 checks:
+- With the flight law ready, the AP takes no yoke override and the sidestick does not move; the AP disconnects when the
+  law is gone for half a second.
 - Override leases are taken only while needed and restored to the value found.
 - X-Plane's AP is switched off without a self-disconnect.
 - FCU commands are not consumed; X-Plane AP commands are.

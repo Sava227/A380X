@@ -6,6 +6,11 @@
 #include "a380x_elec_power.h"
 /* Native FWS master lights (a380x_fws_adapter.inc, included later in the unity build). */
 static int fwsa_available(void);
+static int fwsa_clr_pending(void);        /* a title, checklist or menu is open on the EWD: CLR works on that */
+static int fwsa_fail_page(void);          /* SD page of the first failure, -1 none */
+static int fwsa_status_requested(void);   /* the last title was cleared and STATUS is not empty */
+static int fwsa_status_normal(void);
+static int fwsa_auto_page(void);
 static int fwsa_master_warning(void);
 static int fwsa_master_caution(void);
 typedef struct {
@@ -253,8 +258,12 @@ static void glare_update(float dt)
         && !guidance_inputs.on_ground;
     if (glare.land_mode && refs.side[0].radio_altitude_valid && ra<200.0f) {
         if (!guidance.ap1 && !guidance.ap2) mask|=1;
-        if (ra>15.0f && (!refs.side[0].loc_valid || fabsf(refs.side[0].loc_dots)>0.25f)) mask|=2;
-        if (ra>100.0f && (!refs.side[0].gs_valid || fabsf(refs.side[0].gs_dots)>1.0f)) mask|=4;
+        if (afsl_active()) {   /* A380XAFS measures from the runway: some beams lie beside it, and it does not follow those */
+            if (afsl_state()->autoland_light) mask|=2;
+        } else {
+            if (ra>15.0f && (!refs.side[0].loc_valid || fabsf(refs.side[0].loc_dots)>0.25f)) mask|=2;
+            if (ra>100.0f && (!refs.side[0].gs_valid || fabsf(refs.side[0].gs_dots)>1.0f)) mask|=4;
+        }
         if (refs.side[1].radio_altitude_valid &&
             fabsf(ra-refs.side[1].radio_altitude_value)>15.0f) mask|=8;
     }

@@ -37,7 +37,7 @@ static MockRef *new_ref(const char *name) {
     r->registered = 1;
     if (strstr(name, "barometer_setting")) r->value = 29.92;
     if (strstr(name, "sim_speed_actual")) r->value = 1;
-    if (strstr(name, "acf_Vne")) r->value = 340;
+    if (strstr(name, "acf_Vno")) r->value = 340;
     if (strstr(name, "acf_Mmo")) r->value = .89;
     if (strstr(name, "airspeed_kts")) r->value = 150;
     if (strstr(name, "altitude_ft")) r->value = 10000;
@@ -169,7 +169,7 @@ static void cold_inputs(void) {
     raw("sim/cockpit2/electrical/battery_voltage_actual_volts")->vf[0] = 28;
     raw("sim/cockpit2/electrical/battery_on")->vi[0] = 1;
     raw("sim/time/sim_speed_actual")->value = 1;
-    raw("sim/aircraft/view/acf_Vne")->value = 340;
+    raw("sim/aircraft/view/acf_Vno")->value = 340;
     raw("sim/aircraft/view/acf_Mmo")->value = .89;
 }
 static void test_controls_sources_and_failures(void) {

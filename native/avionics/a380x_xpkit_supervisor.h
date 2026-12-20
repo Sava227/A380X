@@ -47,6 +47,13 @@ static inline void a380x_xpkit_sup_spawned(A380XXpKitSupervisor *s, double now, 
     s->watch_progress = progress;
 }
 
+/* The simulator's own loop stood still: more than 1 s since the last one, or none yet since the helper's start (X-Plane
+ * loading the aircraft and the scenery, for minutes: the helper has no state to draw before the first loop). */
+static inline int a380x_xpkit_sup_sim_stalled(double loop_time, double now)
+{
+    return loop_time <= 0.0 || now - loop_time > 1.0;
+}
+
 /* Every frame while the helper runs. seq/progress: PFD frame sequence and time; sim_stalled: the simulator loop
  * itself stood still (loading), which is not the helper's fault. Returns 1 when the helper must be killed.
  * *recovered is set to 1 on the first frame after a loss (web displays again). */

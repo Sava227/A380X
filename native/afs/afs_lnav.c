@@ -28,6 +28,16 @@ double afs_turn_radius_nm(double gs_kt, double bank_deg)
     return v * v / (AFS_G * tan(b)) / AFS_NM;
 }
 
+/* Bank limit of the normal modes: smaller at high altitude, where 25 deg leaves little margin to buffet. */
+double afs_bank_limit(const AfsSensors *s, const AfsGains *g)
+{
+    double w = afs_clamp((s->alt - 20000.0) / 8000.0, 0.0, 1.0);
+    return g->bank_max + w * (fmin(g->bank_max_cruise, g->bank_max) - g->bank_max);
+}
+
+/* Turns and holds are planned with a bank that can be flown here, with a margin for the tracking. */
+static double turn_bank(const AfsSensors *s, const AfsGains *g) { return fmin(g->bank_turn, 0.9 * afs_bank_limit(s, g)); }
+
 void afs_path_eval(const AfsPath *path, double lat, double lon, AfsPathEval *e)
 {
     memset(e, 0, sizeof(*e));
@@ -139,7 +149,7 @@ void afs_lnav_reset(AfsLnav *ln)
  * lateral steering; the geometry is the usual FMS one, TODO: A380 turn bank). */
 static void build_df(AfsLnav *ln, const AfsLeg *l, const AfsSensors *s, const AfsGains *g)
 {
-    double r = afs_turn_radius_nm(s->gs, g->bank_turn);
+    double r = afs_turn_radius_nm(s->gs, turn_bank(s, g));
     double fx, fy, chi0 = ac_track(s), beta, delta, cx, cy, d, tf, al, tt, tx, ty, clat, clon, tlat, tlon;
     int dir;
     ln->df_built = 1;
@@ -374,11 +384,11 @@ static int hold_update(AfsLnav *ln, const AfsPlan *p, int i, const AfsSensors *s
     int dir = l->hold_turn == 1 ? -1 : 1;
     double leg_s = isfinite(l->hold_time_min) && l->hold_time_min > 0 ? l->hold_time_min * 60.0
                  : (s->alt <= 14000.0 ? 60.0 : 90.0);
-    double plat, plon, trk = ac_track(s), lead = fmax(s->gs, 100.0) / 3600.0 * (g->bank_turn / fmax(g->roll_rate_max, 1.0)) * 0.5;
+    double plat, plon, trk = ac_track(s), lead = fmax(s->gs, 100.0) / 3600.0 * (turn_bank(s, g) / fmax(g->roll_rate_max, 1.0)) * 0.5;
     double c1x, c1y, p1x, p1y, p2x, p2y, c2x, c2y, p3x, p3y, la, lo, la2, lo2;
     AfsPathEval e;
     o->in_hold = 1;
-    if (ln->hold_r <= 0.0) ln->hold_r = afs_turn_radius_nm(s->gs, g->bank_turn);
+    if (ln->hold_r <= 0.0) ln->hold_r = afs_turn_radius_nm(s->gs, turn_bank(s, g));
     if (ln->hold_l <= 0.0)
         ln->hold_l = (isfinite(l->hold_dist_nm) && l->hold_dist_nm > 0 && !(isfinite(l->hold_time_min) && l->hold_time_min > 0))
                    ? l->hold_dist_nm : fmax(s->tas, 120.0) / 3600.0 * leg_s;
@@ -397,7 +407,7 @@ static int hold_update(AfsLnav *ln, const AfsPlan *p, int i, const AfsSensors *s
             ln->hold_entry = (th > 110.0 && th <= 180.0) ? AFS_HOLD_ENTRY_PARALLEL
                            : (th > 180.0 && th < 250.0) ? AFS_HOLD_ENTRY_TEARDROP : AFS_HOLD_ENTRY_DIRECT;
             ln->hold_t = 0.0;
-            ln->hold_r = afs_turn_radius_nm(s->gs, g->bank_turn);
+            ln->hold_r = afs_turn_radius_nm(s->gs, turn_bank(s, g));
             ln->hold_l = 0.0;
             ln->hold_phase = ln->hold_entry == AFS_HOLD_ENTRY_DIRECT ? AFS_HP_OUTBOUND_TURN : AFS_HP_ENTRY_OUT;
         }
@@ -412,7 +422,7 @@ static int hold_update(AfsLnav *ln, const AfsPlan *p, int i, const AfsSensors *s
     case AFS_HP_ENTRY_TURN:
         line_course(pa, l->fix_lat, l->fix_lon, c, 1);
         o->turn_force = ln->hold_entry == AFS_HOLD_ENTRY_TEARDROP ? dir : -dir;
-        o->turn_bank = g->bank_turn;
+        o->turn_bank = turn_bank(s, g);
         if (fabs(afs_wrap180(trk - c)) < 60.0) ln->hold_phase = AFS_HP_INBOUND;
         return 0;
     case AFS_HP_OUTBOUND_TURN:
@@ -569,7 +579,7 @@ void afs_lnav_update(AfsLnav *ln, const AfsPlan *p, const AfsSensors *s, const A
         o->desired_trk = afs_wrap360(e.trk - corr);
     }
     o->dtg_nm = pa.end_fix ? el.dtg_nm : NAN;
-    r = afs_turn_radius_nm(s->gs, g->bank_turn);
+    r = afs_turn_radius_nm(s->gs, turn_bank(s, g));
     {   /* capture zone (NAV engagement from HDG/TRK, manual p.22: managed lateral guidance) */
         double dchi = afs_wrap180(e.trk - ac_track(s));
         double reach = r * (1.0 - cos(fmin(fabs(dchi), 90.0) * AFS_D2R)) + 0.3;
@@ -590,7 +600,7 @@ void afs_lnav_update(AfsLnav *ln, const AfsPlan *p, const AfsSensors *s, const A
             if (fabs(dchi) >= 1.0 && fabs(dchi) <= 135.0) {
                 flyby = 1;
                 d_ant = r * tan(fabs(dchi) * 0.5 * AFS_D2R);
-                d_seq = d_ant + gs_nms * (g->bank_turn / fmax(g->roll_rate_max, 1.0)) * 0.5;
+                d_seq = d_ant + gs_nms * (turn_bank(s, g) / fmax(g->roll_rate_max, 1.0)) * 0.5;
             }
         }
         if (isfinite(el.dtg_nm) && el.dtg_nm <= d_seq && (nav_active || fabs(el.xtk_nm) < 10.0)) {

@@ -32,7 +32,8 @@ enum {
     R_FMS_V1, R_FMS_VR, R_FMS_V2, R_FMS_FLEX, R_FMS_THS, R_FMS_ZFW, R_FMS_ZFWCG, R_FMS_GW, R_FMS_CRZ, R_FMS_VAPP,
     R_FMS_VLS, R_FMS_VREF, R_FMS_LDG_ELEV, R_FMS_DH, R_FMS_MDA, R_FMS_TRANS, R_FMS_TO_FLAPS, R_FMS_PHASE,
     R_FMS_TO_POWER, R_FMS_APP_F, R_FMS_APP_S, R_FMS_APP_GD, R_FMS_HEADWIND, R_FMS_CONF3, R_M_MAX,
-    R_SIDE_C, R_SIDE_F, R_BRT_C, R_BRT_F, R_LAPTOP_C, R_LAPTOP_F, R_DEST_LAT, R_DEST_LON, R_DEST_VALID, R_COUNT
+    R_SIDE_C, R_SIDE_F, R_BRT_C, R_BRT_F, R_LAPTOP_C, R_LAPTOP_F, R_DEST_LAT, R_DEST_LON, R_DEST_VALID,
+    R_ELEC, R_AC2, R_DC2, R_AC_EMER, R_DC_INFLT, R_DC1, R_COUNT
 };
 static Ref refs[R_COUNT] = {
     {"sim/cockpit2/electrical/bus_volts"}, {"sim/cockpit2/switches/avionics_power_on"}, {"sim/time/zulu_time_sec"},
@@ -63,6 +64,8 @@ static Ref refs[R_COUNT] = {
     {"a380x/xp12/oit/captain_brightness"}, {"a380x/xp12/oit/first_officer_brightness"},
     {"a380x/xp12/cockpit/captain_laptop_power"}, {"a380x/xp12/cockpit/first_officer_laptop_power"},
     {"a380x/xp12/fms/dest_lat_deg"}, {"a380x/xp12/fms/dest_lon_deg"}, {"a380x/xp12/fms/dest_pos_valid"},
+    {"a380x/xp12/elec/network_active"}, {"a380x/xp12/elec/bus/ac2_powered"}, {"a380x/xp12/elec/bus/dc2_powered"},
+    {"a380x/xp12/elec/bus/ac_emer_powered"}, {"a380x/xp12/elec/bus/dc_ess_inflt_powered"}, {"a380x/xp12/elec/bus/dc1_powered"},
 };
 
 static void find_refs(void) { int i; for (i = 0; i < R_COUNT; ++i) if (!refs[i].ref) refs[i].ref = XPLMFindDataRef(refs[i].name); }
@@ -227,7 +230,11 @@ static OitSim view_for(int side)
     OitSim v = sim;
     v.avncs = (side == OIT_CAPT ? num(R_SIDE_C) : num(R_SIDE_F)) >= 0.5;
     v.brightness = knob(side);
-    v.powered = sim.powered && v.brightness > 0.02f;
+    v.powered = sim.powered;
+    if (refs[R_ELEC].ref && num(R_ELEC) > 0.5)   /* the A380's network: on the RAT only the F/O's OIT lives */
+        v.powered = side == OIT_CAPT ? num(R_AC2) > 0.5 || num(R_DC2) > 0.5
+                                     : num(R_AC_EMER) > 0.5 || num(R_DC_INFLT) > 0.5 || num(R_DC1) > 0.5;
+    v.powered = v.powered && v.brightness > 0.02f;
     v.laptop_on = laptop_on(side);
     snprintf(v.near_apt, sizeof(v.near_apt), "%s", near_apt);
     snprintf(v.dest_apt, sizeof(v.dest_apt), "%s", dest_apt);

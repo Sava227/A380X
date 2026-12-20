@@ -217,6 +217,25 @@ int  a380x_nav_resolve(A380XNavdata *nav, const char *ident, const char *region,
 /* Navaids within radius_nm of a position (any of kind_mask), nearest first. Returns total count. */
 int  a380x_nav_nearby(A380XNavdata *nav, double lat, double lon, double radius_nm, unsigned kind_mask,
                       A380XNavFix *out, int max);
+/* The same search spread over several frames, for the ND option symbols (WPT / VOR.D / NDB / ARPT): begin, then step
+ * (`points` records of the database per call) until it returns 1; fix(0 .. count - 1) then gives the nearest ones, nearest
+ * first. Only facilities of the database (no host airports). */
+#define A380X_NAV_SCAN_MAX 200
+typedef struct {
+    double   lat, lon, radius_nm;
+    unsigned kind_mask;
+    int      enroute_only;         /* no terminal waypoints */
+    float    min_runway_ft;        /* airports: longest runway */
+    int      max;                  /* nearest ones kept, up to A380X_NAV_SCAN_MAX */
+    /* work */
+    const void *base;              /* the loaded records this scan belongs to: another load starts it again */
+    int      total, next, count, done;
+    struct { float d2; int32_t index; } hit[A380X_NAV_SCAN_MAX];   /* heap (farthest first) while it runs, then nearest first */
+} A380XNavScan;
+void a380x_nav_scan_begin(A380XNavScan *s, double lat, double lon, double radius_nm, unsigned kind_mask,
+                          int enroute_only, float min_runway_ft, int max);
+int  a380x_nav_scan_step(A380XNavdata *nav, A380XNavScan *s, int points);
+int  a380x_nav_scan_fix(const A380XNavdata *nav, const A380XNavScan *s, int k, A380XNavFix *out);
 /* Airport reference data (earth_aptmeta + host). Returns 1 if the airport is known. */
 int  a380x_nav_airport_info(A380XNavdata *nav, const char *icao, A380XNavAirportInfo *out);
 /* Magnetic variation at a position (host, else estimate; 0 if nothing is known). East +. */
@@ -375,6 +394,7 @@ typedef struct {
     char   ls_ident[A380X_NAV_IDENT_LEN]; /* "IRR", "" */
     int    ls_category;                 /* 0 none, 1..3 (CIFP), 4 = LOC only/other */
     float  ls_freq_mhz;                 /* 0 if none */
+    float  ls_other_mhz[2];             /* further localizers of this runway (offset ones: KDTW 22R has two), 0 if none */
     float  ls_course_mag;               /* NAN */
     uint8_t ls_has_gs;
     float  gs_angle_deg;                /* NAN */

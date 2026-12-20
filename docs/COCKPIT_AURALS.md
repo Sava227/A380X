@@ -18,7 +18,7 @@ while still requested; a one-shot callout that fell outside the cockpit is not r
 
 | Sample | Trigger |
 |---|---|
-| `callout_2500` … `callout_5` (2500, 2000, 1000, 500, 400, 300, 200, 100, 90 … 10, 5) | Captain radio altitude crossing the height while descending in flight. Only the lowest of several heights crossed in one step is called. A height re-arms after climbing above it (100 ft for 1000 ft and up, 20 ft for 100–500, 3 ft + 10 % below 100), so a go-around gives a fresh set and noise or a bounce does not repeat callouts. |
+| `callout_2500` … `callout_5` (2500, 2000, 1000, 500, 400, 300, 200, 100, 90 … 10, 5) | Captain radio altitude crossing the height while descending in flight. Only the lowest of several heights crossed in one step is called. A height re-arms after climbing above it (100 ft for 1000 ft and up, 20 ft for 100–500, 3 ft + 10 % below 100), so a go-around gives a fresh set and noise or a bounce does not repeat callouts. The flyPad chooses the heights, see "Choosing the height callouts". |
 | `hundred_above`, `minimum` | FMS PERF APPR minimum: RADIO (DH, radio altitude) or else BARO (MDA, baro altitude), 100 ft above and at the minimum, descending. They replace the altitude callout of that moment. |
 | `retard` | 20 ft (manual landing) or 10 ft (A/P engaged) while a thrust lever is above IDLE (TLA > 2°); repeated every ~1.4 s until IDLE (at most six). After RETARD the numeric callouts below that height are not called. |
 | `v1` | FWS V1 callout pulse (takeoff, V1 reached). |
@@ -39,6 +39,24 @@ The synthetic voice is one channel. Priority: STALL > PULL UP (GPWS / TAWS warni
 MINIMUM > HUNDRED ABOVE > RETARD > altitude callouts > V1. STALL and PULL UP are loops that silence the
 voice; TERRAIN AHEAD and MINIMUM interrupt a lower callout; the others wait for the current one and are
 dropped if they cannot start within 1 s.
+
+## Choosing the height callouts
+
+flyPad, Settings > Aircraft Options / Pin Programs > Automatic Call Outs, saved as
+`CONFIG_A380X_FWC_RADIO_AUTO_CALL_OUT_PINS` (a decimal bit field, FBW `AutoCallOuts.ts`):
+
+| Bits | Height |
+|---|---|
+| 0 or 1 | 2500 ("Twenty Five Hundred" or "Two Thousand Five Hundred"; both play the one recording) |
+| 2, 3, 4 | 2000, 1000, 500 |
+| 5 | FBW's 500 ft glide deviation call; no function here |
+| 6 … 9 | 400, 300, 200, 100 |
+| 10 … 19 | 90, 80, 70, 60, 50, 40, 30, 20, 10, 5 |
+
+* Nothing saved: every height is called and the page shows every height switched on (1048541).
+* **Reset** on the page saves FBW's standard set (1032265): 2500, 1000, 400, 50, 40, 30, 20, 10 and 5.
+* A height that is switched off passes silently. It does not delay or replace another height, and HUNDRED
+  ABOVE, MINIMUM and RETARD are not affected.
 
 ## Adding the TERRAIN AHEAD recording
 

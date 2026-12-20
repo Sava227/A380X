@@ -97,8 +97,10 @@ typedef struct {
     A380XConfirmNode engine_confirm;
     A380XMemoryNode above_80;
     A380XMemoryNode above_v1;
-    double shutdown_timer;
+    double shutdown_timer;   /* s left of phase 12 */
     int after_landing;   /* FBW phase-11 memory: set by a landing roll above 80 kt, reset by T.O power / shutdown */
+    int taxied_in;       /* FBW firePBClear12: phase 11 was reached, so the last shutdown ends a flight */
+    int flight_ended;    /* the same shutdown one update ago (its rising edge starts phase 12) */
     int phase;
 } A380XFlightPhaseState;
 

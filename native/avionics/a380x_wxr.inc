@@ -11,6 +11,7 @@
 #ifndef A380X_WXR_INC
 #define A380X_WXR_INC
 #include "XPLMWeather.h"
+#include "a380x_elec_power.h"
 
 #define WXR_CELL 24
 #define WXR_COLS_MAX (768 / WXR_CELL + 1)
@@ -49,7 +50,8 @@ static int wxr_classify(const XPLMWeatherInfo_t *w, double alt_m)
 static int wxr_side_wanted(int s)
 {
     const EfisSide *e = &efis[s];
-    return e->wx_requested && !e->terr && e->powered && e->mode >= 0 && e->mode <= 3 && e->range_index != 0
+    const uint32_t main_ac = A380X_ELN_BIT(A380X_ELN_AC1) | A380X_ELN_BIT(A380X_ELN_AC2) | A380X_ELN_BIT(A380X_ELN_AC3) | A380X_ELN_BIT(A380X_ELN_AC4);
+    return a380x_power_any(main_ac, 1) && e->wx_requested && !e->terr && e->powered && e->mode >= 0 && e->mode <= 3 && e->range_index != 0
         && nd_data.position_valid && isfinite(nd_data.true_heading) && isfinite(nd_data.altitude_ft);
 }
 

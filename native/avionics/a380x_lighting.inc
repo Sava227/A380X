@@ -1,4 +1,5 @@
-/* Four independent FlyByWire glareshield underside knobs for X-Plane. */
+/* Four independent FlyByWire glareshield underside knobs for X-Plane, and the light level of the panel legends. */
+#include "a380x_elec_power.h"
 typedef struct {
     const char *name;
     float value;
@@ -28,6 +29,27 @@ static float lighting_fcu_get(void *refcon)
     return levels[(intptr_t)refcon];
 }
 static int lighting_fcu_get_int(void *refcon) { return lighting_fcu_get(refcon) > 0; }
+
+/* Printed legends (decal_a380x_cockpit_decal_emis.obj, panel_a380_cockpit_mip03_4k.obj; testers 2026-12: "INTEG LT
+ * doesn't dim"): the glareshield follows the INTEG knob under it, every other panel the pedestal INTEG LT knob (FBW
+ * potentiometers 84 and 85). Both need DC 1 or DC ESS. lighting/integral stays the bare knob: the flyPad's light
+ * presets step it until it matches. */
+enum { LEGEND_GLARESHIELD, LEGEND_PANEL, LEGEND_COUNT };
+static const char *const lighting_legend_names[LEGEND_COUNT] = {
+    "a380x/xp12/lighting/legend_glareshield", "a380x/xp12/lighting/legend_panel"};
+static XPLMDataRef lighting_legend_handles[LEGEND_COUNT], lighting_integ_lt;
+static float lighting_legend_get(void *refcon)
+{
+    float level = lighting[1].value;
+    if (!plugin_enabled || !a380x_power_any(A380X_ELN_BIT(A380X_ELN_DC1) | A380X_ELN_BIT(A380X_ELN_DC_ESS), 1)) return 0.0f;
+    if ((intptr_t)refcon == LEGEND_PANEL) {
+        /* registered after this module (cfb_init) */
+        if (!lighting_integ_lt) lighting_integ_lt = XPLMFindDataRef("a380x/xp12/cockpit/pedestal_panel_lt");
+        level = lighting_integ_lt ? XPLMGetDataf(lighting_integ_lt) : 1.0f;
+    }
+    return isfinite(level) ? fminf(1.0f, fmaxf(0.0f, level)) : 1.0f;
+}
+static int lighting_legend_get_int(void *refcon) { return (int)lroundf(lighting_legend_get(refcon) * 100.0f); }
 
 static void lighting_sync_flood(int index)
 {
@@ -66,6 +88,11 @@ static void lighting_shutdown(void)
         if(fcu_light_handles[i]) XPLMUnregisterDataAccessor(fcu_light_handles[i]);
         fcu_light_handles[i]=NULL;
     }
+    for (i = 0; i < LEGEND_COUNT; ++i) {
+        if (lighting_legend_handles[i]) XPLMUnregisterDataAccessor(lighting_legend_handles[i]);
+        lighting_legend_handles[i] = NULL;
+    }
+    lighting_integ_lt = NULL;
     for (i = 0; i < ARRAY_LEN(lighting); ++i) {
         LightingChannel *channel = &lighting[i];
         if (channel->up) { XPLMUnregisterCommandHandler(channel->up, lighting_command, 1, NULL); channel->up = NULL; }
@@ -107,6 +134,13 @@ static int lighting_init(void)
             lighting_fcu_get_int,NULL,lighting_fcu_get,NULL,NULL,NULL,NULL,NULL,
             NULL,NULL,NULL,NULL,(void *)(intptr_t)i,NULL);
         if(!fcu_light_handles[i]) {lighting_shutdown();return 0;}
+    }
+    for (i = 0; i < LEGEND_COUNT; ++i) {
+        if (XPLMFindDataRef(lighting_legend_names[i])) { lighting_shutdown(); return 0; }
+        lighting_legend_handles[i] = XPLMRegisterDataAccessor(lighting_legend_names[i], xplmType_Int | xplmType_Float, 0,
+            lighting_legend_get_int, NULL, lighting_legend_get, NULL, NULL, NULL, NULL, NULL,
+            NULL, NULL, NULL, NULL, (void *)(intptr_t)i, NULL);
+        if (!lighting_legend_handles[i]) { lighting_shutdown(); return 0; }
     }
     return 1;
 }

@@ -22,7 +22,8 @@ CONTACTORS = ("990XU1", "990XU2", "990XU3", "990XU4", "990XG1", "990XG2", "990XG
 DISPLAY_UNITS = ("capt_pfd", "capt_nd", "capt_mfd", "fo_pfd", "fo_nd", "fo_mfd", "ewd", "sd",
                  "capt_oit", "fo_oit")
 FAILURES = ("tr1", "tr2", "tr_ess", "tr_apu", "stat_inv", "ac_bus1", "ac_bus2", "ac_bus3", "ac_bus4",
-            "dc_bus1", "dc_bus2", "dc_ess_bus", "ext1", "ext2", "ext3", "ext4", "galley")
+            "dc_bus1", "dc_bus2", "dc_ess_bus", "ext1", "ext2", "ext3", "ext4", "galley",
+            "ac_ess_bus", "ac_emer_bus")
 
 DATAREFS = (
     *(PREFIX + f"bus/{bus}_{kind}" for bus in BUSES for kind in ("powered", "volts")),
@@ -30,7 +31,8 @@ DATAREFS = (
     *(PREFIX + name for name in (
         "gen/potential", "gen/freq", "gen/load_pct", "gen/line_closed", "drive/connected",
         "apu_gen/potential", "apu_gen/freq", "apu_gen/load_pct", "ext/potential", "ext/freq",
-        "emer_gen/potential", "emer_gen/load_pct", "rat/stow_ratio", "stat_inv/potential", "stat_inv/freq",
+        "emer_gen/potential", "emer_gen/load_pct", "rat/stow_ratio", "rat/rotor_deg", "rat/pitch_deg",
+        "rat/blur_ratio", "rat/rpm", "rat/state", "rat/can_stow", "stat_inv/potential", "stat_inv/freq",
         "bat/potential", "bat/current", "bat/charge_ah", "bat/selector", "lights/nose_switch", "bat/display_volts",
         "tr/potential", "tr/current", "emer/active", "emer/tefo", "emer/config", "galley_shed")),
     *(PREFIX + f"du/{unit}_state" for unit in DISPLAY_UNITS),
@@ -49,6 +51,7 @@ COMMANDS = (
     PREFIX + "bat_selector_left", PREFIX + "bat_selector_right",
     PREFIX + "lights/nose_up", PREFIX + "lights/nose_down",   # NOSE switch OFF / TAXI / T.O.
     APU_PREFIX + "start",
+    PREFIX + "rat_stow",                                     # ground panel: RAT back into its bay (docs/RAT.md)
 )
 # Stock commands consumed while the network is active (hardware bindings act on native pbs).
 INTERCEPTED_COMMANDS = (

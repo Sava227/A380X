@@ -261,6 +261,15 @@ static int pa_text_is(int plan, A380XFmsText t, const char *s)
 #define INIT_CI 185.0f, 527.0f
 #define INIT_TRIP_WIND 212.0f, 574.0f
 #define INIT_CPNY 680.0f, 174.0f
+#define INIT_CPNY_WIND 670.0f, 550.0f
+
+static struct { int asked, plan, ready, busy, inserted, cleared; } cw;   /* the uplink (a380x_simbrief_uplink.inc) */
+static int cw_available(void *c) { (void)c; return cw.ready; }
+static int cw_in_progress(void *c) { (void)c; return cw.busy; }
+static int cw_requested_for(void *c) { (void)c; return cw.ready || cw.busy ? cw.plan : -1; }
+static void cw_request(void *c, int plan) { (void)c; cw.asked++; cw.plan = plan; cw.busy = 1; }
+static void cw_insert(void *c, int plan) { (void)c; cw.inserted += plan == cw.plan; cw.ready = 0; }
+static void cw_clear(void *c) { (void)c; cw.cleared++; cw.ready = 0; }
 
 static void test_init(const char *dir)
 {
@@ -313,6 +322,28 @@ static void test_init(const char *dir)
     /* ALTN */
     pa_enter(INIT_ALTN, "EGKK");
     PA_CHECK(pa_text_is(0, A380X_FMS_T_ALTN, "EGKK"));
+
+    /* CPNY WIND REQUEST: without an uplink COM DATALINK NOT AVAIL; else request, INSERT*, CLEAR* */
+    {
+        A380XMfdCpnyFplnHooks h = {NULL, cw_available, cw_in_progress, cw_requested_for, cw_request, cw_insert, cw_clear};
+        int i;
+        pa_click(INIT_CPNY_WIND);
+        PA_CHECK(pa_has_msg(MFD_MSG_COM_DATALINK_NOT_AVAIL));
+        mfd_msg_reset(&g_fms.msgs);
+        memset(&cw, 0, sizeof(cw));
+        a380x_mfd_cpny_wind_set_hooks(&h);
+        pa_click(INIT_CPNY_WIND);
+        pa_click(INIT_CPNY_WIND);   /* pending: closed */
+        PA_CHECK(cw.asked == 1 && cw.plan == A380X_FMS_PLAN_ACTIVE && cw.busy);
+        for (i = 0; i < 2; ++i) {   /* INSERT*, then CLEAR* */
+            cw.busy = 0; cw.ready = 1;
+            pa_frames(2);
+            pa_click(INIT_CPNY_WIND);
+            pa_click(670.0f, 601.0f + 36.0f * (float)i);
+        }
+        PA_CHECK(cw.inserted == 1 && cw.cleared == 1 && cw.asked == 1);
+        a380x_mfd_cpny_wind_set_hooks(NULL);
+    }
 
     /* CRZ FL: 999 -> ENTRY OUT OF RANGE (format range 0..430), then 350 */
     pa_enter(INIT_CRZ_FL, "999");

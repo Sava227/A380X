@@ -231,6 +231,48 @@ void a380x_mfd_cpny_fpln_button(MfdPageContext *ctx, MfdId id, MfdRect r, int pl
     }
 }
 
+static A380XMfdCpnyFplnHooks init_cpny_wind;
+
+void a380x_mfd_cpny_wind_set_hooks(const A380XMfdCpnyFplnHooks *hooks)
+{
+    if (hooks) init_cpny_wind = *hooks;
+    else memset(&init_cpny_wind, 0, sizeof(init_cpny_wind));
+}
+
+void a380x_mfd_cpny_wind_button(MfdPageContext *ctx, MfdId id, MfdRect r, int plan)
+{
+    static const MfdMenuItem wind_menu[] = {{"INSERT*", 0}, {"CLEAR*", 0}};
+    const A380XMfdCpnyFplnHooks *h = &init_cpny_wind;
+    A380XFms *fms = ctx->fms;
+    MfdButtonDesc bd;
+    char apt[16];
+    int at = plan == A380X_FMS_PLAN_ACTIVE || plan == A380X_FMS_PLAN_TMPY;
+    int req_for = h->requested_for ? h->requested_for(h->ctx) : -1;
+    int mine = req_for >= 0 && req_for == (at ? A380X_FMS_PLAN_ACTIVE : plan);
+    int avail = mine && h->available && h->available(h->ctx);
+    int busy = mine && h->in_progress && h->in_progress(h->ctx);
+    int from_to = fms && plan >= 0 && a380x_fms_get_text(fms, plan, A380X_FMS_T_FROM, apt, sizeof(apt)) &&
+                  a380x_fms_get_text(fms, plan, A380X_FMS_T_TO, apt, sizeof(apt));
+    int disabled = busy || (req_for >= 0 && !mine) || !from_to ||
+                   (at && (a380x_fms_tmpy_exists(fms) || a380x_fms_phase(fms) >= A380X_FMS_PHASE_DESCENT)), k;
+
+    mfd_button_desc_init(&bd, busy ? "REQUEST\nPENDING..." : avail ? "RECEIVED\nCPNY WIND" : "CPNY WIND\nREQUEST");
+    bd.flags = MFD_BTN_NO_ARROW | (disabled ? MFD_BTN_DISABLED : 0u);
+    if (avail && !busy) {
+        bd.menu = wind_menu;
+        bd.menu_count = 2;
+    }
+    k = mfd_button_ex(ctx->ui, id, r, &bd);
+    if (k == MFD_BUTTON_CLICKED && !avail) {
+        if (h->request) h->request(h->ctx, at ? A380X_FMS_PLAN_ACTIVE : plan);
+        else if (ctx->msgs) mfd_msg_add(ctx->msgs, MFD_MSG_COM_DATALINK_NOT_AVAIL, NULL, NULL, NULL, NULL, NULL);
+    } else if (k == 0 && h->insert) {
+        h->insert(h->ctx, at ? A380X_FMS_PLAN_ACTIVE : plan);
+    } else if (k == 1 && h->clear) {
+        h->clear(h->ctx);
+    }
+}
+
 /* ======================================================================================== */
 /* INIT page                                                                                */
 /* ======================================================================================== */
@@ -328,7 +370,7 @@ static void init_page(MfdPageContext *ctx)
         snprintf(uri, sizeof(uri), "fms/%s/wind", ctx->uri->category);
         mfd_navigate(ctx, uri);
     }
-    init_btn(ui, 18, 583.0f, 515.0f, 175.0f, 62.0f, "CPNY WIND\nREQUEST", MFD_BTN_DISABLED);
+    a380x_mfd_cpny_wind_button(ctx, INIT_ID(18), mfd_rect(583.0f, 515.0f + dy, 175.0f, 62.0f), idx);
     mfd_hrule(ui, 0.0f, (float)MFD_W, 627.0f + dy, 1.0f, MFD_COL_LIGHT_GREY);
 
     /* B1..B5: only for ACTIVE / TMPY (visibility: hidden keeps the space) */

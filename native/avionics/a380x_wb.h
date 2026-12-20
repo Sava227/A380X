@@ -12,15 +12,15 @@
 extern "C" {
 #endif
 
-#define A380X_WB_CLASSES 4   /* F, J, W, Y: the flyPad cabin classes (a380x_efb_core.h) */
+#define A380X_WB_CABINS 7    /* FlyByWire's cabin sections: MAIN FWD, MAIN MID 1, MAIN MID 2, MAIN AFT, UPPER FWD, UPPER MID, UPPER AFT */
 #define A380X_WB_HOLDS 3     /* FWD, AFT, BULK */
 #define A380X_WB_TANKS 9     /* X-Plane fuel tanks of the installed ACF */
 
 typedef struct {
     double oew_kg;                     /* empty aircraft (X-Plane acf_m_empty) */
-    int pax[A380X_WB_CLASSES];         /* passengers per class */
-    double pax_kg;                     /* per passenger incl. bags (the flyPad's 104 kg); bags go to the holds */
-    double cargo_kg[A380X_WB_HOLDS];   /* freight per hold (bags not included) */
+    int pax[A380X_WB_CABINS];          /* passengers per cabin section */
+    double pax_kg;                     /* per passenger in the seat (FlyByWire: 84 kg) */
+    double cargo_kg[A380X_WB_HOLDS];   /* per hold, baggage included */
     double fuel_kg[A380X_WB_TANKS];    /* X-Plane m_fuel[] */
 } A380XWbIn;
 

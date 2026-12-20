@@ -30,7 +30,7 @@ lamps are dark. Only the hot buses are live, which run the clock.
 | 2 | Press **ESS BAT** | DC ESS comes alive on BAT 1 + ESS BAT. The static inverter feeds AC EMER. The **EWD** and the **CAPT MFD** show the Thales boot bar, then *SAFETY TEST IN PROGRESS* for 40 s, then their pages. The **ISIS** starts its 90 s INIT. The lamps on DC ESS light: **GEN 1/2 FAULT** (engines stopped, FBW behaviour), the OFF legends of the pbs still OFF, BUS TIE / AC ESS FEED (no FAULT, because AC EMER is live). The CAPT PFD stays dark, as on FBW: it is on the in-flight DC ESS sub-bus 108PH, which is shed on the ground on batteries. The CAPT EFIS control panel is powered (DC ESS); the FCU is not. |
 | 3 | Press **BAT 2** | No change. DC 2 needs AC. The BAT 2 OFF legend stays dark because its lamp is on DC 2. |
 | 4 | Press **APU BAT** | The DC APU bus is live (APU start bus). |
-| 5 | flyPad **GROUND → GROUND POWER** (or ISCS *EXTERNAL POWER*) | The ground power unit connects. **EXT 1-4 AVAIL** light green. |
+| 5 | flyPad **Ground → Services → Ground Power Unit** (or ISCS *EXTERNAL POWER*) | The ground power unit connects. **EXT 1-4 AVAIL** light green. |
 | 6 | Press **EXT 2** | EXT 2 ON (blue). AC 1/2, AC ESS, DC 1, DC 2 (through the DC bus tie), DC ESS (TR ESS) and 108PH are powered. The CAPT PFD/ND, the F/O PFD/ND/MFD and the SD boot and self-test. The FCU and F/O EFIS panel light up. The batteries start charging. |
 | 7 | Press **EXT 3** (then EXT 1 and EXT 4) | AC 3/4, TR 2, TR APU. Each bus moves to its own EXT. The 10 s display standby hides the source change. |
 | 8 | **APU MASTER SW** | The ECB (DC ESS) opens the air intake flap (8 s). |
@@ -68,10 +68,9 @@ frame or two after the load message.
 
 ## flyPad aircraft-state presets
 
-Use the flyPad **STATES** page (PRESETS) on the cockpit tablets or in the pop-up window. The
-buttons are **COLD & DARK**, **TURNAROUND**, **READY PUSHBACK**, **READY TAXI**, **READY TAKEOFF**
-and **EXPEDITE ON/OFF**. The page shows the running preset, the step count and the name of the
-current step. Tap a running preset again to stop it. The ISCS *AIRCRAFT STATE* buttons start
+Use the flyPad's **Presets → Aircraft States** page on the cockpit tablets. The buttons are **Cold & Dark**,
+**Powered**, **Ready for Pushback**, **Ready for Taxi**, **Ready for Takeoff** and the switch **Fast loading**. The page shows
+the running preset, its progress and the name of the current step. Tap a running preset again to stop it. The ISCS *AIRCRAFT STATE* buttons start
 presets 1, 2 and 4. Commands: `a380x/xp12/elec/preset/1`…`5`, `preset/cancel`,
 `preset/expedite_toggle`.
 
@@ -83,24 +82,25 @@ normal-only steps. Presets work on the ground only, and presets 1-2 need the eng
 The steps act on native controls:
 
 * ELEC pbs. These are silent authority writes, the same as `pb/<id>`.
-* Ground power (connect, plus the X-Plane GPU truck when it can come).
+* Ground power (our own units, GROUND_EQUIPMENT.md; X-Plane's GPU truck is not called).
 * APU MASTER (stock switch) and native START, then "Await APU AVAIL", then APU BLEED.
 * ADIRS 1-3 NAV through the native ADIRS, and an EXON *ADIRS Align Now* before the alignment
   waits in expedited mode.
-* Crew oxygen, strobe (OFF / AUTO / ON), nav & logo, beacon, seat belts, no smoking
-  (OFF / AUTO / ON), feed-tank main fuel pumps 1-4 and the cockpit door lock.
+* Crew oxygen, RCDR GND CTL, strobe (OFF / AUTO / ON), nav & logo (the logo light's switch goes to AUTO), beacon,
+  seat belts, no smoking (OFF / AUTO / ON), EMER EXIT LT (OFF / ARM), all 20 fuel pumps and the cockpit door lock.
+* The FIRE TEST pushbutton for two seconds, once after a power-up (not with fast loading).
 * Engine masters and starters (X-Plane starters are held until the engine runs).
 * Spoiler arm, rudder trim, flaps 1, nose light (TAXI / T.O), landing lights, RTO autobrake,
   TERR on ND and transponder.
 
 POWERUP_ON: BAT 1, ESS, BAT 2 (1 s each), APU BAT (3 s), GPU connect, EXT 2, 3, 1 (1 s), EXT 4
-(3 s), APU MASTER (3 s), APU START, await AC 1, crew oxygen, ADIRS 1/2/3 NAV, strobe AUTO,
-nav & logo, seat belts, no smoking AUTO, feed fuel pumps, await APU AVAIL, APU BLEED.
-POWERUP_OFF reverses it, waits until AC 1 is unpowered and removes the GPU.
+(3 s), fire test, APU MASTER (3 s), APU START, await AC 1, crew oxygen, RCDR GND CTL, ADIRS 1/2/3 NAV, strobe AUTO,
+nav & logo, seat belts, no smoking AUTO, EMER EXIT LT ARM, the fuel pumps, await APU AVAIL, APU BLEED.
+POWERUP_OFF reverses it, waits until AC 1 is unpowered (the APU cools down for a minute first) and removes the GPU.
 
-These FBW steps are left out because the port has nothing to act on: ENG fire test, RCDR GND
-CTL, EMER EXIT LT, RMP volumes/TX, cabin ready, FWC init, and
-the standby, transfer and trim fuel pumps (the cockpit maps only the four feed main pumps). The
+These FBW steps are left out because the port has nothing to act on: the radio panels' reception knobs, volumes and
+transmission keys (X-Plane receives COM 1 and transmits on it anyway), cabin ready (FBW's systems do not read it) and
+the FWC init reset. The
 RWY TURN OFF lights are a native state only, because X-Plane has no separate switch. X-Plane
 cannot do AUTO for the strobe or the no-smoking sign: strobe AUTO keeps the stock strobe off on
 the ground, and no-smoking AUTO turns the sign on. Two port additions are not in FBW: GPU
@@ -123,7 +123,7 @@ RR, March 2006), 57 pages, as screenshots. Notes on every page are kept outside 
 | BAT 1, BAT 2, ESS BAT, APU BAT: **50 Ah**, 28 V, in parallel with their BCRUs (no-break DC transfer); BAT 1 also feeds DC ESS on batteries only | Capacity changed from 23 Ah to 50 Ah; 6PC1 / 6PB3 logic unchanged |
 | APU start: APU TR (300 A, from AC 4) or the APU BAT, not connected to the main DC network | TR APU ← AC 4, 7PU / 5PB, DC APU bus (unchanged) |
 | Static inverter 2.5 kVA, 1-phase 115 VAC 400 Hz, from BAT 1 and ESS BAT, starts automatically with no AC, feeds part of AC ESS | 7XB from 6PC1 / 6PB3 → AC EMER (FBW's AC_ESS, see spec 0.3) (unchanged) |
-| RAT / EMER GEN 70 kVA, 370-800 Hz, GCU; auto deploy on total engine flame-out or loss of the main network; RAT MAN ON (guarded) | RAT above 100 kt with no AC, TEFO latch, RAT MAN ON (unchanged) |
+| RAT / EMER GEN 70 kVA, 370-800 Hz, GCU; auto deploy on total engine flame-out or loss of the main network; RAT MAN ON (guarded) | In flight with AC 1-4 lost or all engines out, RAT MAN ON; power from 140 kt; stowed on the ground (docs/RAT.md) |
 | GND SVCE CTL (door M1L): EXT 1 feeds the AC ground-service buses and BCRU 2 the DC ones, main networks unpowered | AC / DC GND SVC from EXT 1 with no AC (991PU6), without the door switch (unchanged) |
 | Cockpit: BAT selector (ESS / APU / OFF / 1 / 2) + voltmeter; EMER ELEC PWR panel; ELEC panel legends (BAT FAULT/OFF, GEN and APU GEN FAULT/OFF, DRIVE FAULT/DISC, EXT AVAIL/ON, ...) | As before (the BAT selector is a dataref, the cockpit has no knob for it) |
 
@@ -144,11 +144,11 @@ less. It freezes in pause/replay and runs in simulator time.
   generator supplies. The tables set the bus-tie contactors 980XU1-6 and the system isolation
   contactor 900XU. **BUS TIE OFF** separates AC 1+2 from AC 3+4 and DC 1 from DC 2.
 * **AC ESS FEED:** 3XC1 from AC 1 (NORM), 3XC2 from AC 4 when AC 1 is lost or the pb is ALTN.
-* **Emergency:** below 100 kt nothing happens. With no AC above 100 kt, the RAT deploys
-  (solenoids on HOT 1 / HOT ESS for MAN ON), spools up and the emergency generator feeds AC ESS
-  through 5XE. The RAT & EMER GEN FAULT lamp is lit during the gap in flight. The TEFO and
-  EMER CONFIG latches work, and EMER EVAC resets them. RAT MAN ON on the ground with the gear
-  compressed deploys the RAT, but the GCU stays inactive.
+* **Emergency:** in flight with AC 1-4 lost, or with all engines out, the RAT comes out (solenoid on
+  HOT ESS for MAN ON), spools up with the air and the emergency generator feeds AC ESS through 5XE.
+  See docs/RAT.md for when it comes out, its speed, what it supplies and how it is stowed. The RAT &
+  EMER GEN FAULT lamp is lit during the gap in flight. The TEFO and EMER CONFIG states end when main
+  power is back; EMER EVAC resets them too.
 * **AC EMER** is fed from AC ESS (3XB.1) or the static inverter (3XB.2, batteries). AC EHA is fed
   from AC 3 or AC ESS. AC GND SVC is fed from AC 3, or from EXT 1 with no AC (991PU6, EXT pb not
   needed).
@@ -204,7 +204,9 @@ less. It freezes in pause/replay and runs in simulator time.
 
 States: Off → Thales boot (0.25-0.45 s, white bar with a blue square) → self-test
 (*SAFETY TEST IN PROGRESS / (MAX 40 SECONDS)*, **40 s** at the user's request (FBW's default is
-15 s), `a380x/xp12/elec/settings/du_selftest_s` 0-60) → On. On → Standby (blank, 10 s) → Off. A unit
+15 s), `a380x/xp12/elec/settings/du_selftest_s` 0-60) → On. On → Standby (blank, 10 s) → Off. The time
+follows the flyPad's Settings > Realism > DMC Self Test Time (`CONFIG_SELF_TEST_TIME`): Instant (`0`)
+0 s without a test picture, Fast (`5`) 5 s, Real (`12`, the default) 40 s; a running self-test keeps its time. A unit
 whose power comes back within 10 s returns without a self-test. A brightness knob at 0 counts
 as unpowered. The boot screens are drawn on the panel-atlas PFD/ND/EWD and on the PFD, ND, MFD
 and SD cockpit devices. The device brightness stays up while a unit boots.
@@ -231,7 +233,7 @@ example when registration failed or in a module's own unit test.
 | Glareshield MASTER WARN / CAUT / AUTOLAND / ATC lamps | always | FWS 1/2: DC ESS or DC 2 |
 | Sidestick priority lamps | always | CAPT AC 1, F/O AC 2 |
 | ELEC / EMER ELEC PWR panel lamps | any stock bus ≥ 18 V | per legend (spec 4.2) |
-| flyPad tablet charging and STATES page | stock battery/GPU/APU/generator switches | any AC main bus (`ac_main_powered`) |
+| flyPad tablet charging and Presets page | stock battery/GPU/APU/generator switches | any AC main bus (`ac_main_powered`) |
 | flyPad checklist "BATTERIES OFF" | stock `battery_on` | the four native BAT pbs |
 | flyPad / ISCS ground power, presets, APU quick start | `toggle_gpu_request`, stock quick start | native GPU connect, native presets, APU MASTER + native START |
 | FCU / EFIS integral lighting, ELEC annunciators | `avionics_power_on` | FCU / EFIS / lamp bus (above); stock flood and panel lighting follow the slaved stock bus (= native DC) |
@@ -277,22 +279,23 @@ removes the GPU. The GPU disconnects when airborne or above 1 m/s ground speed.
 
 ## Published names
 
-See `tools/elec_system_contract.py`, 157 datarefs and 10 commands. Prefix `a380x/xp12/elec/`
+See `tools/elec_system_contract.py`, 168 datarefs and 13 commands. Prefix `a380x/xp12/elec/`
 unless shown otherwise.
 
 * `bus/<ac1…dc_gnd_svc>_powered|_volts` and `contactor/<id>` (`3XB_1`, `10KA_5KA`, …).
 * `gen/{potential,freq,load_pct,line_closed}[4]`, `drive/connected[4]`,
   `apu_gen/{potential,freq,load_pct}[2]`, `ext/{potential,freq}`,
-  `emer_gen/{potential,load_pct}`, `rat/stow_ratio` and `stat_inv/{potential,freq}`.
+  `emer_gen/{potential,load_pct}`, `rat/{stow_ratio,state,rpm,rotor_deg,pitch_deg,blur_ratio,can_stow}` and `stat_inv/{potential,freq}`.
 * `bat/{potential,current,charge_ah(w)}[4]` in order BAT 1, BAT 2, ESS, APU; `bat/selector` (w)
   and `bat/display_volts`.
 * `tr/{potential,current}[4]` in order TR 1, TR 2, TR ESS, TR APU.
 * `emer/{active,tefo,config}` and `galley_shed`.
 * `du/<capt_pfd…fo_oit>_state` (0 off, 1 boot, 2 self-test, 3 on, 4 standby) and
   `du/isis_powered`.
-* `spawn_mode`, `settings/default_spawn` (w), `settings/du_selftest_s` (w), `network_active`
+* `spawn_mode`, `settings/default_spawn` (w), `settings/du_selftest_s` (w; set again when the flyPad's
+  `CONFIG_SELF_TEST_TIME` changes), `network_active`
   and `ac_main_powered`.
-* `fail/{tr1,tr2,tr_ess,tr_apu,stat_inv,ac_bus1-4,dc_bus1,dc_bus2,dc_ess_bus,ext1-4,galley}`
+* `fail/{tr1,tr2,tr_ess,tr_apu,stat_inv,ac_bus1-4,dc_bus1,dc_bus2,dc_ess_bus,ext1-4,galley,ac_ess_bus,ac_emer_bus}`
   (w).
 * `preset/{active,step,step_count,step_name(data),expedited(w),done}`.
 * `a380x/xp12/apu/{master_on,start_on,avail,flap_open_ratio,ecb_powered}`, and

@@ -43,6 +43,15 @@ typedef struct {
 /* 1: speeds computed (ok says whether the runway suffices); 0: invalid input. */
 int a380x_toperf_compute(const A380XToIn *in, A380XToOut *out);
 
+/* Reduced thrust (FLEX, FAA AC 25-13): the highest assumed temperature, whole degC, at which the aircraft still has
+ *   - the runway (required_m <= rwy_length_m, FLAPS of *out),
+ *   - the second-segment gradient of a four-engined aircraft with one engine out, 3.0 % (25.121(b)),
+ *   - at least 75 % of the full take-off thrust.
+ * thrust_ratio(ctx, degC): thrust at that FLEX temperature / full take-off thrust of the day, NAN when it has none.
+ * 0: no FLEX (TOGA). Otherwise *out gets the V speeds and required_m of the reduced thrust; VMCA / VMCG stay those of
+ * full thrust (TOGA may be selected at any time). */
+int a380x_toperf_flex(const A380XToIn *in, A380XToOut *out, double (*thrust_ratio)(void *ctx, int flex_c), void *ctx);
+
 #ifdef __cplusplus
 }
 #endif

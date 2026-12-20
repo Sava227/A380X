@@ -952,7 +952,7 @@ Let:
 | 12 | `CONSTRAINTS` | T==DISCO ∨ ¬isConstraintRevisionAllowed(L) | → `fms/<cat>/f-pln-vert-rev/alt` |
 | 13 | `(N/A) CMS` | always | (`.../vert-rev/cms`) |
 | 14 | `STEP ALTs` | A ∨ ¬dbFix ∨ T==DISCO | → `fms/<cat>/f-pln-vert-rev/step-alts` |
-| 15 | `(N/A) WIND` | always | (WIND CLB/CRZ/DES by segment) |
+| 15 | `(N/A) WIND` | always; [PORT] `WIND`, disabled for A | (WIND CLB/CRZ/DES by segment) [PORT] → `fms/<cat>/wind/clb`, `/crz`, `/des` |
 
 HOLD action (`REV:112–147`). If `L` is not already HX:
 

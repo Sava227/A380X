@@ -1,117 +1,107 @@
-"""Web EFB page: JS logic on real native frames, page -> native verb contract, offline packaging.
-
-The JS checks use macOS JavaScriptCore (`jsc`, as the SD bundle tests do) and frames produced by the
-production adapter (native/avionics/test_efb_adapter.c --frame); both steps are skipped, not faked,
-when clang, the X-Plane SDK headers or jsc are missing.
-"""
+"""The tablet page (FlyByWire's A380X flyPad with our X-Plane bridge): offline package, and that every action the page
+can send is one the plugin knows. The page itself runs against the plugin code in tools/efb_session.m (build.py does
+that with tools/efb_page_check.script)."""
 import hashlib
-import json
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
-from package_xp_kit_cockpit import EFB_FONTS, NINE_VIEWS, SEVEN_VIEWS, package_efb
+import package_xp_kit_cockpit as kit
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / 'native/avionics'
-PAGE = NATIVE / 'xp-kit-efb'
-SDK = ROOT / 'build/sdk/SDK/CHeaders/XPLM'
-JSC = Path('/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc')
-VIEWS = ('home', 'ofp', 'ground/doors', 'ground/services', 'ground/push', 'loading/payload', 'loading/fuel',
-         'loading/wb', 'cabin', 'flight/perf', 'flight/nav', 'flight/comms', 'ops/checklists', 'ops/presets',
-         'failures', 'aircraft', 'announce/pilot', 'announce/purser', 'announce/ground', 'settings/general',
-         'settings/sounds')
-LOCAL_VERBS = {'~clock', '~doormode', '~filter', '~kp', 'openchecklist'}
-
-
-def native_verbs():
-    source = (NATIVE / 'a380x_efb_web.inc').read_text()
-    body = source[source.index('static int efb_execute('):source.index('void a380x_efb_web_action(')]
-    announce = (NATIVE / 'a380x_efb_announce.inc').read_text()   # pa / pastop / purser (efb_ann_action)
-    return set(re.findall(r'!strcmp\(v, "([a-z_]+)"\)', body)) | set(re.findall(r'!strcmp\(a->verb, "([a-z_]+)"\)', announce))
-
-
-def build_frames(directory):
-    clang = shutil.which('clang')
-    if not clang or not (SDK / 'XPLMDataAccess.h').is_file():
-        raise unittest.SkipTest('clang or X-Plane SDK headers unavailable')
-    binary = Path(directory) / 'test_efb_adapter'
-    subprocess.run([clang, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations', '-DAPL=1',
-                    '-I', str(SDK), str(NATIVE / 'test_efb_adapter.c'), str(NATIVE / 'a380x_avionics_core.c'),
-                    str(NATIVE / 'a380x_efb_core.c'), '-lm', '-o', str(binary)], check=True, capture_output=True)
-    frames = {view: json.loads(subprocess.check_output([str(binary), '--frame', *view.split('/')], text=True))
-              for view in VIEWS}
-    path = Path(directory) / 'frames.json'
-    path.write_text(json.dumps(frames))
-    return path, frames
-
-
-class PageOnNativeFrames(unittest.TestCase):
-    def setUp(self):
-        if not JSC.exists():
-            self.skipTest('JavaScriptCore shell not available')
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.frames_path, self.frames = build_frames(self.temporary.name)
-
-    def run_check(self):
-        result = subprocess.run([str(JSC), str(ROOT / 'tools/efb_page_check.js'), '--', str(PAGE / 'efb.js'),
-                                 str(self.frames_path)], capture_output=True, text=True, timeout=120)
-        return result.stdout + result.stderr
-
-    def test_every_section_renders_and_behaves(self):
-        output = self.run_check()
-        self.assertIn('EFB PAGE OK %d views' % len(VIEWS), output, output)
-
-    def test_page_verbs_are_native_verbs(self):
-        output = self.run_check()
-        rendered = set(next(line for line in output.splitlines() if line.startswith('VERBS ')).split()[1:])
-        script = (PAGE / 'efb.js').read_text()
-        keypad = set(re.findall(r"action: '([a-z_]+)", script))
-        posted = (rendered - LOCAL_VERBS) | keypad | {'slide', 'cl_group'}
-        self.assertTrue(posted <= native_verbs(), sorted(posted - native_verbs()))
-        self.assertTrue({'pax', 'cargo', 'radio', 'fuel', 'tod', 'cabin'} <= keypad)
-
-    def test_frames_are_small_and_never_carry_nan(self):
-        for view, frame in self.frames.items():
-            text = json.dumps(frame)
-            self.assertLess(len(text), 16384, view)
-            self.assertNotIn('NaN', text)
-            self.assertEqual(frame['ui']['section'], view.split('/')[0])
+PAGE = NATIVE / 'xp-kit-flypad'
 
 
 class OfflinePackage(unittest.TestCase):
-    def test_package_is_self_contained_and_offline(self):
-        with tempfile.TemporaryDirectory() as directory:
-            digest = package_efb(directory)
-            html = (Path(directory) / 'efb.html').read_text()
-            self.assertEqual(hashlib.sha256(html.encode()).hexdigest(), digest)
-            self.assertNotIn('/*EFB_CSS*/', html)
-            self.assertNotIn('/*EFB_JS*/', html)
-            self.assertIn("connect-src 'none'", html)
-            self.assertEqual(html.count('<script>'), 1)
-            self.assertIn('window.__a380Efb', html.replace('global.__a380Efb', 'window.__a380Efb'))
-            for name in EFB_FONTS:
-                self.assertEqual((Path(directory) / 'Fonts/efb' / name).read_bytes(),
-                                 (PAGE / 'Fonts/efb' / name).read_bytes())
-            for url in re.findall(r'url\(([^)]*)\)', html):
-                self.assertTrue(url.startswith('Fonts/efb/'), url)
-                self.assertTrue((Path(directory) / url).is_file(), url)
-            self.assertNotRegex(html, r'https?://(?!scripts\.sil\.org)')
-            license = (Path(directory) / 'Fonts/efb/OFL.txt').read_text()
-            self.assertEqual(license.count('SIL OPEN FONT LICENSE Version 1.1'), 2)
-            self.assertIn('The Manrope Project Authors', license)
-            self.assertIn('The JetBrains Mono Project Authors', license)
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.folder = Path(self.temporary.name)
+
+    def test_package_is_complete_and_offline(self):
+        digest = kit.package_efb(self.folder)
+        html = (self.folder / 'efb.html').read_text()
+        self.assertEqual(hashlib.sha256(html.encode()).hexdigest(), digest)
+        for name, source in kit.EFB_FILES.items():
+            self.assertEqual((self.folder / name).read_bytes(), (PAGE / source).read_bytes(), name)
+        self.assertEqual(html.count(kit.EFB_POLICY), 1)
+        self.assertNotIn('/*FLYPAD_', html)
+        self.assertEqual(html.count('</script'), 1)
+        self.assertNotIn('<!--', html)
+        self.assertNotRegex(html, r'<(?:script|link|iframe|img)[^>]*(?:src|href)="https?:')
+        css = html[html.index('<style>'):html.index('</style>')]
+        fonts = set(re.findall(r'url\("?(Fonts/[^")]+)', css))
+        self.assertEqual(fonts, {'Fonts/efb/' + name for name in kit.EFB_FONTS if name.endswith('.ttf')})
+        for url in re.findall(r'url\("?([^")]{1,60})', css):
+            self.assertTrue(url.startswith(('Fonts/efb/', 'data:')), url)
+
+    def test_licences(self):
+        kit.package_efb(self.folder)
+        notice = (self.folder / 'flypad-notice.txt').read_text()
+        for text in ('FlyByWire Simulations', 'GNU General Public License', 'github.com/Sava227/A380X', 'not\nan official'):
+            self.assertIn(text, notice)
+        self.assertIn(re.search(r"FBW_REVISION = '([0-9a-f]{40})'", (PAGE / 'build.mjs').read_text())[1], notice)
+        self.assertEqual((self.folder / 'Fonts/efb/OFL.txt').read_text().count('SIL OPEN FONT LICENSE Version 1.1'), 1)
+        libraries = (self.folder / 'flypad-licenses.txt').read_text()
+        for name in ('react 17', 'redux 4', '@microsoft/msfs-sdk 2', 'lodash 4'):
+            self.assertIn('\n' + name, libraries)
+        licences = set(re.findall(r'^\S+ \d\S* \(([^)]+)\)$', libraries, re.M))
+        self.assertTrue(licences and licences <= {'MIT', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', 'GPL-3.0', '0BSD', 'Apache-2.0'}, licences)
+
+    def test_a_page_older_than_its_sources_is_refused(self):
+        copy = self.folder / 'copy'
+        shutil.copytree(PAGE, copy)
+        with mock.patch.object(kit, 'EFB_SOURCE', copy):
+            kit.package_efb(self.folder / 'good')
+            with (copy / 'src/vars.ts').open('a') as changed:
+                changed.write('\n')
+            with self.assertRaisesRegex(ValueError, 'built again.*src/vars.ts'):
+                kit.package_efb(self.folder / 'bad')
 
     def test_view_contract(self):
-        self.assertEqual(NINE_VIEWS, [*SEVEN_VIEWS, 'captain_efb', 'first_officer_efb'])
+        self.assertEqual(kit.NINE_VIEWS, [*kit.SEVEN_VIEWS, 'captain_efb', 'first_officer_efb'])
         source = (NATIVE / 'a380x_xpkit_shared.h').read_text()
-        self.assertIn('#define XPKIT_VIEWS 9', source)
-        self.assertIn('#define XPKIT_EFB_W 1440', source)
-        self.assertIn('#define XPKIT_EFB_H 1000', source)
+        for line in ('#define XPKIT_VIEWS 9', '#define XPKIT_EFB_W 1440', '#define XPKIT_EFB_H 1000'):
+            self.assertIn(line, source)
+
+
+class Actions(unittest.TestCase):
+    """The page names its actions in plain text ('fp board 1', 'slide M1L 1'); the plugin refuses an unknown one, and the
+    pilot would see nothing happen."""
+    @staticmethod
+    def plugin():
+        web = (NATIVE / 'a380x_efb_web.inc').read_text()
+        pad = (NATIVE / 'a380x_efb_flypad.inc').read_text()
+        verbs = web[web.index('static int efb_execute('):web.index('void a380x_efb_web_action(')] + pad
+        announce = (NATIVE / 'a380x_efb_announce.inc').read_text()
+        known = set(re.findall(r'!strcmp\(v, "([a-z_]+)"\)', verbs)) | set(re.findall(r'!strcmp\(a->verb, "([a-z_]+)"\)', announce))
+        variables = set(re.findall(r'!strcmp\(name, "([a-z0-9]+)"\)', pad)) | set(
+            re.findall(r'"(svc[a-z]+)"', pad))
+        return known, variables
+
+    def test_every_action_of_the_page_is_known(self):
+        known, variables = self.plugin()
+        self.assertTrue({'fp', 'seat', 'hold', 'store', 'slide', 'fail'} <= known)
+        self.assertTrue({'fuel', 'board', 'svcjet', 'pushhdg'} <= variables)
+        texts = {path.relative_to(PAGE).as_posix(): path.read_text()
+                 for folder in ('src', 'patches') for path in (PAGE / folder).rglob('*')
+                 if path.suffix in ('.ts', '.tsx', '.mjs')}
+        used, sent = set(), set()
+        for name, text in texts.items():
+            for variable, more in re.findall(r"""['"`]fp ([a-z0-9]+)( |\$|['"`])""", text):
+                # `fp door${open ? 'close' : 'open'} n`: one of the plugin's begins with it
+                self.assertTrue(any(v.startswith(variable) for v in variables) if more == '$' else variable in variables,
+                                (name, variable))
+                used.add(variable)
+            for verb in re.findall(r"""\b(?:post|act)\(\s*['"`]([a-z_]+)(?= |\$|['"`])""", text):
+                self.assertIn(verb, known, name)
+                sent.add(verb)
+        self.assertTrue({'fuel', 'refuel', 'board', 'screen', 'storerev'} <= used, used)
+        self.assertTrue({'fp', 'store', 'blob', 'service'} <= sent, sent)
 
 
 if __name__ == '__main__':

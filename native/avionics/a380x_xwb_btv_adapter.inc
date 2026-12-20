@@ -288,7 +288,13 @@ static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int autob
         /* state for the ND */
         btva.on_ground = x.main_gnd; btva.v = x.gs;
         if (b->rwy) xwb_rwy_sd(b->rwy, x.lat, x.lon, &btva.s, &d);
-        if (b->say) afs_log("BTV callout: %s", btva_say_text[b->say]);
+        if (b->say) {   /* a callout repeats every 2 s while its condition lasts: one line per change and per 30 s */
+            static int last; static double at;
+            if (b->say != last || btva.now - at > 30.0 || btva.now < at) {
+                afs_log("BTV callout: %s", btva_say_text[b->say]);
+                last = b->say; at = btva.now;
+            }
+        }
         if (strcmp(b->msg, btva.last_msg)) { snprintf(btva.last_msg, sizeof(btva.last_msg), "%s", b->msg); if (b->msg[0]) afs_log("BTV: %s", b->msg); }
         if (b->mode == XWB_DONE && btva.last_mode != XWB_DONE) {
             ++btva.clear_generation;   /* the OANS pages drop their selection (FBW clearBtvData) */

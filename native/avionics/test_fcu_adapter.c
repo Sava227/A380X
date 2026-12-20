@@ -21,7 +21,7 @@ typedef struct {
     XPLMGetDatai_f read_i; XPLMGetDataf_f read_f; void *read_refcon;
 } MockRef;
 typedef struct { char name[180]; XPLMCommandCallback_f callback; void *refcon; int active; } MockCommand;
-static MockRef mock_refs[200];
+static MockRef mock_refs[400];
 static MockCommand mock_commands[100];
 static int ref_count,command_count,registrations,registration_fail=-1,command_once_count;
 static float mock_clock;
@@ -44,7 +44,7 @@ static MockRef *new_ref(const char *name) {
     }
     if(strstr(name,"avionics_power"))p->value=1;
     if(strstr(name,"true_airspeed"))p->value=150;
-    if(strstr(name,"acf_Vne"))p->value=340;
+    if(strstr(name,"acf_Vno"))p->value=340;
     if(strstr(name,"m_total"))p->value=400000;
     if(strstr(name,"pressure_altitude"))p->value=10020.125;
     if(strstr(name,"g_nrml"))p->value=1;
@@ -208,7 +208,23 @@ static void test_glareshield_lighting(void) {
     assert(fabsf(r(panel)->array_f[2]-1.0f)<.001f);
     XPLMCommandOnce(lighting[3].down);
     assert(fabsf(r(panel)->array_f[2]-.95f)<.001f);
-    lighting_shutdown();
+    {   /* legends: the glareshield by its INTEG knob, the other panels by the pedestal INTEG LT, none without power */
+        XPLMDataRef glare=lighting_legend_handles[LEGEND_GLARESHIELD],rest=lighting_legend_handles[LEGEND_PANEL];
+        assert(XPLMGetDataf(rest)==1.0f);           /* the pedestal knob is not registered yet */
+        MockRef *integ=new_ref("a380x/xp12/cockpit/pedestal_panel_lt");
+        integ->value=.25;
+        assert(XPLMGetDataf(glare)==1.0f&&fabsf(XPLMGetDataf(rest)-.25f)<.001f);
+        XPLMCommandOnce(lighting[1].down);
+        assert(fabsf(XPLMGetDataf(glare)-.95f)<.001f&&fabsf(XPLMGetDataf(rest)-.25f)<.001f);
+        a380x_power.available=1;a380x_power.bus=0;
+        assert(XPLMGetDataf(glare)==0.0f&&XPLMGetDataf(rest)==0.0f);
+        assert(fabsf(XPLMGetDataf(lighting[1].handle)-.95f)<.001f);      /* the knob itself keeps its position */
+        a380x_power.bus=A380X_ELN_BIT(A380X_ELN_DC_ESS);
+        assert(fabsf(XPLMGetDataf(glare)-.95f)<.001f&&fabsf(XPLMGetDataf(rest)-.25f)<.001f);
+        memset(&a380x_power,0,sizeof(a380x_power));
+        lighting_shutdown();
+        assert(!r(glare)->registered&&!r(rest)->registered);
+    }
     for(i=0;i<ARRAY_LEN(lighting);++i) assert(!r(handles[i])->registered);
 }
 

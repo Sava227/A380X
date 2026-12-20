@@ -3,12 +3,15 @@
 
 Testers found the flood and dome lights dead (2026-12-15): the glareshield FLOOD knobs only fed Plane Maker's 3-D
 spot lights, and the overhead STORM, READING LT and CONSOLE & FLOOR LT controls drove nothing. This object holds
-parameterised spill lights (LIGHT_PARAM airplane_generic_pm, as Laminar's A330 cockpit) on generic lights 4-10,
+parameterised spill lights (LIGHT_PARAM airplane_generic_pm, as Laminar's A330 cockpit) on generic lights 4-12,
 which A380XAvionics sets from the controls (a380x_elec_adapter.inc eln_ext_lights):
     4 / 5   CAPT / F/O main panel flood   FLOOD knob (glareshield underside), STORM = full
     6       dome                           STORM (the cockpit model has no DOME switch)
     7 / 8   CAPT / F/O reading light      READING LT knob
     9 / 10  CAPT / F/O console and floor  CONSOLE & FLOOR LT: OFF / DIM / BRT
+    11      pedestal flood                 PEDESTAL FLOOD LT (pedestal), STORM = full
+    12      ambient                        AMBIENT LT (pedestal)
+The pedestal's MAIN PNL FLOOD LT raises 4 and 5 together.
 
 Positions are in the frame of objects/interior/cockpit-controls/a380x_cockpit_controls.obj (attached with psi 180 at
 z 115.108 ft; +x = captain side, +z = forward, floor y 1.96, ceiling y 3.9, display faces z 32.9), measured from the
@@ -36,6 +39,8 @@ LIGHTS = [
     ("F/O reading light", 8, (-0.55, 3.62, 31.90), ("at", (-0.55, 2.47, 32.45)), 22, 40, READING),
     ("CAPT console and floor", 9, (0.92, 2.35, 32.15), ("dir", (0.0, -1.0, 0.0)), 75, 5, WARM),
     ("F/O console and floor", 10, (-0.92, 2.35, 32.15), ("dir", (0.0, -1.0, 0.0)), 75, 5, WARM),
+    ("pedestal flood", 11, (0.0, 3.50, 32.10), ("at", (0.0, 2.40, 32.30)), 24, 60, WARM),
+    ("ambient", 12, (0.0, 3.86, 31.90), ("dir", (0.0, -1.0, 0.0)), 85, 40, WARM),
 ]
 
 
@@ -53,7 +58,7 @@ def direction(pos, aim):
 
 def build() -> str:
     out = ["I", "800", "OBJ", "", "POINT_COUNTS\t0\t0\t0\t0", "",
-           "# cockpit spill lights: tools/cockpit_lights.py (generic lights 4-10, A380XAvionics eln_ext_lights)"]
+           "# cockpit spill lights: tools/cockpit_lights.py (generic lights 4-12, A380XAvionics eln_ext_lights)"]
     for name, index, pos, aim, half, cd, rgb in LIGHTS:
         d = direction(pos, aim)
         out.append(f"# {name}")

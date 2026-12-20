@@ -5,13 +5,14 @@
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fmt::Write as _;
 
-use msfs_host::{NamedVars, World};
+use msfs_host::{CommBusMessage, NamedVars, World};
 use xplm_sys::*;
 
 pub const MSG_LVARS_DELTA: c_int = 0x0A38_0F01;
 pub const MSG_LVAR_SET: c_int = 0x0A38_0F02;
 pub const MSG_EVENT: c_int = 0x0A38_0F03;
 pub const MSG_LVAR_GET: c_int = 0x0A38_0F04;
+pub const MSG_COMMBUS: c_int = 0x0A38_0F05;
 
 /// Ownership bits (a380x_wasm_link.h), by config.json name.
 pub const OWNS: [(&str, u32); 14] = [
@@ -30,6 +31,26 @@ pub const OWNS: [(&str, u32); 14] = [
     ("adirs", 1 << 12),
     ("pitch_trim", 1 << 13),
 ];
+
+/// What is left of `owns` when a gauge has stopped. Every system needs FlyByWire's systems and extra backend; the laws,
+/// the spoilers, the trim and the displays' words come from fbw.wasm too, the fuel burn and the thrust from the FADEC.
+/// The rest goes on without them: a stopped fbw.wasm must not take the hydraulics away in flight.
+pub fn still_owned(owns: u32, alive: impl Fn(&str) -> bool) -> u32 {
+    const NEEDS_FBW: [&str; 6] = ["flight_controls", "displays", "engines", "autopilot", "spoilers", "pitch_trim"];
+    const NEEDS_FADEC: [&str; 2] = ["engines", "fuel"];
+    let without = |names: &[&str]| names.iter().fold(0, |m, n| m | owns_bit(n));
+    if !alive("systems") || !alive("Gauge_Extra_Backend") {
+        return 0;
+    }
+    let mut left = owns;
+    if !alive("fbw") {
+        left &= !without(&NEEDS_FBW);
+    }
+    if !alive("Gauge_Fadec") {
+        left &= !without(&NEEDS_FADEC);
+    }
+    left
+}
 
 pub fn owns_bit(name: &str) -> u32 {
     OWNS.iter().find(|(n, _)| *n == name).map_or(0, |(_, b)| *b)
@@ -69,6 +90,14 @@ struct Get {
     value: f64,
 }
 
+#[repr(C)]
+struct CommBus {
+    size: u32,
+    len: u32,
+    name: *const c_char,
+    data: *const c_char,
+}
+
 /// "NAME=value\n" lines of every L:var changed after `since`; value as Rust's shortest exact decimal.
 pub fn delta_text(vars: &NamedVars, since: u64) -> (String, u64) {
     let (changed, rev) = vars.changed_since(since);
@@ -91,9 +120,9 @@ fn name_of(p: *const c_char) -> Option<String> {
 }
 
 /// Handle one link message; false when it isn't one.
-pub fn handle(msg: c_int, param: *mut c_void, vars: &NamedVars, _world: &World, shared: &crate::shared::Shared) -> bool {
+pub fn handle(msg: c_int, param: *mut c_void, vars: &NamedVars, world: &World, shared: &crate::shared::Shared) -> bool {
     if param.is_null() {
-        return matches!(msg, MSG_LVARS_DELTA | MSG_LVAR_SET | MSG_EVENT | MSG_LVAR_GET);
+        return matches!(msg, MSG_LVARS_DELTA | MSG_LVAR_SET | MSG_EVENT | MSG_LVAR_GET | MSG_COMMBUS);
     }
     match msg {
         MSG_LVARS_DELTA => {
@@ -150,6 +179,18 @@ pub fn handle(msg: c_int, param: *mut c_void, vars: &NamedVars, _world: &World, 
                         g.found = 1;
                     }
                     None => g.found = 0,
+                }
+            }
+            true
+        }
+        MSG_COMMBUS => {
+            // SAFETY: as above.
+            let c = unsafe { &*(param as *const CommBus) };
+            if c.size as usize == std::mem::size_of::<CommBus>() && !c.data.is_null() && (1..=65536).contains(&c.len) {
+                if let Some(event) = name_of(c.name) {
+                    // SAFETY: data holds len bytes (its final NUL counted: FlyByWire's C++ listeners ask for it).
+                    let data = unsafe { std::slice::from_raw_parts(c.data as *const u8, c.len as usize) }.to_vec();
+                    world.post_commbus(CommBusMessage { event, data, from: 0, self_call: false, to_wasm: true, to_js: false });
                 }
             }
             true

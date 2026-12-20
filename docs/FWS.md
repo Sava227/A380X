@@ -15,7 +15,7 @@ PENDING), the MASTER WARN / CAUT lights and their aurals, and the engine attenti
 | X-Plane boundary | `a380x_fws_adapter.inc` | inputs, ECP / master pb taps, EWD + glareshield outputs | this file |
 | WD renderer | `a380x_ewd_wd.inc` | `FormattedFwcText`, `WdMemos`, `WdLimitations`, `EclLine` | `docs/EWD_DEVELOPMENT.md` |
 
-## Cycle (each flight loop, while the EWD display unit is powered)
+## Cycle (each flight loop, while DC ESS or DC 2 supplies an FWS)
 
 1. ECP keys are sampled (`fws_ecl_buttons`).
 2. Signals update from `FwsInputs` (flight phase, memos, alert conditions, sensed items).
@@ -33,9 +33,13 @@ PENDING), the MASTER WARN / CAUT lights and their aurals, and the engine attenti
   gear, FCU guidance (AP / FD / A/THR, FMA), native FMS, and stock X-Plane datarefs (engines, fuel,
   hydraulics, bleed, pressurization, doors, lights, transponder, failures) - field by field in
   `docs/FWS_SIGNALS.md`. TLA uses the calibrated lever detents (`ewd_lever_tla`).
-* ECP keys: pass-through taps on `a380x/xp12/ecam/sd/{clear_left, clear_right, recall, checklist,
-  check_left, check_right, up, down, abnormal_procedures, to_config}`; the SD module's own placeholder
-  checklist / alert list is disabled while the FWS runs.
+* ECP keys: pass-through taps on `a380x/xp12/ecam/sd/{clear_left, clear_right, recall, recall_last, emergency_cancel,
+  checklist, check_left, check_right, up, down, abnormal_procedures, to_config}`; the SD module's own placeholder
+  checklist / alert list is disabled while the FWS runs. X-Plane calls the newest "before" handler first and stops at
+  the first one that returns 0: the key animation and the SD are registered after the FWS, so both must return 1.
+* SD pages (`sda_fws_pages`, FBW `FwsSystemDisplayLogic`): the page of the first failure, STATUS after the last title is
+  cleared, else the automatic page of the flight phase, until a page key selects another one.
+* Supply: FWS 1 from DC ESS, FWS 2 from DC 2, as in FBW. They start when the EWD is lit and then run without it.
 * MASTER WARN / CAUT: taps on `a380x/xp12/glareshield/master_{warning,caution}_{left,right}`; the
   glareshield lamps follow the FWS outputs (non-cancellable warnings stay lit).
 * AP / A/THR instinctive disconnect: taps on `a380x/xp12/fcu/ap_disconnect`, `athr_disconnect`.
@@ -44,11 +48,11 @@ PENDING), the MASTER WARN / CAUT lights and their aurals, and the engine attenti
 
 * Activated abnormal NON-sensed procedures use FBW's default item vectors (all shown, none checked,
   all active), level 1, no SD page, no inhibition and no monitor delay.
-* No CPIOM / FWS self-test delay: the FWS starts when the EWD display unit is powered.
+* No CPIOM / FWS self-test delay: the FWS starts when the EWD is lit, or 60 s after its supply without one.
 * ECL deferred auto display: take-off power = any TLA >= 35 degrees.
-* EMER CANC is not routed (FBW does not route it to the ECL either); aurals are the existing
-  glareshield tones on light onset, not FBW's continuous CRC / single chime samples.
-* Not yet connected: SD STATUS page contents and the SD automatic failure page (SFAIL is computed).
+* EMER CANC (not in FBW) silences every aural and puts both master lights out; the title stays. RCL LAST acts as RCL.
+* 93 alerts follow a failure of `docs/FAILURES.md` directly (`a380x_fws_failures.inc`). FBW defines no logic for 33 of
+  them: their level, phases and SD page are ours.
 
 ## Tests
 

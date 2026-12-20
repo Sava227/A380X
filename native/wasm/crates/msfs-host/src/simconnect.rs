@@ -450,8 +450,16 @@ pub fn simvar_base(name: &str) -> &str {
     }
 }
 
-fn encode_value(b: &mut Vec<u8>, d: &Datum, v: f64, _sim: &mut dyn SimBackend) {
+fn encode_value(b: &mut Vec<u8>, d: &Datum, v: f64, sim: &mut dyn SimBackend) {
     match d.ty {
+        // XYZ of "STRUCT BODY ROTATION VELOCITY" / "ACCELERATION": the three simvars with the same meaning, rad/s.
+        16 if d.name.starts_with("STRUCT BODY ROTATION ") => {
+            let what = &d.name["STRUCT BODY ROTATION ".len()..];
+            for axis in ["X", "Y", "Z"] {
+                let w = sim.get(&format!("ROTATION {what} BODY {axis}"), "", 0);
+                b.extend_from_slice(&w.to_le_bytes());
+            }
+        }
         1 => b.extend_from_slice(&(v as i32).to_le_bytes()),
         2 => b.extend_from_slice(&(v as i64).to_le_bytes()),
         3 => b.extend_from_slice(&(v as f32).to_le_bytes()),

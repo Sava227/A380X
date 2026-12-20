@@ -34,6 +34,24 @@ static int voice_priority(int s)
 
 int aurals_is_voice(AurSample s) { return s >= AUR_RA_2500 && s <= AUR_TERRAIN_AHEAD; }
 
+unsigned aurals_ra_off(const char *pins)
+{
+    /* FBW AutoCallOuts.ts, A380XRadioAutoCallOutFlags. 2500 has a pin for each of its two wordings (0 and 1); pin 5
+     * would make 500 depend on the glideslope and has no switch on the flyPad. */
+    static const unsigned pin[AUR_RA_COUNT] = {
+        3u << 0, 1u << 2, 1u << 3, 1u << 4, 1u << 6, 1u << 7, 1u << 8, 1u << 9, 1u << 10, 1u << 11,
+        1u << 12, 1u << 13, 1u << 14, 1u << 15, 1u << 16, 1u << 17, 1u << 18, 1u << 19};
+    unsigned off = 0;
+    unsigned long on;
+    char *end;
+    int i;
+    if (*pins < '0' || *pins > '9') return 0;
+    on = strtoul(pins, &end, 10);
+    if (*end) return 0;
+    for (i = 0; i < AUR_RA_COUNT; ++i) if (!(on & pin[i])) off |= 1u << i;
+    return off;
+}
+
 void aurals_init(Aurals *a)
 {
     memset(a, 0, sizeof(*a));
@@ -93,8 +111,10 @@ static void radio_altitude_callouts(Aurals *a, const AurInputs *in, int ra_ok, d
         else if (ra_ok && a->ra_armed[i] && ra <= t) {
             a->ra_armed[i] = 0;
             /* Several thresholds crossed in one step: only the lowest is called. RETARD replaces the
-             * numeric callouts below its height for the rest of the approach. */
-            if (descending && !in->on_ground && !(a->retard_called && t <= retard_height)) fire = i;
+             * numeric callouts below its height for the rest of the approach. A height switched off on
+             * the flyPad is passed silently (FBW LegacyGpws.ts). */
+            if (descending && !in->on_ground && !(a->retard_called && t <= retard_height) &&
+                !(in->ra_off & 1u << i)) fire = i;
         }
     }
     if (fire >= 0 && !silent) request_voice(a, AUR_RA_2500 + fire, out);

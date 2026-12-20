@@ -11,8 +11,10 @@
 //!  - config.json "shadow": false (the default since 2026-12-01): FlyByWire's flight laws fly the aircraft
 //!    (fctl.rs: stick -> fbw.wasm -> systems.wasm -> surfaces, through X-Plane's artificial-stability channel; the
 //!    A380XAvionics C law steps aside). "shadow": true: nothing is applied;
-//!  - config.json "owns": the other systems FlyByWire runs, published as a380x/wasm/owns (link.rs) while the four
-//!    backend gauges run; A380XAvionics' matching systems stand down. systems.lua (systems.rs) is the cockpit and
+//!  - config.json "owns": the systems FlyByWire runs, published as a380x/wasm/owns (link.rs) while the gauges each of
+//!    them needs run; A380XAvionics' matching systems stand down. Without "flight_controls" in the list
+//!    A380XAvionics' flight law moves the surfaces (docs/FLIGHT_CONTROLS.md) and FlyByWire keeps the hydraulics and
+//!    the rest. systems.lua (systems.rs) is the cockpit and
 //!    X-Plane side of each; simvars.lua writes reach X-Plane only for owned systems (sim.rs); MSFS's fuel system
 //!    is emulated (msfs-host fuel.rs) on the shared simulator store (docs/WASM_TAKEOVER_PLAN.md);
 //!  - start state: [LocalVars.0] of the package's flight file (config "start_flt", default runway.FLT), then
@@ -42,6 +44,11 @@ use msfs_host::fuel;
 use msfs_host::{GaugeHandle, LoadOptions, MsfsModule, NamedVars, NetPolicy, NullRender, World, panel};
 use xplm_sys::util::{self, log};
 use xplm_sys::*;
+
+/// Longest a module may run in one frame before it counts as hung and is ended for good. The time the host needs for its
+/// files counts too: with 250 ms one slow write of its flight recorder, while X-Plane loaded scenery, ended FlyByWire's
+/// module four to seven minutes into the flights of 2026-12-18 and 2026-12-19.
+const CALL_BUDGET: Duration = Duration::from_secs(5);
 
 struct Loaded {
     file: String,
@@ -202,6 +209,7 @@ fn frame(dt: f32) {
             let dt = dt.clamp(0.0, 0.25);
             let t0 = Instant::now();
             let mut running = 0;
+            let mut alive: BTreeSet<String> = BTreeSet::new();
             if let Some(sys) = p.systems.as_mut() {
                 sys.inputs(dt as f64);
             }
@@ -215,6 +223,7 @@ fn frame(dt: f32) {
                     let _ = l.module.draw(h, (0.0, 0.0), dt as f64);
                     if l.module.gauge_alive(h) {
                         running += 1;
+                        alive.insert(name.clone());
                     } else if l.reported_dead.insert(name.clone()) {
                         log(&format!("{}: gauge {name} stopped (see the messages above)", l.file));
                     }
@@ -222,7 +231,7 @@ fn frame(dt: f32) {
                 l.ms += t.elapsed().as_secs_f64() * 1e3;
             }
             if let Ok(mut s) = p.surfaces.lock() {
-                p.bridge.outputs(&mut s);
+                p.bridge.outputs(&mut s, alive.contains("fbw"));
             }
             // The simulator's side of this frame's sim events: the fuel system's, else systems.lua's.
             for e in p.shared.take_events() {
@@ -242,8 +251,8 @@ fn frame(dt: f32) {
             if let Some(sys) = p.systems.as_mut() {
                 sys.outputs(dt as f64);
             }
-            // Ownership follows what really runs: all four backend gauges alive (else the C systems take over).
-            let mask = if running >= 4 { p.owns_wanted } else { 0 };
+            // Ownership follows what really runs (else the C systems take over).
+            let mask = link::still_owned(p.owns_wanted, |g| alive.contains(g));
             let mask = if p.bridge.active() { mask | link::owns_bit("flight_controls") } else { mask & !link::owns_bit("flight_controls") };
             if mask != p.owns.get() {
                 let names: Vec<&str> = link::OWNS.iter().filter(|(_, b)| mask & b != 0).map(|(n, _)| *n).collect();
@@ -393,7 +402,7 @@ fn start() -> Result<Plugin, String> {
             cache_dir: Some(cache.clone()),
             net: NetPolicy::Disabled,
             inherit_stdio: false,
-            call_budget: Duration::from_millis(250),
+            call_budget: CALL_BUDGET,
             init_budget: Duration::from_secs(20),
             lvars: Some(lvars.clone()),
             world: Some(world.clone()),
@@ -450,6 +459,7 @@ fn start() -> Result<Plugin, String> {
             None
         }
     };
+    let flies = owns_wanted & link::owns_bit("flight_controls") != 0;
     let owns_wanted = if systems.is_some() { owns_wanted } else { 0 };
 
     let mut exports = lvars::Exports::default();
@@ -476,7 +486,7 @@ fn start() -> Result<Plugin, String> {
         modules.len(),
         modules.iter().map(|l| l.file.as_str()).collect::<Vec<_>>().join(", "),
         lvars.len(),
-        if shadow { "shadow (A380XAvionics flies)" } else { "FlyByWire flies once its systems write the surfaces" }
+        if flies { "FlyByWire flies once its systems write the surfaces" } else { "A380XAvionics flies" }
     ));
     Ok(Plugin {
         modules,
@@ -490,7 +500,7 @@ fn start() -> Result<Plugin, String> {
         requested,
         status,
         surfaces,
-        bridge: fctl::Bridge::new(!shadow),
+        bridge: fctl::Bridge::new(flies),
         toggle,
         owns_wanted,
         owns: link::Owns::register(0),

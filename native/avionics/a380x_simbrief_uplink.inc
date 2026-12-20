@@ -11,11 +11,16 @@
  *   and BLOCK fuel, and the winds (CLB / DES profiles, 4 CRZ levels per waypoint, SAT at CRZ FL, ALTN) through
  *   the WIND page draft. ZFW / ZFWCG stay crew entries (the aircraft's loaded weight, not the OFP estimate).
  * The flyPad "Load into FMS" (a380x_simbrief_post_uplink) offers the current OFP the same way, to ACTIVE.
+ *
+ * CPNY WIND REQUEST (INIT and WIND pages) fetches the latest OFP for its winds only: COMPANY WIND DATA RECEIVED
+ * WAITING FOR INSERTION when it is for the plan's FROM / TO, else RECEIVED COMPANY WIND DATA NOT VALID. INSERT*
+ * replaces the plan's winds; once airborne the climb winds stay (FBW PendingWindUplinkParser).
  */
 #include "a380x_simbrief_net.h"
 #include "a380x_mfd_page_init.h"   /* A380XMfdCpnyFplnHooks */
 
 static int sbu_req_plan = -1, sbu_available, sbu_fetching;
+static int sbu_wind_plan = -1, sbu_wind_ready, sbu_wind_fetching;   /* CPNY WIND REQUEST; one fetch at a time */
 
 static void sbu_msg(MfdMsgId id) { mfd_msg_add(&fmsa_fms.msgs, id, NULL, NULL, NULL, NULL, NULL); }
 
@@ -196,9 +201,11 @@ static void sbu_perf(int plan, const A380XOfp *o)
     }
 }
 
-/* CLB / DES profiles, CRZ levels per waypoint, SAT and ALTN wind (the WIND page draft, then inserted). */
-static int sbu_winds(int plan, const A380XOfp *o)
+/* CLB (clb = 0: the plan's own stay) / DES profiles, CRZ levels per waypoint, SAT and ALTN wind (the WIND page
+ * draft, then inserted). */
+static int sbu_winds(int plan, const A380XOfp *o, int clb)
 {
+    A380XFplnWindEntry keep[A380X_FPLN_WIND_LEVELS];
     A380XFlightPlans *fp = fmsa_fpln;
     const A380XFplnPlan *p = a380x_fpln_plan(fp, plan);
     A380XOfpWind w[A380X_FPLN_WIND_LEVELS], x;
@@ -207,8 +214,10 @@ static int sbu_winds(int plan, const A380XOfp *o)
     if (!p || !o->nfix) return 0;
     a380x_fpln_wind_draft_begin(fp, plan);
     if (!fp->wind_draft.active || fp->wind_draft.plan != plan) return 0;
+    memcpy(keep, fp->wind_draft.w.clb, sizeof keep);
     memset(&fp->wind_draft.w, 0, sizeof fp->wind_draft.w);
-    n = a380x_ofp_climb_winds(o, w, A380X_FPLN_WIND_LEVELS);
+    if (!clb) memcpy(fp->wind_draft.w.clb, keep, sizeof keep);
+    n = clb ? a380x_ofp_climb_winds(o, w, A380X_FPLN_WIND_LEVELS) : 0;
     for (i = 0; i < n; ++i) {
         fp->wind_draft.w.clb[i].valid = 1;
         fp->wind_draft.w.clb[i].alt_ft = w[i].alt_ft;
@@ -253,6 +262,14 @@ static int sbu_winds(int plan, const A380XOfp *o)
     return legs;
 }
 
+static void sbu_wind_clear(void)
+{
+    sbu_wind_plan = -1;
+    sbu_wind_ready = sbu_wind_fetching = 0;
+    mfd_msg_remove_id(&fmsa_fms.msgs, MFD_MSG_COM_WIND_RECEIVED);
+    mfd_msg_remove_id(&fmsa_fms.msgs, MFD_MSG_COM_WIND_RECEIVED_SEC);
+}
+
 static void sbu_insert(int plan)
 {
     const A380XOfp *o = a380x_simbrief_ofp();
@@ -281,10 +298,60 @@ static void sbu_insert(int plan)
     if (plan == A380X_PLAN_ACTIVE && a380x_fpln_has_tmpy(fmsa_fpln) && fmsa_fms.fpln.tmpy_insert)
         fmsa_fms.fpln.tmpy_insert(fmsa_fms.fpln.plans);
     sbu_perf(plan, o);
-    legs = sbu_winds(plan, o);
+    legs = sbu_winds(plan, o, 1);
+    if (sbu_wind_ready && sbu_wind_plan == plan) sbu_wind_clear();   /* its winds came with the F-PLN */
     sbu_log("A380X SimBrief: company F-PLN %s-%s inserted into plan %d: %d route items placed, %d left out, "
             "%d/%d step climbs, winds on %d waypoints\n", o->origin, o->dest, plan, placed, missed, steps, o->nsteps, legs);
 }
+
+/* ---- CPNY WIND REQUEST ------------------------------------------------------------------------------------- */
+/* The winds of an OFP fit a plan with the same city pair (the cruise winds then go by waypoint ident). */
+static int sbu_wind_fits(void)
+{
+    const A380XOfp *o = a380x_simbrief_ofp();
+    const A380XFplnPlan *p = fmsa_fpln && sbu_wind_plan >= 0 ? a380x_fpln_plan(fmsa_fpln, sbu_wind_plan) : NULL;
+    if (o && p && !strcmp(o->origin, p->pri.origin_icao) && !strcmp(o->dest, p->pri.dest_icao)) return 1;
+    sbu_log("A380X SimBrief: company winds %s-%s are not for the F-PLN %s-%s\n", o ? o->origin : "?", o ? o->dest : "?",
+            p ? p->pri.origin_icao : "?", p ? p->pri.dest_icao : "?");
+    sbu_wind_clear();
+    sbu_msg(MFD_MSG_RECEIVED_COM_WIND_NOT_VALID);
+    return 0;
+}
+static void sbu_wind_received(void)
+{
+    char sec[4];
+    mfd_msg_remove_id(&fmsa_fms.msgs, MFD_MSG_RECEIVED_COM_WIND_NOT_VALID);
+    if (!sbu_wind_fits()) return;
+    sbu_wind_ready = 1;
+    if (sbu_wind_plan < A380X_PLAN_SEC1) { sbu_msg(MFD_MSG_COM_WIND_RECEIVED); return; }
+    sec[0] = (char)('1' + sbu_wind_plan - A380X_PLAN_SEC1);
+    sec[1] = 0;
+    mfd_msg_add(&fmsa_fms.msgs, MFD_MSG_COM_WIND_RECEIVED_SEC, sec, NULL, NULL, NULL, NULL);
+}
+static int sbu_wind_hk_available(void *c) { (void)c; return sbu_wind_ready; }
+static int sbu_wind_hk_in_progress(void *c) { (void)c; return sbu_wind_fetching; }
+static int sbu_wind_hk_requested_for(void *c) { (void)c; return sbu_wind_plan; }
+static void sbu_wind_hk_request(void *c, int plan)
+{
+    (void)c;
+    if (sbu_wind_plan >= 0) return;
+    if (!a380x_simbrief_pilot_id()[0]) { sbu_msg(MFD_MSG_SIMBRIEF_NO_USER); return; }
+    if (sbu_fetching || !a380x_simbrief_fetch()) { sbu_msg(MFD_MSG_COM_DATALINK_NOT_AVAIL); return; }
+    sbu_wind_plan = plan;
+    sbu_wind_fetching = 1;
+}
+static void sbu_wind_hk_insert(void *c, int plan)
+{
+    int legs;
+    (void)c;
+    if (!sbu_wind_ready || plan != sbu_wind_plan || !sbu_wind_fits()) return;   /* the plan may have changed since */
+    if ((plan == A380X_PLAN_ACTIVE && a380x_fpln_has_tmpy(fmsa_fpln)) ||
+        (fmsa_fpln->wind_draft.active && fmsa_fpln->wind_draft.plan != plan)) { sbu_msg(MFD_MSG_NOT_ALLOWED); return; }
+    legs = sbu_winds(plan, a380x_simbrief_ofp(), plan != A380X_PLAN_ACTIVE || a380x_fms_phase(&fmsa_fms) <= A380X_FMS_PHASE_TAKEOFF);
+    sbu_log("A380X SimBrief: company winds inserted into plan %d, cruise winds on %d waypoints\n", plan, legs);
+    sbu_wind_clear();
+}
+static void sbu_wind_hk_clear(void *c) { (void)c; sbu_wind_clear(); }
 
 /* ---- MFD hooks ------------------------------------------------------------------------------------------- */
 static int sbu_hk_available(void *c) { (void)c; return sbu_available; }
@@ -325,36 +392,46 @@ static void sbu_init(void)
     h.insert = sbu_hk_insert;
     h.clear = sbu_hk_clear;
     a380x_mfd_cpny_fpln_set_hooks(&h);
-    sbu_req_plan = -1;
-    sbu_available = sbu_fetching = 0;
+    h.available = sbu_wind_hk_available;
+    h.in_progress = sbu_wind_hk_in_progress;
+    h.requested_for = sbu_wind_hk_requested_for;
+    h.request = sbu_wind_hk_request;
+    h.insert = sbu_wind_hk_insert;
+    h.clear = sbu_wind_hk_clear;
+    a380x_mfd_cpny_wind_set_hooks(&h);
+    sbu_req_plan = sbu_wind_plan = -1;
+    sbu_available = sbu_fetching = sbu_wind_ready = sbu_wind_fetching = 0;
 }
 
 static void sbu_shutdown(void)
 {
     a380x_mfd_cpny_fpln_set_hooks(NULL);
+    a380x_mfd_cpny_wind_set_hooks(NULL);
     a380x_simbrief_shutdown();
-    sbu_req_plan = -1;
-    sbu_available = sbu_fetching = 0;
+    sbu_req_plan = sbu_wind_plan = -1;
+    sbu_available = sbu_fetching = sbu_wind_ready = sbu_wind_fetching = 0;
 }
 
 /* Flight loop, after fmsa_update. */
 static void sbu_update(void)
 {
     A380XSimbriefStatus st = a380x_simbrief_poll();
-    if (sbu_fetching && st != A380X_SB_BUSY) {
-        sbu_fetching = 0;
-        if (st == A380X_SB_DONE) sbu_received();
-        else {
+    if ((sbu_fetching || sbu_wind_fetching) && st != A380X_SB_BUSY) {
+        int wind = sbu_wind_fetching;
+        sbu_fetching = sbu_wind_fetching = 0;
+        if (st == A380X_SB_DONE) {
+            if (wind) sbu_wind_received();
+            else sbu_received();
+        } else {
             sbu_log("A380X SimBrief: %s\n", a380x_simbrief_message());
             sbu_msg(MFD_MSG_COM_DATALINK_NOT_AVAIL);
-            sbu_req_plan = -1;
+            if (wind) sbu_wind_plan = -1;
+            else sbu_req_plan = -1;
         }
     }
     if (a380x_simbrief_take_uplink() && !sbu_fetching && !sbu_available && a380x_simbrief_ofp()) {
-        if (a380x_fms_outputs(&fmsa_fms)->flight_phase >= A380X_FMS_PHASE_TAKEOFF)
-            sbu_log("A380X SimBrief: flyPad uplink refused: past the PREFLIGHT phase\n");
-        else if (a380x_fms_has_active_flight_plan(&fmsa_fms))
-            sbu_log("A380X SimBrief: flyPad uplink refused: an ACTIVE F-PLN with FROM/TO exists (use MFD SEC INIT CPNY F-PLN REQUEST)\n");
+        const char *why = a380x_fms_uplink_refusal();    /* the tablet has asked too and told the pilot */
+        if (why) sbu_log("A380X SimBrief: flyPad uplink refused: %s\n", why);
         else { sbu_req_plan = A380X_PLAN_ACTIVE; sbu_received(); }
     }
 }

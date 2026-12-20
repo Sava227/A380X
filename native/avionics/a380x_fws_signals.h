@@ -62,6 +62,8 @@ enum { FWS_A3_NONE = 0, FWS_A3_THR_LK = 1, FWS_A3_LVR_TOGA = 2, FWS_A3_LVR_CLB =
 /* The *_valid flags default to 0 = "not simulated": the module then uses the healthy value.        */
 /* Units: ft, kt, deg, degC, kg, psi, seconds. Booleans are 0/1 (unsigned char).                    */
 /* ----------------------------------------------------------------------------------------------- */
+#define FWS_MAX_FAILED 64
+
 typedef struct {
     /* ---- ELEC (native network a380x_elec, eln.st / elec panel). elec_valid = network running ---- */
     unsigned char elec_valid;
@@ -245,6 +247,11 @@ typedef struct {
 
     /* ---- ECAM SD (from the integrator's life cycle / SD module) ---- */
     signed char sd_fail_page;                  /* L:A32NX_ECAM_SFAIL of the previous cycle, -1 none */
+    /* ---- active failures of the aircraft's failure table (a380x_failures.inc), ids in any order ---- */
+    int failed[FWS_MAX_FAILED];
+    unsigned char n_failed;
+    unsigned char prim_pb_on[3], sec_pb_on[3];  /* 1 = pressed in (default) */
+    unsigned char cargo_isol_pb_on[2];          /* FWD, BULK */
 } FwsInputs;
 
 /* ----------------------------------------------------------------------------------------------- */
@@ -324,8 +331,8 @@ typedef struct { double t, timer; unsigned char rising, retrig, prev, out; } Fws
 typedef struct { unsigned char set_star, value; } FwsMemNode;
 typedef struct { unsigned char rising, last, out; } FwsPulseNode;
 
-#define FWS_SIG_MAX_ALERTS 224
-#define FWS_SIG_MAX_SUPPRESSABLE 352
+#define FWS_SIG_MAX_ALERTS 320
+#define FWS_SIG_MAX_SUPPRESSABLE 416
 
 /* Signal state. Treat as opaque; allocate statically (it is a few tens of KB). */
 typedef struct {
@@ -376,6 +383,8 @@ typedef struct {
     FwsMemNode eng_was_running_mem[4], eng_fail_mem[4];
     FwsPulseNode eng_master_on_pulse[4];
     unsigned char eng_fail[4], eng_shutdown[4], eng_out[4], all_engines_failure;
+    unsigned char land_capacity, land_capacity_raw;   /* best automatic landing left: 1 APPR 1, 2 LAND 2, 3 LAND 3 SINGLE, 4 LAND 3 DUAL */
+    double land_capacity_since;
     unsigned char eng_start_or_crank[4], eng_primary_abnormal[4];
     FwsConfNode eng12_to_power_conf, eng34_to_power_conf;
     unsigned char eng12_to_power, eng34_to_power;
@@ -493,6 +502,7 @@ typedef struct {
 
     FwsStatusLists lists;                      /* computed in update() from confirmed alerts */
     unsigned char tla_idle_all_cache;
+    unsigned char fcc_pb_prev, fcc_cycled;     /* PRIM 1-3, SEC 1-3: bits (a380x_fws_failures.inc) */
     /* scratch for the default STS list assembly in update() */
     FwsActiveAlertRef scratch_refs[FWS_SIG_MAX_ALERTS];
     unsigned char scratch_checked[FWS_SIG_MAX_ALERTS][FWS_MAX_ITEMS];

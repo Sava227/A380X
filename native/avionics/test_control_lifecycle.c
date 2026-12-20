@@ -174,6 +174,8 @@ static struct {
 } refs;
 #include "a380x_clock.inc"
 static void afs_log(const char *format, ...) { (void)format; }   /* a380x_fcu_adapter.inc in the plugin */
+/* no failures (a380x_failures.c in the plugin) */
+static int a380x_failed(int id) { (void)id; return 0; }
 #include "a380x_center_right.inc"
 /* No brake-to-vacate core here (a380x_xwb_btv_adapter.inc): no BTV data reaches the BCU. */
 static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int mode, int active)

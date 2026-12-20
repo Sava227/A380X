@@ -30,6 +30,9 @@ typedef enum {
     /* FCOM DSC-22-FMS-20-110 additions (not in FBW) */
     MFD_MSG_MACH_SEGMENT_DELETED, MFD_MSG_TIME_MARKER_REACHED, MFD_MSG_RTA_DELETED, MFD_MSG_TIME_ERROR_AT,
     MFD_MSG_CHECK_EO_SPD_SETTING, MFD_MSG_ADJUSTING_SPD_RTA, MFD_MSG_DRAFT_WIND_INSERTED, MFD_MSG_TIME_TO_EXIT,
+    /* company winds: authentic texts (FBW MFDMessageTranslation.ts), not shown by FBW yet */
+    MFD_MSG_COM_WIND_RECEIVED, MFD_MSG_COM_WIND_RECEIVED_SEC, MFD_MSG_RECEIVED_COM_WIND_NOT_VALID,
+    MFD_MSG_CHECK_WEIGHT,   /* named in the FlyByWire guide (Loading Fuel and Weight), not in its source */
     MFD_MSG_NOT_YET_IMPLEMENTED,
     /* NXFictionalMessages (spec 02 §10.7), remaining entries in upstream order. All Type I white except
      * RELOAD A/C TO APPLY (Type II amber). */

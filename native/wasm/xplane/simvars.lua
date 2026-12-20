@@ -209,7 +209,7 @@ return {
   ["ROTATION ACCELERATION BODY Z"]   = { dref = "sim/flightmodel/position/P_dot", scale = -DEG },
   ["PLANE HEADING DEGREES GYRO"]     = { dref = "sim/flightmodel/position/mag_psi", scale = DEG },
   ["PLANE ALT ABOVE GROUND"]         = { dref = "sim/flightmodel/position/y_agl" },
-  ["PLANE ALT ABOVE GROUND MINUS CG"] = { dref = "sim/flightmodel/position/y_agl", offset = -4.85 }, -- CG 15.9 ft above ground at rest
+  ["PLANE ALT ABOVE GROUND MINUS CG"] = { dref = "sim/flightmodel/position/y_agl" }, -- X-Plane's is 0 on the wheels
   ["INDICATED ALTITUDE EX1"]         = { dref = "sim/cockpit2/gauges/indicators/altitude_ft_pilot", scale = FT },
   ["TURN COORDINATOR BALL"]          = function() return math.max(-1, math.min(1, xp.get("sim/cockpit2/gauges/indicators/slip_deg") / 8)) end,
 
@@ -260,8 +260,8 @@ return {
   ["NAV HAS GLIDE SLOPE"]            = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_display_vertical") end,
   ["NAV OBS"]                        = function(i) return xp.get("sim/cockpit2/radios/actuators/" .. nav(i) .. "_obs_deg_mag_pilot") * DEG end,
   ["NAV LOCALIZER"]                  = function(i) return xp.get("sim/cockpit/radios/" .. nav(i) .. "_course_degm") * DEG end,
-  ["NAV RADIAL ERROR"]               = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_hdef_dots_pilot") * (is_loc_freq(i) and 1.25 or 2) * DEG end,
-  ["NAV GLIDE SLOPE ERROR"]          = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_vdef_dots_pilot") * 0.35 * DEG end,
+  ["NAV RADIAL ERROR"]               = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_hdef_dots_pilot") * (is_loc_freq(i) and 0.8 or 2) * DEG end, -- FlyByWire's scale: LOC 0.8 deg per dot
+  ["NAV GLIDE SLOPE ERROR"]          = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_vdef_dots_pilot") * 0.4 * DEG end, -- G/S 0.4 deg per dot
   ["NAV RAW GLIDE SLOPE"]            = function(i) return xp.get("sim/cockpit/radios/" .. nav(i) .. "_slope_degt") * DEG end,
   ["NAV MAGVAR"]                     = { dref = "sim/flightmodel/position/magnetic_variation", scale = DEG },
   ["INNER MARKER"]                   = { dref = "sim/cockpit2/radios/indicators/inner_marker_lit" },
@@ -347,7 +347,7 @@ return {
   ["TOTAL WEIGHT PITCH MOI"]         = function() return 5.2e7 end,               -- slug ft2
   ["TOTAL WEIGHT YAW MOI"]           = function() return 1.0e8 end,
   ["BETA DOT"]                       = function() return 0 end,
-  ["STRUCT BODY ROTATION VELOCITY"]  = function() return 0 end,
+  ["STRUCT BODY ROTATION VELOCITY"]  = function() return 0 end, -- the host sends ROTATION VELOCITY BODY X / Y / Z
   ["STRUCT BODY ROTATION ACCELERATION"] = function() return 0 end,
   -- gear (MSFS CENTER = nose, LEFT / RIGHT = mains) and wheels
   ["GEAR CENTER POSITION"]           = { dref = "sim/flightmodel2/gear/deploy_ratio", indexed = true, index_base = 0 },

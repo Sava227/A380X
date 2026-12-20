@@ -2,15 +2,14 @@
  * A380XAFS control laws.
  *
  * Manual p.4: "the AFS controls the aircraft trajectory via the flight control system using the same
- * actuators"; the sidesticks do not move during AFS operation. In this aircraft the flight-control law
- * (A380XAvionics' C law or FlyByWire's in A380XWasm) reads the sidestick; the AP therefore commands the
- * law through a virtual sidestick (X-Plane's yoke ratios with the joystick override): a load-factor
- * increment in pitch (normal law: stick = delta-nz demand, neutral = flight path held) and a roll rate in
- * roll (neutral = bank held). The protections of the law stay active under the AP.
+ * actuators"; the sidesticks do not move during AFS operation. The AP therefore gives its orders to the
+ * flight law of A380XAvionics itself (state wire, law_*): a load-factor increment in pitch and a bank angle
+ * in roll. The law moves to them smoothly (law_nz_rate, law_roll_rate, law_roll_acc) and keeps its
+ * protections. Where only a sidestick is read (FlyByWire's law in A380XWasm) the same orders go through a
+ * virtual sidestick (X-Plane's yoke ratios with the joystick override).
  *
- *   pitch:  FPA order -> flight-path rate (fpa_k) -> delta-nz = V/g * rate (+ integral) -> stick through
- *           the inverse of the law's stick shaping (deadband + linear/cubic, gains law_*)
- *   roll:   bank order -> roll rate (bank_k, roll_rate_max) -> stick
+ *   pitch:  FPA order -> flight-path rate (fpa_k) -> load-factor increment = V/g * rate (+ integral)
+ *   roll:   bank order
  *   speed on elevator: acceleration target spd_kv * (Vt - V); FPA order = FPA + (a - a_target) / g
  *   A/THR:  acceleration target athr_kv * (Vt - V); the throttle integrates athr_wc / G * (a_target - a),
  *           G = the thrust-to-weight gain of a unit of throttle (athr_t0_kn, athr_lapse, mass): the thrust
@@ -27,6 +26,12 @@ void afs_laws_reset(AfsLaws *l)
     memset(l, 0, sizeof(*l));
 }
 
+/* The angle of attack the aircraft has by its own motion: attitude minus flight path. */
+static double afs_inertial_aoa(const AfsSensors *s)
+{
+    return (s->pitch - s->fpa) / fmax(cos(s->roll * AFS_D2R), 0.5);
+}
+
 /* Speed and speed rate for the speed loops (A/THR and speed on elevator): a complementary filter of the
  * IAS with the inertial acceleration along the air path. Gusts move the IAS but not the inertial
  * acceleration: the loops see them only through the slow IAS correction (spd_cf_tau), so the thrust
@@ -38,7 +43,8 @@ void afs_laws_sense(AfsLaws *l, const AfsSensors *s, const AfsGains *g)
         l->ias_prev = s->ias;
         l->ias_f = s->ias;
         l->gdot_prev_fpa = s->fpa;
-        l->alpha_f = s->aoa;
+        l->alpha_f = l->aoa = s->aoa;
+        l->aoa_wind = s->aoa - afs_inertial_aoa(s);
         l->accel = l->athr_accel = 0.0;
         l->init = 1;
         return;
@@ -61,6 +67,14 @@ void afs_laws_sense(AfsLaws *l, const AfsSensors *s, const AfsGains *g)
     l->gdot_prev_fpa = s->fpa;
     l->gdot = afs_lag(l->gdot, gd, 0.3, dt);
     l->alpha_f = afs_lag(l->alpha_f, s->aoa, 2.0, dt);
+    l->aoa_wind = afs_lag(l->aoa_wind, s->aoa - afs_inertial_aoa(s), g->aoa_wind_tau, dt);
+    l->aoa = afs_inertial_aoa(s) + l->aoa_wind;
+    /* A runway that rises or falls: the radio altimeter sees another sink rate than the inertial system. */
+    if (l->ra_init && s->ra < 120.0 && s->ra > 0.0)
+        l->ra_vs = afs_lag(l->ra_vs, afs_clamp((s->ra - l->ra_prev) / dt - s->vs / 60.0, -20.0, 20.0), 1.2, dt);
+    else l->ra_vs = 0.0;
+    l->ra_prev = s->ra;
+    l->ra_init = 1;
 }
 
 double afs_stick_for(double ratio, const AfsGains *g)
@@ -79,25 +93,22 @@ double afs_stick_for(double ratio, const AfsGains *g)
     return ratio > 0 ? u : -u;
 }
 
-double afs_law_pitch(AfsLaws *l, const AfsSensors *s, const AfsGains *g, double fpa_cmd, double nz_lim, int integrate)
+double afs_law_nz(AfsLaws *l, const AfsSensors *s, double fpa_cmd, double k, double ki, double int_max, double nz_lim)
 {
     double v = fmax(s->tas, 80.0) * AFS_KT;
     double e = afs_clamp(afs_wrap180(fpa_cmd - s->fpa), -20.0, 20.0);
-    double gdot_max = nz_lim * AFS_G / v * AFS_R2D;
-    double gdot = afs_clamp(g->fpa_k * e + l->gdot_ff, -gdot_max, gdot_max);
-    double dnz = v / AFS_G * gdot * AFS_D2R, total, ratio;
-    if (integrate && s->dt > 0.0) {
-        int saturated = fabs(g->fpa_k * e + l->gdot_ff) > gdot_max;
-        if (!saturated)
-            l->fpa_int = afs_clamp(l->fpa_int + v / AFS_G * g->fpa_ki * e * AFS_D2R * s->dt,
-                                   -g->fpa_int_max, g->fpa_int_max);
-    } else if (!integrate) {
-        l->fpa_int = 0.0;
-    }
-    total = afs_clamp(dnz + l->fpa_int, -(nz_lim + g->fpa_int_max), nz_lim + g->fpa_int_max);
-    if (fabs(total) < 0.002) return 0.0;
-    ratio = total >= 0 ? total / fmax(g->law_nz_aft, 0.1) : total / fmax(g->law_nz_fwd, 0.1);
-    return afs_stick_for(ratio, g);
+    double gdot_max = nz_lim * AFS_G / v * AFS_R2D, want = k * e + l->gdot_ff;
+    double dnz = v / AFS_G * afs_clamp(want, -gdot_max, gdot_max) * AFS_D2R;
+    if (s->dt > 0.0 && (fabs(want) <= gdot_max || want * e < 0.0))
+        l->fpa_int = afs_clamp(l->fpa_int + v / AFS_G * ki * e * AFS_D2R * s->dt, -int_max, int_max);
+    l->nz = dnz + l->fpa_int;
+    return l->nz;
+}
+
+double afs_law_stick_nz(const AfsGains *g, double nz)
+{
+    if (fabs(nz) < 0.002) return 0.0;
+    return afs_stick_for(nz >= 0 ? nz / fmax(g->law_nz_aft, 0.1) : nz / fmax(g->law_nz_fwd, 0.1), g);
 }
 
 double afs_law_roll(const AfsSensors *s, const AfsGains *g, double bank_cmd)
@@ -146,12 +157,12 @@ int afs_law_alt_capture_starts(const AfsSensors *s, const AfsGains *g, double al
     return fabs(vs) >= v;
 }
 
-double afs_law_track_bank(const AfsSensors *s, const AfsGains *g, double trk_cmd, double bank_ff, double bank_lim)
+double afs_law_track_bank(const AfsSensors *s, double trk_tau, double trk_cmd, double bank_ff, double bank_lim)
 {
     double trk = (s->gs > 40.0 && !s->on_ground) ? s->trk_true : s->hdg_true;
     double err = afs_wrap180(trk_cmd - trk) * AFS_D2R;
     double v = fmax(s->gs, 100.0) * AFS_KT;
-    double bank = bank_ff + atan(v * err / (AFS_G * fmax(g->trk_tau, 1.0))) * AFS_R2D;
+    double bank = bank_ff + atan(v * err / (AFS_G * fmax(trk_tau, 1.0))) * AFS_R2D;
     return afs_clamp(bank, -bank_lim, bank_lim);
 }
 

@@ -153,10 +153,36 @@ static int fwss_pulse(FwsPulseNode *n, int input)
 
 static const FwsAlertDesc fwss_alerts[] = {
     /* ---- ATA 21 (FwsAbnormalSensed:487-509, 815-870, 990-1081) ---- */
+    AL(211800009u, "AIR PACK 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_BLEED, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 211800021u),
+    AL(211800010u, "AIR PACK 2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_BLEED, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 211800021u),
     STD(211800011u, "PACK 1 OFF", 2, PH_ALL_BUT_8, FWS_SD_BLEED, 0, 211800009u, 211800021u),
     STD(211800012u, "PACK 2 OFF", 2, PH_ALL_BUT_8, FWS_SD_BLEED, 0, 211800010u, 211800021u),
     AL(211800021u, "PACK 1+2 FAULT", 2, B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_BLEED, 15,
        0.6f, 1, 0, 0, 0, 0, 2, 0, 0, 0),
+    AL(211800023u, "COND ALL PRIMARY CABIN FANS FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_COND, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(211800025u, "COND BULK CARGO HEATER FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(211800026u, "COND BULK CARGO ISOL FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_COND, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 211800027u),
+    AL(211800027u, "COND BULK CARGO VENT FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(211800029u, "COND FWD CARGO ISOL FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_COND, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 211800031u),
+    AL(211800031u, "COND FWD CARGO VENT FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(211800032u, "COND HOT AIR 1 FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(211800033u, "COND HOT AIR 2 FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(211800035u, "COND ONE PRIMARY CABIN FAN FAULT", 1, B(2) | B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 211800023u, 211800043u, 211800044u),
+    AL(211800043u, "COND THREE PRIMARY CABIN FANS FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 211800023u),
+    AL(211800044u, "COND TWO PRIMARY CABIN FANS FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_COND, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 211800023u, 211800043u),
     STD(211800051u, "APU BLEED FAULT", 2, PH_CAUT, FWS_SD_BLEED, 6, 0),
     STD(211800052u, "ENG 1 BLEED OFF", 2, PH_CAUT, FWS_SD_BLEED, 0, 0),
     STD(211800053u, "ENG 2 BLEED OFF", 2, PH_CAUT, FWS_SD_BLEED, 0, 0),
@@ -166,6 +192,8 @@ static const FwsAlertDesc fwss_alerts[] = {
     STD(213800002u, "EXCESS DIFF PRESS", 3, PH_ALL_BUT_8, FWS_SD_PRESS, 7, 0),
     STD(213800004u, "EXCESS RESIDUAL DIFF PRESS", 3, B(2) | B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10),
         FWS_SD_PRESS, 5, 0),
+    AL(213800005u, "CAB PRESS AUTO CTL FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_PRESS, 12,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     STD(213800009u, "INHIBITED BY DOORS", 2, B(1) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11) | B(12),
         FWS_SD_PRESS, 1, 0),
     /* ---- ATA 22 (FwsAbnormalSensed:1661-1840) ---- */
@@ -175,10 +203,38 @@ static const FwsAlertDesc fwss_alerts[] = {
        0.0f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     AL(220800004u, "A/THR OFF (involuntary)", 2, B(3) | B(4) | B(5) | B(10), FWS_SD_NONE, 1, 0.0f, 1, 0, 1, 0, 0,
        0, 0, 0, 0),
+    AL(220800013u, "AUTO FLT ROLL OUT FAULT", 1, B(1) | B(2) | B(3) | B(4) | B(5) | B(6) | B(7) | B(12), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(221800001u, "AUTO FLT FMC-A FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 221800004u, 221800005u, 221800006u),
+    AL(221800002u, "AUTO FLT FMC-B FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 221800004u, 221800005u, 221800006u),
+    AL(221800003u, "AUTO FLT FMC-C FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 221800004u, 221800005u, 221800006u),
+    AL(221800004u, "AUTO FLT FMS 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(10), FWS_SD_NONE, 4,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 221800006u),
+    AL(221800005u, "AUTO FLT FMS 2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(10), FWS_SD_NONE, 4,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 221800006u),
+    AL(221800006u, "AUTO FLT FMS 1+2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(10), FWS_SD_NONE, 5,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     STD(221800007u, "TO SPEEDS NOT INSERTED", 2, PH_TO_SPD, FWS_SD_NONE, 0, 0),
     STD(221800008u, "TO SPEEDS TOO LOW", 2, PH_TO_SPD, FWS_SD_NONE, 1, 0),
     STD(221800009u, "TO V1/VR/V2 DISAGREE", 2, PH_TO_SPD, FWS_SD_NONE, 0, 0),
     /* ---- ATA 24 [EXT] port extensions from the native network (texts: AbnormalSensed/ata24.ts) ---- */
+    AL(230800012u, "COM RMP 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 230800015u, 230800016u, 230800018u),
+    AL(230800013u, "COM RMP 2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 230800015u, 230800017u, 230800018u),
+    AL(230800014u, "COM RMP 3 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 230800016u, 230800017u, 230800018u),
+    AL(230800015u, "COM RMP 1+2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 230800018u),
+    AL(230800016u, "COM RMP 1+3 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 230800018u),
+    AL(230800017u, "COM RMP 2+3 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 230800018u),
+    AL(230800018u, "COM RMP 1+2+3 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 6,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     EXT(240800002u, "ELEC AC BUS 1 FAULT", 2, PH_CAUT, FWS_SD_ELEC_AC, 1, 0),
     EXT(240800004u, "ELEC AC BUS 2 FAULT", 2, PH_CAUT, FWS_SD_ELEC_AC, 8, 0),
     EXT(240800007u, "ELEC AC BUS 3 FAULT", 2, PH_CAUT, FWS_SD_ELEC_AC, 12, 0),
@@ -202,6 +258,14 @@ static const FwsAlertDesc fwss_alerts[] = {
     EXT(240800037u, "ELEC DRIVE 2 DISCONNECTED", 2, PH_CAUT, FWS_SD_ELEC_AC, 1, 0),
     EXT(240800038u, "ELEC DRIVE 3 DISCONNECTED", 2, PH_CAUT, FWS_SD_ELEC_AC, 1, 0),
     EXT(240800039u, "ELEC DRIVE 4 DISCONNECTED", 2, PH_CAUT, FWS_SD_ELEC_AC, 1, 0),
+    AL(240800044u, "ELEC DRIVE 1 OIL OVHT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ELEC_AC, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(240800045u, "ELEC DRIVE 2 OIL OVHT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ELEC_AC, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(240800046u, "ELEC DRIVE 3 OIL OVHT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ELEC_AC, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(240800047u, "ELEC DRIVE 4 OIL OVHT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ELEC_AC, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     AL(240800055u, "ELEC EMER CONFIG", 3, B(1) | B(2) | B(3) | B(4) | B(5) | B(11) | B(12), FWS_SD_ELEC_AC, 30,
        0.6f, 1, 0, 0, 0, 0, 1, 1, 0, 0),
     EXT(240800056u, "ELEC EXT PWR 1 FAULT", 2, PH_CAUT | B(8), FWS_SD_ELEC_AC, 1, 0),
@@ -223,6 +287,12 @@ static const FwsAlertDesc fwss_alerts[] = {
     EXT(240800083u, "ELEC TR ESS FAULT", 2, PH_CAUT, FWS_SD_ELEC_DC, 0, 0),
     /* ---- ATA 26 (FwsAbnormalSensed:1924-2318) ---- */
     AL(260800001u, "APU FIRE", 3, PH_56, FWS_SD_APU, 3, 0.6f, 1, 0, 1, 0, 1, 1, 0, 0, 0),
+    AL(260800002u, "APU FIRE DET FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(260800003u, "APU FIRE LOOP A FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800002u),
+    AL(260800004u, "APU FIRE LOOP B FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800002u),
     AL(260800005u, "ENG 1 FIRE (IN FLIGHT)", 3, PH_56, FWS_SD_ENG, 9, 0.6f, 1, 0, 1, 0, 1, 1, 0, 0, 0),
     AL(260800006u, "ENG 2 FIRE (IN FLIGHT)", 3, PH_56, FWS_SD_ENG, 7, 0.6f, 1, 0, 1, 0, 1, 1, 0, 0, 0),
     AL(260800007u, "ENG 3 FIRE (IN FLIGHT)", 3, PH_56, FWS_SD_ENG, 7, 0.6f, 1, 0, 1, 0, 1, 1, 0, 0, 0),
@@ -232,12 +302,68 @@ static const FwsAlertDesc fwss_alerts[] = {
     AUR(260800011u, "ENG 3 FIRE (ON GROUND)", 3, PH_56, FWS_SD_ENG, 16, 0),
     AUR(260800012u, "ENG 4 FIRE (ON GROUND)", 3, PH_56, FWS_SD_ENG, 16, 0),
     /* ---- ATA 27 (FwsAbnormalSensed:2541-3045) ---- */
+    AL(260800013u, "ENG 1 FIRE DET FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(260800014u, "ENG 2 FIRE DET FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(260800015u, "ENG 3 FIRE DET FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(260800016u, "ENG 4 FIRE DET FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(260800017u, "ENG 1 FIRE LOOP A FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800013u),
+    AL(260800018u, "ENG 1 FIRE LOOP B FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800013u),
+    AL(260800019u, "ENG 2 FIRE LOOP A FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800014u),
+    AL(260800020u, "ENG 2 FIRE LOOP B FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800014u),
+    AL(260800021u, "ENG 3 FIRE LOOP A FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800015u),
+    AL(260800022u, "ENG 3 FIRE LOOP B FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800015u),
+    AL(260800023u, "ENG 4 FIRE LOOP A FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800016u),
+    AL(260800024u, "ENG 4 FIRE LOOP B FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 260800016u),
+    AL(260800025u, "MLG BAY FIRE", 3, B(5), FWS_SD_WHEEL, 18,
+       0.6f, 1, 0, 0, 0, 0, 1, 0, 0, 0),
+    AL(260800045u, "SMOKE FWD CARGO SMOKE", 3, B(5) | B(6), FWS_SD_COND, 8,
+       0.6f, 1, 0, 0, 0, 0, 1, 1, 0, 0),
+    AL(260800046u, "SMOKE AFT CARGO SMOKE", 3, B(5) | B(6), FWS_SD_COND, 8,
+       0.6f, 1, 0, 0, 0, 0, 1, 1, 0, 0),
+    AL(260800047u, "SMOKE BULK CARGO SMOKE", 3, B(5) | B(6), FWS_SD_COND, 8,
+       0.6f, 1, 0, 0, 0, 0, 1, 1, 0, 0),
     AUR(271800003u, "PITCH TRIM NOT IN TO RANGE", 3, PH_TO_CFG, FWS_SD_FCTL, 0, 0),
     AUR(271800004u, "RUDDER TRIM NOT IN TO RANGE", 3, B(5) | B(6) | B(7) | B(8) | B(9) | B(10), FWS_SD_FCTL, 0, 0),
     AUR(271800005u, "SPD BRK NOT RETRACTED", 3, B(5) | B(6) | B(7) | B(8) | B(9) | B(10), FWS_SD_FCTL, 0, 0),
+    AL(271800009u, "F/CTL DIRECT LAW", 2, B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 4,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(271800013u, "F/CTL FCDC 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_FCTL, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 271800015u),
+    AL(271800014u, "F/CTL FCDC 2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_FCTL, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 271800015u),
+    AL(271800015u, "F/CTL FCDC 1+2 FAULT", 2, B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 2,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     STD(271800017u, "GND SPLRs NOT ARMED", 2, PH_LG, FWS_SD_NONE, 0, 0),
     STD(271800032u, "PITCH TRIM FMS DISAGREE", 2, PH_TO_SPD, FWS_SD_NONE, 0, 271800003u),
+    AL(271800036u, "F/CTL PRIM 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 10,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(271800037u, "F/CTL PRIM 2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 11,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(271800038u, "F/CTL PRIM 3 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 10,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(271800056u, "F/CTL RUDDER TRIM FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(271800058u, "F/CTL SEC 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 5,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(271800059u, "F/CTL SEC 2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 6,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(271800060u, "F/CTL SEC 3 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 5,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     STD(271800065u, "SPEED BRAKES STILL EXTENDED", 2, PH_LG, FWS_SD_NONE, 0, 0),
+    AL(271800068u, "F/CTL STABILIZER FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FCTL, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     STD(271800069u, "OVERSPEED", 3, B(2) | B(3) | B(4) | B(5) | B(10) | B(11) | B(12), FWS_SD_NONE, 7, 0),
     STD(271800070u, "LOAD ANALYSIS REQUIRED", 1,
         B(1) | B(2) | B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11), FWS_SD_NONE, 0, 0),
@@ -269,6 +395,8 @@ static const FwsAlertDesc fwss_alerts[] = {
     EXT(281800036u, "FUEL FEED TK 2 STBY PMP FAULT", 1, PH_LVL1, FWS_SD_FUEL, 0, 281800028u),
     EXT(281800037u, "FUEL FEED TK 3 STBY PMP FAULT", 1, PH_LVL1, FWS_SD_FUEL, 0, 281800029u),
     EXT(281800038u, "FUEL FEED TK 4 STBY PMP FAULT", 1, PH_LVL1, FWS_SD_FUEL, 0, 281800030u),
+    AL(281800073u, "FUEL LEAK DETECTED", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_FUEL, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     STD(281800076u, "NO ZFW OR ZFWCG DATA", 2,
         B(1) | B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11) | B(12), FWS_SD_NONE, 1, 0),
     STD(281800102u, "FEED TKs 1+2 LEVEL LO", 2, PH_FEED, FWS_SD_FUEL, 7, 281800002u),
@@ -296,6 +424,12 @@ static const FwsAlertDesc fwss_alerts[] = {
     STD(290800036u, "Y SYS LO PRESS", 2, PH_HYD, FWS_SD_HYD, 5, 290800039u),
     STD(290800039u, "G + Y SYS LO PRESS", 2, PH_HYD, FWS_SD_HYD, 11, 0),
     /* ---- ATA 32 (FwsAbnormalSensed:3626-3722) + [EXT] (ata31-32-33.ts) ---- */
+    AL(314800007u, "FWS ECP FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 3,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    AL(314800008u, "FWS FWS 1 FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 314800003u, 314800004u),
+    AL(314800009u, "FWS FWS 2 FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 314800003u, 314800004u),
     AL(320000001u, "AUTO BRK OFF (master caution, non-procedure)", 2, 0, FWS_SD_NONE, 0, 0.0f, 1, 1, 1, 0, 0, 0, 0,
        0, 0),
     EXT(320800001u, "BRAKES A-SKID FAULT ON ALL L/G", 2, B(4) | B(5) | B(6) | B(7), FWS_SD_WHEEL, 2, 0),
@@ -311,6 +445,10 @@ static const FwsAlertDesc fwss_alerts[] = {
     EXT(320800039u, "L/G GEAR NOT LOCKED DOWN", 3, PH_AIRBORNE, FWS_SD_WHEEL, 6, 0),
     EXT(320800040u, "L/G GEAR NOT LOCKED UP", 2, PH_AIRBORNE, FWS_SD_WHEEL, 7, 0),
     /* ---- ATA 34 (FwsAbnormalSensed:3725-4376) ---- */
+    AL(320800058u, "STEER N/W STEER FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_WHEEL, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(320800063u, "WHEEL TIRE PRESS LO", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_WHEEL, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     STD(340800001u, "ADR 1 FAULT", 2, B(4) | B(5) | B(10), FWS_SD_NONE, 4, 340800004u, 340800008u, 340800005u),
     STD(340800002u, "ADR 2 FAULT", 2, B(4) | B(5) | B(10), FWS_SD_NONE, 2, 340800004u, 340800008u, 340800006u),
     STD(340800003u, "ADR 3 FAULT", 2, B(4) | B(5) | B(10), FWS_SD_NONE, 4, 340800005u, 340800006u, 340800008u),
@@ -318,6 +456,16 @@ static const FwsAlertDesc fwss_alerts[] = {
     STD(340800005u, "ADR 1+3 FAULT", 2, B(4) | B(5) | B(10), FWS_SD_NONE, 8, 340800008u),
     STD(340800006u, "ADR 2+3 FAULT", 2, B(4) | B(5) | B(10), FWS_SD_NONE, 8, 340800008u),
     STD(340800008u, "ADR 1+2+3 FAULT", 3, B(4) | B(5) | B(10), FWS_SD_NONE, 3, 340800010u, 340800071u),
+    AL(340800011u, "NAV AOA 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(340800034u, "NAV GPS 1 FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 340800036u),
+    AL(340800035u, "NAV GPS 2 FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 340800036u),
+    AL(340800036u, "NAV GPS 1+2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(340800039u, "NAV ILS 1+2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_NONE, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     STD(340800040u, "IR 1 FAULT", 2, B(4) | B(5) | B(6) | B(9) | B(10), FWS_SD_NONE, 2, 340800042u, 340800043u),
     STD(340800041u, "IR 2 FAULT", 2, B(4) | B(5) | B(6) | B(9) | B(10), FWS_SD_NONE, 2, 340800042u, 340800044u),
     STD(340800042u, "IR 1+2 FAULT", 2, B(4) | B(5) | B(6) | B(9) | B(10), FWS_SD_NONE, 5, 0),
@@ -340,6 +488,12 @@ static const FwsAlertDesc fwss_alerts[] = {
     STD(341800017u, "TCAS 2 FAULT", 2, PH_CAUT | B(11), FWS_SD_NONE, 1, 0),
     STD(341800018u, "TCAS 1+2 FAULT", 2, PH_CAUT | B(11), FWS_SD_NONE, 0, 0),
     STD(341800019u, "TCAS STBY", 2, PH_ALL_BUT_8, FWS_SD_NONE, 0, 0),
+    AL(341800020u, "SURV TERR SYS 1 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(10), FWS_SD_NONE, 3,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 341800022u),
+    AL(341800021u, "SURV TERR SYS 2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(10), FWS_SD_NONE, 3,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 341800022u),
+    AL(341800022u, "SURV TERR SYS 1+2 FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(10), FWS_SD_NONE, 1,
+       0.6f, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     STD(341800037u, "XPDR STBY", 2, B(1) | B(3) | B(4) | B(5) | B(6) | B(7) | B(10) | B(12), FWS_SD_NONE, 0, 0),
     /* ---- ATA 52 (FwsAbnormalSensed:4387-4576) ---- */
     STD(520800017u, "MAIN 1L NOT CLOSED", 2, PH_DOOR, FWS_SD_DOOR, 6, 0),
@@ -357,6 +511,14 @@ static const FwsAlertDesc fwss_alerts[] = {
     EXT(701800010u, "ENG 2 EGT OVER LIMIT", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800011u, "ENG 3 EGT OVER LIMIT", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800012u, "ENG 4 EGT OVER LIMIT", 2, PH_56, FWS_SD_ENG, 0, 0),
+    AL(701800013u, "ENG 1 FADEC FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800014u, "ENG 2 FADEC FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800015u, "ENG 3 FADEC FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800016u, "ENG 4 FADEC FAULT", 2, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     STD(701800029u, "ENG 1 FAIL", 2, PH_56, FWS_SD_ENG, 0, 0),
     STD(701800030u, "ENG 2 FAIL", 2, PH_56, FWS_SD_ENG, 0, 0),
     STD(701800031u, "ENG 3 FAIL", 2, PH_56, FWS_SD_ENG, 0, 0),
@@ -365,6 +527,14 @@ static const FwsAlertDesc fwss_alerts[] = {
     EXT(701800074u, "ENG 2 N1/N2 OVER LIMIT", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800075u, "ENG 3 N1/N2 OVER LIMIT", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800076u, "ENG 4 N1/N2 OVER LIMIT", 2, PH_56, FWS_SD_ENG, 0, 0),
+    AL(701800077u, "ENG 1 OIL CHIP DETECTED", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800078u, "ENG 2 OIL CHIP DETECTED", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800079u, "ENG 3 OIL CHIP DETECTED", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800080u, "ENG 4 OIL CHIP DETECTED", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     EXT(701800085u, "ENG 1 OIL PRESS LO", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800086u, "ENG 2 OIL PRESS LO", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800087u, "ENG 3 OIL PRESS LO", 2, PH_56, FWS_SD_ENG, 0, 0),
@@ -373,10 +543,26 @@ static const FwsAlertDesc fwss_alerts[] = {
     STD(701800110u, "ENG 2 SHUT DOWN", 2, PH_56, FWS_SD_NONE, 9, 0),
     STD(701800111u, "ENG 3 SHUT DOWN", 2, PH_56, FWS_SD_NONE, 9, 0),
     STD(701800112u, "ENG 4 SHUT DOWN", 2, PH_56, FWS_SD_NONE, 8, 0),
+    AL(701800113u, "ENG 1 STALL", 2, B(5) | B(6), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800114u, "ENG 2 STALL", 2, B(5) | B(6), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800115u, "ENG 3 STALL", 2, B(5) | B(6), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800116u, "ENG 4 STALL", 2, B(5) | B(6), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     EXT(701800117u, "ENG 1 START FAULT", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800118u, "ENG 2 START FAULT", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800119u, "ENG 3 START FAULT", 2, PH_56, FWS_SD_ENG, 0, 0),
     EXT(701800120u, "ENG 4 START FAULT", 2, PH_56, FWS_SD_ENG, 0, 0),
+    AL(701800141u, "ENG 2 REVERSER FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800142u, "ENG 3 REVERSER FAULT", 1, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10) | B(11), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800149u, "ENG 2 REVERSER UNLOCKED", 2, B(5) | B(6), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+    AL(701800150u, "ENG 3 REVERSER UNLOCKED", 2, B(5) | B(6), FWS_SD_ENG, 0,
+       0.6f, 1, 0, 0, 0, 0, 0, 1, 0, 0),
     AL(701800151u, "ALL ENGINES FAILURE", 3, B(1) | B(2) | B(3) | B(4) | B(5) | B(6) | B(10) | B(11) | B(12),
        FWS_SD_ENG, 0, 0.6f, 1, 0, 0, 0, 0, 1, 0, 0, 0),
     STD(701800158u, "ENGINE THRUST LOCKED", 2, B(1) | B(2) | B(3) | B(4) | B(5) | B(6) | B(10) | B(11) | B(12),
@@ -406,7 +592,7 @@ _Static_assert(sizeof fwss_alerts / sizeof fwss_alerts[0] <= FWS_SIG_MAX_ALERTS,
 
 /* ============================================================================================== */
 /* INOP SYS / LIMITATIONS dictionaries (FwsInopSys.ts, FwsLimitations.ts), entries the port can   */
-/* derive, in FBW Object.entries order (ascending id). FwsInformation.ts has no derivable entry.  */
+/* derive, in FBW Object.entries order (ascending id). FwsInformation.ts: see status_lists.       */
 /* ============================================================================================== */
 typedef struct {
     unsigned id;
@@ -467,6 +653,8 @@ static const FwsDictItem fwss_inop[] = {
     {700300001u, 1, 0, {700300003u, 0, 0}},                   /* ENG 2 REVERSER */
     {700300002u, 1, 0, {700300003u, 0, 0}},                   /* ENG 3 REVERSER */
     {700300003u, 1, 0, {0, 0, 0}},                            /* ENG 2+3 REVERSER */
+    {220300018u, 1, 0, {0, 0, 0}},                            /* ROLL OUT (rollOutFault) */
+    {220300026u, 1, 0, {0, 0, 0}},                            /* AUTOLAND (land2Inop) */
 };
 #define FWSS_NUM_INOP ((int)(sizeof fwss_inop / sizeof fwss_inop[0]))
 
@@ -563,6 +751,8 @@ void fws_inputs_defaults(FwsInputs *in)
 {
     int i;
     memset(in, 0, sizeof *in);
+    for (i = 0; i < 3; i++)
+        in->prim_pb_on[i] = in->sec_pb_on[i] = 1;
     for (i = 0; i < 4; i++) {
         in->ac_powered[i] = 1;
         in->gen_pb_on[i] = 1;
@@ -1788,6 +1978,8 @@ static void fwss_timer(FwsAlertEval *e, int idx, int valid, double ts)
     e->items_timer_s[idx] = valid ? ts : 0.0;
 }
 
+#include "a380x_fws_failures.inc"   /* alerts that follow the list of active failures (in->failed) */
+
 static void fwss_eval(const FwsSignals *s, int index, FwsAlertEval *e)
 {
     const FwsInputs *in = &s->in;
@@ -1804,14 +1996,14 @@ static void fwss_eval(const FwsSignals *s, int index, FwsAlertEval *e)
     case 211800012u: ACTIVE(s->pack_off[1]); break;
     case 211800021u: {
         int up = !gnd && fl > 100, lo = !gnd && fl <= 100;
-        ACTIVE(s->pack12_fault);
+        ACTIVE(s->pack12_fault || (fwss_failed(in, 21501) && fwss_failed(in, 21502)));
         SH(0, 0, 1, 1, 0, 0, 0, up, up, up, up, up, lo, lo, lo);
         CK(0, 0, !in->pack_pb_on[0], !in->pack_pb_on[1], 0, 0, 0, 0, 0, 0, in->ram_air_on, in->cabin_air_extract_on, 0,
            in->ram_air_on, in->cabin_air_extract_on);
         break;
     }
     case 211800051u:
-        ACTIVE(s->apu_bleed_outside_envelope);
+        ACTIVE(s->apu_bleed_outside_envelope || fwss_failed(in, 36502));
         SH(0, 0, 0, 0, 1, s->adr_pressure_alt > 22500.0);
         CK(0, 0, 0, 0, !in->apu_bleed_pb_on, 0);
         break;
@@ -2343,6 +2535,7 @@ static void fwss_eval(const FwsSignals *s, int index, FwsAlertEval *e)
         CK(0, !in->gear_lever_down, in->lg_grvty_switch_pos == 2, s->all_gear_downlocked, in->gear_lever_down);
         break;
     default:
+        fwss_eval_failed(s, index, e);
         break;
     }
 }
@@ -2354,10 +2547,6 @@ static void fwss_eval(const FwsSignals *s, int index, FwsAlertEval *e)
 /* ============================================================================================== */
 /* Deprecated per-alert lists                                                                    */
 /* ============================================================================================== */
-typedef struct {
-    unsigned *out;
-    int max, n;
-} FwssListOut;
 
 static void fwss_l(FwssListOut *o, unsigned id)
 {
@@ -2546,6 +2735,7 @@ int fws_signals_alert_list(const FwsSignals *s, int index, FwsListKind k, const 
             fwss_l(&o, 210400001u);
         break;
     default:
+        fwss_list_failed(s, id, k, &o);
         break;
     }
     return o.n < max ? o.n : max;
@@ -2614,8 +2804,37 @@ static int fwss_inop_active(const FwsSignals *s, unsigned id)
     case 700300001u: return s->eng_out[1];
     case 700300002u: return s->eng_out[2];
     case 700300003u: return s->eng_out[1] && s->eng_out[2];
+    case 220300018u: return fwss_failed(in, 22001);
+    case 220300026u: return s->land_capacity < 2;
     default: return 0;
     }
+}
+
+/* The best automatic landing the aircraft's systems still allow (PRIM land_2 / land_3 capability, A380PrimComputerFg.cpp 4140-4160, and
+ * FCDC, Fcdc.cpp 221-279), whatever is engaged. Engines count from the take-off to the landing: one that is off at the gate or for the
+ * taxi is not a failure. */
+static int fwss_land_capacity(const FwsSignals *s)
+{
+    const FwsInputs *in = &s->in;
+    int adr = 0, ir = 0, ra = 0, prim = 0, eng = 0, i, left, right, dual;
+    int flight = s->flight_phase >= 4 && s->flight_phase <= 10;
+    if (s->flight_phase == 1 || s->flight_phase == 12) return 4;
+    for (i = 0; i < 3; i++) {
+        adr += s->adr_faulty[i] != 0;
+        ir += s->ir_fault[i] != 0;
+        ra += s->ra_failed[i] != 0;
+        prim += fwss_fcc_bad(in, i) != 0;
+    }
+    for (i = 0; i < 4; i++) eng += s->eng_running[i] != 0;
+    left = s->eng_running[0] || s->eng_running[1];
+    right = s->eng_running[2] || s->eng_running[3];
+    if (!in->normal_law || adr > 1 || ir > 1 || ra == 3 || prim == 3 || (s->green_lo && s->yellow_lo) || fwss_failed(in, 34515) ||
+        fwss_failed(in, 34516) || (fwss_failed(in, 31100) && fwss_failed(in, 31101)) || (flight && !(left && right)))
+        return 1;
+    if (ra > 1 || (flight && eng < 3)) return 2;
+    dual = !adr && !ir && prim < 2 && !s->green_lo && !s->yellow_lo && !in->antiskid_fault && !fwss_failed(in, 22001) &&
+           !fwss_failed(in, 31100) && !fwss_failed(in, 31101) && !fwss_failed(in, 27006) && !fwss_failed(in, 27007) && (!flight || eng == 4);
+    return dual ? 4 : 3;
 }
 
 static int fwss_lim_active(const FwsSignals *s, unsigned id)
@@ -2625,7 +2844,8 @@ static int fwss_lim_active(const FwsSignals *s, unsigned id)
     case 1u: /* landAsap (FwsCore:5540-5550); MLG fire / smoke not simulated */
         return !s->aircraft_on_ground &&
                (in->apu_fire_detected || in->eng_fire_detected[0] || in->eng_fire_detected[1] ||
-                in->eng_fire_detected[2] || in->eng_fire_detected[3] || s->all_engines_failure);
+                in->eng_fire_detected[2] || in->eng_fire_detected[3] || s->all_engines_failure ||
+                fwss_failed(in, 26006) || fwss_failed(in, 26501) || fwss_failed(in, 26502) || fwss_failed(in, 26503));
     case 260400001u: return in->eng_fire_pb_released[0];
     case 290400001u: return in->slat_sys_fault[0] && in->slat_sys_fault[1];
     case 290400002u: return in->flap_sys_fault[0] && in->flap_sys_fault[1];
@@ -2792,7 +3012,11 @@ void fws_signals_status_lists(const FwsSignals *s, const FwsActiveAlertRef *aler
         else if (fwss_inop[i].redund)
             fwss_push_unique(&out->inop_sys_redundancy_loss, fwss_inop[i].id);
     }
-    /* INFO dictionary: no entry derivable in the port (FwsInformation.ts) */
+    /* INFO dictionary (FwsInformation.ts), the landing capability */
+    if (s->land_capacity == 1) fwss_push_unique(&out->information, 220200010u);        /* APPR 1 ONLY */
+    else if (s->land_capacity == 2) fwss_push_unique(&out->information, 220200004u);   /* LAND 2 ONLY */
+    else if (s->land_capacity == 3) fwss_push_unique(&out->information, 220200005u);   /* LAND 3 SINGLE ONLY */
+    if (s->land_capacity > 1 && fwss_failed(&s->in, 22001)) fwss_push_unique(&out->information, 220200006u);   /* MAN ROLL OUT ONLY */
     /* LIMITATIONS dictionary */
     for (i = 0; i < FWSS_NUM_LIMS; i++) {
         int sup = FWSS_SUP_LIM0 + i;
@@ -3054,6 +3278,7 @@ void fws_signals_update(FwsSignals *s, const FwsInputs *in, double clock_s, floa
     fwss_update_memos(s);
 
     /* alerts: simVarIsActive + activation times of every suppressable item */
+    fwss_update_fcc(s);
     for (i = 0; i < FWSS_NUM_ALERTS; i++) {
         fwss_eval(s, i, &e);
         s->alert_active[i] = e.active;
@@ -3062,6 +3287,13 @@ void fws_signals_update(FwsSignals *s, const FwsInputs *in, double clock_s, floa
             s->sup_since[i] = clock_s;
         s->sup_active[i] = e.active;
     }
+    i = fwss_land_capacity(s);
+    if (i != s->land_capacity_raw) {
+        s->land_capacity_raw = (unsigned char)i;
+        s->land_capacity_since = clock_s;
+    }
+    if (!s->land_capacity || clock_s - s->land_capacity_since >= 1.0)
+        s->land_capacity = s->land_capacity ? s->land_capacity_raw : 4;
     for (i = 0; i < FWSS_NUM_INOP; i++) {
         int sup = FWSS_SUP_INOP0 + i, a = fwss_inop_active(s, fwss_inop[i].id);
         if (a && !s->sup_active[sup])

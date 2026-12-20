@@ -9,6 +9,7 @@
 #include "a380x_wasm_link.h"
 static inline int wasm_owned(uint32_t bit) { (void)bit; return 0; }
 static inline int wasm_took(uint32_t bit) { (void)bit; return 0; }
+static inline int wasm_gave(uint32_t bit) { (void)bit; return 0; }
 static inline int wasm_link_up(void) { return 0; }
 static inline void wasm_send_lvar(const char *name, double value) { (void)name; (void)value; }
 static inline void wasm_send_event(const char *name, uint32_t d0, uint32_t d1) { (void)name; (void)d0; (void)d1; }

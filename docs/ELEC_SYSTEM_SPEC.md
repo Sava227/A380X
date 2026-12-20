@@ -866,8 +866,7 @@ APU turbine (two options; recommend A for a first version, M):
 GPU / external power:
 
 * Native owns `ext_connected[4]` (one flag; all four set together, as `GPUM`). flyPad "Ground power"
-  toggles it. If `GPU_can_be_called_for`, also call `sim/ground_ops/toggle_gpu_request` so X-Plane shows the
-  GPU truck (M). Edge-detect a user-made X-Plane GPU request (`GPU_generator_on` 0→1 not written by us)
+  toggles it through our own ground power units (GROUND_EQUIPMENT.md, since 20 Dec 2026; before, X-Plane's GPU truck was called). Edge-detect a user-made X-Plane GPU request (`GPU_generator_on` 0→1 not written by us)
   and adopt it as "connect". Auto-disconnect when ground speed > 0.3 kt (`GPUM` "disable ext power when
   aircraft starts moving", H) or when airborne.
 

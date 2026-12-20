@@ -12,45 +12,59 @@ from patch_xp_kit_nd import patch_file as patch_nd_html
 from patch_xp_kit_pfd import patch_file as patch_pfd_html
 
 ROOT = Path(__file__).resolve().parents[1]
-EFB_SOURCE = ROOT / 'native/avionics/xp-kit-efb'
+EFB_SOURCE = ROOT / 'native/avionics/xp-kit-flypad'
 SEVEN_VIEWS = ['captain_pfd', 'first_officer_pfd', 'captain_nd', 'first_officer_nd',
                'captain_mfd', 'first_officer_mfd', 'ecam_sd']
 NINE_VIEWS = [*SEVEN_VIEWS, 'captain_efb', 'first_officer_efb']
-EFB_FONTS = ('Manrope-Regular.ttf', 'Manrope-Medium.ttf', 'Manrope-SemiBold.ttf', 'Manrope-Bold.ttf',
-             'JetBrainsMono-Regular.ttf', 'OFL.txt')
+EFB_FONTS = ('AirbusRMP.ttf', 'Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'JetBrainsMono-Regular.ttf', 'Manrope-Light.ttf',
+             'Manrope-Regular.ttf', 'Manrope-Medium.ttf', 'Manrope-SemiBold.ttf', 'Manrope-Bold.ttf', 'OFL.txt')
+# The page's files in the aircraft -> where they come from below EFB_SOURCE. Never reused from an installed package.
+EFB_FILES = {'efb.html': 'dist/efb.html', 'flypad-licenses.txt': 'dist/licenses.txt', 'flypad-notice.txt': 'NOTICE.txt',
+             **{'Fonts/efb/' + name: 'Fonts/efb/' + name for name in EFB_FONTS}}
+# The page has no network: the plugin asks the few services the pilot uses.
+EFB_POLICY = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; "
+              "style-src 'unsafe-inline'; img-src data: blob:; font-src 'self' file:; connect-src 'none'\">")
+
+
+def efb_page_sources():
+    """Every file below EFB_SOURCE the page is built from, with its hash (as build.mjs writes dist/manifest.json)."""
+    files = [EFB_SOURCE / 'build.mjs', EFB_SOURCE / 'template.html',
+             *(p for folder in ('patches', 'src') for p in (EFB_SOURCE / folder).rglob('*'))]
+    return {p.relative_to(EFB_SOURCE).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in files if p.is_file() and not any(part.startswith('.') for part in p.relative_to(EFB_SOURCE).parts)}
 
 
 def package_efb(destination):
-    """The web EFB tablet page (views 7/8): one self-contained efb.html plus its OFL fonts.
+    """The tablet page (views 7/8): FlyByWire's A380X flyPad with our X-Plane bridge, its fonts and licences.
 
-    Built from the repository sources every time (never reused from an installed package), so
-    the staged page always matches the native frame/action contract of the same build.
+    `node native/avionics/xp-kit-flypad/build.mjs <workspace>` builds it (README.md there). It is refused when a source
+    beside it has changed since, so the packaged page always matches the plugin of the same build.
     """
     destination = Path(destination)
-    template = (EFB_SOURCE / 'efb.html').read_text()
-    css = (EFB_SOURCE / 'efb.css').read_text()
-    script = (EFB_SOURCE / 'efb.js').read_text()
-    if template.count('/*EFB_CSS*/') != 1 or template.count('/*EFB_JS*/') != 1:
-        raise ValueError('EFB template placeholders missing')
-    if '</script' in script or '</style' in css:
-        raise ValueError('EFB sources must not terminate their inline element')
-    for forbidden in ('http://', 'https://', 'fetch(', 'XMLHttpRequest', 'WebSocket', 'import('):
-        if forbidden in script.replace('http://scripts.sil.org', '') or forbidden in css:
-            raise ValueError('EFB page must stay offline: ' + forbidden)
-    html = template.replace('/*EFB_CSS*/', css).replace('/*EFB_JS*/', script)
-    (destination / 'efb.html').write_text(html)
-    fonts = destination / 'Fonts/efb'
-    fonts.mkdir(parents=True, exist_ok=True)
-    for name in EFB_FONTS:
-        with (EFB_SOURCE / 'Fonts/efb' / name).open('rb') as incoming, (fonts / name).open('wb') as outgoing:
+    built = json.loads((EFB_SOURCE / 'dist/manifest.json').read_text())
+    html = (EFB_SOURCE / 'dist/efb.html').read_text()
+    digest = hashlib.sha256(html.encode()).hexdigest()
+    now = efb_page_sources()
+    changed = sorted(name for name in {*now, *built['sources']} if now.get(name) != built['sources'].get(name))
+    if digest != built['html_sha256'] or changed:
+        raise ValueError('The flyPad page must be built again (xp-kit-flypad/build.mjs): '
+                         + (', '.join(changed[:6]) or 'dist/efb.html is not the recorded one'))
+    if html.count(EFB_POLICY) != 1 or '__a380Efb' not in html:
+        raise ValueError('The flyPad page must stay offline and keep its plugin interface')
+    for name, source in EFB_FILES.items():
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with (EFB_SOURCE / source).open('rb') as incoming, target.open('wb') as outgoing:
             shutil.copyfileobj(incoming, outgoing, length=1024 * 1024)
-    return hashlib.sha256(html.encode()).hexdigest()
+    return digest
 
 
 def _with_efb(destination, manifest):
     manifest['views'] = list(NINE_VIEWS)
     manifest['efb_html_sha256'] = package_efb(destination)
     manifest['efb_render_resolution'] = [1440, 1000]
+    page = json.loads((EFB_SOURCE / 'dist/manifest.json').read_text())
+    manifest['efb_page'] = {key: page[key] for key in ('page', 'license', 'fbw_repository', 'fbw_revision')}
     manifest['asset_hashes'] = {str(p.relative_to(destination)): hashlib.sha256(p.read_bytes()).hexdigest()
                                 for p in Path(destination).rglob('*')
                                 if p.is_file() and p.name != 'manifest.json' and not p.name.startswith('._')}
@@ -68,7 +82,7 @@ def reuse_verified_assets(source, destination):
     report_path=source.parent/'xp-kit-build-report.json'
     previous=json.loads(report_path.read_text())['xp_kit_native_pfd']
     # Seven views (before the web EFB) or nine (EFB installed): the EFB page itself is never
-    # reused, it is rebuilt from the repository below.
+    # reused, package_efb brings the repository's below.
     if previous.get('views') not in (SEVEN_VIEWS,NINE_VIEWS) or previous.get('browser_server_required') is not False:
         raise ValueError('Installed view contract is not the complete native seven-view package (or the nine-view one with the web EFB)')
     hashes=previous.get('asset_hashes',{})
@@ -77,8 +91,8 @@ def reuse_verified_assets(source, destination):
     verified=[]
     for name,expected in hashes.items():
         relative=Path(name)
-        if name=='efb.html' or name.startswith('Fonts/efb/'):
-            continue   # rebuilt from source by package_efb
+        if name in EFB_FILES or name.startswith('Fonts/efb/'):
+            continue   # package_efb brings its own
         candidate=(source/relative).resolve()
         if relative.is_absolute() or '..' in relative.parts or not candidate.is_relative_to(source):
             raise ValueError('Unsafe renderer asset path: '+name)
@@ -98,7 +112,7 @@ def reuse_verified_assets(source, destination):
         with candidate.open('rb') as incoming,target.open('wb') as outgoing:
             shutil.copyfileobj(incoming,outgoing,length=1024*1024)
     manifest={k:v for k,v in previous.items() if k not in ('helper_sha256','architectures')}
-    manifest['reused_assets_from']=str(source)
+    manifest['reused_assets_from']='/'.join(source.parts[-5:])   # <aircraft>/plugins/A380XAvionics/mac_x64/xp-kit
     manifest['reused_build_report_sha256']=hashlib.sha256(report_path.read_bytes()).hexdigest()
     # Live FBW SD data (docs/SD_PAGES.md): anchored, idempotent patch of the verified native SD
     # bundle; the recorded view/asset hashes describe the bytes actually staged.
@@ -198,11 +212,12 @@ def package_nd(destination):
              (source/'fmgc-pwp-layer.js').read_text(),   # FMGC pseudo waypoints (tools/patch_xp_kit_nd.py LAYERS)
              (source/'fmgc-offset-layer.js').read_text(),   # FMS OFFSET
              (source/'btv-layer.js').read_text(),   # OANS brake to vacate (docs/AUTOBRAKE.md)
-             (source/'vd-layer.js').read_text(),   # VD terrain + F-PLN vertical path (docs/ND_TERRAIN.md)
+             (source/'vd-layer.js').read_text(),   # VD terrain (docs/ND_TERRAIN.md)
              (source/'wx-layer.js').read_text(),   # weather radar image (docs/ND_TERRAIN.md)
              (source/'oans-map-layer.js').read_text(),   # OANS map look / zoom / drag (docs/ND_TERRAIN.md)
              (source/'oans-xwb-layer.js').read_text(),   # XWB OANS map + panel over the ZOOM range
-             (source/'chrono-layer.js').read_text(),runtime]   # glareshield CHRONO -> ND chrono
+             (source/'chrono-layer.js').read_text(),   # glareshield CHRONO -> ND chrono
+             (source/'fpln-layer.js').read_text(),runtime]   # flight plan, constraints, options, VD waypoints (docs/ND_TERRAIN.md)
     scripts.extend((build/'runtime/msfs'/name).read_text() for name in ('coherent.js','simvar.js','environment.js','instrument.js'))
     html='<!doctype html><html><head><meta charset="utf-8"><title>A380X cockpit ND/OANS</title>'
     html+='<meta http-equiv="Content-Security-Policy" content="default-src \'self\' data: file:; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\'; style-src \'self\' \'unsafe-inline\'; connect-src \'none\'">'

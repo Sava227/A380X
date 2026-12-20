@@ -206,11 +206,12 @@ static int dual_ap_allowed(const AfsState *a)
            a->vert == AFS_VERT_FLARE || a->vert == AFS_VERT_SRS_GA || a->lat == AFS_LAT_GA_TRK;
 }
 
-static int ap_engage_ok(const AfsState *a, const AfsSensors *s, const char **why)
+static int ap_engage_ok(const AfsState *a, const AfsSensors *s, int which, const char **why)
 {
-    if (!s->powered) { *why = "no power"; return 0; }
+    if (!s->powered || s->ap_dark[which - 1]) { *why = "no power"; return 0; }
     if (s->controls_taken) { *why = "another add-on holds the flight controls"; return 0; }
     if (s->on_ground) { *why = "on ground (manual p.14: 5 s after lift-off)"; return 0; }
+    if (s->law_present && !s->law_ready) { *why = "the flight controls are not in normal law (ADIRS off or not aligned, or the fly-by-wire law is switched off)"; return 0; }
     if (a->airborne_t < 5.0) { *why = "less than 5 s after lift-off (manual p.14)"; return 0; }
     /* TODO: the attitude / stick limits for engagement are not in the manual */
     if (fabs(s->roll) > 45.0 || s->pitch > 25.0 || s->pitch < -13.0) { *why = "attitude out of limits"; return 0; }
@@ -225,7 +226,7 @@ static void ap_engage(AfsState *a, const AfsSensors *s, int which)
 {
     const char *why = "";
     int other = which == 1 ? a->ap2 : a->ap1;
-    if (!ap_engage_ok(a, s, &why)) { lg(a, "AP%d not engaged: %s", which, why); return; }
+    if (!ap_engage_ok(a, s, which, &why)) { lg(a, "AP%d not engaged: %s", which, why); return; }
     if (other && !dual_ap_allowed(a)) ap_disengage(a, which == 1 ? 2 : 1, 0, "last selected AP is the engaged AP (manual p.22)");
     if (which == 1) a->ap1 = 1; else a->ap2 = 1;
     a->ap_last = which;
@@ -569,6 +570,50 @@ static void go_around_start(AfsState *a, const AfsSensors *s, const AfsPlan *p, 
     if (p->valid && p->first_missed >= 0 && p->first_missed < p->count) *force_leg = p->first_missed;
 }
 
+void afs_landing_runway(AfsRunway *r, const AfsPlan *p, const AfsState *a)
+{
+    if (r->valid && (a->land || a->flare || a->vert == AFS_VERT_ROLLOUT || a->lat == AFS_LAT_ROLLOUT)) return;
+    r->valid = p->rwy_valid;
+    r->lat = p->rwy_lat; r->lon = p->rwy_lon; r->course = p->rwy_course; r->length_m = p->rwy_length_m;
+    memcpy(r->ls_freq, p->rwy_ls_freq, sizeof(r->ls_freq));
+}
+
+/* The tuned localizer and the runway of the flight plan belong together: told by the frequency, else by the place
+ * (the beam may be 80 m beside its runway at the touchdown, and a parallel runway's is further than 110 m). */
+static int same_runway(const AfsSensors *s)
+{
+    return s->rwy_valid && s->loc_valid && s->rwy_ls >= 0 && fabs(afs_wrap180(s->rwy_course - s->loc_course)) < 4.0 &&
+           (s->rwy_ls > 0 || fabs(s->rwy_xtk_m - s->loc_xtk_m) < 110.0);
+}
+
+/* Lateral reference of an approach: the localizer, and from 8.7 to 2.9 km before the threshold (1500 to 500 ft on 3 deg;
+ * the radio height can fall over a ridge far out) more and more the runway itself. The wheels
+ * have to meet the centreline, and where the localizer of the navigation data disagrees with the runway by more than 40 m
+ * (offset approaches, wrong data: 57 runways), X-Plane's scenery agrees with the runway data in all but two cases. On the
+ * ground the runway is the line to the end of the roll-out. 0: neither is available. */
+static int centreline(const AfsSensors *s, double *crs, double *xtk)
+{
+    double w = 0.0;
+    *crs = s->loc_course;
+    *xtk = s->loc_valid ? s->loc_xtk_m : NAN;
+    if (!s->rwy_valid || s->rwy_ls < 0) return s->loc_valid;
+    if (!s->loc_valid) w = 1.0;
+    else if (s->on_ground) w = fabs(s->rwy_xtk_m) < 60.0 && fabs(afs_wrap180(s->rwy_course - s->loc_course)) < 4.0;
+    else if (same_runway(s)) {
+        w = afs_clamp((s->rwy_thr_m + 8700.0) / 5800.0, 0.0, 1.0);
+        if (!s->rwy_ls) w *= afs_clamp((110.0 - fabs(s->rwy_xtk_m - s->loc_xtk_m)) / 30.0, 0.0, 1.0);
+    }
+    if (w >= 1.0) { *crs = s->rwy_course; *xtk = s->rwy_xtk_m; return 1; }
+    if (w > 0.0) {
+        *crs = afs_wrap360(s->loc_course + w * afs_wrap180(s->rwy_course - s->loc_course));
+        *xtk = (1.0 - w) * s->loc_xtk_m + w * s->rwy_xtk_m;
+    }
+    return 1;
+}
+
+/* In the air again after an automatic touchdown: ROLL OUT stays, the flare law sets the aircraft down once more. */
+static int bounced(const AfsState *a) { return a->landed && a->vert == AFS_VERT_ROLLOUT; }
+
 static void touchdown(AfsState *a, const AfsSensors *s, double air_t)
 {
     /* A main-gear touch within seconds of the take-off lift-off (a bounce during the rotation, 2026-12-17 log)
@@ -577,10 +622,15 @@ static void touchdown(AfsState *a, const AfsSensors *s, double air_t)
         lg(a, "main gear touched %.1f s after lift-off: take-off modes kept", air_t);
         return;
     }
+    if (bounced(a)) { lg(a, "touchdown after the bounce, %.0f fpm", s->vs); return; }
     lg(a, "touchdown");
     a->landed = 1;
+    a->takeoff = 0;
     if (a->land || a->flare || a->vert == AFS_VERT_GS || a->vert == AFS_VERT_FLARE) {
-        a->rwy_course = s->loc_valid ? s->loc_course : s->hdg_true;
+        double crs, xtk;
+        a->rwy_course = centreline(s, &crs, &xtk) ? crs : s->hdg_true;
+        a->td_t = 0.0;
+        if (isfinite(xtk)) lg(a, "touchdown %.0f fpm, %.1f m %s of the centreline, pitch %.1f bank %.1f", s->vs, fabs(xtk), xtk < 0 ? "left" : "right", s->pitch, s->roll);
         set_vert(a, AFS_VERT_ROLLOUT, "touchdown");
         set_lat(a, AFS_LAT_ROLLOUT, "touchdown");
     } else if (a->vert != AFS_VERT_NONE || a->lat != AFS_LAT_NONE) {
@@ -609,7 +659,7 @@ static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     if (a->was_on_ground && !s->on_ground) {
         a->airborne_t = 0.0;
         a->liftoff_alt = s->alt;
-        lg(a, "lift-off");
+        lg(a, bounced(a) ? "bounce: the landing goes on" : "lift-off");
     } else if (!s->on_ground) {
         a->airborne_t += s->dt;
     } else {
@@ -619,7 +669,9 @@ static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     a->was_on_ground = s->on_ground;
 
     /* takeoff thrust on ground (manual p.22) */
-    if (s->on_ground && !a->takeoff && running(s) > 0 && mx >= AFS_TLA_FLX - TOL && s->gs < 100.0) {
+    if (s->on_ground && !a->takeoff && running(s) > 0 && mx >= AFS_TLA_FLX - TOL && (s->gs < 100.0 || a->landed)) {
+        if (a->landed && is_ap(a)) ap_disengage(a, 3, 1, "take-off thrust after touchdown");
+        if (a->landed) clear_modes(a, "take-off thrust after touchdown");   /* ROLL OUT and RETARD must not go into the air */
         a->takeoff = 1;
         a->thr_red_done = a->acc_done = 0;
         a->go_around = 0;
@@ -692,15 +744,15 @@ static void athr_logic(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 
     /* alpha floor (manual p.10: FE detects, FG commands TOGA on all engines through the A/THR) */
     if (!a->afloor && !a->athr_inhibit && s->powered && !s->on_ground && s->ra > 100.0 && s->mach < 0.6 &&
-        s->aoa > aoa_lim && running(s) > 0) {
+        a->law.aoa > aoa_lim && running(s) > 0) {
         /* TODO: A380 alpha-floor AoA, the RA > 100 ft and M < 0.6 inhibitions are not in the manual */
         if (!a->athr) { a->athr = 1; a->athr_disc_warn = 0; }
         a->afloor = 1;
         a->toga_lk = 0;
         a->thr_lk = 0;
-        lg(a, "ALPHA FLOOR (AoA %.1f > %.1f)", s->aoa, aoa_lim);
+        lg(a, "ALPHA FLOOR (AoA %.1f > %.1f)", a->law.aoa, aoa_lim);
     }
-    if (a->afloor && s->aoa < aoa_lim - 2.0) {
+    if (a->afloor && a->law.aoa < aoa_lim - 2.0) {
         a->afloor = 0;
         a->toga_lk = 1;   /* TODO: TOGA LK after alpha floor until the A/THR is disconnected (Airbus) */
         lg(a, "alpha floor condition lost: TOGA LK");
@@ -746,9 +798,14 @@ static void athr_logic(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 static void ap_monitor(AfsState *a, const AfsSensors *s)
 {
     const AfsGains *g = &a->g;
-    double aoa_lim = (s->flap_handle > 0.05 ? g->afloor_aoa_flaps : g->afloor_aoa_clean) + 2.0;
+    double aoa_lim = (s->flap_handle > 0.05 ? g->afloor_aoa_flaps : g->afloor_aoa_clean) + 1.0;
+    if (s->law_present && !s->law_ready) a->law_lost_t += s->dt; else a->law_lost_t = 0.0;
     if (!is_ap(a)) return;
     if (!s->powered) { ap_disengage(a, 3, 1, "failure: no power"); return; }
+    if (a->ap1 && s->ap_dark[0]) ap_disengage(a, 1, !a->ap2 || s->ap_dark[1], "failure: no power");
+    if (a->ap2 && s->ap_dark[1]) ap_disengage(a, 2, !a->ap1, "failure: no power");
+    if (!is_ap(a)) return;
+    if (a->law_lost_t > 0.5) { ap_disengage(a, 3, 1, "the flight controls are no longer in normal law"); return; }
     if (s->controls_taken) { ap_disengage(a, 3, 1, "another add-on took the flight controls"); return; }
     if (s->joy_valid && (fabs(s->joy_pitch) > g->takeover_stick || fabs(s->joy_roll) > g->takeover_stick)) {
         ap_disengage(a, 3, 1, "sidestick movement (manual p.14)");
@@ -763,7 +820,7 @@ static void ap_monitor(AfsState *a, const AfsSensors *s)
         /* TODO: attitude / AoA limits not in the manual */
         if (fabs(s->roll) > 45.0) { ap_disengage(a, 3, 1, "bank angle > 45 deg"); return; }
         if (s->pitch > 25.0 || s->pitch < -13.0) { ap_disengage(a, 3, 1, "pitch attitude limit"); return; }
-        if (s->aoa > aoa_lim) { ap_disengage(a, 3, 1, "angle-of-attack protection"); return; }
+        if (a->law.aoa > aoa_lim) { ap_disengage(a, 3, 1, "angle-of-attack protection"); return; }
     }
     if (a->ap1 && a->ap2 && !dual_ap_allowed(a))
         ap_disengage(a, a->ap_last == 1 ? 2 : 1, 0, "one AP outside approach / go-around (manual p.14)");
@@ -1038,21 +1095,36 @@ static void approach_vertical(AfsState *a, const AfsSensors *s)
     } else {
         a->gs_lost_t = 0.0;
     }
-    /* LAND / FLARE / ALIGN / RETARD (TODO: 400 / flare_height / 30 / retard_height ft are Airbus values;
-     * the manual (p.14) only names the autoland idle in the flare and the roll-out) */
-    if (!a->land && a->lat == AFS_LAT_LOC && a->vert == AFS_VERT_GS && s->ra > 0.0 && s->ra < 400.0) {
-        a->land = 1;
-        a->rwy_course = s->loc_course;
-        lg(a, "LAND");
+    /* LAND / FLARE / ALIGN / RETARD (TODO: 400 / flare_height / align_height / retard_height ft are Airbus-like
+     * values; the manual (p.14) only names the autoland idle in the flare and the roll-out) */
+    if (!a->land && (a->lat == AFS_LAT_LOC || a->lat == AFS_LAT_LOC_CPT) &&
+        (a->vert == AFS_VERT_GS || a->vert == AFS_VERT_GS_CPT) && s->ra > 0.0 && s->ra < 400.0) {
+        /* Still capturing at 400 ft: LAND when the aircraft is on both beams, so that it always flares. */
+        int steady = a->lat == AFS_LAT_LOC && a->vert == AFS_VERT_GS;
+        a->land_t += s->dt;             /* as FlyByWire's PRIM: 1.2 s below 400 ft */
+        if (a->land_t > 1.2 && (steady || (fabs(s->loc_dev_deg) < 0.6 && fabs(s->gs_dev_deg) < 0.35))) {
+            a->land = 1;
+            a->rwy_course = s->loc_course;
+            lg(a, steady ? "LAND" : "LAND (beams captured late)");
+        }
     }
-    /* FLARE where the exponential flare (sink = RA / flare_tau + touchdown rate) meets the present sink
-     * rate, between flare_min_height and flare_height (TODO: the manual gives no flare law) */
-    if (a->land && !a->flare &&
-        s->ra < afs_clamp(g->flare_tau * (-s->vs - g->flare_vs_td) / 60.0, g->flare_min_height, g->flare_height)) {
-        a->flare = 1;
-        set_vert(a, AFS_VERT_FLARE, "flare height");
+    /* FLARE: exponential (sink = RA / tau + touchdown rate). It starts where this exponential meets the present
+     * sink rate, flare_lead seconds early because the aircraft first has to pitch up (TODO: the manual gives no
+     * flare law). An AP on the glide slope flares in any case: it never flies the beam into the runway. */
+    if (!a->flare && (a->land || (is_ap(a) && (a->vert == AFS_VERT_GS || a->vert == AFS_VERT_GS_CPT))) && s->ra < g->flare_height) {
+        double sink = fmax(-s->vs / 60.0, 0.0), td = g->flare_vs_td / 60.0, lead = sink * g->flare_lead;
+        if (s->ra < fmax(g->flare_tau * (sink - td) + lead, g->flare_min_height)) {
+            a->flare = 1;
+            a->flare_t = 0.0;
+            a->flare_tau = afs_clamp((s->ra - lead) / fmax(sink - td, 2.0), 2.8, 7.0);
+            if (!a->land) { a->land = 1; lg(a, "LAND was not active"); }
+            lg(a, "FLARE at %.0f ft, %.0f fpm, %.0f kt", s->ra, s->vs, s->ias);
+            set_vert(a, AFS_VERT_FLARE, "flare height");
+        }
     }
-    if (a->land && !a->align && s->ra < 30.0 && is_ap(a)) { a->align = 1; lg(a, "ALIGN"); }
+    if (s->ra > 450.0) a->land_t = 0.0;
+    if (a->flare) a->flare_t += s->dt;
+    if (a->land && !a->align && s->ra < g->align_height && is_ap(a)) { a->align = 1; lg(a, "ALIGN"); }
     if ((a->land || a->flare) && !a->retard && s->ra < g->retard_height && is_ap(a) && a->athr_active) {
         a->retard = 1;
         lg(a, "RETARD (A/THR idle, manual p.14)");
@@ -1094,29 +1166,37 @@ static double des_law(AfsState *a, const AfsSensors *s)
     return fmin(fpa, 0.0);
 }
 
-static double vertical_law(AfsState *a, const AfsSensors *s, double *nz)
+static double vertical_law(AfsState *a, const AfsSensors *s, double *nz, double *rate, double *k, double *ki, double *int_max)
 {
     const AfsGains *g = &a->g;
     double tgt = a->speed_target, fpa = s->fpa, vs;
     *nz = g->nz_max;
+    *rate = g->nz_rate;
+    *k = g->fpa_k;
+    *ki = g->fpa_ki;
+    *int_max = g->fpa_int_max;
     a->law.gdot_ff = 0.0;
     switch (a->vert) {
     case AFS_VERT_SRS:
     case AFS_VERT_SRS_GA:
         *nz = g->nz_max_capture;
+        *rate = g->nz_rate_capture;
         fpa = afs_law_speed_fpa(&a->law, s, g, tgt);
         fpa = fmin(fpa, g->srs_pitch_max - a->law.alpha_f);
         fpa = fmax(fpa, afs_law_vs_to_fpa(g->srs_vs_min, s->gs));
         break;
     case AFS_VERT_CLB:
     case AFS_VERT_OP_CLB:
+        *nz = g->nz_max_climb; *rate = g->nz_rate_climb;
         fpa = afs_law_speed_fpa(&a->law, s, g, tgt);
         fpa = afs_clamp(fpa, (a->vls > 0 && s->ias < a->vls - 3.0) ? -3.0 : 0.0, 15.0);   /* TODO: never descend in CLB */
         break;
     case AFS_VERT_DES:
+        *nz = g->nz_max_climb; *rate = g->nz_rate_climb;
         fpa = des_law(a, s);
         break;
     case AFS_VERT_OP_DES:
+        *nz = g->nz_max_climb; *rate = g->nz_rate_climb;
         fpa = afs_clamp(afs_law_speed_fpa(&a->law, s, g, tgt), -15.0, 0.0);
         break;
     case AFS_VERT_ALT_CPT:
@@ -1135,19 +1215,34 @@ static double vertical_law(AfsState *a, const AfsSensors *s, double *nz)
     case AFS_VERT_GS_CPT:
     case AFS_VERT_GS: {
         double angle = s->gs_angle > 1.0 ? s->gs_angle : 3.0;
+        *nz = g->nz_max_approach;
+        *rate = g->nz_rate_approach;
         double beam = -fmax(s->gs, 60.0) * (6076.12 / 60.0) * tan(angle * AFS_D2R);
         double corr = afs_clamp(-g->gs_k * s->gs_dev_ft * 60.0, -g->gs_corr_max, g->gs_corr_max);
         if (!s->gs_valid) corr = 0.0;
         fpa = afs_law_vs_to_fpa(beam + corr, s->gs);
         break;
     }
-    case AFS_VERT_FLARE:
-        *nz = g->nz_max_capture;
-        vs = -(g->flare_vs_td + fmax(s->ra, 0.0) * 60.0 / g->flare_tau);
-        fpa = afs_law_vs_to_fpa(fmax(vs, s->vs - 200.0), s->gs);
-        /* feed-forward of the flare's flight-path rate: d(sink)/dt = -sink / flare_tau */
-        a->law.gdot_ff = afs_clamp((-s->vs / 60.0 / g->flare_tau) / (fmax(s->gs, 60.0) * 1.68781) * AFS_R2D, 0.0, 3.0);
+    case AFS_VERT_ROLLOUT:
+        if (s->on_ground) { fpa = s->fpa; break; }
+        /* a bounce is flown down with the flare law */
+        /* fall through */
+    case AFS_VERT_FLARE: {
+        double slope = afs_clamp(a->law.ra_vs, -g->flare_ra_vs_max / 60.0, g->flare_ra_vs_max / 60.0);   /* ft/s, + runway falling away */
+        double sink = -s->vs / 60.0 - slope, td = g->flare_vs_td / 60.0, tau = a->flare_tau > 1.0 ? a->flare_tau : g->flare_tau;
+        double h = fmax(s->ra, 0.0), ahead = fmax(h - fmax(sink, 0.0) * g->flare_lead, 0.0), want;
+        *nz = g->flare_nz_max;
+        *rate = g->flare_nz_rate;
+        *k = g->flare_k;
+        *ki = g->flare_ki;
+        *int_max = g->flare_int_max;
+        /* never steeper than now: above the exponential the aircraft simply waits for it */
+        want = fmin(td + h / tau, fmax(sink, td));
+        fpa = afs_law_vs_to_fpa(-(want + slope) * 60.0, s->gs);
+        /* feed-forward: the flight-path rate of the exponential where the aircraft will be when it has answered */
+        a->law.gdot_ff = afs_clamp((fmin(td + ahead / tau, fmax(sink, td)) - td) / tau / (fmax(s->gs, 60.0) * 1.68781) * AFS_R2D, 0.0, 3.0);
         break;
+    }
     default:
         fpa = s->fpa;
         break;
@@ -1155,16 +1250,20 @@ static double vertical_law(AfsState *a, const AfsSensors *s, double *nz)
     return afs_clamp(fpa, -15.0, 20.0);
 }
 
+/* LOC: back to the centreline with loc_tlook / trk_tau far out and land_tlook / land_trk_tau close to the ground. */
 static double loc_bank(const AfsState *a, const AfsSensors *s, double lim)
 {
-    double trk = afs_law_nav_track(s, &a->g, s->loc_course, s->loc_xtk_m / AFS_NM, a->g.loc_tlook);
-    return afs_law_track_bank(s, &a->g, trk, 0.0, lim);
+    const AfsGains *g = &a->g;
+    double crs, xtk, trk, w = afs_clamp((1200.0 - s->ra) / 700.0, 0.0, 1.0);
+    if (!centreline(s, &crs, &xtk)) return 0.0;
+    trk = afs_law_nav_track(s, g, crs, xtk / AFS_NM, g->loc_tlook + w * (g->land_tlook - g->loc_tlook));
+    return afs_law_track_bank(s, g->trk_tau + w * (g->land_trk_tau - g->trk_tau), trk, 0.0, lim);
 }
 
 static double lateral_law(AfsState *a, const AfsSensors *s)
 {
     const AfsGains *g = &a->g;
-    double lim = g->bank_max, bank = 0.0, trk_cmd = cur_trk(s);
+    double lim = afs_bank_limit(s, &a->g), bank = 0.0, trk_cmd = cur_trk(s);
     switch (a->lat) {
     case AFS_LAT_HDG:
         trk_cmd = to_true(a->sel_hdg, s);
@@ -1172,15 +1271,15 @@ static double lateral_law(AfsState *a, const AfsSensors *s)
         break;
     case AFS_LAT_TRK:
         trk_cmd = to_true(a->sel_hdg, s);
-        bank = afs_law_track_bank(s, g, trk_cmd, 0.0, lim);
+        bank = afs_law_track_bank(s, g->trk_tau, trk_cmd, 0.0, lim);
         break;
     case AFS_LAT_RWY_TRK:
         trk_cmd = a->rwy_trk_mem;
-        bank = afs_law_track_bank(s, g, trk_cmd, 0.0, lim);
+        bank = afs_law_track_bank(s, g->trk_tau, trk_cmd, 0.0, lim);
         break;
     case AFS_LAT_GA_TRK:
         trk_cmd = a->ga_trk;
-        bank = afs_law_track_bank(s, g, trk_cmd, 0.0, lim);
+        bank = afs_law_track_bank(s, g->trk_tau, trk_cmd, 0.0, lim);
         break;
     case AFS_LAT_NAV:
         if (a->ln.heading_guidance) {
@@ -1188,7 +1287,7 @@ static double lateral_law(AfsState *a, const AfsSensors *s)
             bank = afs_law_heading_bank(s, g, trk_cmd, lim);
         } else {
             trk_cmd = a->ln.desired_trk;
-            bank = afs_law_track_bank(s, g, trk_cmd, a->ln.bank_ff, lim);
+            bank = afs_law_track_bank(s, g->trk_tau, trk_cmd, a->ln.bank_ff, lim);
         }
         if (a->ln.turn_force) {
             double err = afs_wrap180(trk_cmd - (a->ln.heading_guidance ? s->hdg_true : cur_trk(s)));
@@ -1206,7 +1305,12 @@ static double lateral_law(AfsState *a, const AfsSensors *s)
         break;
     case AFS_LAT_LOC:
         trk_cmd = s->loc_course;
-        bank = s->loc_valid ? loc_bank(a, s, a->land ? (a->align ? 5.0 : 10.0) : 15.0) : 0.0;
+        bank = loc_bank(a, s, a->land ? 10.0 : 15.0);
+        if (a->align) bank = afs_clamp(bank - g->align_bank * a->law.align_b, -5.0, 5.0);   /* wing into the wind */
+        break;
+    case AFS_LAT_ROLLOUT:
+        trk_cmd = a->rwy_course;
+        if (!s->on_ground) bank = loc_bank(a, s, 4.0);   /* a bounce */
         break;
     default:
         bank = 0.0;
@@ -1216,19 +1320,36 @@ static double lateral_law(AfsState *a, const AfsSensors *s)
     return afs_clamp(bank, -lim, lim);
 }
 
-/* ALIGN (airborne, below 30 ft): the rudder sets a sideslip, so the decrab needs an integral to bring
- * the heading fully onto the runway course; on the ground (ROLL OUT) the nose wheel / rudder give a yaw
- * rate and the law is proportional on the heading error and the centreline deviation, so the airborne
- * integral is dropped at touchdown (the pedal itself is rate limited). TODO (manual silent): ALIGN /
- * ROLL OUT laws. */
+/* ALIGN through the flight law: the sideslip that puts the nose on the runway course, whatever the aircraft has
+ * now (present sideslip + heading still missing). Filtered: a gust changes both, not their sum for long. */
+static void align_law(AfsState *a, const AfsSensors *s)
+{
+    double crs, xtk, want;
+    if (!centreline(s, &crs, &xtk)) crs = a->rwy_course;
+    want = afs_clamp(s->beta + afs_wrap180(crs - s->hdg_true), -a->g.align_beta_max, a->g.align_beta_max);
+    a->law.align_b = afs_lag(a->law.align_b, want, 0.8, s->dt);
+}
+
+/* ROLL OUT: rudder and nose wheel, as a pedal. The nose points at the centreline rollout_tlook seconds ahead; the
+ * yaw-rate term damps it. In the air (only for a law that reads the pedals) the rudder sets a sideslip, so the
+ * decrab needs an integral instead. TODO (manual silent): ALIGN / ROLL OUT laws. */
 static double pedal_law(AfsState *a, const AfsSensors *s, int with_dev)
 {
-    double crs = s->loc_valid ? s->loc_course : a->rwy_course;
-    double dev = (with_dev && s->loc_valid) ? s->loc_xtk_m : 0.0;
-    double e = afs_wrap180(crs - s->hdg_true);
-    if (!s->on_ground) a->law.align_i = afs_clamp(a->law.align_i + a->g.align_ki * e * s->dt, -0.8, 0.8);
-    else a->law.align_i = 0.0;
-    return afs_clamp(a->g.rollout_k_hdg * e + a->law.align_i - a->g.rollout_k_dev * dev, -1.0, 1.0);
+    const AfsGains *g = &a->g;
+    double crs, xtk, e, out, v = fmax(s->gs, 1.0) * AFS_KT;
+    if (!centreline(s, &crs, &xtk)) { crs = a->rwy_course; xtk = 0.0; }
+    e = afs_wrap180(crs - s->hdg_true);
+    if (!s->on_ground) {
+        a->law.align_i = afs_clamp(a->law.align_i + g->align_ki * e * s->dt, -0.8, 0.8);
+        return afs_clamp(g->rollout_k_hdg * e + a->law.align_i - (with_dev ? g->rollout_k_dev * xtk : 0.0), -1.0, 1.0);
+    }
+    a->law.align_i = 0.0;
+    if (with_dev) e -= afs_clamp(atan2(xtk, fmax(v * g->rollout_tlook, 45.0)) * AFS_R2D, -12.0, 12.0);
+    out = g->rollout_k_hdg * e - g->rollout_k_r * s->r + a->law.roll_i;
+    /* The fin turns the aircraft into a crosswind all the way down: the integral holds the pedal for it. */
+    if (with_dev && (fabs(out) < 1.0 || out * e < 0.0))
+        a->law.roll_i = afs_clamp(a->law.roll_i + g->rollout_ki * afs_clamp(e, -4.0, 4.0) * s->dt, -0.8, 0.8);
+    return afs_clamp(out, -1.0, 1.0);
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -1290,18 +1411,32 @@ static void land_capability(AfsState *a, const AfsSensors *s)
     int appr = a->appr_pb || a->land || a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC ||
                a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS || a->vert == AFS_VERT_FLARE;
     int cap;
-    if (!appr || !s->loc_valid || !s->gs_valid) { if (!a->land_cap_frozen) a->land_cap = AFS_CAP_NONE; }
-    if (a->land_cap_frozen && !s->on_ground && s->ra < 100.0) return;   /* TODO: frozen below 100 ft */
+    if (a->lat == AFS_LAT_ROLLOUT && s->on_ground) return;      /* shown until the end of the roll-out */
+    if (a->land_cap_frozen && !s->on_ground && s->ra < 200.0 && appr) return;   /* as FlyByWire: memorised below 200 ft */
     a->land_cap_frozen = 0;
     if (!appr || !s->loc_valid || !s->gs_valid) { a->land_cap = AFS_CAP_NONE; return; }
     /* TODO: the A380 capability logic (redundancy of sensors / computers) is not in the manual: the
      * engaged automation decides here */
-    if (a->ap1 && a->ap2 && a->athr_active) cap = AFS_CAP_LAND3_DUAL;
+    if (s->law_present && !s->law_ready) cap = AFS_CAP_APPR1;
+    else if (a->ap1 && a->ap2 && a->athr_active) cap = AFS_CAP_LAND3_DUAL;
     else if (is_ap(a) && a->athr_active) cap = AFS_CAP_LAND3_SINGLE;
     else if (is_ap(a)) cap = AFS_CAP_LAND2;
     else cap = AFS_CAP_APPR1;
     a->land_cap = cap;
-    if (!s->on_ground && s->ra < 100.0) a->land_cap_frozen = 1;
+    if (!s->on_ground && s->ra < 200.0) a->land_cap_frozen = 1;
+}
+
+/* AUTOLAND warning light, as FlyByWire's: below 200 ft in LAND with an AP when the AP is lost, the aircraft leaves
+ * the runway's centreline (the localizer when the runway is not known; above 15 ft) or the glide slope (above 100 ft), or a beam is lost. */
+static void autoland_warning(AfsState *a, const AfsSensors *s)
+{
+    int in = !s->on_ground && s->ra < 200.0 && (a->land || a->flare);
+    double xtk = same_runway(s) ? s->rwy_xtk_m : s->loc_xtk_m;   /* the runway itself: the beam may lie beside it */
+    if (in && is_ap(a)) a->autoland_ap = 1;
+    if (!in && (s->on_ground || s->ra > 250.0 || a->go_around)) a->autoland_ap = 0;
+    a->autoland_light = !s->on_ground && a->autoland_ap && !a->go_around &&
+        (!is_ap(a) || (s->ra > 15.0 && (!s->loc_valid || fabs(xtk) > 15.0)) ||
+         (s->ra > 100.0 && (!s->gs_valid || fabs(s->gs_dev_deg) > 0.4)));
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -1313,8 +1448,8 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
     AfsGains *g = &a->g;
     AfsOutputs *o = &a->out;
-    double dt = s->dt, fpa_cmd, bank_cmd, nz = 0.12, sp = 0.0, sr = 0.0;
-    int force_leg, i, fd_orders, ap;
+    double dt = s->dt, fpa_cmd, bank_cmd, nz_lim = 0.0, nz_rate = 0.0, k = 0.0, ki = 0.0, int_max = 0.0, sp = 0.0, sr = 0.0;
+    int force_leg, i, fd_orders, ap, fly, near_ground;
 
     if (!a->initialized) first_frame(a, s);
     afs_gains_clamp(g);
@@ -1366,25 +1501,43 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     vertical_modes(a, s, p);
     speed_target(a, s, p);   /* again: the vertical mode may have changed (SRS -> CLB) */
     land_capability(a, s);
+    autoland_warning(a, s);
 
     /* guidance */
-    fpa_cmd = vertical_law(a, s, &nz);
+    ap = is_ap(a);
+    fly = ap && !s->on_ground;
+    if (fly && a->align) align_law(a, s); else a->law.align_b = 0.0;
+    fpa_cmd = vertical_law(a, s, &nz_lim, &nz_rate, &k, &ki, &int_max);
     bank_cmd = lateral_law(a, s);
     a->fpa_cmd = fpa_cmd;
     a->bank_cmd = bank_cmd;
 
-    /* AP: the virtual sidestick through the flight-control law (manual p.4) */
-    ap = is_ap(a);
+    /* AP: load factor and bank for the flight-control law (manual p.4) */
+    near_ground = a->land || a->flare || a->lat == AFS_LAT_LOC || a->lat == AFS_LAT_LOC_CPT;
     o->ap_controls = ap;
-    if (ap && !s->on_ground && a->vert != AFS_VERT_NONE) sp = afs_law_pitch(&a->law, s, g, fpa_cmd, nz, 1);
-    else a->law.fpa_int = 0.0;
-    if (ap && !s->on_ground && a->lat != AFS_LAT_NONE) sr = afs_law_roll(s, g, bank_cmd);
+    if (fly && a->vert != AFS_VERT_NONE) afs_law_nz(&a->law, s, fpa_cmd, k, ki, int_max, nz_lim);
+    else a->law.fpa_int = a->law.nz = 0.0;
+    o->law_nz = a->law.nz;
+    o->law_nz_rate = nz_rate;
+    o->law_bank = fly && a->lat != AFS_LAT_NONE ? bank_cmd : 0.0;
+    o->law_roll_rate = near_ground ? g->roll_rate_appr : g->roll_rate_max;
+    o->law_roll_acc = near_ground ? g->roll_acc_appr : g->roll_acc_max;
+    o->law_align = fly && a->align;
+    o->law_beta = o->law_align ? a->law.align_b : 0.0;
+    o->law_flare = fly && (a->flare || a->vert == AFS_VERT_ROLLOUT);
+    if (a->landed) a->td_t += dt;
+    o->law_derotate = ap && s->on_ground && a->vert == AFS_VERT_ROLLOUT && !s->nose_on_ground;
+
+    /* the same through the virtual sidestick and the pedals */
+    a->law.nz_stick = fly ? afs_rate_limit(a->law.nz_stick, a->law.nz, nz_rate, dt) : 0.0;
+    if (fly && a->vert != AFS_VERT_NONE) sp = afs_law_stick_nz(g, a->law.nz_stick);
+    if (fly && a->lat != AFS_LAT_NONE) sr = afs_law_roll(s, g, bank_cmd);
     a->law.stick_pitch = ap ? afs_rate_limit(a->law.stick_pitch, sp, 1.0, dt) : 0.0;
     a->law.stick_roll = ap ? afs_rate_limit(a->law.stick_roll, sr, 2.0, dt) : 0.0;
     o->stick_pitch = a->law.stick_pitch;
     o->stick_roll = a->law.stick_roll;
     o->yaw_controls = ap && (a->align || a->lat == AFS_LAT_ROLLOUT);
-    if (!o->yaw_controls) a->law.align_i = 0.0;
+    if (!o->yaw_controls) a->law.align_i = a->law.roll_i = 0.0;
     a->law.pedals = o->yaw_controls ? afs_rate_limit(a->law.pedals, pedal_law(a, s, a->lat == AFS_LAT_ROLLOUT), 2.0, dt) : 0.0;
     o->pedals = a->law.pedals;
 
@@ -1406,7 +1559,7 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     }
 
     /* FD (manual p.14: orders shown from takeoff) */
-    fd_orders = a->fd && (a->takeoff || !s->on_ground) && (a->lat != AFS_LAT_NONE || a->vert != AFS_VERT_NONE);
+    fd_orders = a->fd && (a->takeoff || a->lat == AFS_LAT_ROLLOUT || !s->on_ground) && (a->lat != AFS_LAT_NONE || a->vert != AFS_VERT_NONE);
     o->fd_valid = fd_orders;
     o->fd_pitch = 0.0;
     o->fd_roll = 0.0;
@@ -1417,7 +1570,7 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
         o->fd_roll = afs_clamp(bank_cmd - s->roll, -45.0, 45.0);
     o->fd_yaw_valid = fd_orders && ((a->lat == AFS_LAT_RWY && s->on_ground && s->loc_valid) || a->align ||
                                      a->lat == AFS_LAT_ROLLOUT);
-    o->fd_yaw = o->fd_yaw_valid ? pedal_law(a, s, a->lat != AFS_LAT_RWY || s->on_ground) : 0.0;
+    o->fd_yaw = !o->fd_yaw_valid ? 0.0 : o->yaw_controls ? o->pedals : pedal_law(a, s, a->lat != AFS_LAT_RWY || s->on_ground);
 
     o->sequence_to = a->ln.sequence_to;
 }
@@ -1550,7 +1703,8 @@ void afs_fill_state_wire(const AfsState *a, const AfsSensors *s, const AfsPlan *
     w->ap_disconnect_warning = a->ap_disc_warn;
     w->athr_disconnect_warning = a->athr_disc_warn;
     w->managed_unavailable = a->managed_unavail_t > 0.0;
-    w->land_active = a->land;
+    w->land_active = a->land || a->flare || (a->landed && a->lat == AFS_LAT_ROLLOUT);
+    w->autoland_light = a->autoland_light;
     w->flare_active = a->flare;
     w->rollout_active = a->lat == AFS_LAT_ROLLOUT || a->vert == AFS_VERT_ROLLOUT;
     w->align_active = a->align;
@@ -1563,6 +1717,18 @@ void afs_fill_state_wire(const AfsState *a, const AfsSensors *s, const AfsPlan *
     w->vertical_guidance = a->vert != AFS_VERT_NONE;
     w->athr_driving = a->out.athr_controls;
     w->ap_controls = a->out.ap_controls;
+    w->law_orders = a->out.ap_controls && s->law_ready;
+    w->law_nz = (float)a->out.law_nz;
+    w->law_nz_rate = (float)a->out.law_nz_rate;
+    w->law_bank_deg = (float)a->out.law_bank;
+    w->law_roll_rate = (float)a->out.law_roll_rate;
+    w->law_roll_acc = (float)a->out.law_roll_acc;
+    w->law_align = a->out.law_align;
+    w->law_beta_deg = (float)a->out.law_beta;
+    w->law_flare = a->out.law_flare;
+    w->law_derotate = a->out.law_derotate;
+    w->law_yaw = a->lat == AFS_LAT_ROLLOUT && a->out.yaw_controls;
+    w->law_pedals = (float)a->out.pedals;
     w->speed_target_kt = (float)a->speed_target;
     w->altitude_target_ft = (float)alt_tgt;
     w->fm_altitude_constraint_ft = cst ? (float)alt_tgt : NAN;

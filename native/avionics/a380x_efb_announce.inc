@@ -10,7 +10,8 @@
 #include "XPLMPlugin.h"
 #include "a380x_efb_announce.h"
 
-typedef struct { unsigned char *file; const unsigned char *data; uint32_t bytes; int channels, rate, tried; double seconds; } EfbAnnClip;
+enum { EFB_ANN_UNKNOWN, EFB_ANN_THERE, EFB_ANN_ABSENT };   /* absent: no file, or not a recording that can be played */
+typedef struct { unsigned char *file; const unsigned char *data; uint32_t bytes; int channels, rate, found; double seconds; } EfbAnnClip;
 static struct {
     EfbAnnClip clip[A380X_ANN_CLIPS];
     void *channel;            /* FMOD_CHANNEL (XPLM400) */
@@ -51,34 +52,59 @@ static int efb_ann_parse(EfbAnnClip *c, size_t n)
     }
     return 0;
 }
-static int efb_ann_load(int k)
+static FILE *efb_ann_open(int k)
 {
 #if !defined(XPLM400)
-    (void)k; (void)efb_ann_parse;
-    return 0;   /* nothing can play: nothing is loaded */
+    (void)k;
+    return NULL;   /* nothing can play: nothing is loaded */
 #else
+    char root[1024] = "", path[1300];
+    int i;
+    XPLMGetPluginInfo(XPLMGetMyID(), NULL, root, NULL, NULL);
+    for (i = 0; i < 2; ++i) { char *cut = strrchr(root, '/'); if (!cut) cut = strrchr(root, '\\'); if (!cut) return NULL; *cut = 0; }
+    snprintf(path, sizeof(path), "%s/sounds/announcements/%s", root, a380x_ann_clips[k].file);
+    return fopen(path, "rb");
+#endif
+}
+/* Looked up once, without loading the recording: the page shows before the first tap what is not installed. */
+static int efb_ann_absent(int k)
+{
     EfbAnnClip *c = &efb_ann.clip[k];
-    char root[1024], path[1300];
+    if (c->found == EFB_ANN_UNKNOWN) {
+        FILE *f = efb_ann_open(k);
+        c->found = f ? EFB_ANN_THERE : EFB_ANN_ABSENT;
+        if (f) fclose(f);
+    }
+    return c->found == EFB_ANN_ABSENT;
+}
+/* Leaves out the seconds from .. to of a loaded recording */
+static void efb_ann_cut(EfbAnnClip *c, double from, double to)
+{
+    size_t sample = 2u * (size_t)c->channels, a = (size_t)(from * c->rate) * sample, b = (size_t)(to * c->rate) * sample;
+    if (b <= a || b >= c->bytes) return;
+    memmove(c->file + (c->data - c->file) + a, c->data + b, c->bytes - b);
+    c->bytes -= (uint32_t)(b - a);
+    c->seconds = (double)c->bytes / ((double)sample * c->rate);
+}
+static int efb_ann_load(int k)
+{
+    EfbAnnClip *c = &efb_ann.clip[k];
     FILE *f;
     long length;
-    int i;
     if (c->data) return 1;
-    if (c->tried) return 0;
-    c->tried = 1;
-    root[0] = 0;
-    XPLMGetPluginInfo(XPLMGetMyID(), NULL, root, NULL, NULL);
-    for (i = 0; i < 2; ++i) { char *cut = strrchr(root, '/'); if (!cut) cut = strrchr(root, '\\'); if (!cut) return 0; *cut = 0; }
-    snprintf(path, sizeof(path), "%s/sounds/announcements/%s", root, a380x_ann_clips[k].file);
-    f = fopen(path, "rb");
+    if (efb_ann_absent(k)) return 0;
+    c->found = EFB_ANN_ABSENT;
+    f = efb_ann_open(k);
     if (!f) return 0;
     if (fseek(f, 0, SEEK_END) == 0 && (length = ftell(f)) > 44 && length < 64000000 && fseek(f, 0, SEEK_SET) == 0) {
         c->file = (unsigned char *)malloc((size_t)length);
-        if (c->file && fread(c->file, 1, (size_t)length, f) == (size_t)length && efb_ann_parse(c, (size_t)length)) { fclose(f); return 1; }
-        free(c->file); c->file = NULL; c->data = NULL;
+        if (c->file && fread(c->file, 1, (size_t)length, f) == (size_t)length && efb_ann_parse(c, (size_t)length)) {
+            efb_ann_cut(c, a380x_ann_clips[k].cut_from, a380x_ann_clips[k].cut_to);
+            c->found = EFB_ANN_THERE;
+        } else { free(c->file); c->file = NULL; c->data = NULL; }
     }
     fclose(f);
-    return 0;
-#endif
+    return c->data != NULL;
 }
 /* XPLMSound exists from XPLM400 (X-Plane 12); without it (offline render tests) the page and the purser logic run and
  * nothing plays. */
@@ -122,24 +148,31 @@ static int efb_ann_play(int k)
     return 1;
 }
 
+/* The doors with armed slides open, the others stay as they are. */
+static void efb_ann_evacuate(void)
+{
+    int i, opened = 0;
+    if (!on_ground()) { set_refusal("EVACUATION ordered in flight: the doors stay closed until the aircraft is on the ground"); return; }
+    for (i = 0; i < A380X_EFB_SLIDES; ++i) if (efb_slide_holds(i)) opened += efb_door_go(i, 1);
+    if (opened == 1) set_notice("EVACUATION: 1 door with an armed slide opens and its slide deploys");
+    else if (opened) set_notice("EVACUATION: %d doors with armed slides open and their slides deploy", opened);
+    else set_refusal("EVACUATION: no door opens, because no slide is armed");
+}
+static int fp_boarding_open(void);   /* a380x_efb_flypad.inc */
 static void efb_ann_purser(int order)
 {
     A380XPurserReply r;
     if (!efb_ann.purser.rng) efb_ann.purser.rng = (unsigned)(efb_ann.clock * 1000.0) * 2654435761u + 1u;
     r = a380x_purser_order(&efb_ann.purser, order, emergency_ops, efb_ann.clock);
-    if (r.reply >= 0 && !efb_ann_play(r.reply))
+    if (order == A380X_PURSER_BOARDING && r.reply >= 0 && fp_boarding_open()) { r.reply = -1; r.status = "Boarding is not complete yet"; }
+    if (r.reply >= 0 && !efb_ann_play(r.reply))   /* the page shows the words */
         set_status("Purser: \"%s\" (recording %s not installed)", a380x_ann_clips[r.reply].label, a380x_ann_clips[r.reply].file);
     else if (r.status) set_status("Purser: %s", r.status);
     snprintf(efb_ann.said, sizeof(efb_ann.said), "%s", r.reply >= 0 ? a380x_ann_clips[r.reply].label : (r.status ? r.status : ""));
     switch (r.action) {
     case A380X_PURSER_ACT_ARM: efb_slides_set_all(1); break;
     case A380X_PURSER_ACT_DISARM: efb_slides_set_all(0); break;
-    case A380X_PURSER_ACT_EVACUATE:
-        if (on_ground()) {
-            efb_doors_all(1);
-            set_status("EVACUATION: EMERGENCY OPS on, the doors with armed slides open and their slides deploy");
-        } else set_status("EVACUATION ordered in flight: the doors stay closed until the aircraft is on the ground");
-        break;
+    case A380X_PURSER_ACT_EVACUATE: efb_ann_evacuate(); break;
     default: break;
     }
 }
@@ -152,7 +185,7 @@ static int efb_ann_action(const A380XEfbAction *a)
         if (k < 0 || a380x_ann_clips[k].group == A380X_ANN_REPLY) return -1;
         if (efb_ann.playing == k) { efb_ann_stop(); set_status("Announcement stopped"); }
         else if (efb_ann_play(k)) set_status("PA: %s", a380x_ann_clips[k].label);
-        else set_status("PA: recording %s not installed", a380x_ann_clips[k].file);
+        else set_refusal("PA: recording %s not installed", a380x_ann_clips[k].file);
         return 1;
     }
     if (!strcmp(a->verb, "pastop")) { efb_ann_stop(); set_status("Announcement stopped"); return 1; }
@@ -169,23 +202,26 @@ static void efb_ann_update(float dt)
 {
     int was_line = efb_ann.purser.on_line, was_playing = efb_ann.playing;
     if (isfinite(dt) && dt > 0.0f && dt < 5.0f) efb_ann.clock += dt;
-    if (efb_ann.purser.on_line && !a380x_purser_listening(&efb_ann.purser, efb_ann.clock)) efb_ann.purser.on_line = 0;
+    if (efb_ann.purser.on_line && !a380x_purser_listening(&efb_ann.purser, efb_ann.clock)) a380x_purser_hang_up(&efb_ann.purser);
     if (was_line != efb_ann.purser.on_line || was_playing != efb_ann.playing) efb_changed();
 }
 
 static void efb_ann_json(A380XEfbJson *j)
 {
-    int k, missing = 0;
+    int k, missing = 0, line = a380x_purser_listening(&efb_ann.purser, efb_ann.clock);
     double remain = 0.0;
     if (efb_ann.playing >= 0) remain = efb_ann.clip[efb_ann.playing].seconds - (efb_ann.clock - efb_ann.started);
-    for (k = 0; k < A380X_ANN_CLIPS; ++k) missing += efb_ann.clip[k].tried && !efb_ann.clip[k].data;
     a380x_efbj_object(j, "announce");
     a380x_efbj_string(j, "playing", efb_ann.playing >= 0 ? a380x_ann_clips[efb_ann.playing].id : "");
-    a380x_efbj_number(j, "remain", remain > 0.0 ? remain : 0.0, 0);
-    a380x_efbj_bool(j, "line", a380x_purser_listening(&efb_ann.purser, efb_ann.clock));
+    a380x_efbj_number(j, "remain", remain > 0.0 ? ceil(remain) : 0.0, 0);
+    a380x_efbj_bool(j, "line", line);
+    a380x_efbj_number(j, "lineLeft", line ? ceil(efb_ann.purser.line_until - efb_ann.clock) : 0.0, 0);
     a380x_efbj_bool(j, "asked", efb_ann.purser.asked_slides);
     a380x_efbj_string(j, "said", efb_ann.said);
     a380x_efbj_bool(j, "emerOps", emergency_ops);
+    a380x_efbj_array(j, "absent");
+    for (k = 0; k < A380X_ANN_CLIPS; ++k) if (efb_ann_absent(k)) { a380x_efbj_string(j, NULL, a380x_ann_clips[k].id); ++missing; }
+    a380x_efbj_end(j, ']');
     a380x_efbj_int(j, "missing", missing);
     a380x_efbj_end(j, '}');
 }

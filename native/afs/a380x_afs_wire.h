@@ -25,7 +25,11 @@
 
 #define A380X_AFS_FPLN_MAGIC   0x4e4c5046u   /* "FPLN" */
 #define A380X_AFS_STATE_MAGIC  0x53464641u   /* "AFFS" */
-#define A380X_AFS_WIRE_VERSION 1u
+#define A380X_AFS_WIRE_VERSION 2u
+
+/* int, published by A380XAvionics: its flight law takes the autopilot's orders from the state wire (law_* below).
+ * While it is 0 the AFS flies through the virtual sidestick and the pedals. */
+#define A380X_AFS_LAW_DATAREF    "a380x/xp12/fbw/afs_orders"
 #define A380X_AFS_WIRE_MAX_LEGS 200
 
 /* Leg types: ARINC 424 path terminators, same numbering as A380XLegType (a380x_navdata.h). */
@@ -62,9 +66,14 @@ typedef struct {
     float managed_speed_kt, managed_mach, v1_kt, vr_kt, v2_kt, vapp_kt, vls_kt, vs_kt, f_kt, s_kt, gd_kt;
     float vmax_kt, vfe_next_kt, thr_red_alt_ft, acc_alt_ft, eo_acc_alt_ft, missed_thr_red_alt_ft;
     float missed_acc_alt_ft, cruise_alt_ft, trans_alt_ft, trans_level_ft, landing_elev_ft, flex_temp_c;
-    float dh_ft, mda_ft, gross_weight_kg, origin_elev_ft, dest_elev_ft, spare_f[4];
+    float dh_ft, mda_ft, gross_weight_kg, origin_elev_ft, dest_elev_ft;
+    float rwy_ls_mhz[3], spare_f[1];   /* frequencies of the destination runway's own localizers; 0 = none */
     double dest_lat, dest_lon;
     char origin[8], dest[8], origin_rwy[8], dest_rwy[8], approach[8], sid[8], star[8], spare_c[8];
+    /* The destination runway (navigation data): landing threshold, true landing direction, length. */
+    double rwy_lat, rwy_lon;
+    int32_t rwy_valid;
+    float rwy_course_true, rwy_length_m, rwy_elev_ft;
 } A380XAfsFplnHeader;
 
 typedef struct {
@@ -118,7 +127,16 @@ typedef struct {
     float fm_altitude_constraint_ft;    /* NAN when no constraint limits the managed target */
     float fd_pitch_error_deg, fd_roll_error_deg, fd_yaw_cmd; /* + nose up / right / right */
     float xtk_nm, path_vdev_ft;
-    int32_t active_leg, spare_i[7];
+    int32_t active_leg;
+    /* The autopilot's orders for the flight law (a380x_fctl.h). Valid with law_orders: the sidestick stays still. */
+    int32_t law_orders;                 /* 1: the law flies these; 0: the AP is off or flies the virtual sidestick */
+    int32_t law_align, law_flare, law_derotate, law_yaw;
+    int32_t autoland_light;             /* AUTOLAND warning light on the glareshield */
+    int32_t spare_i[8];
+    float law_nz, law_nz_rate;          /* load-factor increment, g; g/s */
+    float law_bank_deg, law_roll_rate, law_roll_acc;    /* deg right, deg/s, deg/s^2 */
+    float law_beta_deg;                 /* ALIGN: sideslip, + nose right of the path */
+    float law_pedals;                   /* ROLL OUT: rudder and nose wheel, -1..1 */
     float spare_f[8];
 } A380XAfsStateWire;
 

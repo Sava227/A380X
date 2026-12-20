@@ -185,6 +185,8 @@ static int landing_capability_conditions(const A380XGuidanceState *s, const A380
 static void landing_capability(A380XGuidanceState *s, const A380XGuidanceInputs *i, double dt) {
     A380XLandingState *l = &s->land;
     int raw = landing_capability_conditions(s, i);
+    if (raw != A380X_LAND_CAPABILITY_NONE && i->land_capability_limit > A380X_LAND_CAPABILITY_NONE && raw > i->land_capability_limit)
+        raw = i->land_capability_limit;
     l->capability_raw = raw;
     l->capability_downgrade_s = fmax(0, l->capability_downgrade_s - dt);
     if (raw == A380X_LAND_CAPABILITY_NONE) {

@@ -74,5 +74,7 @@ TransponderController, RmpStateController and RadioUtils; test `test_rmp.c`), ad
 * SQWK page: AUTO/STBY, code entry (8/9 invalid, validates 1 s after the 4th digit or on LSK), ADK3 IDENT.
 * VHF 1 / 2 are X-Plane COM 1 / 2 (8.33 kHz), followed both ways; the code is X-Plane's transponder code.
   RMP 1 also sets X-Plane's transmit selector and COM 1/2 reception and volume.
+* Reception knobs: the pointer on the cap is lit green while the knob is out and the RMP is on
+  (`tools/cockpit_panel_fixes.py`, texture `rmp_knob_pointer_lit.png` from `tools/rmp_pointer_texture.py`).
 * HF, TEL, MENU, NAV pages and the call/audio functions beyond VHF are not modelled (FBW has no such pages);
   their keys and knobs move and click.

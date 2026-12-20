@@ -203,6 +203,15 @@ static int hyda_init(void)
     return 1;
 }
 
+/* A repaired leak also refills the reservoir (fluid and air): without it the system stays lost. */
+static void hyda_repaired(int id)
+{
+    int k = id == 29000 || id == 29002 ? 0 : id == 29001 || id == 29003 ? 1 : -1;
+    if (!hyda.ready || k < 0) return;
+    hyda.model.c[k].leaked_l = 0.0;
+    hyda.model.c[k].air_psi = A380X_HYD_AIR_NOMINAL;
+}
+
 static void hyda_plane_loaded(void)
 {
     if (!hyda.ready) return;
@@ -365,6 +374,10 @@ static void hyda_update(float wall_dt)
         static const char *const fbw_psi[2] = {"A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE", "A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE"};
         for (k = 0; k < 2; ++k) {
             double psi = wasm_get_lvar(fbw_psi[k], a380x_hyd_view.psi[k]);
+            /* An A380XWasm built before 2026-12-20 does not learn of our failures: then the C model has the pressure. */
+            if (in.fail_leak[k] || in.fail_air_leak[k] || in.fail_rsvr_ovht[k] || in.fail_emp[k][0] || in.fail_emp[k][1] ||
+                in.fail_emp_ovht[k][0] || in.fail_emp_ovht[k][1] || in.fail_edp[2 * k][0] || in.fail_edp[2 * k][1] ||
+                in.fail_edp[2 * k + 1][0] || in.fail_edp[2 * k + 1][1]) psi = fmin(psi, h->c[k].psi);
             a380x_hyd_view.psi[k] = isfinite(psi) && psi > 0.0 ? psi : 0.0;
             a380x_hyd_view.sys_sw[k] = a380x_hyd_view.psi[k] > 3700.0 || (a380x_hyd_view.sys_sw[k] && a380x_hyd_view.psi[k] > 2900.0);
         }

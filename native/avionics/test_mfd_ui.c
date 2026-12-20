@@ -249,12 +249,19 @@ static void test_header_menus(void)
     /* outside click closes */
     click(384.0f, 700.0f);
     CHECK(ui0()->open_menu == 0);
-    /* disabled WIND row (index 3) keeps the menu open and does not navigate */
+    /* disabled TIME row (POSITION, index 5) keeps the menu open and does not navigate */
+    click(288.0f, 71.0f);
+    click(250.0f, 98.0f + 2.0f + 36.0f * 5.0f + 18.0f);
+    CHECK(mfd_ui_menu_is_open(ui0(), MFD_ID(MFD_SCOPE_HEADER, 11)));
+    CHECK(strcmp(uri(), "fms/data/status") == 0);
+    /* WIND row (ACTIVE, index 3) opens the WIND page (unregistered here -> NOT FOUND, back after 500 ms) */
     click(96.0f, 71.0f);
     click(60.0f, 98.0f + 2.0f + 36.0f * 3.0f + 18.0f);
-    CHECK(mfd_ui_menu_is_open(ui0(), MFD_ID(MFD_SCOPE_HEADER, 10)));
+    CHECK(strcmp(uri(), "fms/active/wind") == 0);
+    wait_s(0.6);
     CHECK(strcmp(uri(), "fms/data/status") == 0);
     /* INIT row (index 4) navigates; unregistered -> NOT FOUND, back after 500 ms */
+    click(96.0f, 71.0f);
     click(60.0f, 98.0f + 2.0f + 36.0f * 4.0f + 18.0f);
     CHECK(strcmp(uri(), "fms/active/init") == 0);
     CHECK(g_mfd.sides[0].page_index == -1);

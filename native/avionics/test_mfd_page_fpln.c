@@ -9,7 +9,7 @@
  * Usage: test_mfd_page_fpln <ppm-output-dir> [x-plane-root]
  * Link: a380x_mfd.c a380x_mfd_ui.c a380x_mfd_draw.c a380x_mfd_page_data.c a380x_mfd_formats.c
  *       a380x_fms_messages.c a380x_fms.c a380x_fms_speeds.c a380x_fms_fpln.c a380x_navdata.c
- *       a380x_mfd_page_fpln.c a380x_mfd_page_fpln_rev.c -lm
+ *       a380x_mfd_page_fpln.c a380x_mfd_page_fpln_rev.c a380x_mfd_page_init.c (CPNY WIND button) -lm
  */
 #define main test_mfd_render_main
 #include "test_mfd_render.c"
@@ -800,6 +800,217 @@ static void scenario_sec(void)
     shot("fpln_sec");
 }
 
+/* ---- WIND page (FCOM DSC-22-FMS-20-30) ---------------------------------------------------------- */
+
+#define WIND_ROW(i) (R(63) + 100.0f + 55.0f * (float)(i) + 18.0f)       /* CLB / DES rows */
+#define WIND_CRZ_ROW(i) (R(63) + 160.0f + 55.0f * (float)(i) + 18.0f)
+static void wind_tab(int i) { static const float x[4] = {98.0f, 288.0f, 476.0f, 670.0f}; click(x[i], 172.0f); sync(); }
+static void wind_insert(void) { click(638.0f, R(690) + 31.0f); sync(); }
+static void wind_cancel(void) { click(130.0f, R(690) + 31.0f); sync(); }
+static MfdWindState *wind_state(void) { return (MfdWindState *)(void *)g_mfd.sides[MFD_CAPT].page_state; }
+static void wind_at(int leg) { go("fms/active/f-pln"); go("fms/active/wind/crz"); wind_state()->crz_leg = leg; sync(); }
+
+static void scenario_wind(void)
+{
+    static const char *const id[4] = {"WNDA", "WNDB", "WNDC", "WNDD"};
+    const A380XFplnPlan *p;
+    const A380XFplnWindDraft *d = &g_fp->wind_draft;
+    int i, leg[4], here;
+    float dir, spd;
+    double fd, fs;
+
+    /* EGLL - four en-route points - LFPG / EGKK */
+    a380x_fpln_reset(g_fp);
+    fp_reset();
+    CHECK(a380x_fpln_new_city_pair(g_fp, A380X_PLAN_ACTIVE, "EGLL", "LFPG", "EGKK") == 0);
+    for (i = 3; i >= 0; --i) {
+        A380XNavFix f;
+        CHECK(a380x_nav_make_latlon(51.2 - 0.3 * i, 0.3 + 0.4 * i, id[i], &f));
+        CHECK(a380x_fpln_next_waypoint(g_fp, A380X_PLAN_ACTIVE, 0, 0, &f) == 0);
+    }
+    CHECK(a380x_fpln_tmpy_insert(g_fp, &g_ac) == 0);
+    g_fp->plan[A380X_PLAN_ACTIVE].active_leg_index = 1;
+    sync();
+    p = a380x_fpln_plan(g_fp, A380X_PLAN_ACTIVE);
+    for (i = 0; i < 4; ++i) { leg[i] = find_leg(&p->pri, id[i], 0); CHECK(leg[i] > 0); }
+
+    /* ACTIVE > WIND in the header menu */
+    go("fms/active/f-pln");
+    click(96.0f, 71.0f);
+    click(60.0f, 98.0f + 2.0f + 36.0f * 3.0f + 18.0f);
+    sync();
+    CHECK(!strcmp(uri_now(), "fms/active/wind") && wind_state()->tab == 1);
+
+    /* a field that is clicked and left changes nothing */
+    click(185.0f, WIND_ROW(0));
+    click(650.0f, R(600));
+    settle();
+    CHECK(!d->active);
+
+    /* CLB: 1..3 digits = FL, feet, GND; a wind per altitude; INSERT WIND waits for the missing speed */
+    type_ent(185.0f, WIND_ROW(0), "250");
+    CHECK(d->active && d->w.clb[0].alt_ft == 25000.0f && !isfinite(d->w.clb[0].spd_kt));
+    type_ent(360.0f, WIND_ROW(0), "240");
+    shot("wind_clb_incomplete");
+    wind_tab(3);
+    wind_insert();
+    CHECK(d->active && wind_state()->tab == 1 && !p->winds.clb[0].valid);
+    click(510.0f, WIND_ROW(0));
+    type("70");
+    wind_insert();   /* without ENT: the entry goes in first */
+    settle();
+    CHECK(!d->active && p->winds.clb[0].valid && p->winds.clb[0].alt_ft == 25000.0f && p->winds.clb[0].spd_kt == 70.0f);
+    type_ent(185.0f, WIND_ROW(1), "FL250");
+    CHECK(msg_has(MFD_MSG_NOT_ALLOWED) && !d->active);
+    type_ent(185.0f, WIND_ROW(1), "FL500");
+    CHECK(msg_has(MFD_MSG_ENTRY_OUT_OF_RANGE) && !d->active);
+    type_ent(185.0f, WIND_ROW(1), "FLX");
+    CHECK(msg_has(MFD_MSG_FORMAT_ERROR) && !d->active);
+    mfd_msg_init(&g_fms.msgs);
+    type_ent(185.0f, WIND_ROW(1), "400");   /* FL400 */
+    type_ent(185.0f, WIND_ROW(2), "00300");   /* 300 ft at EGLL: the ground */
+    CHECK(d->w.clb[1].alt_ft == 40000.0f && d->w.clb[2].valid && d->w.clb[2].alt_ft == 0.0f);
+    click(360.0f, WIND_ROW(1));   /* half typed, then CANCEL WIND: gone too */
+    type("99");
+    wind_cancel();
+    settle();
+    CHECK(!d->active && !p->winds.clb[1].valid);
+
+    /* CRZ from a revision at WNDB: the level there, the wind there; shown propagated both ways */
+    go("fms/active/f-pln");
+    click_leg(leg[1]);
+    rev_item(14);
+    sync();
+    CHECK(!strcmp(uri_now(), "fms/active/wind/crz") && wind_state()->tab == 2 && wind_state()->crz_leg == leg[1]);
+    type_ent(185.0f, WIND_CRZ_ROW(0), "350");
+    type_ent(360.0f, WIND_CRZ_ROW(0), "270");
+    CHECK(d->active && d->leg[leg[1]][0].entered && !isfinite(d->leg[leg[1]][0].spd_kt));
+    type_ent(510.0f, WIND_CRZ_ROW(0), "85");
+    CHECK(a380x_fpln_draft_crz_wind(g_fp, leg[1], 0, &dir, &spd, &here) && here && dir == 270.0f && spd == 85.0f);
+    CHECK(a380x_fpln_draft_crz_wind(g_fp, leg[0], 0, &dir, &spd, &here) && !here && spd == 85.0f);
+    CHECK(a380x_fpln_draft_crz_wind(g_fp, leg[3], 0, &dir, &spd, &here) && !here && spd == 85.0f);
+    type_ent(185.0f, WIND_CRZ_ROW(1), "FL350");
+    CHECK(msg_has(MFD_MSG_NOT_ALLOWED) && !d->w.crz_level_valid[1]);
+    shot("wind_crz_draft");
+    /* a speed typed at WNDC and left with the down arrow belongs to WNDC */
+    click(525.0f, R(63) + 100.0f);
+    sync();
+    CHECK(wind_state()->crz_leg == leg[2]);
+    click(510.0f, WIND_CRZ_ROW(0));
+    type("95");
+    click(525.0f, R(63) + 100.0f);
+    sync();
+    settle();
+    CHECK(wind_state()->crz_leg == leg[3]);
+    CHECK(d->leg[leg[2]][0].entered && d->leg[leg[2]][0].spd_kt == 95.0f && d->leg[leg[2]][0].dir_true == 270.0f && !d->leg[leg[3]][0].entered);
+    /* SAT */
+    type_ent(175.0f, R(63) + 418.0f, "350");
+    type_ent(370.0f, R(63) + 418.0f, "-52");
+    CHECK(d->w.sat_level_valid && a380x_fpln_draft_crz_sat(g_fp, leg[0], &here) == -52.0f && !here);
+    wind_insert();
+    CHECK(!d->active && p->winds.crz_level_valid[0] && a380x_fpln_wind_forecast(p, leg[0], 35000.0, 1, &fd, &fs) && fabs(fs - 85.0) < 0.5);
+    CHECK(a380x_fpln_wind_forecast(p, leg[3], 35000.0, 1, &fd, &fs) && fabs(fs - 95.0) < 0.5);
+    /* the level deleted at the first waypoint: its winds go at every waypoint */
+    wind_at(leg[3]);
+    click(185.0f, WIND_CRZ_ROW(0));   /* entered at WNDB: closed here */
+    key(MFD_KEY_BACKSPACE, 0);
+    key(MFD_KEY_ENT, 0);
+    settle();
+    CHECK(!d->active);
+    wind_at(leg[0]);
+    click(185.0f, WIND_CRZ_ROW(0));
+    key(MFD_KEY_BACKSPACE, 0);
+    key(MFD_KEY_ENT, 0);
+    settle();
+    wind_insert();
+    CHECK(!p->winds.crz_level_valid[0] && !a380x_fpln_wind_forecast(p, leg[3], 35000.0, 1, &fd, &fs));
+    for (i = 0; i < p->pri.count; ++i) CHECK(!p->pri.el[i].crz_wind[0].entered);
+
+    /* DES: the alternate trip wind, half typed and completed */
+    go("fms/active/wind/des");
+    CHECK(wind_state()->tab == 3);
+    type_ent(360.0f, R(63) + 430.0f + 18.0f, "300");
+    CHECK(d->active && a380x_fpln_draft_missing(g_fp, NULL) == 3);
+    type_ent(510.0f, R(63) + 430.0f + 18.0f, "45");
+    wind_insert();
+    CHECK(!d->active && p->winds.altn_valid && p->winds.altn_dir_true == 300.0f && p->winds.altn_spd_kt == 45.0f);
+
+    /* draft winds at a waypoint, then a revision that deletes another one: TMPY INSERT keeps them */
+    wind_at(leg[0]);
+    type_ent(185.0f, WIND_CRZ_ROW(0), "390");
+    type_ent(360.0f, WIND_CRZ_ROW(0), "300");
+    type_ent(510.0f, WIND_CRZ_ROW(0), "60");
+    go("fms/active/f-pln");
+    click_leg(leg[1]);
+    rev_item(2);   /* DELETE * */
+    sync();
+    CHECK(a380x_fpln_has_tmpy(g_fp) && !d->active && msg_has(MFD_MSG_DRAFT_WIND_INSERTED));
+    click_leg(find_leg(&shown()->pri, "WNDC", 0));   /* a revision on the TMPY: the same waypoint of ACTIVE */
+    rev_item(14);
+    sync();
+    CHECK(!strcmp(uri_now(), "fms/active/wind/crz") && wind_state()->crz_leg == leg[2]);
+    go("fms/active/wind");
+    shot("wind_tmpy");
+    type_ent(185.0f, WIND_ROW(3), "FL100");
+    CHECK(!d->active);   /* no entry with a TMPY */
+    CHECK(a380x_fpln_tmpy_insert(g_fp, &g_ac) == 0);
+    sync();
+    i = find_leg(&p->pri, "WNDA", 0);
+    CHECK(i > 0 && p->pri.el[i].crz_wind[0].entered && p->pri.el[i].crz_wind[0].spd_kt == 60.0f && p->winds.crz_level_valid[0]);
+
+    /* T.WIND on the F-PLN page opens WIND at the waypoint */
+    go("fms/active/f-pln");
+    fpln_state()->efob_mode = 1;
+    sync();
+    i = find_leg(&p->pri, "WNDC", 0);
+    { int line = a380x_fpln_line_of_leg(g_fp, A380X_PLAN_ACTIVE, NULL, i, 0); CHECK(line >= 0); click(480.0f, slot_cy(line - fpln_state()->from)); sync(); }
+    CHECK(!strcmp(uri_now(), "fms/active/wind/crz") && wind_state()->crz_leg == i);
+
+    /* one draft at a time: ACTIVE's blocks SEC 1 */
+    CHECK(a380x_fpln_sec_copy_from_active(g_fp, 1) == 0);
+    go("fms/active/wind/des");
+    type_ent(185.0f, WIND_ROW(0), "FL200");
+    CHECK(d->active && d->plan == A380X_PLAN_ACTIVE);
+    go("fms/sec1/wind/des");
+    type_ent(185.0f, WIND_ROW(0), "FL100");
+    CHECK(d->plan == A380X_PLAN_ACTIVE && d->w.des[0].alt_ft == 20000.0f);
+    shot("wind_sec_blocked");
+    go("fms/active/wind/des");
+    wind_cancel();
+    go("fms/sec1/wind/clb");
+    type_ent(185.0f, WIND_ROW(1), "FL100");
+    CHECK(d->active && d->plan == A380X_PLAN_SEC1);
+    mfd_msg_init(&g_fms.msgs);   /* a revision of ACTIVE leaves the draft of SEC 1 alone */
+    go("fms/active/f-pln");
+    click_leg(find_leg(&p->pri, "WNDC", 0));
+    rev_item(8);   /* OVERFLY * */
+    sync();
+    CHECK(a380x_fpln_has_tmpy(g_fp) && d->active && d->plan == A380X_PLAN_SEC1 && !msg_has(MFD_MSG_DRAFT_WIND_INSERTED));
+    CHECK(a380x_fpln_tmpy_erase(g_fp) == 0);
+    go("fms/sec1/wind/clb");
+    wind_cancel();
+    CHECK(!d->active);
+
+    /* HISTORY -> climb winds */
+    g_fp->history_wind[0] = (A380XFplnWindEntry){1, 39000.0f, 280.0f, 90.0f};
+    g_fp->history_wind[3] = (A380XFplnWindEntry){1, 5000.0f, 200.0f, 15.0f};
+    go("fms/active/wind/history");
+    shot("wind_history");
+    click(610.0f, R(63) + 360.0f + 31.0f);
+    sync();
+    CHECK(wind_state()->tab == 1 && p->winds.clb[0].alt_ft == 5000.0f && p->winds.clb[1].alt_ft == 39000.0f && !p->winds.clb[2].valid);
+
+    /* no flight plan: the page is there, closed for entry */
+    a380x_fpln_reset(g_fp);
+    fp_reset();
+    go("fms/active/wind");
+    shot("wind_no_plan");
+    type_ent(185.0f, WIND_ROW(0), "FL100");
+    CHECK(!d->active);
+    for (i = 0; i < 4; ++i) wind_tab(i);
+    CHECK(wind_state()->tab == 3);
+}
+
 int main(int argc, char **argv)
 {
     /* X-Plane root: argv[2], else $A380X_XPLANE_ROOT, else the original developer default. */
@@ -856,6 +1067,7 @@ int main(int argc, char **argv)
     if (g_real) {
         scenario_route();
         scenario_sec();
+        scenario_wind();
     } else {
         printf("installed X-Plane data not found: route scenarios skipped\n");
         fp_reset();

@@ -1338,7 +1338,8 @@ Type: **I** = cleared by CLR; **II** = persistent/resolvable. Colour: A = amber,
 | `NO NAVIGRAPH USER` | I | W | CPNY F-PLN request without a user | CLR |
 | `CHECK T.O. DATA` | II | A | (a) SEC activated in PREFLIGHT/DONE; (b) PACKS or ANTI ICE changed after engine start; (c) departure runway changed with V-speeds set (resolves when VR is set) | CLR (Type II) / resolution (c) |
 | `CHECK ZFW` | II | A | SEC activation with ΔZFW > 5 t and ΔCG > 0.5 % | Next Active ZFW change |
-| `INITIALIZE ZFW / ZFWCG` | II | A | Engine 2 or 3 starting (`L:A32NX_ENGINE_STATE:n == 2`) in phase < TAKEOFF, then any engine N2 > 20 with ZFW or ZFWCG null. Shown once per power-up (`zfwInitDisplayed < 1`). | ZFW and ZFWCG both set |
+| `INITIALIZE ZFW / ZFWCG` | II | A | Engine 2 or 3 starting (`L:A32NX_ENGINE_STATE:n == 2`) in phase < TAKEOFF, then any engine N2 > 20 with ZFW or ZFWCG null. Shown once per power-up (`zfwInitDisplayed < 1`). **[PORT]** Any of the four engines starting; shown once per flight (again after DONE and after an FMS reset). | ZFW and ZFWCG both set |
+| `CHECK WEIGHT` | II | A | **[PORT]** From the FlyByWire guide (loading fuel and weight), not in its source: in flight after the TAKEOFF phase, FQMS gross weight more than 7 t off the entered ZFW + FOB. Shown once per occurrence. | Difference ≤ 7 t, landing, or GW / FOB not valid |
 | `ENTER DEST DATA` | II | A | Entering DESCENT or APPROACH, or in CRUISE when DEST < 180 NM (checked every 15 s, once per cruise), with any of QNH/TEMP/WIND missing | All four entered |
 | `CHECK MIN FUEL AT DEST` | II | W | Pilot MIN DEST FOB < ALTN + FINAL | Condition false |
 | `DEST EFOB BELOW MIN` | II | A | §4.7 | Condition false |
@@ -1572,7 +1573,7 @@ or unknown).
 |---|---|---|
 | `L:A32NX_ENGINE_N2:1..4` | engines started / on | `sim/cockpit2/engine/indicators/N2_percent[0..3]` |
 | `L:A32NX_ENGINE_N1:1,2` | T/O condition | `n1_values[0..1]` |
-| `L:A32NX_ENGINE_STATE:2,3` == 2 (starting) | INITIALIZE ZFW | `sim/flightmodel2/engines/starter_is_running[1,2]` |
+| `L:A32NX_ENGINE_STATE:2,3` == 2 (starting) | INITIALIZE ZFW | `sim/flightmodel2/engines/starter_is_running[0..3]` |
 | FQMS GW / FOB / CG | §4.1 | `m_total` / `m_fuel_total` / `cg_offset_z_mac` |
 | `L:A32NX_AIRFRAME_ZFW`, `…_ZFW_CG_PERCENT_MAC` | ZFW auto-init | `m_total − m_fuel_total`; CG none |
 | `L:A32NX_COLD_AND_DARK_SPAWN` | auto-init gate | Port spawn detection (engines running at load) |
@@ -1588,7 +1589,7 @@ or unknown).
 | FCU EFIS L/R discrete word 2 bit 13 (inHg) | QNH format | Port EFIS CP baro unit state (glareshield) |
 | MMR course / frequency, `NAV LOCALIZER:3` | `FM_LS_COURSE` | `guidance_inputs.ils[i].course_deg` when `loc_valid` |
 | `fms_nav_gps_primary` | NAV PRIMARY messages | `!sim/operation/failures/rel_gps` (≥ 6 = failed) **and** a position is available |
-| `NXDataStore` `CONFIG_THR_RED_ALT`, `CONFIG_ACCEL_ALT`, `CONFIG_ENG_OUT_ACCEL_ALT` (1500), `AUTO_STEP_CLIMB` (DISABLED), `CONFIG_USING_METRIC_UNIT` | defaults | Port config file |
+| `NXDataStore` `CONFIG_THR_RED_ALT`, `CONFIG_ACCEL_ALT`, `CONFIG_ENG_OUT_ACCEL_ALT` (1500), `AUTO_STEP_CLIMB` (DISABLED), `CONFIG_USING_METRIC_UNIT` | defaults | The flyPad's settings: `a380x_efb_setting()`, read at start and when `a380x_efb_settings_revision()` has changed. Heights apply to departures entered afterwards. `AUTO_STEP_CLIMB`: docs/MFD_DEVELOPMENT.md, Step climbs |
 
 ---
 
@@ -1697,6 +1698,9 @@ All floats. `valid` companions are ints (0/1). "None" encodings follow FBW where
 | `minimums_in_range` | int |
 | `landing_elevation_ft`, `dest_lat_deg`, `dest_lon_deg` + `_valid` | ft / ° |
 | `gross_weight_kg`, `zfw_kg`, `zfw_cg_pct` | NaN none |
+| `dest_efob_kg`, `dist_to_dest_nm` | kg / NM, as on the MFD; NaN none |
+| `tod_dist_nm` | NM along the plan from the aircraft to the T/D, negative once it is behind; NaN without one |
+| `dtg_active_nm` | NM to the end of the active leg; NaN none |
 | `dest_efob_below_min`, `msg_check_speed_mode`, `msg_set_hold_speed`, `msg_td_reached` | int |
 | `nd_fm_message_flags_l`, `nd_fm_message_flags_r` | int bitmask |
 | `fmc_a_healthy`, `fmc_b_healthy`, `fmc_c_healthy`, `fms_l_failed`, `fms_r_failed` | int |

@@ -28,26 +28,47 @@ static int fctl_ths_deg(double *deg)
     return 1;
 }
 
+/* T.O CG the automatic trim accepts, %MAC: FBW's A380 envelope in flight (28..44, take-off 29..43); a THS FOR more
+ * than TOT_CG_AGREE from the loaded aircraft's CG is a typing error (the FWS CG DISAGREE check already warns at 1 %). */
+#define TOT_CG_MIN 28.0
+#define TOT_CG_MAX 44.0
+#define TOT_CG_AGREE 3.0
+#define TOT_MAX_GS_KT 30.0   /* never on the take-off roll or the landing roll-out */
+
 static struct {
-    double target, last_set;
+    double target, last_set, rejected;
     int have_target, ours, pilot, done;
 } tot;
 
-static void fctl_takeoff_trim(double dt, int running_engines, int takeoff_power)
+static int tot_cg_ok(double cg) { return isfinite(cg) && cg >= TOT_CG_MIN && cg <= TOT_CG_MAX; }
+
+/* The CG to trim for: the crew's THS FOR while it is plausible and agrees with the loaded aircraft, else the loaded
+ * aircraft's own CG; nothing plausible: NAN, the THS stays with the crew. */
+static double tot_takeoff_cg(double ths_for, double loaded)
+{
+    if (tot_cg_ok(ths_for) && (!tot_cg_ok(loaded) || fabs(ths_for - loaded) <= TOT_CG_AGREE)) return ths_for;
+    return tot_cg_ok(loaded) ? loaded : NAN;
+}
+
+static void fctl_takeoff_trim(double dt, int running_engines, int takeoff_power, double ground_speed_kt)
 {
     const A380XFmsOutputs *o = &fmsa_fms.out;
-    double cg = NAN, target, deg, up, dn, step, trim;
+    double cg, ths_for, loaded = NAN, target, deg, up, dn, step, trim;
     if (!fctl.ready || !fctl.raw[FCTLR_TRIM] || !(dt > 0.0) || wasm_owned(A380X_WASM_OWNS_PITCH_TRIM)) return;
     if (fctl_rawi(FCTLR_PAUSED) || fctl_rawi(FCTLR_REPLAY)) return;
-    if (!fctl_rawi(FCTLR_ON_GROUND) || takeoff_power || running_engines < 1 || !fctl_ths_deg(&deg)) {
+    if (!fctl_rawi(FCTLR_ON_GROUND) || takeoff_power || running_engines < 1 || !(ground_speed_kt <= TOT_MAX_GS_KT) ||
+        !fctl_ths_deg(&deg)) {
         tot.ours = 0;
-        if (!fctl_rawi(FCTLR_ON_GROUND)) tot.pilot = tot.done = tot.have_target = 0;   /* next flight starts afresh */
+        if (!fctl_rawi(FCTLR_ON_GROUND)) { memset(&tot, 0, sizeof(tot)); }   /* next flight starts afresh */
         return;
     }
-    if (o->valid && isfinite(o->to_ths_for_pct) && o->to_ths_for_pct > 0.0) cg = o->to_ths_for_pct;
-    else {
-        double c;
-        if (perf_gw_cg(&c) && isfinite(c) && c > 0.0) cg = c;
+    ths_for = o->valid && isfinite(o->to_ths_for_pct) && o->to_ths_for_pct > 0.0 ? o->to_ths_for_pct : NAN;
+    if (!perf_gw_cg(&loaded)) loaded = NAN;
+    cg = tot_takeoff_cg(ths_for, loaded);
+    if (isfinite(ths_for) && cg != ths_for && tot.rejected != ths_for) {
+        tot.rejected = ths_for;
+        if (isfinite(loaded)) afs_log("T.O pitch trim: THS FOR %.1f %% not used, the loaded aircraft's CG is %.1f %%", ths_for, loaded);
+        else afs_log("T.O pitch trim: THS FOR %.1f %% not used, the loaded aircraft's CG is not known", ths_for);
     }
     if (!isfinite(cg)) { tot.ours = 0; return; }
     target = a380x_wb_ths_deg(cg);

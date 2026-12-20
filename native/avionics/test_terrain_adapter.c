@@ -43,6 +43,8 @@ static float gear_values[5];
 enum { SURV_XPDR_AUTO, SURV_ALT_RPTG, SURV_TCAS_LEVEL, SURV_TCAS_ALT_SELECT, SURV_TERR_OFF, SURV_GPWS_OFF,
        SURV_GS_OFF, SURV_FLAP_OFF, SURV_WXR_TAWS_SYS, SURV_XPDR_TCAS_SYS, SURV_STATE_COUNT };
 static int survh_state[SURV_STATE_COUNT];
+static int mock_failed;
+static int a380x_failed(int id) { return id == mock_failed; }
 static int mock_cursor_inside[2], mock_cursor_x[2], mock_cursor_y[2], mock_redraws[2];
 static XPLMAvionicsID mock_device[2] = {(XPLMAvionicsID)1, (XPLMAvionicsID)2};
 static int mock_cursor_over(XPLMAvionicsID id, int *x, int *y)
@@ -461,6 +463,11 @@ static void taws_checks(XpKitJson *j)
     survh_state[SURV_TERR_OFF] = 0; survh_state[SURV_WXR_TAWS_SYS] = 0; run(2.0);
     assert(terrain.taws.inhibit == TAWS_INHIBIT_OFF && !nd_data.taws_warning);
     survh_state[SURV_WXR_TAWS_SYS] = 1;
+    mock_failed = 34005; run(2.0);      /* TERR SYS 1 failed: no terrain until system 2 is selected */
+    assert(terrain.failed && !nd_data.terrain[0].on && terrain.taws.inhibit == TAWS_INHIBIT_OFF);
+    survh_state[SURV_WXR_TAWS_SYS] = 2; run(2.0);
+    assert(!terrain.failed && terrain.taws.inhibit != TAWS_INHIBIT_OFF);
+    survh_state[SURV_WXR_TAWS_SYS] = 1; mock_failed = 0;
     refs.side[0].radio_altitude_valid = 1; refs.side[0].radio_altitude_value = 20; run(2.0);
     assert(terrain.taws.inhibit == TAWS_INHIBIT_LOW && !nd_data.taws_warning);
     refs.side[0].radio_altitude_valid = 0;

@@ -259,6 +259,15 @@ static void mfda_bezel_draw(float r, float g, float b, void *refcon)
 
 /* ---- Mouse callbacks (3D cockpit through ATTR_manip_device, and the popup) ------------------ */
 
+/* Diagnostic of the drop-down work (docs/MFD_DEVELOPMENT.md): 7 log lines per press and per release; off unless X-Plane is
+ * started with A380X_MFD_TRACE set. */
+static int mfda_trace(void)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("A380X_MFD_TRACE") != NULL;
+    return on;
+}
+
 /* (0,0) or any texel outside the device screen: the event carries no usable position. */
 static int mfda_positionless(int x, int y)
 {
@@ -290,11 +299,13 @@ static int mfda_screen_touch(int x, int y, XPLMMouseStatus status, void *refcon)
         char line[256];
         if (status == xplm_MouseDown) { d->last_down_x = (int)cx; d->last_down_y = (int)cy; }
         else { d->last_up_x = (int)cx; d->last_up_y = (int)cy; }
-        d->trace_frames = 6;
-        snprintf(line, sizeof(line), "A380X MFD input %s %s texel=%d,%d canvas=%d,%d pending=%d power=%d\n",
-            d->seat, status == xplm_MouseDown ? "DOWN" : "UP", raw_x, raw_y, (int)cx, (int)cy,
-            mfda_mfd.sides[d->side].ui.ev_count, d->du_on);
-        XPLMDebugString(line);
+        if (mfda_trace()) {
+            d->trace_frames = 6;
+            snprintf(line, sizeof(line), "A380X MFD input %s %s texel=%d,%d canvas=%d,%d pending=%d power=%d\n",
+                d->seat, status == xplm_MouseDown ? "DOWN" : "UP", raw_x, raw_y, (int)cx, (int)cy,
+                mfda_mfd.sides[d->side].ui.ev_count, d->du_on);
+            XPLMDebugString(line);
+        }
     }
     d->last_x = x; d->last_y = y;
     d->cursor_seen = 1; /* A click is also direct evidence that the pointer is over this device. */

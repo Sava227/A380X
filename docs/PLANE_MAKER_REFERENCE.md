@@ -12,7 +12,7 @@ This sheet extracts a small, reviewable set of A380-842 values from the pinned F
 | Maximum landing weight | 395,000 kg |
 | Maximum zero-fuel weight | 373,000 kg |
 | Empty/reference minimum ZFW | 300,007 kg |
-| Maximum fuel | 323,546 kg |
+| Maximum fuel | 323,546 l (259,755 kg at FlyByWire's 3.039 kg per US gallon) |
 | MMO | Mach 0.89 |
 | Range reference | 8,000 nm |
 | Clean load-factor envelope | −1.0 to +2.5 g |

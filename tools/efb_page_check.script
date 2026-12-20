@@ -1,0 +1,106 @@
+# Every page of the flyPad on both tablets opens, shows the aircraft's values and logs no error.
+# native/avionics/build.py runs it; by hand: tools/efb_session.m.
+wait 800
+tap 700 500
+wait 5000
+shot dashboard
+expect Your Flight
+expect ADIRS
+adapter press a380x/xp12/efb/page/dispatch
+wait 900
+shot dispatch
+expect OFP
+click Overview
+wait 900
+shot dispatch-overview
+expect 972B-84
+adapter press a380x/xp12/efb/page/ground
+wait 900
+shot ground
+expect Services
+click Fuel
+wait 900
+shot ground-fuel
+expect Refuel
+click Payload
+wait 1200
+shot ground-payload
+expect Boarding Time
+click Pushback
+wait 900
+shot ground-pushback
+adapter press a380x/xp12/efb/page/performance
+wait 900
+shot performance
+expect Top of Descent
+click Landing
+wait 900
+shot performance-landing
+expect Runway Condition
+adapter press a380x/xp12/efb/page/navigation
+wait 900
+shot navigation
+expect Local Files
+click Pinned Charts
+wait 900
+shot navigation-pinned
+adapter press a380x/xp12/efb/page/atc
+wait 900
+shot atc
+adapter press a380x/xp12/efb/page/failures
+wait 900
+shot failures
+expect Failures
+adapter press a380x/xp12/efb/page/checklists
+wait 900
+shot checklists
+expect COCKPIT PREPARATION
+adapter press a380x/xp12/efb/page/presets
+wait 900
+shot presets
+click Aircraft States
+wait 900
+shot presets-states
+expect Cold & Dark
+clicksel a[href$=doors]
+wait 900
+shot doors
+expect Arm All
+clicksel a[href$=announcements]
+wait 900
+shot announcements
+expect Cruising Altitude
+click Purser
+wait 600
+expect Call Purser
+adapter press a380x/xp12/efb/page/settings
+wait 900
+shot settings
+expect Aircraft Options / Pin Programs
+click Aircraft Options / Pin Programs
+wait 700
+shot settings-aircraft
+click Settings - Aircraft Options / Pin Programs
+wait 500
+click Realism
+wait 700
+shot settings-realism
+expect Autofill Checklists
+clicksel .bi-gear
+wait 900
+shot quick-controls
+expect Brightness
+clean
+tablet 1
+wait 800
+tap 700 500
+wait 5000
+expect Your Flight
+shot second-tablet
+adapter press a380x/xp12/efb/page/ground
+wait 900
+expect Services
+clicksel a[href$=doors]
+wait 900
+expect Arm All
+clean

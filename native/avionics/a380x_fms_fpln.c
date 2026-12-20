@@ -239,14 +239,58 @@ static int el_insert(A380XFplnPlan *p, int altn, int idx, const A380XFplnLeg *le
     memmove(&r->el[idx + 1], &r->el[idx], (size_t)(r->count - idx) * sizeof r->el[0]);
     r->el[idx] = *leg;
     r->count++;
-    if (!altn && p->active_leg_index >= 0 && idx <= p->active_leg_index && p->active_leg_index > 0) p->active_leg_index++;
+    /* right after the FROM waypoint the new leg is the TO (FBW leaves the active leg index as it is) */
+    if (!altn && idx < p->active_leg_index) p->active_leg_index++;
     return 0;
 }
+/* A cruise waypoint, which can have cruise winds. A DIR TO in cruise can go to the STAR: that waypoint carries them on. */
+static int crz_wpt(const A380XFplnLeg *l)
+{
+    A380XFplnSegmentClass c = a380x_fpln_segment_class(l->segment);
+    return is_leg(l) && (c == A380X_SEGCLASS_ENROUTE || (c == A380X_SEGCLASS_ARRIVAL && (l->flags & A380X_LEGF_DIRTO_FIX)));
+}
+
+/* Cruise wind of level j (0..3) or the SAT (level 4) entered at element l: only a cruise waypoint has them. */
+static int crz_has(const A380XFplnLeg *l, int j)
+{
+    return crz_wpt(l) &&
+           (j == A380X_FPLN_WIND_CRZ_LEVELS ? l->sat_entered : l->crz_wind[j].entered);
+}
+
+static void crz_copy(A380XFplnLeg *to, const A380XFplnLeg *l, int j)
+{
+    if (j == A380X_FPLN_WIND_CRZ_LEVELS) { to->sat_entered = 1; to->sat_c = l->sat_c; }
+    else to->crz_wind[j] = l->crz_wind[j];
+}
+
+/* The elements idx .. idx + n - 1 are about to go. A cruise wind holds from its waypoint on (before the first entry also
+ * backwards), so the last one entered there goes to the next cruise waypoint that stays. Behind the last one: the first
+ * of them goes to the waypoint before, if that has none from further ahead. No entry there: nothing changes. */
+static void crz_give(A380XFplnLeg *el, int count, int idx, int n)
+{
+    int next = idx + n, prev = idx - 1, i, j;
+    while (next < count && !crz_wpt(&el[next])) next++;
+    while (prev >= 0 && !crz_wpt(&el[prev])) prev--;
+    if (n > count - idx) n = count - idx;
+    for (j = 0; j <= A380X_FPLN_WIND_CRZ_LEVELS; ++j) {
+        if (next < count) {
+            for (i = idx + n - 1; i >= idx && !crz_has(&el[i], j); --i) {}
+            if (i >= idx && !crz_has(&el[next], j)) crz_copy(&el[next], &el[i], j);
+        } else if (prev >= 0) {
+            for (i = prev; i >= 0 && !crz_has(&el[i], j); --i) {}
+            if (i >= 0) continue;
+            for (i = idx; i < idx + n && !crz_has(&el[i], j); ++i) {}
+            if (i < idx + n) crz_copy(&el[prev], &el[i], j);
+        }
+    }
+}
+
 static void el_remove(A380XFplnPlan *p, int altn, int idx, int n)
 {
     A380XFplnRoute *r = route_of(p, altn);
     if (idx < 0 || n <= 0 || idx >= r->count) return;
     if (idx + n > r->count) n = r->count - idx;
+    crz_give(r->el, r->destination_leg_index < 0 || r->destination_leg_index > r->count ? r->count : r->destination_leg_index, idx, n);
     memmove(&r->el[idx], &r->el[idx + n], (size_t)(r->count - idx - n) * sizeof r->el[0]);
     r->count -= n;
     if (!altn && p->active_leg_index >= 0) {
@@ -598,6 +642,7 @@ static int rebuild(A380XFlightPlans *fp, A380XFplnPlan *p, int altn, int do_dep,
             for (int k = 0; k < ne; k++) if (is_leg(&enr[k]) && same_fix(&enr[k].fix, &last->fix)) { j = k; break; }
         if (j >= 0) {
             dep[nd - 1].alt_pilot = enr[j].alt_pilot.desc ? enr[j].alt_pilot : dep[nd - 1].alt_pilot;
+            crz_give(enr, ne, 0, j + 1);
             memmove(enr, enr + j + 1, (size_t)(ne - j - 1) * sizeof *enr);
             ne -= j + 1;
         } else if (ne && !a380x_fpln_is_disco(&enr[0])) {
@@ -612,6 +657,7 @@ static int rebuild(A380XFlightPlans *fp, A380XFplnPlan *p, int altn, int do_dep,
         if (has_fix(first) && !a380x_leg_starts_at_fix(first->type))
             for (int k = 0; k < ne; k++) if (is_leg(&enr[k]) && same_fix(&enr[k].fix, &first->fix)) { j = k; break; }
         if (j >= 0) {
+            crz_give(enr, ne, j, ne - j);
             ne = j;
             /* strung after an enroute leg, the STAR's IF is an ordinary leg to its fix (FBW: IF -> TF when the
              * segments join). Left an IF, the ND drew no line to it (tester 2026-12-15: AGNAV - LOMKI missing). */
@@ -1074,38 +1120,65 @@ int a380x_fpln_delete_active_cms(A380XFlightPlans *fp)
 
 static int crz_leg(const A380XFplnRoute *r, int i)
 {
-    return i >= 0 && i < r->count && is_leg(&r->el[i]) && a380x_fpln_segment_class(r->el[i].segment) == A380X_SEGCLASS_ENROUTE &&
+    return i >= 0 && i < r->count && crz_wpt(&r->el[i]) &&
            (r->destination_leg_index < 0 || i < r->destination_leg_index);
+}
+
+/* Cruise entry of element i: wind of a level (0..3), or the SAT (level 4); from the draft d, else the plan. */
+static int crz_entry(const A380XFplnPlan *p, const A380XFplnWindDraft *d, int i, int level, float *a, float *b)
+{
+    const A380XFplnLeg *l = &p->pri.el[i];
+    if (!crz_leg(&p->pri, i)) return 0;
+    if (level == A380X_FPLN_WIND_CRZ_LEVELS) {
+        if (!(d ? d->sat_e[i] : l->sat_entered)) return 0;
+        *a = d ? d->sat_c[i] : l->sat_c;
+        return 1;
+    }
+    if (!(d ? d->leg[i][level].entered : l->crz_wind[level].entered)) return 0;
+    *a = d ? d->leg[i][level].dir_true : l->crz_wind[level].dir_true;
+    *b = d ? d->leg[i][level].spd_kt : l->crz_wind[level].spd_kt;
+    return 1;
+}
+
+/* Entered here, else the nearest earlier entry, else the first later one. */
+static int crz_propagated(const A380XFplnPlan *p, const A380XFplnWindDraft *d, int leg, int level, float *a, float *b, int *here)
+{
+    int i;
+    if (here) *here = 0;
+    if (leg < 0 || leg >= p->pri.count) return 0;
+    for (i = leg; i >= 0; --i) if (crz_entry(p, d, i, level, a, b)) { if (here) *here = i == leg; return 1; }
+    for (i = leg + 1; i < p->pri.count; ++i) if (crz_entry(p, d, i, level, a, b)) return 1;
+    return 0;
 }
 
 int a380x_fpln_crz_wind(const A380XFplnPlan *p, int leg, int level, float *dir, float *spd, int *entered_here)
 {
-    int i;
+    float a = NAN, b = NAN;
     if (entered_here) *entered_here = 0;
-    if (!p || level < 0 || level > 3 || !p->winds.crz_level_valid[level] || !crz_leg(&p->pri, leg)) return 0;
-    for (i = leg; i >= 0; --i) {
-        if (!crz_leg(&p->pri, i)) continue;
-        if (p->pri.el[i].crz_wind[level].entered) {
-            if (dir) *dir = p->pri.el[i].crz_wind[level].dir_true;
-            if (spd) *spd = p->pri.el[i].crz_wind[level].spd_kt;
-            if (entered_here) *entered_here = i == leg;
-            return 1;
-        }
-    }
-    return 0;
+    if (!p || level < 0 || level >= A380X_FPLN_WIND_CRZ_LEVELS || !p->winds.crz_level_valid[level] ||
+        !crz_propagated(p, NULL, leg, level, &a, &b, entered_here)) return 0;
+    if (dir) *dir = a;
+    if (spd) *spd = b;
+    return 1;
 }
 
 float a380x_fpln_crz_sat(const A380XFplnPlan *p, int leg, int *entered_here)
 {
-    int i;
+    float a = NAN, b;
     if (entered_here) *entered_here = 0;
-    if (!p || !p->winds.sat_level_valid) return NAN;
-    for (i = leg; i >= 0; --i)
-        if (crz_leg(&p->pri, i) && p->pri.el[i].sat_entered) {
-            if (entered_here) *entered_here = i == leg;
-            return p->pri.el[i].sat_c;
-        }
-    return NAN;
+    if (!p || !p->winds.sat_level_valid || !crz_propagated(p, NULL, leg, A380X_FPLN_WIND_CRZ_LEVELS, &a, &b, entered_here)) return NAN;
+    return a;
+}
+
+/* DIR TO: t follows the elements before i, which are passed over. It takes the last winds and SAT entered there. */
+static void crz_carry(const A380XFplnPlan *p, int i, A380XFplnLeg *t)
+{
+    for (int j = 0; j <= A380X_FPLN_WIND_CRZ_LEVELS; ++j) {
+        int k = i - 1;
+        if (j == A380X_FPLN_WIND_CRZ_LEVELS ? t->sat_entered : t->crz_wind[j].entered) continue;
+        while (k >= 0 && !crz_has(&p->pri.el[k], j)) --k;
+        if (k >= 0) crz_copy(t, &p->pri.el[k], j);
+    }
 }
 
 /* vector interpolation of two winds (dir true, kt) */
@@ -1117,26 +1190,33 @@ static void wind_mix(double d0, double s0, double d1, double s1, double f, doubl
     *dir = a380x_geo_norm360(atan2(u, v) / 0.017453292519943295);
 }
 
-/* climb / descent: interpolated between entries; below the lowest from zero at the ground (a GND entry
+float a380x_fpln_wind_ground_ft(const A380XFplnPlan *p, int descent)
+{
+    float e = p ? (descent ? p->pri.dest_elev_ft : p->pri.origin_elev_ft) : NAN;
+    return isfinite(e) ? e : 0.0f;
+}
+
+/* climb / descent: interpolated between entries; below the lowest from zero at the airport (a GND entry
  * is the ground wind); above the highest the highest (FCOM DSC-22-FMS-10-40-30). */
-static int wind_profile(const A380XFplnWindEntry *e, double alt, double *dir, double *spd)
+static int wind_profile(const A380XFplnWindEntry *e, double ground, double alt, double *dir, double *spd)
 {
     int i, n = 0, lo = -1, hi = -1;
+    double a[A380X_FPLN_WIND_LEVELS];
     for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i) {
         if (!e[i].valid || !isfinite(e[i].dir_true) || !isfinite(e[i].spd_kt)) continue;
         n++;
-        if (e[i].alt_ft <= alt && (lo < 0 || e[i].alt_ft > e[lo].alt_ft)) lo = i;
-        if (e[i].alt_ft >= alt && (hi < 0 || e[i].alt_ft < e[hi].alt_ft)) hi = i;
+        a[i] = e[i].alt_ft <= ground + A380X_FPLN_WIND_GND_FT ? ground : e[i].alt_ft;
+        if (a[i] <= alt && (lo < 0 || a[i] > a[lo])) lo = i;
+        if (a[i] >= alt && (hi < 0 || a[i] < a[hi])) hi = i;
     }
     if (!n) return 0;
     if (lo < 0) {
-        double f = e[hi].alt_ft > 0 ? fmax(0.0, alt) / e[hi].alt_ft : 1.0;
+        double f = a[hi] > ground ? fmax(0.0, alt - ground) / (a[hi] - ground) : 1.0;
         wind_mix(e[hi].dir_true, 0.0, e[hi].dir_true, e[hi].spd_kt, f, dir, spd);
-    } else if (hi < 0 || hi == lo) {
+    } else if (hi < 0 || a[hi] <= a[lo]) {
         *dir = e[lo].dir_true; *spd = e[lo].spd_kt;
     } else {
-        wind_mix(e[lo].dir_true, e[lo].spd_kt, e[hi].dir_true, e[hi].spd_kt,
-                 (alt - e[lo].alt_ft) / (e[hi].alt_ft - e[lo].alt_ft), dir, spd);
+        wind_mix(e[lo].dir_true, e[lo].spd_kt, e[hi].dir_true, e[hi].spd_kt, (alt - a[lo]) / (a[hi] - a[lo]), dir, spd);
     }
     return 1;
 }
@@ -1146,8 +1226,8 @@ int a380x_fpln_wind_forecast(const A380XFplnPlan *p, int leg, double alt_ft, int
     int j, lo = -1, hi = -1;
     float d[4], s[4];
     if (!p) return 0;
-    if (regime == 0) return wind_profile(p->winds.clb, alt_ft, dir, spd);
-    if (regime == 2) return wind_profile(p->winds.des, alt_ft, dir, spd);
+    if (regime == 0) return wind_profile(p->winds.clb, a380x_fpln_wind_ground_ft(p, 0), alt_ft, dir, spd);
+    if (regime == 2) return wind_profile(p->winds.des, a380x_fpln_wind_ground_ft(p, 1), alt_ft, dir, spd);
     /* cruise: the waypoint's levels, interpolated; outside them the nearest level */
     for (j = 0; j < 4; ++j) {
         if (!a380x_fpln_crz_wind(p, leg, j, &d[j], &s[j], NULL)) continue;
@@ -1162,15 +1242,97 @@ int a380x_fpln_wind_forecast(const A380XFplnPlan *p, int leg, double alt_ft, int
     return 1;
 }
 
+static void wind_draft_idents(A380XFplnWindDraft *d, const A380XFplnPlan *p)
+{
+    int i;
+    d->version = p->version;
+    d->n = p->pri.count;
+    for (i = 0; i < d->n; ++i) scopy(d->ident[i], sizeof d->ident[i], crz_leg(&p->pri, i) ? p->pri.el[i].ident : "");   /* only these carry cruise winds */
+}
+
+/* map[i] = the draft row of element i of route r (same waypoint, in route order), -1 for a new one: the longest common
+ * sequence, as an identifier can be twice in a route. Where it leaves a choice, the later row (a DIR TO removes the front). */
+static void wind_draft_map(const A380XFplnWindDraft *d, const A380XFplnRoute *r, int *map)
+{
+    static unsigned char len[A380X_FPLN_MAX_ELEMENTS + 1][A380X_FPLN_MAX_ELEMENTS + 1];   /* of r[i..] and d[k..] */
+    int i, k, same;
+#define SAME(i, k) (crz_leg(r, i) && r->el[i].ident[0] && streq(d->ident[k], r->el[i].ident))
+    memset(len, 0, sizeof len);
+    for (i = r->count - 1; i >= 0; --i) for (k = d->n - 1; k >= 0; --k) {
+        len[i][k] = len[i + 1][k] > len[i][k + 1] ? len[i + 1][k] : len[i][k + 1];
+        if (SAME(i, k) && len[i + 1][k + 1] + 1 > len[i][k]) len[i][k] = (unsigned char)(len[i + 1][k + 1] + 1);
+    }
+    for (i = k = 0; i < r->count; ++i) {
+        map[i] = -1;
+        while (k < d->n && len[i][k + 1] == len[i][k]) ++k;
+        same = k < d->n && SAME(i, k) && len[i + 1][k + 1] + 1 == len[i][k];
+        if (same) map[i] = k++;
+    }
+#undef SAME
+}
+
+/* The rows of waypoints that are not in the route any more (no map[i] names them) give their entries on, as crz_give() does. */
+static void wind_draft_give(A380XFplnWindDraft *d, const int *map, int count)
+{
+    unsigned char kept[A380X_FPLN_MAX_ELEMENTS] = {0};
+    int i, j, k, next = -1, last = -1;
+    for (i = 0; i < count; ++i) if (map[i] >= 0) kept[map[i]] = 1;
+    for (k = d->n - 1; k >= 0; --k) {   /* backwards: the nearest earlier entry counts */
+        if (kept[k]) { next = k; if (last < 0) last = k; continue; }
+        if (next < 0) continue;
+        for (j = 0; j < A380X_FPLN_WIND_CRZ_LEVELS; ++j) if (d->leg[k][j].entered && !d->leg[next][j].entered) d->leg[next][j] = d->leg[k][j];
+        if (d->sat_e[k] && !d->sat_e[next]) { d->sat_e[next] = 1; d->sat_c[next] = d->sat_c[k]; }
+    }
+    if (last < 0) return;
+    for (j = 0; j < A380X_FPLN_WIND_CRZ_LEVELS; ++j) {   /* behind the last one that stays: the first entry, if there is none before */
+        for (i = 0; i <= last && !(kept[i] && d->leg[i][j].entered); ++i) {}
+        for (k = last + 1; i > last && k < d->n; ++k) if (d->leg[k][j].entered) { d->leg[last][j] = d->leg[k][j]; break; }
+    }
+    for (i = 0; i <= last && !(kept[i] && d->sat_e[i]); ++i) {}
+    for (k = last + 1; i > last && k < d->n; ++k) if (d->sat_e[k]) { d->sat_e[last] = 1; d->sat_c[last] = d->sat_c[k]; break; }
+}
+
+void a380x_fpln_wind_draft_sync(A380XFlightPlans *fp)
+{
+    A380XFplnWindDraft *d, o;
+    const A380XFplnPlan *p;
+    int map[A380X_FPLN_MAX_ELEMENTS], i;
+    if (!fp || !fp->wind_draft.active) return;
+    d = &fp->wind_draft;
+    p = a380x_fpln_plan(fp, d->plan);
+    if (!p) { d->active = 0; return; }
+    if (p->version == d->version) return;
+    wind_draft_map(d, &p->pri, map);
+    o = *d;
+    wind_draft_give(&o, map, p->pri.count);
+    memset(d->leg, 0, sizeof d->leg);
+    memset(d->sat_e, 0, sizeof d->sat_e);
+    for (i = 0; i < p->pri.count; ++i) {
+        if (map[i] < 0) continue;
+        memcpy(d->leg[i], o.leg[map[i]], sizeof d->leg[i]);
+        d->sat_e[i] = o.sat_e[map[i]];
+        d->sat_c[i] = o.sat_c[map[i]];
+    }
+    wind_draft_idents(d, p);
+}
+
+/* The plan is replaced (new city pair, SEC copy / swap, deletion): its draft goes with it. */
+static void wind_draft_drop(A380XFlightPlans *fp, int plan)
+{
+    if (fp->wind_draft.active && fp->wind_draft.plan == plan) fp->wind_draft.active = 0;
+}
+
 void a380x_fpln_wind_draft_begin(A380XFlightPlans *fp, int plan)
 {
     const A380XFplnPlan *p = a380x_fpln_plan(fp, plan);
     int i, j;
-    if (!p || (fp->wind_draft.active && fp->wind_draft.plan == plan)) return;
+    if (!p) return;
+    if (fp->wind_draft.active && fp->wind_draft.plan == plan) { a380x_fpln_wind_draft_sync(fp); return; }
     memset(&fp->wind_draft, 0, sizeof fp->wind_draft);
     fp->wind_draft.active = 1;
     fp->wind_draft.plan = plan;
     fp->wind_draft.w = p->winds;
+    wind_draft_idents(&fp->wind_draft, p);
     for (i = 0; i < p->pri.count; ++i) {
         for (j = 0; j < 4; ++j) {
             fp->wind_draft.leg[i][j].entered = p->pri.el[i].crz_wind[j].entered;
@@ -1182,18 +1344,74 @@ void a380x_fpln_wind_draft_begin(A380XFlightPlans *fp, int plan)
     }
 }
 
-static void wind_draft_to(A380XFlightPlans *fp, A380XFplnPlan *p)
+/* Complete entries only, every altitude once (the first one stays), climb ascending / descent descending;
+ * up to 400 ft above the airport is the ground (alt 0). */
+static void wind_rows_tidy(A380XFplnWindEntry *e, float ground, int descending)
 {
-    int i, j;
-    p->winds = fp->wind_draft.w;
-    for (i = 0; i < p->pri.count; ++i) {
-        for (j = 0; j < 4; ++j) {
-            p->pri.el[i].crz_wind[j].entered = fp->wind_draft.leg[i][j].entered;
-            p->pri.el[i].crz_wind[j].dir_true = fp->wind_draft.leg[i][j].dir_true;
-            p->pri.el[i].crz_wind[j].spd_kt = fp->wind_draft.leg[i][j].spd_kt;
+    A380XFplnWindEntry o[A380X_FPLN_WIND_LEVELS], t;
+    int i, k, n = 0;
+    for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i) {
+        if (!e[i].valid || !isfinite(e[i].dir_true) || !isfinite(e[i].spd_kt)) continue;
+        t = e[i];
+        if (t.alt_ft <= ground + A380X_FPLN_WIND_GND_FT) t.alt_ft = 0.0f;
+        for (k = 0; k < n && fabsf(o[k].alt_ft - t.alt_ft) >= 50.0f; ++k) {}
+        if (k == n) o[n++] = t;
+    }
+    for (i = 1; i < n; ++i)
+        for (k = i; k > 0 && (descending ? o[k].alt_ft > o[k - 1].alt_ft : o[k].alt_ft < o[k - 1].alt_ft); --k) {
+            t = o[k]; o[k] = o[k - 1]; o[k - 1] = t;
         }
-        p->pri.el[i].sat_entered = fp->wind_draft.sat_e[i];
-        p->pri.el[i].sat_c = fp->wind_draft.sat_c[i];
+    memset(e, 0, sizeof o);
+    memcpy(e, o, (size_t)n * sizeof *e);
+}
+
+static void wind_draft_tidy(A380XFplnWindDraft *d, const A380XFplnPlan *p)
+{
+    A380XFplnWinds *w = &d->w;
+    int i, j, any;
+    wind_rows_tidy(w->clb, a380x_fpln_wind_ground_ft(p, 0), 0);
+    wind_rows_tidy(w->des, a380x_fpln_wind_ground_ft(p, 1), 1);
+    for (j = 0; j < A380X_FPLN_WIND_CRZ_LEVELS; ++j) {
+        for (i = any = 0; i < d->n; ++i) {
+            if (d->leg[i][j].entered && !(w->crz_level_valid[j] && isfinite(d->leg[i][j].dir_true) && isfinite(d->leg[i][j].spd_kt)))
+                d->leg[i][j].entered = 0;
+            any |= d->ident[i][0] && d->leg[i][j].entered;   /* a cruise waypoint */
+        }
+        if (!any) { w->crz_level_valid[j] = 0; w->crz_level_ft[j] = 0.0f; w->crz_level_owner[j][0] = 0; }
+    }
+    for (i = any = 0; i < d->n; ++i) any |= d->ident[i][0] && d->sat_e[i] && w->sat_level_valid;
+    if (!any) { w->sat_level_valid = 0; memset(d->sat_e, 0, sizeof d->sat_e); }
+    if (w->altn_valid && !(isfinite(w->altn_dir_true) && isfinite(w->altn_spd_kt))) w->altn_valid = 0;
+}
+
+static void wind_draft_to(const A380XFplnWindDraft *draft, A380XFplnPlan *p)
+{
+    A380XFplnWindDraft given = *draft;
+    const A380XFplnWindDraft *d = &given;
+    int map[A380X_FPLN_MAX_ELEMENTS], i, j;
+    wind_draft_map(d, &p->pri, map);
+    wind_draft_give(&given, map, p->pri.count);
+    p->winds = d->w;
+    for (i = 0; i < p->pri.count; ++i) {
+        A380XFplnLeg *l = &p->pri.el[i];
+        int k = map[i];
+        for (j = 0; j < A380X_FPLN_WIND_CRZ_LEVELS; ++j) {
+            l->crz_wind[j].entered = k >= 0 && d->leg[k][j].entered;
+            l->crz_wind[j].dir_true = k >= 0 ? d->leg[k][j].dir_true : 0.0f;
+            l->crz_wind[j].spd_kt = k >= 0 ? d->leg[k][j].spd_kt : 0.0f;
+        }
+        l->sat_entered = k >= 0 && d->sat_e[k];
+        l->sat_c = k >= 0 ? d->sat_c[k] : 0.0f;
+        if (k < 0 && (l->flags & A380X_LEGF_DIRTO_FIX) && crz_leg(&p->pri, i)) {   /* as crz_carry(): the last entries passed over */
+            int m = i + 1, row;
+            while (m < p->pri.count && map[m] < 0) ++m;
+            for (row = m < p->pri.count ? map[m] : draft->n; row-- > 0; ) {
+                for (j = 0; j < A380X_FPLN_WIND_CRZ_LEVELS; ++j) if (draft->leg[row][j].entered && !l->crz_wind[j].entered) {
+                    l->crz_wind[j].entered = 1; l->crz_wind[j].dir_true = draft->leg[row][j].dir_true; l->crz_wind[j].spd_kt = draft->leg[row][j].spd_kt;
+                }
+                if (draft->sat_e[row] && !l->sat_entered) { l->sat_entered = 1; l->sat_c = draft->sat_c[row]; }
+            }
+        }
     }
     p->version++;
 }
@@ -1204,14 +1422,143 @@ int a380x_fpln_wind_draft_insert(A380XFlightPlans *fp)
     if (!fp || !fp->wind_draft.active) return 0;
     pl = fp->wind_draft.plan;
     if (pl >= 0 && pl < A380X_PLAN_COUNT && fp->plan[pl].exists) {
-        wind_draft_to(fp, &fp->plan[pl]);
-        /* the draft follows the legs of its plan: a TMPY of the same route gets them too */
-        if (pl == A380X_PLAN_ACTIVE && fp->plan[A380X_PLAN_TEMPORARY].exists &&
-            fp->plan[A380X_PLAN_TEMPORARY].pri.count == fp->plan[pl].pri.count)
-            wind_draft_to(fp, &fp->plan[A380X_PLAN_TEMPORARY]);
+        wind_draft_tidy(&fp->wind_draft, &fp->plan[pl]);
+        wind_draft_to(&fp->wind_draft, &fp->plan[pl]);
+        /* a revision that has just created the TMPY: its waypoints get them too, or TMPY INSERT would lose them */
+        if (pl == A380X_PLAN_ACTIVE && fp->plan[A380X_PLAN_TEMPORARY].exists) {
+            A380XFplnPlan *t = &fp->plan[A380X_PLAN_TEMPORARY];
+            wind_draft_to(&fp->wind_draft, t);
+            if (!streq(t->pri.dest_icao, fp->plan[pl].pri.dest_icao)) memset(t->winds.des, 0, sizeof t->winds.des);
+            if (!streq(t->alt.dest_icao, fp->plan[pl].alt.dest_icao)) t->winds.altn_valid = 0;
+        }
     }
     fp->wind_draft.active = 0;
     return 1;
+}
+
+/* ---- crew entries of the draft ---- */
+
+static const A380XFplnPlan *wind_draft_plan(const A380XFlightPlans *fp)
+{
+    return fp && fp->wind_draft.active ? a380x_fpln_plan(fp, fp->wind_draft.plan) : NULL;
+}
+
+int a380x_fpln_draft_crz_wind(const A380XFlightPlans *fp, int leg, int level, float *dir, float *spd, int *entered_here)
+{
+    const A380XFplnPlan *p = wind_draft_plan(fp);
+    float a = NAN, b = NAN;
+    if (entered_here) *entered_here = 0;
+    if (!p || level < 0 || level >= A380X_FPLN_WIND_CRZ_LEVELS || !fp->wind_draft.w.crz_level_valid[level] ||
+        !crz_propagated(p, &fp->wind_draft, leg, level, &a, &b, entered_here)) return 0;
+    if (dir) *dir = a;
+    if (spd) *spd = b;
+    return 1;
+}
+
+float a380x_fpln_draft_crz_sat(const A380XFlightPlans *fp, int leg, int *entered_here)
+{
+    const A380XFplnPlan *p = wind_draft_plan(fp);
+    float a = NAN, b;
+    if (entered_here) *entered_here = 0;
+    if (!p || !fp->wind_draft.w.sat_level_valid ||
+        !crz_propagated(p, &fp->wind_draft, leg, A380X_FPLN_WIND_CRZ_LEVELS, &a, &b, entered_here)) return NAN;
+    return a;
+}
+
+int a380x_fpln_draft_set_crz_level(A380XFlightPlans *fp, int leg, int level, float alt_ft)
+{
+    const A380XFplnPlan *p = wind_draft_plan(fp);
+    A380XFplnWindDraft *d;
+    float dir = NAN, spd = NAN;
+    int i, has;
+    if (!p || leg < 0 || leg >= p->pri.count || level < 0 || level >= A380X_FPLN_WIND_CRZ_LEVELS) return A380X_FPLN_E_ARG;
+    d = &fp->wind_draft;
+    if (isfinite(alt_ft)) {
+        for (i = 0; i < A380X_FPLN_WIND_CRZ_LEVELS; ++i)
+            if (d->w.crz_level_valid[i] && fabsf(d->w.crz_level_ft[i] - alt_ft) < 50.0f)
+                return i == level ? A380X_FPLN_OK : A380X_FPLN_E_NOT_ALLOWED;
+    }
+    has = a380x_fpln_draft_crz_wind(fp, leg, level, &dir, &spd, NULL);
+    for (i = 0; i < A380X_FPLN_MAX_ELEMENTS; ++i) memset(&d->leg[i][level], 0, sizeof d->leg[i][level]);
+    d->w.crz_level_valid[level] = isfinite(alt_ft) != 0;
+    d->w.crz_level_ft[level] = isfinite(alt_ft) ? alt_ft : 0.0f;
+    scopy(d->w.crz_level_owner[level], sizeof d->w.crz_level_owner[level], isfinite(alt_ft) ? p->pri.el[leg].ident : "");
+    if (isfinite(alt_ft) && has) a380x_fpln_draft_set_crz_wind(fp, leg, level, dir, spd);
+    return A380X_FPLN_OK;
+}
+
+void a380x_fpln_draft_set_crz_wind(A380XFlightPlans *fp, int leg, int level, float dir, float spd)
+{
+    const A380XFplnPlan *p = wind_draft_plan(fp);
+    if (!p || leg < 0 || leg >= p->pri.count || level < 0 || level >= A380X_FPLN_WIND_CRZ_LEVELS) return;
+    fp->wind_draft.leg[leg][level].entered = isfinite(dir) || isfinite(spd);
+    fp->wind_draft.leg[leg][level].dir_true = dir;
+    fp->wind_draft.leg[leg][level].spd_kt = spd;
+}
+
+void a380x_fpln_draft_set_sat_level(A380XFlightPlans *fp, float alt_ft)
+{
+    if (!wind_draft_plan(fp)) return;
+    fp->wind_draft.w.sat_level_valid = isfinite(alt_ft) != 0;
+    fp->wind_draft.w.sat_level_ft = isfinite(alt_ft) ? alt_ft : 0.0f;
+    if (!isfinite(alt_ft)) memset(fp->wind_draft.sat_e, 0, sizeof fp->wind_draft.sat_e);
+}
+
+void a380x_fpln_draft_set_crz_sat(A380XFlightPlans *fp, int leg, float sat_c)
+{
+    const A380XFplnPlan *p = wind_draft_plan(fp);
+    if (!p || leg < 0 || leg >= p->pri.count) return;
+    fp->wind_draft.sat_e[leg] = isfinite(sat_c) != 0;
+    fp->wind_draft.sat_c[leg] = isfinite(sat_c) ? sat_c : 0.0f;
+}
+
+static int wind_rows_missing(const A380XFplnWindEntry *e)
+{
+    int i;
+    for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i)
+        if (e[i].valid && !(isfinite(e[i].dir_true) && isfinite(e[i].spd_kt))) return 1;
+    return 0;
+}
+
+int a380x_fpln_draft_missing(const A380XFlightPlans *fp, int *leg)
+{
+    const A380XFplnPlan *p = wind_draft_plan(fp);
+    const A380XFplnWindDraft *d;
+    int i, j, any, cruise, from;
+    if (leg) *leg = -1;
+    if (!p) return 0;
+    d = &fp->wind_draft;
+    if (wind_rows_missing(d->w.clb)) return 1;
+    from = p->active_leg_index > 0 ? p->active_leg_index : 0;   /* the page shows the waypoints from here on */
+    for (i = from, cruise = 0; i < p->pri.count; ++i) cruise |= crz_leg(&p->pri, i) && a380x_fpln_segment_class(p->pri.el[i].segment) == A380X_SEGCLASS_ENROUTE;   /* none left: wind_draft_tidy() clears up at INSERT */
+    for (j = 0; cruise && j < A380X_FPLN_WIND_CRZ_LEVELS; ++j) {
+        if (!d->w.crz_level_valid[j]) continue;
+        for (i = any = 0; i < p->pri.count; ++i) {
+            float a = NAN, b = NAN;
+            if (!crz_entry(p, d, i, j, &a, &b)) continue;
+            if (isfinite(a) && isfinite(b)) any = 1;
+            else if (i >= from) { if (leg) *leg = i; return 2; }
+        }
+        if (!any) return 2;
+    }
+    if (cruise && d->w.sat_level_valid) {
+        for (i = any = 0; i < p->pri.count; ++i) any |= d->sat_e[i];
+        if (!any) return 2;
+    }
+    if (wind_rows_missing(d->w.des)) return 3;
+    return d->w.altn_valid && !(isfinite(d->w.altn_dir_true) && isfinite(d->w.altn_spd_kt)) ? 3 : 0;
+}
+
+void a380x_fpln_insert_history_wind(A380XFlightPlans *fp)
+{
+    A380XFplnPlan *p;
+    int i;
+    if (!fp || !fp->plan[A380X_PLAN_ACTIVE].exists) return;
+    p = &fp->plan[A380X_PLAN_ACTIVE];
+    memset(p->winds.clb, 0, sizeof p->winds.clb);
+    for (i = 0; i < 4; ++i) p->winds.clb[i] = fp->history_wind[i];
+    wind_rows_tidy(p->winds.clb, a380x_fpln_wind_ground_ft(p, 0), 0);
+    p->version++;
 }
 
 void a380x_fpln_wind_draft_cancel(A380XFlightPlans *fp) { if (fp) fp->wind_draft.active = 0; }
@@ -1396,6 +1743,7 @@ int a380x_fpln_new_city_pair(A380XFlightPlans *fp, int plan, const char *from, c
     p->exists = 1;
     p->version++;
     memcpy(&fp->plan[plan], p, sizeof *p);
+    wind_draft_drop(fp, plan);
     a380x_fpln_recompute(fp, plan);
     return 0;
 }
@@ -1409,6 +1757,10 @@ int a380x_fpln_set_alternate(A380XFlightPlans *fp, int plan, const char *altn)
     if (altn && altn[0] && !a380x_nav_airport_info(fp->nav, altn, &ai)) return A380X_FPLN_E_NOT_IN_DB;
     memcpy(&fp->scratch, p, sizeof *p);
     set_alt_route(fp, &fp->scratch, altn);
+    if (!streq(p->alt.dest_icao, fp->scratch.alt.dest_icao)) {   /* the trip wind was to the old alternate */
+        fp->scratch.winds.altn_valid = 0;
+        if (fp->wind_draft.plan == plan) fp->wind_draft.w.altn_valid = 0;
+    }
     fp->scratch.version++;
     memcpy(p, &fp->scratch, sizeof *p);
     a380x_fpln_recompute(fp, plan);
@@ -1421,6 +1773,7 @@ int a380x_fpln_delete_plan(A380XFlightPlans *fp, int plan)
     uint32_t v = fp->plan[plan].version + 1;
     plan_init(&fp->plan[plan]);
     fp->plan[plan].version = v;
+    wind_draft_drop(fp, plan);
     return 0;
 }
 
@@ -1489,6 +1842,7 @@ int a380x_fpln_sec_copy(A380XFlightPlans *fp, int src, int n)
     if (src == A380X_PLAN_ACTIVE) fp->plan[d].flags |= A380X_PLANF_COPIED_FROM_ACTIVE;
     memset(&fp->plan[d].awy, 0, sizeof fp->plan[d].awy);
     for (int i = 0; i < fp->plan[d].pri.count; i++) fp->plan[d].pri.el[i].pred.valid = 0;
+    wind_draft_drop(fp, d);
     return 0;
 }
 int a380x_fpln_sec_copy_from_active(A380XFlightPlans *fp, int n) { return a380x_fpln_sec_copy(fp, A380X_PLAN_ACTIVE, n); }
@@ -1519,6 +1873,7 @@ int a380x_fpln_sec_activate(A380XFlightPlans *fp, int n)
     memcpy(a->fix_info, fi, sizeof fi);
     a->version = v;
     a->flags &= ~(uint32_t)A380X_PLANF_COPIED_FROM_ACTIVE;
+    wind_draft_drop(fp, A380X_PLAN_ACTIVE);
     a380x_fpln_recompute(fp, A380X_PLAN_ACTIVE);
     return 0;
 }
@@ -1536,6 +1891,8 @@ int a380x_fpln_sec_swap(A380XFlightPlans *fp, int n)
     memcpy(a->fix_info, s->fix_info, sizeof a->fix_info);
     a->version = va + 1;
     s->version = vs + 1;
+    wind_draft_drop(fp, A380X_PLAN_ACTIVE);
+    wind_draft_drop(fp, d);
     a->flags &= ~(uint32_t)A380X_PLANF_COPIED_FROM_ACTIVE;
     a380x_fpln_recompute(fp, A380X_PLAN_ACTIVE);
     a380x_fpln_recompute(fp, d);
@@ -1753,6 +2110,14 @@ static int insert_sequence(A380XFplnPlan *p, int altn, int at, A380XFplnLeg *leg
     if (dup >= 0) {
         /* keep the downstream copy (with its constraints): drop our last leg, remove in between */
         if (n == 1) { el_remove(p, altn, at + 1, dup - at - 1); return 0; }
+        for (int i = 0; i < n - 1; i++)   /* the same waypoints again (AIRWAYS): they keep the winds entered there */
+            for (int k = at + 1; k < dup; k++) {
+                A380XFplnLeg *old = &r->el[k];
+                if (!crz_wpt(old) || !same_fix(&old->fix, &legs[i].fix)) continue;
+                for (int j = 0; j < A380X_FPLN_WIND_CRZ_LEVELS; ++j) if (old->crz_wind[j].entered) { crz_copy(&legs[i], old, j); old->crz_wind[j].entered = 0; }
+                if (old->sat_entered) { crz_copy(&legs[i], old, A380X_FPLN_WIND_CRZ_LEVELS); old->sat_entered = 0; }
+                break;
+            }
         el_remove(p, altn, at + 1, dup - at - 1);
         n--;
         add_disco = 0;
@@ -1875,6 +2240,14 @@ int a380x_fpln_ll_crossings(const A380XFplnPlan *p, int start, int lon, double o
     return n;
 }
 
+/* Draft winds of a SEC F-PLN whose destination has just changed (ACTIVE: wind_draft_insert() compares the destinations). */
+static void wind_draft_new_dest(A380XFlightPlans *fp, int plan, int altn)
+{
+    if (!fp->wind_draft.active || fp->wind_draft.plan != plan || plan == A380X_PLAN_ACTIVE || plan == A380X_PLAN_TEMPORARY) return;
+    if (altn) fp->wind_draft.w.altn_valid = 0;
+    else memset(fp->wind_draft.w.des, 0, sizeof fp->wind_draft.w.des);
+}
+
 int a380x_fpln_new_dest(A380XFlightPlans *fp, int plan, int altn, int at, const char *icao)
 {
     A380XNavAirportInfo ai;
@@ -1894,6 +2267,8 @@ int a380x_fpln_new_dest(A380XFlightPlans *fp, int plan, int altn, int at, const 
     disco_init(&d, seg, 0);
     el_insert(p, altn, r->count, &d);
     scopy(r->dest_icao, sizeof r->dest_icao, icao);
+    if (altn) p->winds.altn_valid = 0;   /* winds of the old destination (FBW deleteDescentWindEntries) */
+    else memset(p->winds.des, 0, sizeof p->winds.des);
     r->dest_rwy[0] = r->star[0] = r->star_trans[0] = r->approach[0] = r->appr_via[0] = 0;
     r->star_none = r->appr_none = 0;
     /* append the destination airport leg directly (the pilot disco stays) */
@@ -1907,6 +2282,7 @@ int a380x_fpln_new_dest(A380XFlightPlans *fp, int plan, int altn, int at, const 
         set_alt_route(fp, p, altn_icao);
     }
     commit_edit(fp, plan);
+    wind_draft_new_dest(fp, plan, altn);
     return 0;
 }
 
@@ -1933,6 +2309,8 @@ int a380x_fpln_enable_altn(A380XFlightPlans *fp, int plan, int at, int *out_crz_
     if (!a->dest_icao[0]) return A380X_FPLN_E_NOT_ALLOWED;
     memset(&p->cms, 0, sizeof p->cms);   /* FCOM: enabling the alternate deletes the CMS */
     memset(&p->rta, 0, sizeof p->rta);   /* ... and the RTA */
+    memset(p->winds.des, 0, sizeof p->winds.des);   /* winds of the old destination */
+    p->winds.altn_valid = 0;
     A380XNavAirportInfo d1, d2;
     int crz = 100;
     if (a380x_nav_airport_info(fp->nav, r->dest_icao, &d1) && a380x_nav_airport_info(fp->nav, a->dest_icao, &d2)) {
@@ -1962,6 +2340,8 @@ int a380x_fpln_enable_altn(A380XFlightPlans *fp, int plan, int at, int *out_crz_
     normalize(p, 0);
     if (out_crz_fl) *out_crz_fl = crz;
     commit_edit(fp, plan);
+    wind_draft_new_dest(fp, plan, 0);
+    wind_draft_new_dest(fp, plan, 1);
     return 0;
 }
 
@@ -2025,6 +2405,7 @@ static int dirto_build(A380XFlightPlans *fp, const A380XFplnAircraft *ac, const 
     t.segment = seg < t.segment ? t.segment : seg;
     t.flags &= ~(uint32_t)(A380X_LEGF_ORIGIN);
     t.flags |= A380X_LEGF_DIRTO_FIX;
+    crz_carry(a, bypass_to, &t);
     int keep_hx = a380x_leg_is_hx(tgt->type);
     if (mode == A380X_DIRTO_RADIAL_IN) {
         t.type = A380X_LEG_CF;
@@ -2107,7 +2488,7 @@ int a380x_fpln_direct_to_fix(A380XFlightPlans *fp, int plan, const A380XFplnAirc
     /* the rest from the active leg: drop leading non-ground-referenced legs, first XF becomes IF */
     int rest = act;
     while (rest < a->pri.count && !(a380x_leg_is_xf(a->pri.el[rest].type) && has_fix(&a->pri.el[rest]))) rest++;
-    int e = dirto_build(fp, ac, &tgt, rest, act, act, mode == A380X_DIRTO_ABEAM ? A380X_DIRTO_DIRECT : mode, crs, 1);
+    int e = dirto_build(fp, ac, &tgt, rest, act, rest, mode == A380X_DIRTO_ABEAM ? A380X_DIRTO_DIRECT : mode, crs, 1);
     if (e) return e;
     A380XFplnRoute *r = &fp->scratch.pri;
     for (int i = 0; i < r->count; i++)
@@ -2473,6 +2854,26 @@ int a380x_fpln_remove_cruise_step(A380XFlightPlans *fp, int plan, int idx)
     commit_edit(fp, plan);
     return 0;
 }
+int a380x_fpln_drop_cruise_steps(A380XFlightPlans *fp, double lowest_ft, double highest_ft)
+{
+    static const int plans[2] = {A380X_PLAN_ACTIVE, A380X_PLAN_TEMPORARY};
+    int k, i, dropped = 0;
+    if (!fp) return 0;
+    for (k = 0; k < 2; k++) {
+        A380XFplnPlan *p = &fp->plan[plans[k]];
+        int n = 0;
+        if (!p->exists) continue;
+        for (i = p->active_leg_index < 0 ? 0 : p->active_leg_index; i < p->pri.count; i++) {
+            A380XFplnCruiseStep *s = &p->pri.el[i].cruise_step;
+            if (!is_leg(&p->pri.el[i]) || !s->valid || s->to_alt_ft < lowest_ft || s->to_alt_ft > highest_ft) continue;
+            memset(s, 0, sizeof *s);
+            n++;
+        }
+        if (n) p->version++;
+        if (k == 0) dropped = n;
+    }
+    return dropped;
+}
 
 int a380x_fpln_set_fix_info(A380XFlightPlans *fp, int n, const A380XFplnFixInfo *fi)
 {
@@ -2575,7 +2976,7 @@ uint32_t a380x_fpln_update(A380XFlightPlans *fp, const A380XFplnAircraft *ac)
          * changes so pages rebuild */
         p->version++;
         A380XFplnPlan *t = &fp->plan[A380X_PLAN_TEMPORARY];
-        if (t->exists && t->active_leg_index == old && p->active_leg_index < t->pri.count) {
+        if (t->exists && !(t->flags & A380X_PLANF_DIRTO_PENDING) && t->active_leg_index == old && p->active_leg_index < t->pri.count) {   /* a DIR TO is numbered anew */
             t->active_leg_index = p->active_leg_index;
             t->version++;
         }
@@ -2593,7 +2994,7 @@ int a380x_fpln_sequence_to(A380XFlightPlans *fp, int idx)
     p->version++;
     { int s, e; if (p->offset.valid && !a380x_fpln_offset_range(p, &s, &e)) memset(&p->offset, 0, sizeof p->offset); }
     A380XFplnPlan *t = &fp->plan[A380X_PLAN_TEMPORARY];
-    if (t->exists && t->active_leg_index == old && idx < t->pri.count) {
+    if (t->exists && !(t->flags & A380X_PLANF_DIRTO_PENDING) && t->active_leg_index == old && idx < t->pri.count) {
         t->active_leg_index = idx;
         t->version++;
     }

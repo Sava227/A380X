@@ -73,6 +73,7 @@ typedef struct {
     double dt;                    /* s of simulated time since the last step (0 = paused) */
     double time;                  /* s, monotonic */
     int powered;
+    int ap_dark[2];               /* AP 1 / AP 2: its side has no power (AP 2 on the RAT) */
     double ias, mach, tas, gs;    /* kt */
     double alt, vs, ra;           /* ft baro, fpm (inertial), ft */
     double elev_ft;               /* geometric altitude MSL, ft */
@@ -104,6 +105,17 @@ typedef struct {
     double gs_dev_deg;            /* + above */
     double gs_angle;              /* deg */
     double gs_dist_nm;            /* along the course to the GS antenna */
+    /* Runway of that ILS (A380XAvionics' airport data): a localizer in the navigation data can point a few
+     * metres beside the runway it belongs to, so close to the ground the runway itself is the reference. */
+    int rwy_valid;
+    int rwy_ls;                   /* the tuned localizer is +1 that runway's own, -1 another one, 0 not known */
+    double rwy_course;            /* deg true, landing direction */
+    double rwy_xtk_m;             /* + aircraft right of the centreline */
+    double rwy_thr_m;             /* along the runway from the landing threshold, + beyond it */
+    double beta;                  /* sideslip, deg: + nose right of the path through the air */
+    int nose_on_ground;
+    int law_present;              /* A380XAvionics publishes whether its flight law takes the AP orders */
+    int law_ready;                /* it does, now: the orders go there and the sidestick stays still */
     /* pilot hardware: the physical axes (the overridden yoke ratios are this plugin's own output).
      * Deflection = distance of the calibrated 0..1 value from the nearer of the two possible centres
      * (0.5 for 0..1 axes, 0 for X-Plane 12 centred axes) - the A380XAvionics method. 0 .. 0.5. */
@@ -150,7 +162,14 @@ typedef struct {
     int thr_red_valid, acc_valid, missed_thr_red_valid, missed_acc_valid;
     double thr_red_alt, acc_alt, eo_acc_alt, missed_thr_red_alt, missed_acc_alt;
     double cruise_alt, trans_alt, dest_elev, flex_temp;
+    int rwy_valid;                /* destination runway: landing threshold, true course, length */
+    double rwy_lat, rwy_lon, rwy_course, rwy_length_m;
+    int rwy_ls_freq[3];          /* its localizers, 10 kHz; 0 = none */
 } AfsPlan;
+
+/* The runway that the sensors measure from: the flight plan's, kept from LAND to the end of ROLL OUT. The FMS clears
+ * its plan 30 s after the touchdown (flight phase DONE), when the aircraft can still roll at 60 kt. */
+typedef struct { int valid, ls_freq[3]; double lat, lon, course, length_m; } AfsRunway;
 
 void afs_plan_clear(AfsPlan *p);
 /* 1 = parsed; 0 = refused (size / magic / version mismatch). */
@@ -229,6 +248,7 @@ void afs_lnav_update(AfsLnav *ln, const AfsPlan *p, const AfsSensors *s, const A
 /* Exposed for tests. */
 void afs_path_eval(const AfsPath *path, double lat, double lon, AfsPathEval *e);
 double afs_turn_radius_nm(double gs_kt, double bank_deg);
+double afs_bank_limit(const AfsSensors *s, const AfsGains *g);   /* deg, AP modes at this altitude */
 
 /* ------------------------------------------------------------------------------------------------ */
 /* VNAV                                                                                             */
@@ -250,6 +270,7 @@ void afs_vnav_update(const AfsPlan *p, int to_leg, double dtg_to_leg, const AfsS
 /* ------------------------------------------------------------------------------------------------ */
 typedef struct {
     double fpa_int;             /* g */
+    double nz, nz_stick;        /* g: load-factor increment ordered; the same for the virtual sidestick */
     double gdot_prev_fpa, gdot; /* measured flight-path rate */
     double accel, ias_prev;     /* filtered speed rate kt/s */
     double athr_accel, athr_ias_prev;
@@ -257,18 +278,25 @@ typedef struct {
     double throttle;            /* A/THR command, ratio */
     int throttle_init;
     double alpha_f;             /* filtered AoA for the FD pitch bar */
+    double aoa_wind, aoa;       /* deg: AoA of the protections, inertial plus slow wind changes (no single gust) */
     double ias_f;               /* complementary-filtered IAS (inertial rate + slow IAS correction) */
     double gdot_ff;             /* deg/s flight-path-rate feed-forward for this frame (flare) */
+    double ra_prev, ra_vs;      /* ft; ft/s: sink rate seen by the radio altimeter minus the inertial one, filtered */
+    int ra_init;
     double stick_pitch, stick_roll, pedals;
     double align_i;             /* ALIGN integral of the heading error (pedal) */
+    double roll_i;              /* ROLL OUT: the same against a steady crosswind (pedal) */
+    double align_b;             /* deg: ALIGN sideslip order */
 } AfsLaws;
 
 void afs_laws_reset(AfsLaws *l);
 void afs_laws_sense(AfsLaws *l, const AfsSensors *s, const AfsGains *g);
 /* Sidestick law inverse: the stick deflection that makes the law command `ratio` (-1..1) of its range. */
 double afs_stick_for(double ratio, const AfsGains *g);
-/* Pitch: stick for an FPA order (deg), nz_lim in g. Updates the integral when `integrate`. */
-double afs_law_pitch(AfsLaws *l, const AfsSensors *s, const AfsGains *g, double fpa_cmd, double nz_lim, int integrate);
+/* Pitch: load-factor increment (g) for an FPA order (deg): k in 1/s, limit in g. Updates the integral when `integrate`. */
+double afs_law_nz(AfsLaws *l, const AfsSensors *s, double fpa_cmd, double k, double ki, double int_max, double nz_lim);
+/* The sidestick that asks the flight law for this load-factor increment. */
+double afs_law_stick_nz(const AfsGains *g, double nz);
 /* Roll: stick for a bank order (deg). */
 double afs_law_roll(const AfsSensors *s, const AfsGains *g, double bank_cmd);
 /* Outer loops. */
@@ -277,7 +305,7 @@ double afs_law_speed_fpa(const AfsLaws *l, const AfsSensors *s, const AfsGains *
 double afs_law_alt_hold_vs(const AfsSensors *s, const AfsGains *g, double alt_target);
 double afs_law_alt_capture_vs(const AfsSensors *s, const AfsGains *g, double alt_target, double vs_start);
 int afs_law_alt_capture_starts(const AfsSensors *s, const AfsGains *g, double alt_target);
-double afs_law_track_bank(const AfsSensors *s, const AfsGains *g, double trk_cmd, double bank_ff, double bank_lim);
+double afs_law_track_bank(const AfsSensors *s, double trk_tau, double trk_cmd, double bank_ff, double bank_lim);
 double afs_law_heading_bank(const AfsSensors *s, const AfsGains *g, double hdg_cmd, double bank_lim);
 double afs_law_nav_track(const AfsSensors *s, const AfsGains *g, double path_trk, double xtk_nm, double tlook);
 /* A/THR: throttle (0..1) for a speed target (kt IAS) between floor and ceiling. */
@@ -335,9 +363,17 @@ enum { AFS_CAP_NONE = 0, AFS_CAP_APPR1, AFS_CAP_LAND2, AFS_CAP_LAND3_SINGLE, AFS
 
 /* Outputs to the aircraft (the plugin applies them; the simulator models them). */
 typedef struct {
-    int ap_controls;            /* an AP flies: override the sidestick with stick_pitch / stick_roll */
+    int ap_controls;            /* an AP flies */
+    /* Orders for the flight law (A380XAvionics takes them from the state wire; the sidestick stays still). */
+    double law_nz, law_nz_rate; /* g around the present flight path, g/s */
+    double law_bank, law_roll_rate, law_roll_acc;   /* deg, deg/s, deg/s2 */
+    double law_beta;            /* deg: sideslip in ALIGN, + nose right of the path */
+    int law_align;              /* law_beta is an order */
+    int law_flare;              /* close to the ground: the law may act faster */
+    int law_derotate;           /* main gear down, the nose still up: lower it gently */
+    /* The same orders through the virtual sidestick, for a flight law that only reads a sidestick. */
     double stick_pitch, stick_roll;   /* -1..1, + aft / right */
-    int yaw_controls;           /* roll-out / align: override the pedals */
+    int yaw_controls;           /* roll-out / align: the pedals are flown */
     double pedals;              /* -1..1, + right */
     int athr_controls;          /* A/THR active: override the throttles */
     double throttle[4];
@@ -407,7 +443,12 @@ typedef struct {
     double liftoff_alt, ga_alt;
     AfsVert cpt_from;           /* the mode ALT* was entered from (CLB / DES resume after a constraint) */
     double loc_trk_t, gs_trk_t, loc_lost_t, gs_lost_t;
+    double flare_tau;           /* s: the exponential of this landing */
+    double flare_t, td_t;       /* s since FLARE / touchdown */
     int land_cap_frozen;
+    double land_t;              /* s established on both beams below 400 ft */
+    int autoland_ap, autoland_light;    /* an AP flew LAND; AUTOLAND warning light */
+    double law_lost_t;
     double vmo_ias;             /* VMO / MMO as IAS now */
     double rwy_course;
     int was_powered;
@@ -435,6 +476,7 @@ typedef struct {
 void afs_init(AfsState *a);
 void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType ev, int amount);
 void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p);
+void afs_landing_runway(AfsRunway *r, const AfsPlan *p, const AfsState *a);
 /* The FMA / FCU / engagement picture for the A380XAvionics displays. */
 void afs_fill_state_wire(const AfsState *a, const AfsSensors *s, const AfsPlan *p, A380XAfsStateWire *w, uint32_t heartbeat);
 const char *afs_lat_name(AfsLat m);

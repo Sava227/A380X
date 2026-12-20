@@ -8,7 +8,9 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #if APL
 #include <OpenGL/gl.h>
@@ -31,15 +33,18 @@
 
 #include "a380x_avionics_core.h"
 #include "a380x_efb.h"
+#include "a380x_failures.h"
 #include "a380x_efb_core.h"
 #include "a380x_simbrief_net.h"
+#include "a380x_prefs_file.h"
 
 #define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define EFB_LEFT 152.0f
 #define EFB_BOTTOM 516.0f
 #define EFB_RIGHT 872.0f
 #define EFB_TOP 1016.0f
-#define MAX_FUEL_KG 323546.0f
+/* The tanks hold 323,546 l (85,472 US gal): 259,755 kg at FlyByWire's 3.039 kg per gallon. */
+#define MAX_FUEL_KG 259755.0f
 #define MAX_PAYLOAD_KG 101736.0f
 
 typedef struct { float r, g, b; } EfbColor;
@@ -85,30 +90,11 @@ typedef struct {
     XPLMDataRef fuel_total, max_fuel, batteries, gpu, gpu_available, apu;
     XPLMDataRef generators, engines, fuel, tank_ratio, doors;
     XPLMDataRef oat, qnh, wind_direction, wind_speed;
-    XPLMDataRef com1, com1_standby, transponder, transponder_mode;
+    XPLMDataRef com1, com1_standby, transponder, transponder_mode, transponder_ident;
     XPLMDataRef avionics, seatbelts, beacon, gear, speedbrake, parking_brake;
-    XPLMDataRef failures[17];
 } EfbRefs;
 
 static EfbRefs refs;
-static const char *failure_names[17] = {
-    "ENGINE 1", "ENGINE 2", "ENGINE 3", "ENGINE 4",
-    "GENERATOR 1", "GENERATOR 2", "GENERATOR 3", "GENERATOR 4",
-    "BATTERY 1", "BATTERY 2", "FLAP ACTUATOR", "GEAR ACTUATOR",
-    "HYDRAULIC 1", "HYDRAULIC 2", "APU", "PITOT 1", "PITOT 2"
-};
-static const char *failure_refs[17] = {
-    "sim/operation/failures/rel_engfai0", "sim/operation/failures/rel_engfai1",
-    "sim/operation/failures/rel_engfai2", "sim/operation/failures/rel_engfai3",
-    "sim/operation/failures/rel_genera0", "sim/operation/failures/rel_genera1",
-    "sim/operation/failures/rel_genera2", "sim/operation/failures/rel_genera3",
-    "sim/operation/failures/rel_batter0", "sim/operation/failures/rel_batter1",
-    "sim/operation/failures/rel_flap_act", "sim/operation/failures/rel_gear_act",
-    "sim/operation/failures/rel_hydpmp", "sim/operation/failures/rel_hydpmp2",
-    "sim/operation/failures/rel_apu", "sim/operation/failures/rel_pitot",
-    "sim/operation/failures/rel_pitot2"
-};
-
 static const char *checklist_names[10] = {
     "COCKPIT PREPARATION", "BEFORE START", "AFTER START", "TAXI", "LINE-UP",
     "DEPARTURE CHANGE", "APPROACH", "LANDING", "PARKING", "SECURING AIRCRAFT"
@@ -218,6 +204,43 @@ static void set_status(const char *format, ...)
     va_end(args);
 }
 
+/* A status the pilot must see on the tablet page as a message (a380x_efb_flypad.inc): a request that was refused,
+ * or news of something that happens out of sight. */
+static unsigned note_serial;
+static int note_refusal;
+static void set_refusal(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    vsnprintf(status_message, sizeof(status_message), format, args);
+    va_end(args);
+    note_refusal = 1;
+    ++note_serial;
+}
+
+static void set_notice(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    vsnprintf(status_message, sizeof(status_message), format, args);
+    va_end(args);
+    note_refusal = 0;
+    ++note_serial;
+}
+
+/* a380x_efb_web.inc, a380x_efb_flypad.inc */
+static int efb_slide_holds(int door);
+static int efb_door_target(int door);
+static int efb_door_go(int door, int open);
+static void fp_xpdr_set(int mode);
+static void efb_power_toggle(void);
+enum { FP_KEY_GPU, FP_KEY_JETWAY, FP_KEY_SERVICES, FP_KEY_PUSH, FP_KEY_PUSH_STOP };
+static void fp_ground_key(int key);
+static void fp_checklist_press(void);
+static int efb_page_live(void);
+static void fp_set_metric(int on);
+static void fp_set_brightness(int percent);
+
 static int read_native_available(void *refcon)
 {
     (void)refcon;
@@ -254,9 +277,9 @@ static int elec_network_active(void)
 }
 static int elec_native_int(const char *name, int fallback)
 {
-    static struct { const char *name; XPLMDataRef ref; } cache[8];
+    static struct { const char *name; XPLMDataRef ref; } cache[24];
     int i;
-    for (i = 0; i < 8; ++i) {
+    for (i = 0; i < ARRAY_LEN(cache); ++i) {
         if (cache[i].name == NULL) cache[i].name = name;
         if (cache[i].name == name || strcmp(cache[i].name, name) == 0) {
             XPLMDataRef handle = native_lookup(&cache[i].ref, name);
@@ -309,7 +332,7 @@ static void run_command(const char *name)
 static int loading_allowed(void)
 {
     if (!on_ground() || !engines_off()) {
-        set_status("Load changes require on ground with all engines off");
+        set_refusal("Load changes require on ground with all engines off");
         return 0;
     }
     return 1;
@@ -324,15 +347,25 @@ static void set_payload(float kilograms)
     set_status("Payload set to %.0f kg", kilograms);
 }
 
-static void set_fuel(float target)
+/* The aircraft file's own capacity when X-Plane gives it, never more than the real tanks hold. X-Plane's number is in
+ * pounds; one that the tanks could hold in kilograms is taken as kilograms. */
+static float max_fuel_kg(void)
+{
+    float own = refs.max_fuel != NULL ? XPLMGetDataf(refs.max_fuel) : 0.0f;
+    if (own > MAX_FUEL_KG * 1.05f) own *= 0.45359237f;
+    return isfinite(own) && own > 100000.0f && own < MAX_FUEL_KG ? own : MAX_FUEL_KG;
+}
+
+/* The fuel on board, over the nine tanks in the ratio of their sizes. No rule is checked here. */
+static void fuel_write(float target)
 {
     float ratios[9] = {0.30f, 0.078f, 0.22f, 0.22f, 0.078f, 0.023f, 0.023f, 0.058f, 0.0f};
     float values[9] = {0};
     float total = 0.0f, written = 0.0f;
     int i;
-    if (!loading_allowed() || refs.fuel == NULL) return;
+    if (refs.fuel == NULL) return;
     if (target < 0.0f) target = 0.0f;
-    if (target > MAX_FUEL_KG) target = MAX_FUEL_KG;
+    if (target > max_fuel_kg()) target = max_fuel_kg();
     if (refs.tank_ratio != NULL) XPLMGetDatavf(refs.tank_ratio, ratios, 0, 9);
     for (i = 0; i < 9; ++i) {
         if (ratios[i] < 0.0f) ratios[i] = 0.0f;
@@ -350,7 +383,13 @@ static void set_fuel(float target)
     }
     if (written > 0.0f && fabsf(written - target) > 0.1f) values[0] += target - written;
     XPLMSetDatavf(refs.fuel, values, 0, 9);
-    set_status("Fuel set to %.0f kg across nine native tanks", target);
+}
+
+static void set_fuel(float target)
+{
+    if (!loading_allowed() || refs.fuel == NULL) return;
+    fuel_write(target);
+    set_status("Fuel set to %.0f kg across nine native tanks", target < 0.0f ? 0.0f : target > max_fuel_kg() ? max_fuel_kg() : target);
 }
 
 static void set_page(int page)
@@ -363,24 +402,31 @@ static void set_page(int page)
  * only for a plugin without the network. */
 static int native_preset(int preset)
 {
-    char name[48];
+    static const char *const names[6] = {"", "Cold & Dark", "Powered", "Ready for Pushback", "Ready for Taxi", "Ready for Takeoff"};
+    char name[48], why[64] = "";
     XPLMCommandRef command;
-    if (!elec_network_active()) return 0;
+    XPLMDataRef text;
+    int was, i;
+    if (!elec_network_active() || preset < 1 || preset > 5) return 0;
     snprintf(name, sizeof(name), "a380x/xp12/elec/preset/%d", preset);
     command = XPLMFindCommand(name);
     if (command == NULL) return 0;
+    was = elec_native_int("a380x/xp12/elec/preset/active", 0);
     XPLMCommandOnce(command);
-    if (elec_native_int("a380x/xp12/elec/preset/active", 0) == preset)
-        set_status("%s preset running", preset == 1 ? "Cold & Dark" : preset == 2 ? "Turnaround" :
-                   preset == 3 ? "Ready for Pushback" : preset == 4 ? "Ready for Taxi" : "Ready for Takeoff");
-    else set_status("Preset stopped or not available (ground only; engines off for 1-2)");
+    if (elec_native_int("a380x/xp12/elec/preset/active", 0) == preset) set_status("%s preset running", names[preset]);
+    else if (was == preset) set_notice("%s preset stopped", names[preset]);   /* its command again */
+    else {   /* refused: the network says why ("STOP THE ENGINES FIRST") */
+        if ((text = XPLMFindDataRef("a380x/xp12/elec/preset/step_name")) != NULL && (i = XPLMGetDatab(text, why, 0, (int)sizeof(why) - 1)) >= 0) why[i] = 0;
+        for (i = 1; why[0] && why[i]; ++i) if (why[i] >= 'A' && why[i] <= 'Z') why[i] = (char)(why[i] + 32);
+        set_refusal("%s preset: %s", names[preset], why[0] ? why : "not available now (on the ground only; 1 and 2 with the engines off)");
+    }
     return 1;
 }
 
 static void preset_cold_dark(void)
 {
     if (native_preset(1)) return;
-    if (!on_ground()) { set_status("Aircraft presets are ground-only"); return; }
+    if (!on_ground()) { set_refusal("Aircraft presets are ground-only"); return; }
     run_command("sim/autopilot/servos_off_any");
     run_command("sim/systems/avionics_off");
     run_command("sim/electrical/APU_off");
@@ -395,7 +441,7 @@ static void preset_cold_dark(void)
 static void preset_turnaround(void)
 {
     if (native_preset(2)) return;
-    if (!on_ground()) { set_status("Aircraft presets are ground-only"); return; }
+    if (!on_ground()) { set_refusal("Aircraft presets are ground-only"); return; }
     run_command("sim/electrical/battery_1_on");
     run_command("sim/electrical/battery_2_on");
     run_command("sim/ground_ops/toggle_gpu_request");
@@ -407,7 +453,7 @@ static void preset_turnaround(void)
 static void preset_ready(void)
 {
     if (native_preset(4)) return;
-    if (!on_ground()) { set_status("Aircraft presets are ground-only"); return; }
+    if (!on_ground()) { set_refusal("Aircraft presets are ground-only"); return; }
     run_command("sim/operation/quick_start");
     run_command("sim/systems/avionics_on");
     run_command("sim/fuel/fuel_pumps_on");
@@ -417,21 +463,12 @@ static void preset_ready(void)
 
 static void toggle_all_doors(void)
 {
-    float doors[20] = {0};
     int i, open_all = 0, kept = 0;
-    if (refs.doors != NULL) {
-        XPLMGetDatavf(refs.doors, doors, 0, 20);
-        for (i = 0; i < 20; ++i)
-            if (doors[i] < 0.5f && !(i < A380X_EFB_SLIDES && slide_armed[i] && !emergency_ops)) open_all = 1;
-    }
+    for (i = 0; i < 20; ++i) if (!efb_door_target(i) && !(efb_slide_holds(i) && !emergency_ops)) open_all = 1;
     for (i = 0; i < 20; ++i) {
-        char name[64];
         /* An armed escape slide keeps its door closed unless EMERGENCY OPS is on (a380x_efb_web.inc). */
-        if (open_all && doors[i] < 0.5f && i < A380X_EFB_SLIDES && slide_armed[i] && !emergency_ops) { ++kept; continue; }
-        if ((open_all && doors[i] < 0.5f) || (!open_all && doors[i] >= 0.5f)) {
-            snprintf(name, sizeof(name), "sim/flight_controls/door_toggle_%d", i + 1);
-            run_command(name);
-        }
+        if (open_all && !emergency_ops && efb_slide_holds(i)) { ++kept; continue; }
+        efb_door_go(i, open_all);
     }
     if (kept) set_status("Doors commanded open; %d with armed slides stayed closed", kept);
     else set_status("All 20 doors commanded %s", open_all ? "open" : "closed");
@@ -450,8 +487,8 @@ static void action_dispatch(int action)
     switch (action) {
     case 0: set_payload(242.0f * 104.0f + 10000.0f); break;
     case 1: set_payload(484.0f * 104.0f + 20000.0f); break;
-    case 2: set_fuel(MAX_FUEL_KG * 0.5f); break;
-    case 3: set_fuel(MAX_FUEL_KG); break;
+    case 2: set_fuel(max_fuel_kg() * 0.5f); break;
+    case 3: set_fuel(max_fuel_kg()); break;
     case 4: run_command("sim/FMS/CDU_popup"); break;
     case 5: set_payload(0.0f); set_fuel(0.0f); break;
     default: break;
@@ -461,12 +498,12 @@ static void action_dispatch(int action)
 static void action_ground(int action)
 {
     switch (action) {
-    case 0: run_command("sim/ground_ops/jetway"); break;
-    case 1: run_command("sim/ground_ops/service_plane"); break;
-    case 2: gpu_toggle(); break;
+    case 0: fp_ground_key(FP_KEY_JETWAY); break;
+    case 1: fp_ground_key(FP_KEY_SERVICES); break;
+    case 2: fp_ground_key(FP_KEY_GPU); break;
     case 3: run_command("sim/flight_controls/door_toggle_1"); break;
     case 4: toggle_all_doors(); break;
-    case 5: run_command("sim/ground_ops/pushback_straight"); break;
+    case 5: fp_ground_key(FP_KEY_PUSH); break;
     default: break;
     }
 }
@@ -501,9 +538,9 @@ static void action_atc(int action)
 {
     switch (action) {
     case 0: run_command("sim/radios/com1_standy_flip"); break;
-    case 1: if (refs.transponder_mode != NULL) XPLMSetDatai(refs.transponder_mode, 1); break;
-    case 2: if (refs.transponder_mode != NULL) XPLMSetDatai(refs.transponder_mode, 3); break;
-    case 3: if (refs.transponder_mode != NULL) XPLMSetDatai(refs.transponder_mode, 7); break;
+    case 1: fp_xpdr_set(1); break;
+    case 2: fp_xpdr_set(3); break;
+    case 3: fp_xpdr_set(7); break;
     case 4: if (refs.com1_standby != NULL) XPLMSetDatai(refs.com1_standby, 121500); break;
     case 5: if (refs.transponder != NULL) XPLMSetDatai(refs.transponder, 2000); break;
     default: break;
@@ -513,13 +550,13 @@ static void action_atc(int action)
 
 static void action_failures(int action)
 {
-    if (action == 0) selected_failure = (selected_failure + 16) % 17;
-    else if (action == 1) selected_failure = (selected_failure + 1) % 17;
-    else if (action == 2 && refs.failures[selected_failure] != NULL) {
-        int failed = XPLMGetDatai(refs.failures[selected_failure]) >= 6;
-        XPLMSetDatai(refs.failures[selected_failure], failed ? 0 : 6);
-        set_status("%s %s", failure_names[selected_failure], failed ? "repaired" : "failed");
-    } else if (action == 3) run_command("sim/operation/fix_all_systems");
+    int n = a380x_failure_count();
+    if (action == 0) selected_failure = (selected_failure + n - 1) % n;
+    else if (action == 1) selected_failure = (selected_failure + 1) % n;
+    else if (action == 2) {
+        int failed = a380x_failure_state(selected_failure) == A380X_FAIL_ACTIVE;
+        if (a380x_failure_set(selected_failure, !failed)) set_status("%s %s", a380x_failure_name(selected_failure), failed ? "repaired" : "failed");
+    } else if (action == 3) a380x_failures_repair_all();
     else if (action == 4) selected_failure = 0;
     else if (action == 5) set_page(PAGE_CHECKLISTS);
 }
@@ -588,7 +625,7 @@ static void action_checklists(int action)
 static void action_presets(int action)
 {
     if (elec_network_active()) {
-        /* FBW flyPad: 1 Cold & Dark, 2 Turnaround, 3 Pushback, 4 Taxi, 5 Takeoff; 6th: expedite. */
+        /* FBW flyPad: 1 Cold & Dark, 2 Powered, 3 Pushback, 4 Taxi, 5 Takeoff; 6th: expedite. */
         if (action < 5) native_preset(action + 1);
         else {
             XPLMCommandRef command = XPLMFindCommand("a380x/xp12/elec/preset/expedite_toggle");
@@ -600,21 +637,19 @@ static void action_presets(int action)
     if (action == 0) preset_cold_dark();
     else if (action == 1) preset_turnaround();
     else if (action == 2) preset_ready();
-    else if (action == 3) run_command("sim/operation/fix_all_systems");
+    else if (action == 3) a380x_failures_repair_all();
     else if (action == 4) set_page(PAGE_GROUND);
     else if (action == 5) set_page(PAGE_CHECKLISTS);
 }
 
 static void action_settings(int action)
 {
-    if (action == 0) metric_units = !metric_units;
+    if (action == 0) fp_set_metric(!metric_units);
     else if (action == 1) automatic_checklists = !automatic_checklists;
     else if (action == 2) battery_simulation = !battery_simulation;
-    else if (action == 3) brightness -= 10;
-    else if (action == 4) brightness += 10;
-    else if (action == 5) powered = !powered;
-    if (brightness < 20) brightness = 20;
-    if (brightness > 100) brightness = 100;
+    else if (action == 3) fp_set_brightness(brightness - 10);
+    else if (action == 4) fp_set_brightness(brightness + 10);
+    else if (action == 5) efb_power_toggle();
 }
 
 static void execute_action(int action)
@@ -641,8 +676,11 @@ static int command_handler(XPLMCommandRef command, XPLMCommandPhase phase, void 
     (void)command;
     if (phase != xplm_CommandBegin || entry == NULL) return 1;
     if (entry->kind == COMMAND_PAGE) { set_page(entry->value); efb_tablets_follow_page(entry->value); }
-    else if (entry->kind == COMMAND_ACTION) execute_action(entry->value);
-    else if (entry->kind == COMMAND_POWER) powered = !powered;
+    else if (entry->kind == COMMAND_ACTION) {   /* the buttons of the simple page; FlyByWire's has one key, action_3, for the checklists */
+        if (!efb_page_live()) execute_action(entry->value);
+        else if (entry->value == 2) fp_checklist_press();
+    }
+    else if (entry->kind == COMMAND_POWER) efb_power_toggle();
     else if (entry->kind == COMMAND_NEXT) { set_page(((int)active_page + 1) % PAGE_COUNT); efb_tablets_follow_page(active_page); }
     else if (entry->kind == COMMAND_SLIDES) efb_slides_set_all(entry->value);
     else if (entry->kind == COMMAND_POPUP) efb_toggle_popup(entry->value);
@@ -931,7 +969,7 @@ static void draw_dashboard(void)
     draw_card(558, 688, 860, 925, "Important Information");
     efb_text(570, 875, "Weather", EFB_WHITE);
     snprintf(text, sizeof(text), "QNH %.0f hPa   Wind %03.0f / %.0f kt",
-             get_float(refs.qnh) / 100.0f, get_float(refs.wind_direction), get_float(refs.wind_speed));
+             get_float(refs.qnh) / 100.0f, get_float(refs.wind_direction), get_float(refs.wind_speed) * 1.943844f);
     efb_text(570, 850, text, EFB_UNSELECTED);
     efb_line(570, 832, 848, 832, EFB_ACCENT, 2);
     efb_text(570, 806, "Maintenance", EFB_WHITE);
@@ -950,7 +988,7 @@ static void draw_dispatch(void)
     efb_text(252, 878, "Live Loads", EFB_WHITE);
     snprintf(text, sizeof(text), "Zero fuel weight                 %.0f kg", gross - fuel);
     efb_text(252, 844, text, EFB_WHITE);
-    snprintf(text, sizeof(text), "Block fuel                       %.0f / %.0f kg", fuel, MAX_FUEL_KG);
+    snprintf(text, sizeof(text), "Block fuel                       %.0f / %.0f kg", fuel, max_fuel_kg());
     efb_text(252, 816, text, EFB_HIGHLIGHT);
     snprintf(text, sizeof(text), "Payload                          %.0f kg", get_float(refs.payload));
     efb_text(252, 788, text, EFB_HIGHLIGHT);
@@ -1045,14 +1083,13 @@ static void draw_atc(void)
 static void draw_failures(void)
 {
     char text[128];
-    int failed = refs.failures[selected_failure] != NULL
-        && XPLMGetDatai(refs.failures[selected_failure]) >= 6;
+    int failed = a380x_failure_state(selected_failure) == A380X_FAIL_ACTIVE;
     draw_tabs("Comfort", "Compact", NULL, NULL);
     draw_card(238, 688, 860, 925, "Failures");
-    snprintf(text, sizeof(text), "Selected failure  %d / 17", selected_failure + 1);
+    snprintf(text, sizeof(text), "Selected failure  %d / %d", selected_failure + 1, a380x_failure_count());
     efb_text(260, 870, text, EFB_UNSELECTED);
     snprintf(text, sizeof(text), "%s", 
-             failure_names[selected_failure]);
+             a380x_failure_name(selected_failure));
     efb_text(260, 838, text, EFB_WHITE);
     snprintf(text, sizeof(text), "State  %s", failed ? "FAILED" : "OPERATIONAL");
     efb_text(260, 800, text, failed ? EFB_RED : EFB_GREEN);
@@ -1141,13 +1178,14 @@ void a380x_efb_draw(void)
 #endif
 #include "a380x_efb_web.inc"
 #include "a380x_efb_announce.inc"   /* flyPad ANNOUNCEMENTS: pilot / purser / ground recordings */
+#include "a380x_efb_flypad.inc"     /* FlyByWire's flyPad page: cabin and boarding, saved settings, pushback, text for the page */
 #include "a380x_efb_device.inc"
 
 void a380x_efb_update(float dt_seconds)
 {
     int was_blank = efb_tablet_blank();
     efb_web_update(dt_seconds);
-    if (battery_simulation && dt_seconds > 0.0f) {
+    if (battery_simulation && dt_seconds > 0.0f && !efb_page_live()) {   /* FlyByWire's page drains its own battery */
         battery_level = a380x_efb_battery_level(
             battery_level, electrical_power_available(), dt_seconds
         );
@@ -1186,19 +1224,19 @@ int a380x_efb_init(void)
     refs.doors = optional_ref("sim/flightmodel2/misc/door_open_ratio");
     refs.oat = optional_ref("sim/weather/aircraft/temperature_ambient_deg_c");
     refs.qnh = optional_ref("sim/weather/aircraft/qnh_pas");
-    refs.wind_direction = optional_ref("sim/weather/aircraft/wind_direction_degt");
-    refs.wind_speed = optional_ref("sim/weather/aircraft/wind_speed_kts");
+    refs.wind_direction = optional_ref("sim/weather/aircraft/wind_now_direction_degt");
+    refs.wind_speed = optional_ref("sim/weather/aircraft/wind_now_speed_msc");   /* m/s */
     refs.com1 = optional_ref("sim/cockpit2/radios/actuators/com1_frequency_hz_833");
     refs.com1_standby = optional_ref("sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833");
     refs.transponder = optional_ref("sim/cockpit2/radios/actuators/transponder_code");
     refs.transponder_mode = optional_ref("sim/cockpit2/radios/actuators/transponder_mode");
+    refs.transponder_ident = optional_ref("sim/cockpit2/radios/indicators/transponder_id");
     refs.avionics = optional_ref("sim/cockpit2/switches/avionics_power_on");
     refs.seatbelts = optional_ref("sim/cockpit2/switches/fasten_seat_belts");
     refs.beacon = optional_ref("sim/cockpit2/switches/beacon_on");
     refs.gear = optional_ref("sim/flightmodel2/gear/deploy_ratio");
     refs.speedbrake = optional_ref("sim/cockpit2/controls/speedbrake_ratio");
     refs.parking_brake = optional_ref("sim/flightmodel/controls/parkbrake");
-    for (i = 0; i < ARRAY_LEN(refs.failures); ++i) refs.failures[i] = optional_ref(failure_refs[i]);
     efb_web_init();
 
     if (XPLMFindDataRef("a380x/xp12/efb/native_available") != NULL) return 0;
@@ -1217,7 +1255,8 @@ int a380x_efb_init(void)
         static char names[6][40];
         static char descriptions[6][64];
         snprintf(names[i], sizeof(names[i]), "a380x/xp12/efb/action_%d", i + 1);
-        snprintf(descriptions[i], sizeof(descriptions[i]), "A380X flyPad: on-screen action %d", i + 1);
+        if (i == 2) snprintf(descriptions[i], sizeof(descriptions[i]), "A380X flyPad: complete the next checklist item");
+        else snprintf(descriptions[i], sizeof(descriptions[i]), "A380X flyPad: on-screen action %d", i + 1);
         if (!add_command(names[i], descriptions[i], COMMAND_ACTION, i)) return 0;
     }
     if (!add_command("a380x/xp12/efb/power", "A380X flyPad: power / standby", COMMAND_POWER, 0)

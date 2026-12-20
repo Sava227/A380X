@@ -69,8 +69,21 @@ int main(void)
     rmp.brightness = 0; a380x_rmp_update(&rmp, &radios, 1, 0, 0); assert(rmp.state == A380X_RMP_OFF_STANDBY);
     type("8"); assert(!rmp.entry[0].entered[0]);
     a380x_rmp_update(&rmp, &radios, 0, 0, 0); assert(rmp.state == A380X_RMP_OFF_FAILED);
+    /* the flyPad's sync: the same transmitter on all three, received channels untouched, also nothing selected */
+    {
+        A380XRmp all[A380X_RMP_COUNT];
+        for (int i = 0; i < A380X_RMP_COUNT; ++i) { a380x_rmp_init(&all[i], i); a380x_rmp_update(&all[i], &radios, 1, 0, 0); }
+        all[1].rx[2] = 1;
+        a380x_rmp_key(&all[2], &radios, A380X_RMP_KEY_VHF2_CALL);
+        assert(all[0].tx == 1 && all[1].tx == 1 && all[2].tx == 2);
+        a380x_rmp_sync_tx(all, A380X_RMP_COUNT, all[2].tx);
+        assert(all[0].tx == 2 && all[1].tx == 2 && all[2].tx == 2 && all[1].rx[2] && !all[0].rx[2] && !all[2].rx[2]);
+        a380x_rmp_key(&all[0], &radios, A380X_RMP_KEY_VHF2_CALL);
+        a380x_rmp_sync_tx(all, A380X_RMP_COUNT, all[0].tx);
+        assert(!all[0].tx && !all[1].tx && !all[2].tx);
+    }
     /* BCD <-> kHz */
     assert(a380x_rmp_bcd_to_khz(0x1183000) == 118300 && a380x_rmp_khz_to_bcd(121500) == 0x1215000);
-    puts("A380 RMP: FBW frequency entry, swap, VHF 3 modes, transponder, transmit select and power states passed");
+    puts("A380 RMP: FBW frequency entry, swap, VHF 3 modes, transponder, transmit select (also synced) and power states passed");
     return 0;
 }

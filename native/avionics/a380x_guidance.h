@@ -87,6 +87,7 @@ typedef struct {
     double side_radio_height_ft[2];
     int side_attitude_valid[2], side_airdata_valid[2];
     int hydraulics_valid, rudder_valid, yaw_channel_available;
+    int land_capability_limit; /* the highest capability the autopilot in charge can fly (A380XAFS); 0 = no limit */
 } A380XGuidanceInputs;
 
 typedef enum {
@@ -184,6 +185,9 @@ void a380x_guidance_command(A380XGuidanceState *state, const A380XGuidanceInputs
                            A380XFcuCommand command, double amount);
 void a380x_guidance_update(A380XGuidanceState *state, const A380XGuidanceInputs *inputs,
                           double dt_seconds);
+/* The landing-capability monitor alone (FMA D1/D2, downgrade triple click), for a guidance flown elsewhere (A380XAFS):
+ * reads ap1/ap2, athr_armed/athr_active, approach_selected and land.land_active; writes land.capability*. */
+void a380x_guidance_external_capability(A380XGuidanceState *state, const A380XGuidanceInputs *inputs, double dt_seconds);
 #ifdef __cplusplus
 }
 #endif

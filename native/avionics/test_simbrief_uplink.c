@@ -25,6 +25,7 @@ static int failures;
 static void XPLMDebugString(const char *s) { fputs(s, stdout); }
 static void XPLMGetPrefsPath(char *out) { out[0] = 0; }
 void a380x_mfd_cpny_fpln_set_hooks(const A380XMfdCpnyFplnHooks *h) { (void)h; }
+void a380x_mfd_cpny_wind_set_hooks(const A380XMfdCpnyFplnHooks *h) { (void)h; }
 static A380XFms fmsa_fms;
 static A380XFlightPlans *fmsa_fpln;
 static A380XNavdata *fmsa_nav;
@@ -45,6 +46,7 @@ unsigned a380x_simbrief_revision(void) { return 1; }
 const char *a380x_simbrief_message(void) { return ""; }
 void a380x_simbrief_post_uplink(void) {}
 int a380x_simbrief_take_uplink(void) { return 0; }
+const char *a380x_fms_uplink_refusal(void) { return NULL; }
 
 #include "a380x_simbrief_uplink.inc"
 
@@ -169,12 +171,54 @@ int main(int argc, char **argv)
     CHECK(!strcmp(text, "QTR321"));
     CHECK(p->winds.clb[0].valid && p->winds.des[0].valid && p->winds.crz_level_valid[3] && p->winds.crz_level_ft[0] == 28000.0f);
     CHECK(p->winds.altn_valid && p->winds.sat_level_valid && wind_legs > 3);
+    CHECK(p->winds.clb[0].alt_ft < p->winds.clb[1].alt_ft && p->winds.des[0].alt_ft > p->winds.des[1].alt_ft);
+
+    {   /* CPNY WIND REQUEST: the winds only, into the plan that is there */
+        A380XFplnPlan *a = &fmsa_fpln->plan[A380X_PLAN_ACTIVE];
+        char dest[8];
+        int n = 0;
+        memset(&a->winds, 0, sizeof a->winds);
+        for (i = 0; i < a->pri.count; ++i) memset(a->pri.el[i].crz_wind, 0, sizeof a->pri.el[i].crz_wind);
+        sbu_wind_hk_request(NULL, A380X_PLAN_ACTIVE);
+        CHECK(sbu_wind_hk_in_progress(NULL) && sbu_wind_hk_requested_for(NULL) == A380X_PLAN_ACTIVE && !sbu_hk_in_progress(NULL));
+        sbu_update();
+        CHECK(sbu_wind_hk_available(NULL) && !sbu_hk_available(NULL) && mfd_msg_has_id(&fmsa_fms.msgs, MFD_MSG_COM_WIND_RECEIVED));
+        CHECK(!a->winds.clb[0].valid);
+        sbu_wind_hk_insert(NULL, A380X_PLAN_ACTIVE);
+        for (i = 0; i < a->pri.count; ++i) n += a->pri.el[i].crz_wind[0].entered;
+        CHECK(n == wind_legs && a->winds.clb[0].valid && a->winds.des[0].valid && a->winds.altn_valid);
+        CHECK(!sbu_wind_hk_available(NULL) && sbu_wind_hk_requested_for(NULL) == -1 && !mfd_msg_has_id(&fmsa_fms.msgs, MFD_MSG_COM_WIND_RECEIVED));
+        /* SEC 1, then CLEAR* */
+        CHECK(a380x_fpln_sec_copy_from_active(fmsa_fpln, 1) == 0);
+        sbu_wind_hk_request(NULL, A380X_PLAN_SEC1);
+        sbu_update();
+        CHECK(mfd_msg_has_id(&fmsa_fms.msgs, MFD_MSG_COM_WIND_RECEIVED_SEC) && sbu_wind_hk_requested_for(NULL) == A380X_PLAN_SEC1);
+        sbu_wind_hk_clear(NULL);
+        CHECK(!mfd_msg_has_id(&fmsa_fms.msgs, MFD_MSG_COM_WIND_RECEIVED_SEC) && sbu_wind_hk_requested_for(NULL) == -1);
+        /* an OFP for another city pair */
+        snprintf(dest, sizeof dest, "%s", g_ofp.dest);
+        snprintf(g_ofp.dest, sizeof g_ofp.dest, "EGLL");
+        sbu_wind_hk_request(NULL, A380X_PLAN_ACTIVE);
+        sbu_update();
+        CHECK(!sbu_wind_hk_available(NULL) && mfd_msg_has_id(&fmsa_fms.msgs, MFD_MSG_RECEIVED_COM_WIND_NOT_VALID) && a->winds.clb[0].valid);
+        snprintf(g_ofp.dest, sizeof g_ofp.dest, "%s", dest);
+        /* not with a TMPY; possible once it is gone */
+        sbu_wind_hk_request(NULL, A380X_PLAN_ACTIVE);
+        sbu_update();
+        CHECK(!mfd_msg_has_id(&fmsa_fms.msgs, MFD_MSG_RECEIVED_COM_WIND_NOT_VALID));
+        CHECK(a380x_fpln_toggle_overfly(fmsa_fpln, A380X_PLAN_ACTIVE, 0, leg_index(a, "AREPA")) == 0 && a380x_fpln_has_tmpy(fmsa_fpln));
+        sbu_wind_hk_insert(NULL, A380X_PLAN_ACTIVE);
+        CHECK(sbu_wind_hk_available(NULL) && mfd_msg_has_id(&fmsa_fms.msgs, MFD_MSG_NOT_ALLOWED));
+        a380x_fpln_tmpy_erase(fmsa_fpln);
+        sbu_wind_hk_insert(NULL, A380X_PLAN_ACTIVE);
+        CHECK(!sbu_wind_hk_available(NULL));
+    }
     sbu_shutdown();
     a380x_ofp_free(&g_ofp);
     a380x_fpln_destroy(fmsa_fpln);
     a380x_nav_destroy(fmsa_nav);
     if (failures) { printf("%d SimBrief uplink check(s) failed\n", failures); return 1; }
     printf("SimBrief uplink: CPNY F-PLN REQUEST / INSERT* into ACTIVE: city pair + ALTN, route, %d STEP ALTs, INIT data, "
-           "CLB / CRZ / DES / ALTN winds passed\n", steps);
+           "CLB / CRZ / DES / ALTN winds; CPNY WIND REQUEST passed\n", steps);
     return 0;
 }

@@ -175,7 +175,8 @@ typedef struct {
     double path_vs_fpm;             /* path vertical speed at the current ground speed */
     double vdev_ft;                 /* altitude - path altitude (+ above path) */
     int    path_segment;            /* segment kind at PPOS (A380XFmgcProfilePoint.segment) */
-    double tod_dist_nm;             /* distance-to-destination of the T/D, NAN */
+    double tod_dist_nm;             /* distance-to-destination of the T/D: more than dist_to_dest_nm once it is behind
+                                       the aircraft; NAN without a T/D (climb below an unreachable cruise level) */
     int    before_tod;              /* PPOS is before the T/D (cruise part) */
     double decel_dist_nm;           /* distance-to-destination of the DECEL point, NAN */
     int    decel_reached;           /* approach phase activation (L:A32NX_FM_ENABLE_APPROACH_PHASE) */

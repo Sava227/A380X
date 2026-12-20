@@ -141,7 +141,6 @@ static const StubEntry g_stubs[] = {
     {"atccom", "request", NULL, "REQUEST", 0},
     {"atccom", "report-modify", NULL, "REPORT & MODIFY", 0},
     {"atccom", "emer", NULL, "EMER", 0},
-    {"fms", "*", "wind", "WIND", 1},
     {"fms", "*", "what-if", "WHAT IF", 1},
 };
 
@@ -400,7 +399,7 @@ typedef struct {
     uint32_t flags;
 } SelectorDef;
 
-static const MfdMenuItem FMS_ACTIVE_ITEMS[] = {{"F-PLN", 0}, {"PERF", 0}, {"FUEL&LOAD", 0}, {"WIND", 1}, {"INIT", 0}};
+static const MfdMenuItem FMS_ACTIVE_ITEMS[] = {{"F-PLN", 0}, {"PERF", 0}, {"FUEL&LOAD", 0}, {"WIND", 0}, {"INIT", 0}};
 static const char *const FMS_ACTIVE_URIS[] = {"fms/active/f-pln", "fms/active/perf", "fms/active/fuel-load",
                                               "fms/active/wind", "fms/active/init"};
 static const MfdMenuItem FMS_POSITION_ITEMS[] = {{"MONITOR", 0}, {"REPORT", 0}, {"NAVAIDS", 0},

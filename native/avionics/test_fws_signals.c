@@ -495,6 +495,10 @@ static void test_flight(void)
     cas(60.0f);
     RUN(3.0);
     CHECK(phase() == 11, "phase %d below 80 kt", phase());
+    /* engines 2 and 3 off for the taxi in: no failure of the landing capability */
+    I.eng_master_on[1] = I.eng_master_on[2] = 0; I.eng_state[1] = I.eng_state[2] = FWS_ENG_SHUTTING;
+    RUN(5.0);
+    CHECK(phase() == 11 && !idlist_has(&S.lists.information, 220200004u) && !idlist_has(&S.lists.information, 220200010u), "taxi in on two engines");
     /* shutdown: phase 12 once no engine runs for 30 s, phase 1 after the 300 s monostable
      * (FwsFlightPhases:281-289) */
     cas(0.0f);
@@ -1045,8 +1049,111 @@ static void test_memos_misc(void)
     CHECK(memo_right_has(333000001u), "STROBE LT OFF");
 }
 
+/* Pushback tug and refuelling, from the flyPad (a380x_fws_adapter.inc) */
+static void test_memos_ground_services(void)
+{
+    unsigned m[10];
+    int n, i;
+    printf("[ground services memos]\n");
+    reset_sim();
+    I.nw_steering_disc = 1;
+    I.refuel_in_progress = I.refuel_panel_open = 1;
+    step(1.0);
+    n = fws_signals_memos_right(&S, m, 10);
+    {
+        /* N/W STEER DISC green with at most one engine running (FwsMemos:375-391); dictionary order
+         * [REFUEL IN PROGRESS 280000009, REFUEL PNL DOOR OPEN 280000010, N/W STEER DISC 322000002], reversed */
+        static const unsigned exp[] = {322000002u, 280000010u, 280000009u};
+        CHECK(phase() == 1 && list_eq(m, n, exp, 3), "tug and refuelling, phase %d", phase());
+        if (!list_eq(m, n, exp, 3))
+            print_list("got", m, n);
+    }
+    I.refuel_in_progress = 0;
+    I.defuel_in_progress = 1;
+    step(1.0);
+    CHECK(memo_right_has(280000003u) && !memo_right_has(280000009u), "DEFUEL IN PROGRESS (FwsMemos:58-65)");
+    I.defuel_in_progress = I.refuel_panel_open = 0;
+    step(1.0);
+    n = fws_signals_memos_right(&S, m, 10);
+    CHECK(n == 1 && m[0] == 322000002u, "only the tug is left");
+    /* engine start during the pushback: green with one engine, amber with two; the amber memo stands above APU AVAIL */
+    I.apu_avail = 1;
+    for (i = 0; i < 2; i++) {
+        static const unsigned exp[2][2] = {{17001u, 322000002u}, {322000001u, 17001u}};
+        I.eng_master_on[i] = 1;
+        I.eng_state[i] = FWS_ENG_ON;
+        I.n1_pct[i] = 20.0f;
+        I.n3_pct[i] = 65.0f;
+        step(1.0);
+        n = fws_signals_memos_right(&S, m, 10);
+        CHECK(list_eq(m, n, exp[i], 2), "%d engines running", i + 1);
+        if (!list_eq(m, n, exp[i], 2))
+            print_list("got", m, n);
+    }
+    I.apu_avail = 0;
+    engines(1);
+    step(31.0);
+    CHECK(phase() == 2 && memo_right_has(322000001u), "taxi out phase %d", phase());
+    I.refuel_in_progress = I.refuel_panel_open = 1;
+    step(1.0);
+    CHECK(memo_right_has(280000009u) && memo_right_has(280000011u), "refuelling with an engine running");
+    I.nw_steering_disc = 0;
+    step(1.0);
+    CHECK(!memo_right_has(322000001u) && !memo_right_has(322000002u), "tug gone");
+    /* inhibited from take-off power on (phases 3, 4, 5, 7-10; refuelling 3-10) */
+    I.nw_steering_disc = 1;
+    tla(45.0f);
+    step(1.0);
+    CHECK(phase() == 3 && !memo_right_has(322000001u) && !memo_right_has(280000009u) && !memo_right_has(280000011u),
+          "phase %d", phase());
+    cruise();
+    I.nw_steering_disc = I.refuel_in_progress = I.refuel_panel_open = 1;
+    step(1.0);
+    CHECK(phase() == 8 && !memo_right_has(322000001u) && !memo_right_has(280000009u) && !memo_right_has(280000011u),
+          "phase %d", phase());
+}
+
+static void test_land_capability(void)
+{
+    const FwsIdList *info = &S.lists.information;
+    printf("[landing capability]\n");
+    cruise();
+    step(3.0);
+    CHECK(!info->n && !idlist_has(&S.lists.inop_sys_appr_ldg, 220300026u), "nothing in a healthy aircraft (%u)", info->n);
+    /* green system lost: LAND 3 SINGLE; not before the state has lasted 1 s */
+    I.hyd_green_psi = 1000.0f;
+    step(0.5);
+    CHECK(!idlist_has(info, 220200005u), "waits 1 s");
+    step(4.0);
+    CHECK(idlist_has(info, 220200005u) && !idlist_has(info, 220200004u) && !idlist_has(info, 220200010u), "LAND 3 SINGLE ONLY");
+    /* two radio altimeters lost: LAND 2 */
+    cruise();
+    step(3.0);
+    I.ra_ssm[0] = I.ra_ssm[1] = FWS_SSM_FAILURE;
+    step(3.0);
+    CHECK(idlist_has(info, 220200004u), "two radio altimeters: LAND 2 ONLY");
+    I.ra_ssm[2] = FWS_SSM_FAILURE;
+    step(3.0);
+    CHECK(idlist_has(info, 220200010u) && idlist_has(&S.lists.inop_sys_appr_ldg, 220300026u), "no radio altimeter: APPR 1, AUTOLAND inop");
+    /* steering for the roll-out failed */
+    cruise();
+    step(3.0);
+    I.n_failed = 1; I.failed[0] = 22001;
+    step(3.0);
+    CHECK(idlist_has(info, 220200006u) && idlist_has(&S.lists.inop_sys_appr_ldg, 220300018u), "MAN ROLL OUT ONLY");
+    /* repaired */
+    I.n_failed = 0;
+    step(3.0);
+    CHECK(!info->n && !idlist_has(&S.lists.inop_sys_appr_ldg, 220300018u), "repaired");
+    /* on the stand before the engine start nothing is shown */
+    reset_sim();
+    step(10.0);
+    CHECK(phase() != 1 || (!idlist_has(info, 220200010u) && !idlist_has(&S.lists.inop_sys_appr_ldg, 220300026u)), "cold and dark");
+}
+
 int main(void)
 {
+    test_land_capability();
     test_defaults();
     test_descriptors();
     test_flight();
@@ -1063,6 +1170,7 @@ int main(void)
     test_ir_not_aligned();
     test_cab_press_eng();
     test_memos_misc();
+    test_memos_ground_services();
     printf("%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

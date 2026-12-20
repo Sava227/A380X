@@ -5,6 +5,8 @@
                           protections, selected modes (every check must pass)
   2. test/test_plugin.c   afs_plugin.c against a mock XPLM: override leases, command paths, flight-plan sources
                           and sequencing, state wire, gains datarefs and gains.ini
+     test/flight_bench.c  the autopilot with the flight law of A380XAvionics (../avionics/a380x_fctl.h) on a strip
+                          model of the aircraft: by hand, take-off, cruise modes, automatic landings
   3. A380XAFS/mac_x64/A380XAFS.xpl (arm64 + x86_64, ad-hoc signed) and, with MinGW, win_x64/A380XAFS.xpl
   4. build-report.json    test output, binaries, SHA-256 of every source
 """
@@ -18,7 +20,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CORE = ["afs_geo.c", "afs_plan.c", "afs_lnav.c", "afs_vnav.c", "afs_laws.c", "afs_fg.c"]
-HEADERS = ["afs_core.h", "afs_config.h", "a380x_afs_wire.h"]
+HEADERS = ["afs_core.h", "afs_config.h", "a380x_afs_wire.h", "a380x_motion.h"]
+AVIONICS = HERE.parent / "avionics"
+LAW = ["a380x_fctl.h", "a380x_law.h"]   # A380XAvionics' flight law: only the flight bench compiles it here
 FLAGS = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations"]
 XPLM = [f"-DXPLM{v}=1" for v in (200, 210, 300, 301, 302, 303, 400, 410)]
 
@@ -55,6 +59,8 @@ def main():
 
     run(["clang", *FLAGS, "-I", HERE, *core, HERE / "test" / "afs_sim.c", "-o", work / "afs_sim", "-lm"])
     sim = run([work / "afs_sim"])
+    run(["clang", *FLAGS, "-I", HERE, "-I", AVIONICS, *core, HERE / "test" / "flight_bench.c", "-o", work / "flight_bench", "-lm"])
+    flights = run([work / "flight_bench"])
     plug_dir = work / "fake-plugin"
     plug_dir.mkdir()
     run(["clang", *FLAGS, "-DAPL=1", *XPLM, "-I", headers, "-I", HERE, *core, HERE / "test" / "test_plugin.c",
@@ -96,11 +102,13 @@ def main():
         print("MinGW not found: Windows binary skipped")
 
     shutil.copy2(HERE / "README.md", stage / "README.md")
-    sources = [*CORE, *HEADERS, "afs_plugin.c", "test/afs_sim.c", "test/test_plugin.c", "build.py", "README.md"]
+    sources = [*CORE, *HEADERS, "afs_plugin.c", "test/afs_sim.c", "test/test_plugin.c", "test/flight_bench.c", "test/bench_airframe.h",
+               "build.py", "README.md"]
     report = dict(format=1, plugin="A380XAFS", signature="a380x.afs", staged_only=True, simulator_tested=False,
                   minimum_xplane="11.50 (XPLM 3.0 flight-loop API)", sim_test=sim.splitlines()[-1] if sim else "",
-                  boundary_test=boundary, binaries=binaries,
+                  boundary_test=boundary, flight_bench=flights, binaries=binaries,
                   source_hashes={n: sha(HERE / n) for n in sources},
+                  flight_law_hashes={n: sha(AVIONICS / n) for n in LAW},
                   sdk_inputs={str(Path(x).relative_to(sdk)): sha(x) for x in
                               [sdk / "Libraries" / "Mac" / "XPLM.framework" / "XPLM", sdk / "Libraries" / "Win" / "XPLM_64.lib"]
                               if Path(x).exists()},
@@ -109,6 +117,7 @@ def main():
     shutil.rmtree(work)
     print(sim.splitlines()[-1] if sim else "")
     print(boundary)
+    print(flights)
     print("Staged:", stage)
 
 

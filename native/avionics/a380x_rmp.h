@@ -343,6 +343,13 @@ static inline void a380x_rmp_radios_tick(A380XRmpRadios *radios, A380XRmp *rmps,
     }
 }
 
+/* FBW AudioControlManager.ts: with "Sync EFIS and Audio Controls Between Captain and FO" on the flyPad, a transmit
+ * selection on one RMP is set on the other two as well (the reception knobs stay each RMP's own). */
+static inline void a380x_rmp_sync_tx(A380XRmp *rmps, int count, int vhf)
+{
+    for (int i = 0; i < count; ++i) rmps[i].tx = vhf;
+}
+
 static inline void a380x_rmp_init(A380XRmp *r, int index)
 {
     memset(r, 0, sizeof(*r));

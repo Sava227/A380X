@@ -478,7 +478,11 @@ pub fn add_to_linker(l: &mut Linker<HostState>) -> Result<()> {
                         o.truncate(true);
                     }
                 }
-                match o.open(&host) {
+                // FlyByWire's flight data recorder (work/*.fdr, always on) goes nowhere: up to 350 MB, written while the
+                // simulator waits. A380XAvionics records what tuning needs (docs/FLIGHT_CONTROLS.md).
+                let recorder = want_write && host.extension().is_some_and(|e| e.eq_ignore_ascii_case("fdr"));
+                let target = if recorder { PathBuf::from(if cfg!(windows) { "NUL" } else { "/dev/null" }) } else { host.clone() };
+                match o.open(&target) {
                     Ok(file) => {
                         let fd = c.data_mut().wasi.add(Entry::File { file, host: host.clone(), writable: want_write });
                         put(&mut c, out, &fd.to_le_bytes());

@@ -28,6 +28,7 @@
  * Included after the SD, ADIRS and FMS adapters (reads sda, calls adirs_set_source).
  */
 #include "a380x_control_motion.h"
+#include "a380x_elec_power.h"
 #include "a380x_cockpit_feedback_table.h"
 
 #define CFB_PRESS_COUNT ((int)ARRAY_LEN(cfb_press_rows))
@@ -229,7 +230,8 @@ static float cfb_surv_lamp_get(void *refcon)
 static float cfb_ecam_lamp_get(void *refcon)
 {
     int page = cfb_ecam_lamps[(int)(intptr_t)refcon].page;
-    if (!plugin_enabled || !sda.initialized || !sda.powered) return 0.0f;
+    if (!plugin_enabled || !sda.initialized || !a380x_power_bus(A380X_ELN_DC_ESS, sda.powered)) return 0.0f;   /* the SD itself is on DC 2 */
+    if (page < 0 && fwsa_available()) return fwsa_clr_pending() || sda.page == SD_STS ? 1.0f : 0.0f;
     if (page < 0) {                                  /* CLR: an ECAM warning is waiting to be cleared */
         for (int i = 0; i < sda.warnings.warning_count && i < 16; ++i)
             if (!sda_hidden_warning(&sda.warnings.warning[i])) return 1.0f;
@@ -333,8 +335,8 @@ static void cfb_wiper_update(float dt)
         CfbWiper *w = &cfb.wiper[i];
         int mode = w->selector_index >= 0 ? cfb.position[w->selector_index].position : 0;
         float rate = mode == 2 ? 2.0f : mode == 1 ? 1.2f : 0.0f;   /* strokes per second (FAST / SLOW) */
-        if (!plugin_enabled || !a380x_power_any(A380X_ELN_BIT(A380X_ELN_AC1) | A380X_ELN_BIT(A380X_ELN_AC2) |
-                                                A380X_ELN_BIT(A380X_ELN_AC_ESS), 1)) rate = 0.0f;
+        if (!plugin_enabled || !a380x_power_any(i == 0 ? A380X_ELN_BIT(A380X_ELN_AC1) | A380X_ELN_BIT(A380X_ELN_AC_ESS)
+                                                       : A380X_ELN_BIT(A380X_ELN_AC2), 1)) rate = 0.0f;   /* F/O: not on the RAT */
         if (rate <= 0.0f) {                         /* OFF: finish the stroke back to the park position */
             if (w->sweep > 0.0f) { w->direction = -1; rate = 1.2f; }
             else { w->sweep = 0.0f; w->direction = 1; continue; }

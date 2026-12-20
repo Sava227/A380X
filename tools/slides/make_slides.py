@@ -198,7 +198,7 @@ class Mesh:
             self.vt.append('VT\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%.4f' % (*p, *nn, *uv))
         start = len(self.idx)
         for a, b, c in faces:
-            self.idx += [base + a, base + b, base + c]
+            self.idx += [base + a, base + c, base + b]     # OBJ8: the front is clockwise (the normals show outwards)
         return start, len(self.idx) - start
 
 

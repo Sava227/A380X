@@ -154,6 +154,45 @@ static void test_global(void)
     a380x_nav_destroy(nav);
 }
 
+/* The search over several frames finds what a380x_nav_nearby finds at once. */
+static void test_scan(void)
+{
+    static const unsigned masks[] = {A380X_NAVMASK(A380X_NAV_VOR), A380X_NAVMASK(A380X_NAV_WAYPOINT), A380X_NAVMASK(A380X_NAV_NDB), A380X_NAVMASK(A380X_NAV_AIRPORT)};
+    static A380XNavScan s;
+    static A380XNavFix all[A380X_NAV_SCAN_MAX];
+    A380XNavdata *nav = open_fixture("custom", "default", 0);
+    A380XNavFix f;
+    double last;
+    int m, k, n, steps, terminal = 0;
+    for (m = 0; m < 4; ++m) {
+        n = a380x_nav_nearby(nav, 51.47, -0.46, 100.0, masks[m], all, A380X_NAV_SCAN_MAX);
+        a380x_nav_scan_begin(&s, 51.47, -0.46, 100.0, masks[m], 0, 0.0f, A380X_NAV_SCAN_MAX);
+        CHECK(!a380x_nav_scan_fix(nav, &s, 0, &f));           /* not before it is complete */
+        for (steps = 0; !a380x_nav_scan_step(nav, &s, 3) && steps < 1000; ++steps) {}
+        CHECK(steps > 1 && steps < 1000 && s.count > 0 && s.count <= n);
+        for (k = 0, last = 0.0; k < s.count; ++k) {
+            CHECK(a380x_nav_scan_fix(nav, &s, k, &f) && (masks[m] & A380X_NAVMASK(f.kind)));
+            CHECK(f.dist_nm >= last && fabs(f.dist_nm - a380x_geo_distance_nm(51.47, -0.46, f.lat, f.lon)) < 0.02 * f.dist_nm + 0.1);
+            last = f.dist_nm;
+            terminal += f.kind == A380X_NAV_WAYPOINT && f.airport[0];
+        }
+        CHECK(!a380x_nav_scan_fix(nav, &s, s.count, &f) && a380x_nav_scan_step(nav, &s, 3));
+        /* only the nearest one */
+        a380x_nav_scan_begin(&s, 51.47, -0.46, 100.0, masks[m], 0, 0.0f, 1);
+        while (!a380x_nav_scan_step(nav, &s, 1000)) {}
+        CHECK(s.count == 1 && a380x_nav_scan_fix(nav, &s, 0, &f) && f.dist_nm < all[0].dist_nm + 0.1);
+    }
+    CHECK(terminal > 0);
+    a380x_nav_scan_begin(&s, 51.47, -0.46, 100.0, masks[1], 1, 0.0f, A380X_NAV_SCAN_MAX);
+    while (!a380x_nav_scan_step(nav, &s, 1000)) {}
+    CHECK(s.count > 0);
+    for (k = 0; k < s.count; ++k) CHECK(a380x_nav_scan_fix(nav, &s, k, &f) && !f.airport[0]);
+    a380x_nav_scan_begin(&s, 51.47, -0.46, 4000.0, masks[3], 0, 20000.0f, A380X_NAV_SCAN_MAX);
+    while (!a380x_nav_scan_step(nav, &s, 1000)) {}
+    CHECK(s.count == 0);                                      /* no runway of 20000 ft */
+    a380x_nav_destroy(nav);
+}
+
 static void test_airways(void)
 {
     A380XNavdata *nav = open_fixture("custom", "default", 0);
@@ -203,6 +242,7 @@ static void test_cifp(void)
         CHECK(NEAR(rw->true_brg, 269.71, 0.05) && NEAR(rw->mag_brg, 268.0, 0.1));
         CHECK(rw->length_ft > 12500 && rw->length_ft < 12900);          /* 3902 m physical */
         CHECK(!strcmp(rw->ls_ident, "IRR") && NEAR(rw->ls_freq_mhz, 110.30, 0.001) && rw->ls_category == 3 && rw->ls_has_gs);
+        CHECK(rw->ls_other_mhz[0] == 0 && rw->ls_other_mhz[1] == 0);
         CHECK(NEAR(rw->thr_elev_ft, 78, 0) && !strcmp(rw->designator, "27R") && rw->side == 'R');
     }
     rw = a380x_nav_runway(a, "09L");
@@ -354,6 +394,16 @@ static void test_fpln_departure_tmpy(A380XNavdata *nav)
     CHECK(!strcmp(a->pri.el[0].ident, "EGLL") && !strcmp(a->pri.el[2].ident, "LFPG") && a->pri.destination_leg_index == 2);
     CHECK(a->alt.count == 3 && !strcmp(a->alt.el[0].ident, "LFPG") && !strcmp(a->alt.el[2].ident, "EGKK"));
     CHECK(NEAR(a->pri.db_trans_alt_ft, 6000, 0) && isnan(a->pri.db_trans_level_ft));
+    /* waypoints entered before the departure: the first one is the TO, and the SID is flown from its first leg */
+    A380XNavFix dvr0 = fixof(nav, "DVR", "EG"), big0 = fixof(nav, "BIG", "EG");
+    CHECK(a380x_fpln_next_waypoint(fp, A380X_PLAN_ACTIVE, 0, 0, &dvr0) == 0);
+    const A380XFplnPlan *t0 = a380x_fpln_plan(fp, A380X_PLAN_TEMPORARY);
+    CHECK(t0 && t0->active_leg_index == 1 && !strcmp(t0->pri.el[1].ident, "DVR") && a380x_fpln_is_disco(&t0->pri.el[2]));
+    CHECK(a380x_fpln_next_waypoint(fp, A380X_PLAN_ACTIVE, 0, 0, &big0) == 0);
+    CHECK(t0->active_leg_index == 1 && !strcmp(t0->pri.el[1].ident, "BIG") && a380x_fpln_from_leg_index(t0) == 0);
+    CHECK(a380x_fpln_set_origin_runway(fp, A380X_PLAN_ACTIVE, 0, "RW27R") == 0 && a380x_fpln_set_sid(fp, A380X_PLAN_ACTIVE, 0, "DET2F") == 0);
+    CHECK(t0->active_leg_index == 1 && find_ident(&t0->pri, "BIG") > 2);
+    CHECK(a380x_fpln_tmpy_erase(fp) == 0 && a->pri.count == 3 && a->active_leg_index == 1);
     /* line list: EGLL, DISCO, LFPG, END, LFPG(altn), DISCO, EGKK, END ALTN */
     A380XFplnLineIter it;
     A380XFplnLine ln;
@@ -605,6 +655,84 @@ static void test_fpln_arrival(A380XNavdata *nav)
     a380x_fpln_destroy(fp);
 }
 
+/* The cruise wind stays in the F-PLN when a revision takes away the waypoint where it was entered (SEC 1: edited in place). */
+static const A380XFplnPlan *wind_plan(A380XFlightPlans *fp, const char *from, const char *to, const A380XNavFix *f, int n, int at)
+{
+    const A380XFplnPlan *p = a380x_fpln_plan(fp, A380X_PLAN_SEC1);
+    if (p) a380x_fpln_sec_delete(fp, 1);
+    CHECK(a380x_fpln_new_city_pair(fp, A380X_PLAN_SEC1, from, to, "EGKK") == 0);
+    for (int i = 0; i < n; i++) CHECK(a380x_fpln_next_waypoint(fp, A380X_PLAN_SEC1, 0, i, &f[i]) == 0);
+    p = a380x_fpln_plan(fp, A380X_PLAN_SEC1);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_SEC1);
+    fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+    a380x_fpln_draft_set_crz_wind(fp, find_ident(&p->pri, f[at].ident), 0, 270.0f, 60.0f);
+    CHECK(a380x_fpln_wind_draft_insert(fp));
+    return p;
+}
+
+static int wind_at(const A380XFplnPlan *p, const char *ident, int want_here)
+{
+    float d = 0, s = 0;
+    int here = 0, i = find_ident(&p->pri, ident);
+    return i >= 0 && a380x_fpln_crz_wind(p, i, 0, &d, &s, &here) && d == 270.0f && s == 60.0f && here == want_here;
+}
+
+static void test_fpln_winds(A380XNavdata *nav)
+{
+    A380XFlightPlans *fp = a380x_fpln_create(nav);
+    A380XNavFix f[3] = { fixof(nav, "CPT", "EG"), fixof(nav, "CPT", "EG"), fixof(nav, "CPT", "EG") };
+    const A380XFplnPlan *p;
+    int crz;
+    strcpy(f[1].ident, "WWA"); f[1].lat = 50.8; f[1].lon = 0.2; f[1].kind = A380X_NAV_USER;
+    strcpy(f[2].ident, "WWB"); f[2].lat = 50.2; f[2].lon = 1.0; f[2].kind = A380X_NAV_USER;
+    /* the SID ends at the waypoint with the only entry */
+    p = wind_plan(fp, "EGLL", "LFPG", f, 3, 0);
+    CHECK(wind_at(p, "CPT", 1) && wind_at(p, "WWA", 0) && wind_at(p, "WWB", 0));
+    CHECK(a380x_fpln_set_origin_runway(fp, A380X_PLAN_SEC1, 0, "27R") == 0 && a380x_fpln_set_sid(fp, A380X_PLAN_SEC1, 0, "CPT3F") == 0);
+    CHECK(wind_at(p, "WWA", 1) && wind_at(p, "WWB", 0));
+    /* NEXT WPT from a list: a shortcut */
+    p = wind_plan(fp, "EGLL", "LFPG", f, 3, 0);
+    CHECK(a380x_fpln_next_waypoint(fp, A380X_PLAN_SEC1, 0, 0, &f[2]) == 0 && find_ident(&p->pri, "WWA") < 0 && wind_at(p, "WWB", 1));
+    /* NEW DEST before it; the open draft forgets the winds of the old destination */
+    p = wind_plan(fp, "EGLL", "LFPG", f, 3, 2);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_SEC1);
+    fp->wind_draft.w.des[0].valid = 1;
+    CHECK(a380x_fpln_new_dest(fp, A380X_PLAN_SEC1, 0, find_ident(&p->pri, "WWA"), "EGKK") == 0);
+    CHECK(wind_at(p, "WWA", 1) && wind_at(p, "CPT", 0) && !fp->wind_draft.w.des[0].valid);
+    a380x_fpln_wind_draft_cancel(fp);
+    /* ENABLE ALTN */
+    p = wind_plan(fp, "EGLL", "LFPG", f, 3, 2);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_SEC1);
+    fp->wind_draft.w.altn_valid = fp->wind_draft.w.des[0].valid = 1;
+    CHECK(a380x_fpln_enable_altn(fp, A380X_PLAN_SEC1, find_ident(&p->pri, "WWA"), &crz) == 0);
+    CHECK(wind_at(p, "WWA", 1) && !fp->wind_draft.w.des[0].valid && !fp->wind_draft.w.altn_valid);
+    a380x_fpln_wind_draft_cancel(fp);
+    /* AIRWAYS over waypoints that are in the route already: each keeps its own wind */
+    f[0] = fixof(nav, "BIG", "EG"); f[2] = fixof(nav, "KONAN", NULL);
+    p = wind_plan(fp, "EGLL", "LFPG", f, 1, 0);
+    for (int k = 0; k < 2; k++) {
+        CHECK(a380x_fpln_airway_start(fp, A380X_PLAN_SEC1, 0, find_ident(&p->pri, "BIG")) == 0 && a380x_fpln_airway_via(fp, A380X_PLAN_SEC1, "L9") == 0 &&
+              a380x_fpln_airway_to_ident(fp, A380X_PLAN_SEC1, "KONAN") == 0 && a380x_fpln_airway_finalise(fp, A380X_PLAN_SEC1) == 0);
+        int i = find_ident(&p->pri, "BIG"), last = find_ident(&p->pri, "KONAN");
+        CHECK(last > i + 2);
+        if (k == 0) {
+            a380x_fpln_wind_draft_begin(fp, A380X_PLAN_SEC1);
+            for (int m = i + 1; m <= last; m++) a380x_fpln_draft_set_crz_wind(fp, m, 0, 270.0f, 100.0f + m);
+            CHECK(a380x_fpln_wind_draft_insert(fp));
+        } else for (int m = i + 1; m <= last; m++) {
+            float d, v; int here;
+            CHECK(a380x_fpln_crz_wind(p, m, 0, &d, &v, &here) && here && v == 100.0f + m);
+        }
+    }
+    /* the STAR starts at the waypoint with the only entry */
+    strcpy(f[2].ident, "WWB"); f[2].lat = 50.2; f[2].lon = 1.0; f[2].kind = A380X_NAV_USER;
+    f[0] = f[1]; f[1] = f[2]; f[2] = fixof(nav, "LAM", "EG");
+    p = wind_plan(fp, "LFPG", "EGLL", f, 3, 2);
+    CHECK(a380x_fpln_set_star(fp, A380X_PLAN_SEC1, 0, "LAM1Z") == 0);
+    CHECK(wind_at(p, "WWB", 1) && wind_at(p, "WWA", 0));
+    a380x_fpln_destroy(fp);
+}
+
 static void test_fpln_dirto_sequencing(A380XNavdata *nav)
 {
     A380XFlightPlans *fp = a380x_fpln_create(nav);
@@ -847,11 +975,13 @@ int main(int argc, char **argv)
     if (argc >= 2) snprintf(g_dir, sizeof g_dir, "%s", argv[1]);
     test_airac();
     test_global();
+    test_scan();
     test_airways();
     test_cifp();
     A380XNavdata *nav = open_fixture("custom", "default", 0);
     test_fpln_departure_tmpy(nav);
     test_fpln_arrival(nav);
+    test_fpln_winds(nav);
     test_fpln_dirto_sequencing(nav);
     test_fpln_xxts(nav);
     test_fpln_misc(nav);

@@ -10,12 +10,15 @@
  *   - FMS outputs to the FWS phase V1, the PFD V1/VR/V2, the managed speed target of the native
  *     guidance (fms_feed), DH for the PFD, EWD FLEX and the a380x/xp12/fms/ datarefs;
  *   - the A380XMfdSystemsHost used by the MFD pages (DATA/STATUS, DATA/AIRPORT, SURV, FCU BKUP,
- *     POSITION).
+ *     POSITION);
+ *   - the flyPad: its settings the FMS follows, the airports of its performance pages.
  *
  * Unity-build include of a380x_avionics.c, after a380x_mfd_adapter.inc. Statics are prefixed
  * fmsa_. Raw simulator inputs are listed with FMSA_RAW("...") and the published datarefs with
  * FMSR(...): build.py scans both for its DataRefs.txt and provider contracts.
  */
+#include "a380x_prefs_file.h"   /* HISTORY winds */
+#include "a380x_efb_core.h"
 #include "a380x_elec_power.h"
 #include "a380x_fmgc_guidance.h"
 
@@ -65,14 +68,28 @@ static unsigned fmsa_nav_seq;
 static double fmsa_fpln_timer;
 static int fmsa_cold_and_dark = 1;
 static char fmsa_xplane_root[512];
+static unsigned fmsa_settings_rev;               /* settings of the flyPad in fmsa_fms.cfg */
 /* FMGC managed guidance (LNAV/VNAV/managed speed, a380x_fmgc_guidance.c) and its MFD predictions. */
 static A380XFmgc fmsa_fmgc;
 static A380XFmgcInputs fmsa_fmgc_in;
 static A380XFplnPredFeed fmsa_pred_feed;
 static A380XFplnWptPred fmsa_leg_pred[A380X_FPLN_MAX_ELEMENTS];
 static int fmsa_pred_valid;
+static uint32_t fmsa_pred_version;                /* of the ACTIVE plan the predictions belong to */
+static int fmsa_pred_leg = -2;                    /* and its active leg: leg_pred is indexed by element */
 static int fmsa_rta_active;                       /* RTA SPD (fmsa_rta_update) */
 static double fmsa_rta_mach = NAN, fmsa_rta_error_s = NAN;
+/* The next cruise step (fmsa_step_check, fmsa_step_drive) */
+static struct {
+    double announced_ft;   /* the step STEP AHEAD was shown for, NAN: none */
+    int seen;              /* checks in a row that found a step ahead */
+    double set_ft;         /* the FCU altitude being set, NAN: none */
+    double wait_s;         /* until the next turn or the push: this long, */
+    int wait_frames;       /* and this many frames (the sim rate) */
+    int turns;             /* left, for an FCU that does not answer */
+    int push;              /* the altitude is there, the push is next */
+    int fine;              /* 1000 ft detents were changed to 100 ft for this */
+} fmsa_step = {NAN, 0, NAN, 0.0, 0, 0, 0, 0};
 /* Pseudo waypoints of the ACTIVE plan for both NDs (native renderer + xp-kit state), nearest first. */
 static A380XFmgcNdPwp fmsa_nd_pwp[A380X_FMGC_MAX_ND_PWP];
 static int fmsa_nd_pwp_count;
@@ -314,19 +331,14 @@ static int fmsa_hk_sec_swap(struct A380XFlightPlans *p, int sec_plan)
     return a380x_fpln_sec_swap(p, sec_plan - A380X_FMS_PLAN_SEC1 + 1) == A380X_FPLN_OK;
 }
 
+/* Both edit the ACTIVE plan itself, as FlyByWire does: no TMPY for the pilot to insert. */
 static int fmsa_hk_delete_cruise_steps(struct A380XFlightPlans *p)
 {
-    const A380XFplnPlan *pl = fmsa_plan(p, A380X_PLAN_ACTIVE);
-    int i, deleted = 0, start;
-    if (!pl) return 0;
-    start = pl->active_leg_index < 0 ? 0 : pl->active_leg_index;
-    for (i = pl->pri.count - 1; i >= start; --i) {
-        pl = fmsa_plan(p, A380X_PLAN_ACTIVE);
-        if (!pl || i >= pl->pri.count) continue;
-        if (pl->pri.el[i].cruise_step.valid && a380x_fpln_remove_cruise_step(p, A380X_PLAN_ACTIVE, i) == A380X_FPLN_OK)
-            ++deleted;
-    }
-    return deleted;
+    return a380x_fpln_drop_cruise_steps(p, -INFINITY, INFINITY);
+}
+static int fmsa_hk_delete_passed_cruise_steps(struct A380XFlightPlans *p, double old_alt_ft, double new_alt_ft)
+{
+    return a380x_fpln_drop_cruise_steps(p, fmin(old_alt_ft, new_alt_ft) - 50.0, fmax(old_alt_ft, new_alt_ft) + 50.0);
 }
 
 static void fmsa_hk_reset_all(struct A380XFlightPlans *p) { a380x_fpln_reset(p); }
@@ -357,6 +369,7 @@ static void fmsa_plan_hooks(A380XFmsPlanHooks *h)
     h->sec_delete = fmsa_hk_sec_delete;
     h->sec_swap = fmsa_hk_sec_swap;
     h->delete_cruise_steps = fmsa_hk_delete_cruise_steps;
+    h->delete_passed_cruise_steps = fmsa_hk_delete_passed_cruise_steps;
     h->delete_cms = a380x_fpln_delete_active_cms;
     h->delete_rta = a380x_fpln_delete_active_rta;
     h->reset_all = fmsa_hk_reset_all;
@@ -397,6 +410,7 @@ static FmsaRef fmsa_refs[] = {
     FMSR_I(dest_pos_valid),
     FMSR(gross_weight_kg), FMSR(zfw_kg), FMSR(zfw_cg_pct),
     FMSR_I(dest_efob_below_min), FMSR_I(msg_check_speed_mode), FMSR_I(msg_set_hold_speed), FMSR_I(msg_td_reached),
+    FMSR(dest_efob_kg), FMSR(dist_to_dest_nm), FMSR(tod_dist_nm), FMSR(dtg_active_nm),
     FMSR_AS("nd_fm_message_flags_l", FMSA_T_UNSIGNED, nd_fm_message_flags[0]),
     FMSR_AS("nd_fm_message_flags_r", FMSA_T_UNSIGNED, nd_fm_message_flags[1]),
     FMSR_AS("fmc_a_healthy", FMSA_T_INT, fmc_healthy[0]),
@@ -689,6 +703,117 @@ static int fmsa_host_airport_lookup(void *ctx, const char *icao, A380XMfdAirport
 
 #include "a380x_mfd_systems_host.inc"
 
+/* ---- flyPad ------------------------------------------------------------------------------------ */
+
+/* The other end of a strip: 09L <-> 27R. */
+static const A380XNavRunway *fmsa_other_end(const A380XNavAirport *apt, const A380XNavRunway *r)
+{
+    const int number = (r->number + 17) % 36 + 1;
+    const char side = r->side == 'L' ? 'R' : r->side == 'R' ? 'L' : r->side;
+    int i;
+    for (i = 0; i < apt->runway_count; ++i)
+        if (apt->runways[i].number == number && apt->runways[i].side == side) return &apt->runways[i];
+    return NULL;
+}
+
+static void fmsa_json_known(A380XEfbJson *j, const char *key, double value, int decimals)
+{
+    if (isfinite(value)) a380x_efbj_number(j, key, value, decimals);
+}
+
+const char *a380x_fms_uplink_refusal(void)
+{
+    if (a380x_fms_outputs(&fmsa_fms)->flight_phase >= A380X_FMS_PHASE_TAKEOFF) return "The FMS takes a plan from the tablet only before take-off";
+    if (a380x_fms_has_active_flight_plan(&fmsa_fms)) return "The FMS has a flight plan already: load another with CPNY F-PLN REQUEST on the MFD's SEC INIT page";
+    return NULL;
+}
+int a380x_fms_ap_in_nav(void) { return (guidance.ap1 || guidance.ap2) && guidance.lateral_mode == A380X_C1_NAV; }
+
+/* An airport of the performance pages (contract in a380x_efb.h), the same data as on the MFD's DATA/AIRPORT page.
+ * The pages calculate with the length and the heading of every strip they get, so a strip is only listed when
+ * X-Plane's data has the positions of both thresholds. */
+int a380x_fms_airport_text(const char *icao, char *out, size_t cap)
+{
+    const A380XNavAirport *apt;
+    const size_t n = icao ? strspn(icao, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") : 0;
+    A380XEfbJson j;
+    long size;
+    int i, e;
+    if (out && cap) *out = '\0';
+    if (!fmsa_nav || !out || n < 3 || n > 4 || icao[n]) return 0;
+    apt = a380x_nav_airport(fmsa_nav, icao);
+    if (!apt || !apt->runway_count) return 0;
+    a380x_efbj_init(&j, out, cap);
+    a380x_efbj_object(&j, NULL);
+    a380x_efbj_string(&j, "icao", icao);
+    a380x_efbj_string(&j, "name", apt->info.name);
+    fmsa_json_known(&j, "lat", apt->info.lat, 6);
+    fmsa_json_known(&j, "lon", apt->info.lon, 6);
+    fmsa_json_known(&j, "elevM", apt->info.elev_ft * 0.3048, 1);
+    fmsa_json_known(&j, "magVar", apt->info.magvar_deg, 2);
+    a380x_efbj_array(&j, "runways");
+    for (i = 0; i < apt->runway_count; ++i) {
+        const A380XNavRunway *end[2] = {&apt->runways[i], fmsa_other_end(apt, &apt->runways[i])};
+        if (end[0]->number > 18 || !end[1] || !isfinite(end[0]->length_ft) || !isfinite(end[0]->true_brg)) continue;
+        a380x_efbj_object(&j, NULL);
+        a380x_efbj_array(&j, "ends");
+        for (e = 0; e < 2; ++e) a380x_efbj_string(&j, NULL, end[e]->designator);
+        a380x_efbj_end(&j, ']');
+        a380x_efbj_number(&j, "lengthM", end[0]->length_ft * 0.3048, 1);
+        a380x_efbj_number(&j, "headingT", end[0]->true_brg, 2);
+        a380x_efbj_array(&j, "elevM");
+        for (e = 0; e < 2; ++e)
+            a380x_efbj_number(&j, NULL, (isfinite(end[e]->thr_elev_ft) ? end[e]->thr_elev_ft : apt->info.elev_ft) * 0.3048, 1);
+        a380x_efbj_end(&j, ']');
+        a380x_efbj_array(&j, "displacedM");
+        for (e = 0; e < 2; ++e) a380x_efbj_number(&j, NULL, isfinite(end[e]->disp_thr_ft) ? end[e]->disp_thr_ft * 0.3048 : 0.0, 1);
+        a380x_efbj_end(&j, ']');
+        a380x_efbj_end(&j, '}');
+    }
+    a380x_efbj_end(&j, ']');
+    a380x_efbj_end(&j, '}');
+    size = a380x_efbj_finish(&j);
+    return size > 0 ? (int)size : 0;
+}
+
+/* A height above the airport (Settings > Aircraft Options): whole feet, FlyByWire's default 1500. */
+static double fmsa_setting_height(const char *key, long lowest, long highest)
+{
+    const char *text = a380x_efb_setting(key, "1500");
+    char *end;
+    const long ft = strtol(text, &end, 10);
+    return end != text && ft >= lowest && ft <= highest ? (double)ft : 1500.0;
+}
+
+/* The heights are the PERF T.O defaults of a departure (PERF GA: of a destination) set from now on, as in
+ * FlyByWire: what the plans have and what the pilot has typed stays. */
+static void fmsa_settings_read(void)
+{
+    A380XFmsConfig cfg = fmsa_fms.cfg;
+    const char *metric = a380x_efb_setting("CONFIG_USING_METRIC_UNIT", "true");
+    cfg.thr_red_agl_ft = fmsa_setting_height("CONFIG_THR_RED_ALT", 400, 5000);
+    cfg.accel_agl_ft = fmsa_setting_height("CONFIG_ACCEL_ALT", 400, 10000);
+    cfg.eo_accel_agl_ft = fmsa_setting_height("CONFIG_ENG_OUT_ACCEL_ALT", 400, 10000);
+    cfg.metric_units = strcmp(metric, "false") && strcmp(metric, "0");   /* "1" / "0" in older settings */
+    cfg.auto_step_climb = !strcmp(a380x_efb_setting("AUTO_STEP_CLIMB", "DISABLED"), "ENABLED");
+    a380x_fms_set_config(&fmsa_fms, &cfg);
+    fmsa_settings_rev = a380x_efb_settings_revision();
+}
+
+/* Distances and fuel along the ACTIVE plan for the flyPad (a380x_fms.h). The distance to the destination and the
+ * EFOB are the ones of the MFD pages, the T/D is the one of the F-PLN page and the ND. */
+static void fmsa_route_outputs(void)
+{
+    A380XFmsOutputs *o = &fmsa_fms.out;
+    const A380XFmgcOutputs *g = a380x_fmgc_outputs(&fmsa_fmgc);
+    const A380XFmsValue efob = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_DEST_EFOB);
+    const A380XFmsValue dist = a380x_fms_get(&fmsa_fms, A380X_FMS_PLAN_ACTIVE, A380X_FMS_F_DEST_DIST);
+    o->dest_efob_kg = o->valid && efob.has ? efob.v : fmsa_nan();
+    o->dist_to_dest_nm = o->valid && dist.has ? dist.v : fmsa_nan();
+    o->tod_dist_nm = o->valid && g->vnav_valid ? g->dist_to_dest_nm - g->tod_dist_nm : fmsa_nan();
+    o->dtg_active_nm = o->valid && g->lnav_valid ? g->dtg_active_nm : fmsa_nan();
+}
+
 static void fmsa_host_init(void)
 {
     memset(&fmsa_host, 0, sizeof(fmsa_host));
@@ -739,6 +864,7 @@ static void fmsa_shutdown(void)
 }
 
 /* XPluginStart, before mfda_init (the MFD gets the FMS, its queue and the systems host). */
+static void fmsa_history_load(void);
 static int fmsa_init(void)
 {
     A380XNavdataConfig cfg;
@@ -761,10 +887,12 @@ static int fmsa_init(void)
     fmsa_nav = a380x_nav_create(&cfg, &host);
     fmsa_fpln = fmsa_nav ? a380x_fpln_create(fmsa_nav) : NULL;
     if (!fmsa_nav || !fmsa_fpln) XPLMDebugString("A380X FMS: navigation database / flight plan store unavailable\n");
+    fmsa_history_load();
     memset(&nav_hooks, 0, sizeof(nav_hooks));
     nav_hooks.airport_lookup = fmsa_nav ? fmsa_fms_airport : NULL;
     fmsa_plan_hooks(&plan_hooks);
     a380x_fms_init(&fmsa_fms, NULL, &nav_hooks, &plan_hooks);
+    fmsa_settings_read();
     /* Spawn type: the A380 network decides it once per load (spec 7.2); legacy check otherwise. */
     fmsa_cold_and_dark = a380x_power.available ? a380x_power.spawn_mode == A380X_ELN_SPAWN_COLD_DARK
                                                : !fmsa_engines_running();
@@ -806,6 +934,8 @@ static void fmsa_enable(void)
     fmsa_nav_loaded = 1;
 }
 
+static double fmsa_hist_prev_alt = NAN;   /* fmsa_history_winds() */
+
 /* XPLM_MSG_PLANE_LOADED: fresh FMS (power-up state), spawn type re-evaluated. */
 static void fmsa_plane_loaded(void)
 {
@@ -816,13 +946,19 @@ static void fmsa_plane_loaded(void)
                                                : !fmsa_engines_running();
     a380x_fms_reset(&fmsa_fms);
     a380x_fmgc_init(&fmsa_fmgc);
-    fmsa_pred_valid = 0;
+    fmsa_pred_valid = fmsa_step.fine = fmsa_step.seen = 0;
+    fmsa_step.announced_ft = fmsa_step.set_ft = fmsa_hist_prev_alt = NAN;
     fmsa_nav_seq = fmsa_fms.out.nav_request_seq;
     sys_fms_reset();
     survh_defaults(fmsa_cold_and_dark);
 }
 
 /* ---- FMGC managed guidance (a380x_fmgc_guidance.c) ------------------------------------------ */
+
+static int fmsa_pred_current(const A380XFplnPlan *p)
+{
+    return p && p->version == fmsa_pred_version && p->active_leg_index == fmsa_pred_leg;
+}
 
 static double fmsa_perf(int field)
 {
@@ -983,6 +1119,94 @@ static void fmsa_fms_messages(double dt)
     }
     if (fmsa_msg_rta_timer > 0.0 && (fmsa_msg_rta_timer -= dt) <= 0.0) mfd_msg_remove_id(&fmsa_fms.msgs, MFD_MSG_ADJUSTING_SPD_RTA);
 }
+/* Cruise steps (FlyByWire, FmcAircraftInterface.ts checkForCruiseStep): STEP AHEAD 20 NM before the next one. With
+ * "Automatic Step Climb" (flyPad, Settings > Realism) in managed flight the FMS takes it as well: it turns the FCU
+ * altitude to the step and pushes the knob half a second later. The knob is turned through its commands: whichever
+ * autopilot flies has them, and answers within a few frames. */
+#define FMSA_STEP_AHEAD_NM 20.0
+
+static int fmsa_step_managed(void)   /* in cruise with NAV and no selected vertical mode */
+{
+    const A380XB1Message vm = guidance.vertical_mode;
+    return fmsa_pred_valid && a380x_fms_phase(&fmsa_fms) == A380X_FMS_PHASE_CRUISE && guidance.lateral_mode == A380X_C1_NAV &&
+           vm != A380X_B1_VS && vm != A380X_B1_FPA && vm != A380X_B1_OP_CLB && vm != A380X_B1_OP_DES;
+}
+static void fmsa_step_knob(unsigned int command)
+{
+    fmsa_sys_command(NULL, MFD_CAPT, command, A380X_MFD_ACT_ONCE);
+}
+static void fmsa_step_stop(void)
+{
+    if (fmsa_step.fine) fmsa_step_knob(A380X_FCUB_C_ALT_STEP_TOGGLE);
+    fmsa_step.set_ft = NAN;
+    fmsa_step.fine = 0;
+}
+/* The step that is ahead: its altitude, NAN for none */
+static double fmsa_step_ahead(void)
+{
+    const A380XFplnPlan *p = fmsa_fpln ? a380x_fpln_plan(fmsa_fpln, A380X_PLAN_ACTIVE) : NULL;
+    const A380XFmgcOutputs *g = a380x_fmgc_outputs(&fmsa_fmgc);
+    double dist, alt;
+    int i;
+    if (!p) return NAN;
+    for (i = p->active_leg_index < 1 ? 1 : p->active_leg_index; i < p->pri.count; ++i)
+        if (!a380x_fpln_is_disco(&p->pri.el[i]) && p->pri.el[i].cruise_step.valid) break;
+    if (i >= p->pri.count || p->pri.el[i].cruise_step.ignored || !fmsa_leg_pred[i].valid) return NAN;
+    alt = p->pri.el[i].cruise_step.to_alt_ft;
+    dist = fmsa_leg_pred[i].dist_from_aircraft_nm;
+    if (!(dist < FMSA_STEP_AHEAD_NM)) return NAN;
+    /* FlyByWire leaves out a step that ends less than 50 NM before the T/D (CruisePathBuilder.ts): about 10 NM for 1000 ft */
+    if (g->vnav_valid && dist + fabs(alt - fmsa_in.baro_alt_ft) / 100.0 > g->dist_to_dest_nm - g->tod_dist_nm - 50.0) return NAN;
+    return alt;
+}
+/* After each new prediction (2 Hz); it takes two, because the T/D follows a change of the plan a moment later */
+static void fmsa_step_check(void)
+{
+    double alt;
+    if (!fmsa_pred_valid || a380x_fms_phase(&fmsa_fms) != A380X_FMS_PHASE_CRUISE) {
+        fmsa_step.announced_ft = NAN;
+        fmsa_step.seen = 0;
+        return;
+    }
+    alt = fmsa_step_ahead();
+    fmsa_step.seen = isfinite(alt) ? fmsa_step.seen + 1 : 0;
+    if (fmsa_step.seen < 2 || alt == fmsa_step.announced_ft) return;
+    fmsa_step.announced_ft = alt;
+    mfd_msg_add(&fmsa_fms.msgs, MFD_MSG_STEP_AHEAD, NULL, NULL, NULL, NULL, NULL);
+    if (!fmsa_fms.cfg.auto_step_climb || !fmsa_step_managed()) return;
+    fmsa_step.set_ft = alt;
+    fmsa_step.wait_s = 0.0;
+    fmsa_step.wait_frames = fmsa_step.push = 0;
+    fmsa_step.turns = 12;
+}
+static void fmsa_step_drive(double dt)
+{
+    const double detent = guidance.altitude_increment_1000 ? 1000.0 : 100.0;
+    double diff;
+    int n;
+    if (!isfinite(fmsa_step.set_ft)) return;
+    if (!fmsa_step_managed()) { fmsa_step_stop(); return; }   /* the pilot has selected something else */
+    fmsa_step.wait_s -= dt;
+    if (--fmsa_step.wait_frames > 0 || fmsa_step.wait_s > 0.0) return;
+    diff = fmsa_step.set_ft - guidance.selected_altitude_ft;
+    if (fabs(diff) < 50.0 && fmsa_step.push) {
+        fmsa_step_stop();
+        fmsa_step_knob(A380X_FCUB_C_ALTITUDE_PUSH);
+        return;
+    }
+    fmsa_step.push = fabs(diff) < 50.0;
+    fmsa_step.wait_s = fmsa_step.push ? 0.5 : 0.2;
+    fmsa_step.wait_frames = 6;
+    if (fmsa_step.push) return;
+    if (--fmsa_step.turns < 0) { fmsa_step_stop(); return; }
+    if (fabs(diff) < detent - 50.0) {   /* a level between two thousands */
+        fmsa_step_knob(A380X_FCUB_C_ALT_STEP_TOGGLE);
+        fmsa_step.fine = !fmsa_step.fine;
+        return;
+    }
+    for (n = (int)fmin(20.0, floor((fabs(diff) + 50.0) / detent)); n > 0; --n)
+        fmsa_step_knob(diff > 0.0 ? A380X_FCUB_C_ALTITUDE_UP : A380X_FCUB_C_ALTITUDE_DOWN);
+}
 static void fmsa_eo_speed_check(const A380XFmsOutputs *o)
 {
     int ph = a380x_fms_phase(&fmsa_fms);
@@ -1031,18 +1255,57 @@ static void fmsa_rta_update(void)
 }
 /* HISTORY winds (FCOM WIND page): the measured wind when descending through the cruise FL, FL250, FL150
  * and FL050, kept for the next flight's WIND page HISTORY tab. */
-static double fmsa_hist_prev_alt = NAN;
+static int fmsa_hist_path(char *out, size_t n)   /* <Output/preferences>/A380X-XP12_history_wind.prf */
+{
+    char prefs[1024], *cut;
+    prefs[0] = 0;
+    XPLMGetPrefsPath(prefs);
+    cut = strrchr(prefs, '/');
+    if (!cut) cut = strrchr(prefs, '\\');
+    if (!cut) return 0;
+    cut[1] = 0;
+    return snprintf(out, n, "%sA380X-XP12_history_wind.prf", prefs) < (int)n;
+}
+static void fmsa_history_save(void)
+{
+    char path[1200], part[1210];
+    FILE *f;
+    int i;
+    if (!fmsa_fpln || !fmsa_hist_path(path, sizeof path) || !(f = a380x_prefs_begin(path, part, sizeof part))) return;
+    for (i = 0; i < 4; ++i) {
+        const A380XFplnWindEntry *h = &fmsa_fpln->history_wind[i];
+        fprintf(f, "%d %.0f %.0f %.0f\n", h->valid ? 1 : 0, h->alt_ft, h->dir_true, h->spd_kt);
+    }
+    a380x_prefs_end(f, path, part);
+}
+static void fmsa_history_load(void)
+{
+    char path[1200], line[64];
+    FILE *f;
+    int i, v;
+    float alt, dir, spd;
+    if (!fmsa_fpln || !fmsa_hist_path(path, sizeof path) || !(f = fopen(path, "r"))) return;
+    for (i = 0; i < 4 && fgets(line, sizeof line, f); ++i) {
+        A380XFplnWindEntry *h = &fmsa_fpln->history_wind[i];
+        if (sscanf(line, "%d %f %f %f", &v, &alt, &dir, &spd) != 4 || v != 1 || !(alt >= 0.0f && alt <= 45000.0f) ||
+            !(dir >= 0.0f && dir <= 360.0f) || !(spd >= 0.0f && spd <= 300.0f)) continue;
+        h->valid = 1; h->alt_ft = alt; h->dir_true = dir; h->spd_kt = spd;
+    }
+    fclose(f);
+}
 static void fmsa_history_winds(void)
 {
     double alt = fmsa_in.baro_alt_ft, crz = fmsa_fmgc_in.cruise_alt_ft;
     const double lv[4] = {crz > 0 ? crz - 200.0 : NAN, 25000.0, 15000.0, 5000.0};
     int i;
-    if (fmsa_fpln && fmsa_fmgc_in.phase == A380X_FMS_PHASE_DESCENT && isfinite(fmsa_hist_prev_alt) && fmsa_in.wind_valid)
+    if (fmsa_fpln && fmsa_fmgc_in.phase == A380X_FMS_PHASE_DESCENT && isfinite(fmsa_hist_prev_alt) &&
+        fmsa_hist_prev_alt - alt < 1000.0 && fmsa_in.wind_valid)   /* not when the aircraft was moved on the map */
         for (i = 0; i < 4; ++i)
             if (isfinite(lv[i]) && fmsa_hist_prev_alt > lv[i] && alt <= lv[i]) {
                 A380XFplnWindEntry *h = &fmsa_fpln->history_wind[i];
                 h->valid = 1; h->alt_ft = (float)(i == 0 ? crz : lv[i]);
                 h->dir_true = (float)fmsa_in.wind_dir_true_deg; h->spd_kt = (float)fmsa_in.wind_speed_kt;
+                fmsa_history_save();
             }
     fmsa_hist_prev_alt = alt;
 }
@@ -1093,8 +1356,10 @@ static void fmsa_time_markers(void)
 static void fmsa_update(float dt, int powered)
 {
     const A380XFmsOutputs *o;
+    const A380XFplnPlan *active;
     int s;
     if (!fmsa_initialized) return;
+    if (a380x_efb_settings_revision() != fmsa_settings_rev) fmsa_settings_read();
     fmsa_read_inputs(powered);
     a380x_fms_update(&fmsa_fms, &fmsa_in, dt);
     o = a380x_fms_outputs(&fmsa_fms);
@@ -1104,18 +1369,23 @@ static void fmsa_update(float dt, int powered)
     fmsa_nd_pwp_count = o->valid ? fmsa_fmgc.out.nd_pwp_count : 0;
     if (fmsa_nd_pwp_count > 0) memcpy(fmsa_nd_pwp, fmsa_fmgc.out.nd_pwp, sizeof(fmsa_nd_pwp[0]) * (size_t)fmsa_nd_pwp_count);
     if (o->valid) { fmsa_time_markers(); fmsa_history_winds(); fmsa_eo_speed_check(o); fmsa_fms_messages(dt); }
+    fmsa_step_drive(dt);
     fmsa_fpln_timer += dt;
-    if (fmsa_fpln_timer >= 0.5) {   /* MFD F-PLN predictions at 2 Hz */
+    active = fmsa_fpln ? a380x_fpln_plan(fmsa_fpln, A380X_PLAN_ACTIVE) : NULL;
+    if (fmsa_fpln_timer >= 0.5 || (active && !fmsa_pred_current(active))) {   /* F-PLN predictions at 2 Hz, and at once for a new plan or leg */
         fmsa_fpln_timer = 0.0;
         a380x_fmgc_predictions(&fmsa_fmgc, fmsa_fpln, &fmsa_fmgc_in, &fmsa_pred_feed, fmsa_leg_pred);
+        if (active) { fmsa_pred_version = active->version; fmsa_pred_leg = active->active_leg_index; }
         fmsa_pred_valid = o->valid && fmsa_fmgc.out.lnav_valid;
         fmsa_rta_update();
+        fmsa_step_check();
         /* destination predictions: TRIP, EFOB, ETA, LW on the FMS pages (FCOM DSC-22-FMS-10-40-30) */
         if (o->valid && isfinite(fmsa_pred_feed.dest_seconds))
             a380x_fms_set_destination_prediction(&fmsa_fms, fmsa_pred_feed.dest_dist_nm, fmsa_pred_feed.dest_seconds,
                                                  isfinite(fmsa_pred_feed.dest_efob_kg) ? fmsa_pred_feed.dest_efob_kg : NAN);
         else a380x_fms_clear_destination_prediction(&fmsa_fms);
     }
+    fmsa_route_outputs();
 
     /* PFD / guidance feed (fms_feed is declared in a380x_avionics.c before the FCU adapter). */
     memset(&fms_feed, 0, sizeof(fms_feed));

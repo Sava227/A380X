@@ -134,14 +134,14 @@ typedef enum {
 } A380XFmsNavRequest;
 
 /* ========================================================================================== */
-/* Configuration (port config file; spec 07 §6.1, §9.4)                                        */
+/* Configuration (settings of the flyPad; spec 07 §6.1, §9.4)                                  */
 /* ========================================================================================== */
 
 typedef struct {
     double thr_red_agl_ft;   /* CONFIG_THR_RED_ALT, default 1500 (400..5000) */
     double accel_agl_ft;     /* CONFIG_ACCEL_ALT, default 1500 (400..10000) */
     double eo_accel_agl_ft;  /* CONFIG_ENG_OUT_ACCEL_ALT, default 1500 (400..10000) */
-    int    metric_units;     /* 1 = T and M (default), 0 = KLB and FT (a380x/xp12/config/metric_units) */
+    int    metric_units;     /* CONFIG_USING_METRIC_UNIT: 1 = T and M (default), 0 = KLB and FT */
     int    auto_step_climb;  /* AUTO_STEP_CLIMB, default 0 = DISABLED */
 } A380XFmsConfig;
 
@@ -252,6 +252,9 @@ typedef struct {
     int  (*sec_swap)(struct A380XFlightPlans *p, int sec_plan);
     /* Engine-out entry: delete cruise steps at/after the active leg, return the number deleted. */
     int  (*delete_cruise_steps)(struct A380XFlightPlans *p);
+    /* A new cruise altitude: delete the steps at/after the active leg whose altitude lies between the old and the
+     * new one (both included), return the number deleted (may be NULL). */
+    int  (*delete_passed_cruise_steps)(struct A380XFlightPlans *p, double old_alt_ft, double new_alt_ft);
     /* Engine-out / end of CRUISE: delete the active CMS, return 1 when one was deleted (may be NULL). */
     int  (*delete_cms)(struct A380XFlightPlans *p);
     /* Engine-out / GO AROUND / DES-APPR back to CLB-CRZ: delete the active RTA (1 = deleted; may be NULL). */
@@ -383,6 +386,10 @@ typedef struct {
     /* predictions (VNAV not ported: available == 0) */
     int    predictions_available;
     double remaining_flight_time_s;     /* NAN none */
+    /* along the ACTIVE plan for the flyPad, set by the adapter every frame (FMGC guidance); NAN unknown */
+    double dest_efob_kg, dist_to_dest_nm;
+    double tod_dist_nm;                 /* from the aircraft, negative once the T/D is passed */
+    double dtg_active_nm;               /* to the TO waypoint */
     /* messages / flags */
     int    dest_efob_below_min;
     int    msg_check_speed_mode, msg_set_hold_speed, msg_td_reached;
@@ -764,7 +771,7 @@ typedef struct A380XFms {
     int    prev_zfw_cg_undefined;
     double prev_active_zfw;
     int    dest_data_checked_in_cruise; double dest_data_timer;
-    int    prev_min_fuel_below;
+    int    prev_min_fuel_below, prev_weight_disagree;
     int    prev_dest_efob_msg; double alt_in_climb_timer;
     int    vspeed_disagree, to_not_inserted;
     int    speed_limit_exceeded;

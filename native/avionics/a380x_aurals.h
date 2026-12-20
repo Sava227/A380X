@@ -47,6 +47,7 @@ typedef struct {
     double dt;                       /* s since the last update */
     int powered;                     /* FWS powered: every aural is an FWS output */
     int ra_valid; double ra_ft;      /* captain radio altitude */
+    unsigned ra_off;                 /* bit i: height i is switched off on the flyPad (aurals_ra_off) */
     int on_ground;
     int baro_valid; double baro_ft;  /* captain baro-corrected altitude (BARO minimum) */
     int dh_valid; double dh_ft;      /* RADIO minimum (> 0) */
@@ -104,6 +105,9 @@ void aurals_update(Aurals *a, const AurInputs *in, AurOutputs *out);
 /* The adapter calls this when it could not start or had to stop the voice (paused, outside view). */
 void aurals_voice_silenced(Aurals *a);
 int aurals_is_voice(AurSample s);
+/* Heights that FlyByWire's call-out pins switch off (the number as text), for AurInputs.ra_off; 0 = all are called,
+ * also when the text is not a number. */
+unsigned aurals_ra_off(const char *pins);
 /* Strict RIFF/WAVE reader (PCM 16-bit mono, 8-48 kHz, <= 12 s); *data is malloc'd. 1 = ok. */
 int aurals_parse_wav(const unsigned char *bytes, size_t length, short **data, unsigned *data_bytes, int *rate);
 

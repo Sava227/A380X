@@ -5,21 +5,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { N2=1, RUN, MIX, IGN, CLOCK, PAUSE, REPLAY, APU_N1, DUCT };
+enum { N2=1, RUN, MIX, IGN, CLOCK, PAUSE, REPLAY, APU_N1, DUCT, GROUND_AIR };
 typedef void *XPLMCommandRef;
 typedef void *XPLMDataRef;
 static int plugin_enabled = 1;
 static struct { struct { int position; } position[1]; } cfb;
 static struct { int apu_avail, apu_bleed, pb[4]; } ovhd_in;
 static float n2[4], mix[4], wall, sim, apu_n1, duct;
-static int run[4], ign[8], holding[4], starts[4], paused, replay, short_n2;
+static int ground_air, run[4], ign[8], holding[4], starts[4], paused, replay, short_n2;
 static int cfb_index(const char *name) { return strcmp(name, "eng_start/selector") ? -1 : 0; }
 static int a380x_ovhd_find(const char *name) { return name[9]-'1'; }
 static XPLMCommandRef XPLMFindCommand(const char *name) { return (void *)(intptr_t)(name[strlen(name)-1]-'0'); }
 static XPLMDataRef XPLMFindDataRef(const char *name)
 {
     static const char *const refs[] = { "", "N2_percent", "ENGN_running", "mixture_ratio",
-        "igniter_on", "total_flight_time_sec", "paused", "is_in_replay", "APU_N1_percent", "bleed_available_center" };
+        "igniter_on", "total_flight_time_sec", "paused", "is_in_replay", "APU_N1_percent", "bleed_available_center", "gpu_bleed" };
     for (unsigned i=1; i<sizeof(refs)/sizeof(refs[0]); ++i)
         if (strstr(name, refs[i])) return (void *)(intptr_t)i;
     return NULL;
@@ -32,7 +32,7 @@ float XPLMGetDataf(XPLMDataRef ref)
 {
     switch ((intptr_t)ref) { case CLOCK: return sim; case APU_N1: return apu_n1; case DUCT: return duct; default: return NAN; }
 }
-int XPLMGetDatai(XPLMDataRef ref) { return (intptr_t)ref == PAUSE ? paused : replay; }
+int XPLMGetDatai(XPLMDataRef ref) { return (intptr_t)ref == PAUSE ? paused : (intptr_t)ref == GROUND_AIR ? ground_air : replay; }
 static int XPLMGetDatavf(XPLMDataRef ref, float *dst, int offset, int count)
 {
     if ((intptr_t)ref == N2 && short_n2) return 0;
@@ -90,6 +90,16 @@ int main(void)
     for (int i=0; i<5; ++i) advance(.25f, .25f);
     CHECK(holding[0]==0 && ign[0]); /* continuous ignition in IGN START */
     engs_release(); CHECK(!ign[0] && ign[3]);
+
+    /* no APU: the air starter unit turns the engines */
+    prepare_auto();
+    ovhd_in.apu_avail=ovhd_in.apu_bleed=0; apu_n1=0;
+    for (int i=0; i<6; ++i) advance(.4f,.4f);
+    CHECK(!holding[0]);
+    ground_air=1;
+    for (int i=0; i<2; ++i) advance(.4f,.4f);
+    CHECK(holding[0]==1 && ign[0]);
+    ground_air=0; advance(.2f,.2f); CHECK(!holding[0]);
 
     prepare_auto();
     mix[1]=1;

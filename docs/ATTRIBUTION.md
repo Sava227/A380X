@@ -70,6 +70,18 @@ and FlyByWire's public A380 AFS/EFIS documentation. No proprietary Airbus
 manual, FlightFactor implementation or other aircraft vendor's assets were
 imported for this update.
 
+## The flyPad
+
+Both cockpit tablets show FlyByWire's own A380X flyPad (flyPadOS 3). `native/avionics/xp-kit-flypad` compiles it from the
+pinned `flybywiresim/aircraft` revision; the result (`xp-kit-flypad/dist/efb.html`) stays under GPL-3.0. Changes to
+FlyByWire's files are listed one by one in `xp-kit-flypad/patches`, this aircraft's own parts are in `xp-kit-flypad/src`,
+and `xp-kit-flypad/README.md` tells how to build the page again. `native/avionics/a380x_efb_flypad.inc` ports the
+behaviour behind it (boarding, refuelling, ground services, tug, weight and balance) from the same revision.
+
+The libraries inside the page are under the MIT, ISC, BSD and GPL-3.0 licences; the build writes all their notices to
+`flypad-licenses.txt` beside the page. Fonts: Inter, Manrope and JetBrains Mono under the SIL Open Font License 1.1
+(`Fonts/efb/OFL.txt`), AirbusRMP from FlyByWire's repository.
+
 ## TERRAIN on ND
 
 `native/avionics/a380x_terrain.h` ports the terrain-on-ND colour bands, peaks mode, histogram statistics,

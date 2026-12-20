@@ -251,9 +251,13 @@ typedef struct {
 } A380XFplnOffset;
 
 /* WINDS (FCOM DSC-22-FMS-10-40-60 / -10-40-30 / FMS-20-30 WIND page): climb and descent winds at up to 5
- * altitudes (alt_ft < 400 = GND), 4 cruise levels with per-waypoint winds (crz_wind of the legs), one SAT
- * level, the alternate trip wind. */
+ * altitudes (alt_ft 0 = GND: the origin / destination elevation; an entry up to 400 ft above it is the ground
+ * wind, FBW BaseFlightPlan), 4 cruise levels with per-waypoint winds (crz_wind of the legs), one SAT level, the
+ * alternate trip wind. A plan holds complete entries only: climb ascending, descent descending, every altitude
+ * once; a draft may hold half entries (NAN) while the crew is typing. */
 #define A380X_FPLN_WIND_LEVELS 5
+#define A380X_FPLN_WIND_CRZ_LEVELS 4
+#define A380X_FPLN_WIND_GND_FT 400.0f
 typedef struct { unsigned char valid; float alt_ft, dir_true, spd_kt; } A380XFplnWindEntry;
 typedef struct {
     A380XFplnWindEntry clb[A380X_FPLN_WIND_LEVELS], des[A380X_FPLN_WIND_LEVELS];
@@ -265,6 +269,19 @@ typedef struct {
     unsigned char altn_valid;
     float altn_dir_true, altn_spd_kt;
 } A380XFplnWinds;
+/* Draft winds (WIND page): nothing is used until INSERT WIND. They belong to the waypoints, not to the element
+ * numbers: ident keeps the waypoints the rows were read from (a SEC F-PLN is revised in place, a TMPY may have
+ * other waypoints than ACTIVE). */
+typedef struct {
+    int active, plan;
+    uint32_t version;                /* plan version the rows were read from */
+    int n;
+    char ident[A380X_FPLN_MAX_ELEMENTS][A380X_NAV_IDENT_LEN];
+    A380XFplnWinds w;
+    struct { unsigned char entered; float dir_true, spd_kt; } leg[A380X_FPLN_MAX_ELEMENTS][A380X_FPLN_WIND_CRZ_LEVELS];
+    unsigned char sat_e[A380X_FPLN_MAX_ELEMENTS];
+    float sat_c[A380X_FPLN_MAX_ELEMENTS];
+} A380XFplnWindDraft;
 
 /* RTA (FCOM DSC-22-FMS-10-40-60 TIME CONSTRAINT): one per plan, on a primary waypoint (not the origin,
  * the FROM waypoint or the missed approach); type 0 AT, 1 AT OR BEFORE, 2 AT OR AFTER. */
@@ -346,13 +363,7 @@ typedef struct A380XFlightPlans {
     A380XPilotStore pilot;
     /* EQUI-TIME POINT references ("" = default origin / destination) and their CRZ FL winds (NAN none) */
     struct { char ref[2][A380X_NAV_ICAO_LEN]; float wdir[2], wspd[2]; } etp;
-    struct {
-        int active, plan;
-        A380XFplnWinds w;
-        struct { unsigned char entered; float dir_true, spd_kt; } leg[A380X_FPLN_MAX_ELEMENTS][4];
-        unsigned char sat_e[A380X_FPLN_MAX_ELEMENTS];
-        float sat_c[A380X_FPLN_MAX_ELEMENTS];
-    } wind_draft;
+    A380XFplnWindDraft wind_draft;
     /* private work areas (transactional edit buffer, procedure building) */
     A380XFplnPlan  scratch;
     A380XFplnRoute work[4];
@@ -508,6 +519,9 @@ int a380x_fpln_set_spd_cstr(A380XFlightPlans *fp, int plan, int altn, int idx, i
 A380XFplnCstrType a380x_fpln_cstr_type_for(const A380XFplnLeg *l);
 int a380x_fpln_add_cruise_step(A380XFlightPlans *fp, int plan, int idx, float alt_ft);
 int a380x_fpln_remove_cruise_step(A380XFlightPlans *fp, int plan, int idx);
+/* The FMS itself deletes the steps from the active leg on that lead to an altitude of lowest..highest: in the ACTIVE
+ * plan, without a TMPY, and in a TMPY the pilot is working on. Returns how many the ACTIVE plan had. */
+int a380x_fpln_drop_cruise_steps(A380XFlightPlans *fp, double lowest_ft, double highest_ft);
 
 /* FIX INFO n = 1..4 on ACTIVE (FIX INFOs are not lateral revisions; no TMPY). fi NULL deletes. */
 int a380x_fpln_set_fix_info(A380XFlightPlans *fp, int n, const A380XFplnFixInfo *fi);
@@ -566,16 +580,34 @@ int a380x_fpln_ll_crossings(const A380XFplnPlan *p, int start, int lon, double o
                             int *leg, double *lat_out, double *lon_out, int max);
 
 /* WINDS. Cruise waypoints: primary en-route waypoints from the active leg on. The propagated cruise wind of
- * a waypoint at level j (entered here or at an earlier cruise waypoint), 0 when none. Forecast wind at a
- * leg / altitude / regime (0 climb, 1 cruise, 2 descent) from the inserted winds: 1 and dir / speed, 0
- * when the plan has none for that regime. */
+ * a waypoint at level j: entered here, else at the nearest earlier cruise waypoint, else at the first later one
+ * (FBW BaseFlightPlan.propagateWindsAt: Entry, Forward, Backward); 0 when none. Forecast wind at a leg /
+ * altitude / regime (0 climb, 1 cruise, 2 descent) from the inserted winds: 1 and dir / speed, 0 when the plan
+ * has none for that regime. */
+float a380x_fpln_wind_ground_ft(const A380XFplnPlan *p, int descent);   /* origin / destination elevation, 0 unknown */
 int a380x_fpln_crz_wind(const A380XFplnPlan *p, int leg, int level, float *dir, float *spd, int *entered_here);
 float a380x_fpln_crz_sat(const A380XFplnPlan *p, int leg, int *entered_here);
 int a380x_fpln_wind_forecast(const A380XFplnPlan *p, int leg, double alt_ft, int regime, double *dir, double *spd);
-/* Draft winds: begin (copy of the plan's winds), apply (INSERT WIND: to the plan, and its TMPY), cancel. */
+/* Draft winds: begin (copy of the plan's winds), sync (the rows follow the waypoints after an edit of the plan:
+ * before using leg indices), apply (INSERT WIND: to the plan, and its TMPY, complete entries only), cancel. */
 void a380x_fpln_wind_draft_begin(A380XFlightPlans *fp, int plan);
+void a380x_fpln_wind_draft_sync(A380XFlightPlans *fp);
 int  a380x_fpln_wind_draft_insert(A380XFlightPlans *fp);
 void a380x_fpln_wind_draft_cancel(A380XFlightPlans *fp);
+/* Cruise winds / SAT of the active draft: shown value (propagated as above); a level entered, changed or deleted
+ * (NAN) at waypoint leg (its winds at the other waypoints go, FBW setCruiseWindEntry; NOT_ALLOWED when another
+ * row has the level); the wind / SAT of a waypoint (a half wind stays until completed; both NAN deletes it). */
+int   a380x_fpln_draft_crz_wind(const A380XFlightPlans *fp, int leg, int level, float *dir, float *spd, int *entered_here);
+float a380x_fpln_draft_crz_sat(const A380XFlightPlans *fp, int leg, int *entered_here);
+int   a380x_fpln_draft_set_crz_level(A380XFlightPlans *fp, int leg, int level, float alt_ft);
+void  a380x_fpln_draft_set_crz_wind(A380XFlightPlans *fp, int leg, int level, float dir, float spd);
+void  a380x_fpln_draft_set_sat_level(A380XFlightPlans *fp, float alt_ft);
+void  a380x_fpln_draft_set_crz_sat(A380XFlightPlans *fp, int leg, float sat_c);
+/* First incomplete entry of the draft: 0 none, 1 climb, 2 cruise (leg = waypoint of a half wind, else -1),
+ * 3 descent or alternate. */
+int   a380x_fpln_draft_missing(const A380XFlightPlans *fp, int *leg);
+/* INSERT HISTORY WIND: the recorded winds become the climb winds of ACTIVE. */
+void  a380x_fpln_insert_history_wind(A380XFlightPlans *fp);
 
 /* RTA: allowed waypoint, resolution (leg index, -1) and insert / change / delete (NULL) in the TMPY. */
 int a380x_fpln_rta_leg_ok(const A380XFplnPlan *p, int idx);
@@ -623,6 +655,8 @@ typedef struct {                     /* pseudo waypoint from VNAV (spec 05 §2.3
     float dist_from_start_nm;        /* same reference as cum_dist_with_trans_nm */
     A380XFplnWptPred pred;
 } A380XFplnPwp;
+#define A380X_FPLN_MAX_VPATH 512
+typedef struct { float dist_nm, alt_ft; } A380XFplnPathPoint;   /* ahead of the aircraft, along the plan */
 typedef struct {                     /* optional prediction feed; NULL = phase 1 (all dashes) */
     int pwp_count;
     A380XFplnPwp pwp[A380X_FPLN_MAX_PWP];
@@ -632,6 +666,11 @@ typedef struct {                     /* optional prediction feed; NULL = phase 1
     int   hold_leg_index;            /* -1 */
     int   hold_decel_reached;
     double dest_dist_nm, dest_seconds, dest_efob_kg;   /* destination predictions, NAN */
+    /* Vertical display: the managed vertical path from the aircraft to the destination (the altitudes of leg_pred with
+     * the level-offs and the T/D between them), and the path in the present vertical mode to the FCU altitude, 0 points
+     * while level or on the glide path. */
+    int vpath_count, tactical_count;
+    A380XFplnPathPoint vpath[A380X_FPLN_MAX_VPATH], tactical[A380X_FPLN_MAX_VPATH];
 } A380XFplnPredFeed;
 
 typedef enum { A380X_FLINE_WAYPOINT = 0, A380X_FLINE_HOLD_HM, A380X_FLINE_SPECIAL } A380XFplnLineKind;

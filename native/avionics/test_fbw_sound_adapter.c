@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * X-Plane side of the FBW sound player (a380x_fbw_sound.inc) against a mock XPLM: pack loading, while-event
  * voices on the right bus (cockpit / outside), view switching, pause, a command click, the 3 s load quiet,
- * the voice cap, the shutdown, FlyByWire L:var sources with their X-Plane fallback (a mock A380XWasm answer) and
- * the Wwise LPF / HPF as FMOD filters (mock FMOD C API found by dlsym, as X-Plane's libfmod is).
+ * the voice cap, the shutdown, FlyByWire L:var sources with their X-Plane fallback (a mock A380XWasm answer), the
+ * volumes saved on the flyPad and the Wwise LPF / HPF as FMOD filters (mock FMOD C API found by dlsym, as X-Plane's
+ * libfmod is).
  * Run: test_fbw_sound_adapter <scratch folder> [<plugin root with sounds/fbw>]
  * Without the second argument a small pack is written into the scratch folder (the FBW audio is not in the
  * repository); with it the real pack is exercised (engine start, take-off power, APU start).
@@ -241,6 +242,7 @@ static int dsps_live(void) { int i, n = 0; for (i = 0; i < 512; ++i) n += dsps[i
 static MockDsp *dsp_on(MockChannel *m, int type) { int i; for (i = 0; i < 512; ++i) if (dsps[i].live && dsps[i].on == m && dsps[i].type == type) return &dsps[i]; return NULL; }
 
 static int plugin_enabled = 1;
+#include "test_flypad_settings.h"
 #include "a380x_cockpit_lever.inc"
 #include "a380x_fbw_sound.inc"
 /* the cockpit lever helpers this test does not exercise */
@@ -511,6 +513,37 @@ static void test_common(int real)
     assert(dsps_live() == 0 && dsp_release_refused == 0);
 }
 
+/* The volumes of the flyPad's Audio page: levels without a saved value, when a saved one is taken over, and a restart. */
+static void test_saved_volumes(void)
+{
+    flypad_entries = 0; ++flypad_revision;
+    fbs_start(); frames(2, 0.05f);
+    assert(fbs.int_volume == 0.0f && fbs.ext_volume == 0.0f && fbs.wind_volume == -50.0f);   /* nothing saved */
+    flypad_save("SOUND_INTERIOR_WIND", "0"); frames(1, 0.05f);          /* the middle of the slider counts as saved too */
+    assert(fbs.wind_volume == 0.0f && fbs.int_volume == 0.0f && fbs.ext_volume == 0.0f);
+    flypad_save("SOUND_INTERIOR_ENGINE", "-35"); flypad_save("SOUND_EXTERIOR_MASTER", "50"); frames(1, 0.05f);
+    assert(fbs.int_volume == -35.0f && fbs.ext_volume == 50.0f);
+    /* another writer keeps its value until the pilot moves that slider again */
+    ref_named("a380x/xp12/sound/interior_engine_volume")->sf(&fbs.int_volume, 20.0f);
+    flypad_save("EFB_LANGUAGE", "en"); flypad_save("SOUND_EXTERIOR_MASTER", "49"); frames(3, 0.05f);
+    assert(fbs.int_volume == 20.0f && fbs.ext_volume == 49.0f);
+    flypad_save("SOUND_INTERIOR_ENGINE", "-34"); frames(1, 0.05f);
+    assert(fbs.int_volume == -34.0f);
+    /* no number (an emptied input field): the last level stays; out of range: the end of the slider */
+    flypad_save("SOUND_INTERIOR_ENGINE", "NaN"); flypad_save("SOUND_INTERIOR_WIND", "%"); flypad_save("SOUND_EXTERIOR_MASTER", "12%20");
+    frames(1, 0.05f);
+    assert(fbs.int_volume == -34.0f && fbs.wind_volume == 0.0f && fbs.ext_volume == 49.0f);
+    flypad_save("SOUND_EXTERIOR_MASTER", "70"); frames(1, 0.05f);
+    assert(fbs.ext_volume == 50.0f);
+    /* after a restart of the plugin the saved values apply again */
+    flypad_save("SOUND_INTERIOR_ENGINE", "10"); flypad_save("SOUND_INTERIOR_WIND", "0");
+    fbs_stop(); fbs_start(); frames(1, 0.05f);
+    assert(fbs.int_volume == 10.0f && fbs.wind_volume == 0.0f && fbs.ext_volume == 50.0f);
+    fbs_stop();
+    assert(!flypad_saves);
+    flypad_entries = 0; ++flypad_revision;
+}
+
 static void test_quiet_load_and_missing(const char *scratch)
 {
     int before;
@@ -544,9 +577,10 @@ int main(int argc, char **argv)
     } else {
         write_small_pack(argv[1]);
         test_common(0);
+        test_saved_volumes();
         test_quiet_load_and_missing(argv[1]);
     }
-    puts("FBW sound adapter: pack loading, cockpit / outside buses, view switch, volume setting, pause, command click, "
-         "load quiet, voice cap, shutdown, L:var with X-Plane fallback, LPF / HPF filters passed");
+    puts("FBW sound adapter: pack loading, cockpit / outside buses, view switch, volume setting, the flyPad's volumes, "
+         "pause, command click, load quiet, voice cap, shutdown, L:var with X-Plane fallback, LPF / HPF filters passed");
     return 0;
 }

@@ -257,7 +257,7 @@ commands, datarefs and the click WAV into the provider manifest), then `tools/va
 ## Deviations from FBW and decisions for the user
 
 - The derate is applied as an N1 fraction of X-Plane's throttle (not FBW's closed N1 loop) because
-  X-Plane's N1 scale for this ACF is unknown; TOGA stays full throttle. Decide after a flight whether to
+  X-Plane's N1 scale for this ACF was unknown (it is now: `a380x_thrust_xp_n1`); TOGA stays full throttle. Decide after a flight whether to
   switch the default to `fadec_mode` 2, or to calibrate the ACF engine.
 - FBW's low-speed rules (IAS < 35 kt N1 <= 76.5 %, keep-out 62.5..73.5 % below 60 kt) now also limit
   TOGA/FLEX at the start of the roll through the same fraction.

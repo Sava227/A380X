@@ -278,7 +278,8 @@ def rmp_datarefs(n: int) -> tuple[str, ...]:
     p = f"{PREFIX}rmp/{n}/"
     return (*(p + f"{ch}_{what}" for _node, ch in RMP_KNOBS for what in ("rx", "volume")),
             p + "brightness", p + "state", p + "page", p + "standby_led", p + "device_active",
-            *(p + f"lamp/{key}" for key in RMP_CALL_LAMPS))
+            *(p + f"lamp/{key}" for key in RMP_CALL_LAMPS),
+            *(p + f"lamp/{ch}_rx" for _node, ch in RMP_KNOBS))     # green pointer of a knob that is out
 
 
 def _rmp():
@@ -581,10 +582,10 @@ OVERHEAD_KNOBS = (
     ("SWITCH_OVHD_INTLT_STBYCOMPAS", "stby_compass_lt", "switch", "STBY COMPASS", 3, 0),
     ("SWITCH_OVHD_EVAC_CAPT", "evac_capt", "switch", "EVAC CAPT / CAPT & PURS", 3, 0),
     ("SWITCH_OVHD_ELT_SELECTOR", "elt", "switch", "ELT - TEST / ARM / ON", 3, 1),
-    ("LIGHTING_Knob_Panel", "pedestal_panel_lt", "rotary", "Panel lighting", 0.05, 0.5),
-    ("LIGHTING_Knob_Glareshield", "pedestal_glareshield_lt", "rotary", "Glareshield lighting", 0.05, 0.5),
-    ("LIGHTING_Knob_Pedestal", "pedestal_flood_lt", "rotary", "Pedestal lighting", 0.05, 0.5),
-    ("LIGHTING_Knob_Ambient", "pedestal_ambient_lt", "rotary", "Ambient lighting", 0.05, 0.5),
+    ("LIGHTING_Knob_Panel", "pedestal_panel_lt", "rotary", "INTEG LT - panel legends", 0.05, 1.0),
+    ("LIGHTING_Knob_Glareshield", "pedestal_glareshield_lt", "rotary", "MAIN PNL FLOOD LT", 0.05, 0.0),
+    ("LIGHTING_Knob_Pedestal", "pedestal_flood_lt", "rotary", "PEDESTAL FLOOD LT", 0.05, 0.0),
+    ("LIGHTING_Knob_Ambient", "pedestal_ambient_lt", "rotary", "AMBIENT LT", 0.05, 0.0),
     ("KNOB_CPT_WXR_VD_AZIM", "captain_wxr_vd_azim", "rotary", "CAPT WXR VD AZIM", 0.25, 0.0),
     ("KNOB_FO_WXR_VD_AZIM", "first_officer_wxr_vd_azim", "rotary", "F/O WXR VD AZIM", 0.5, 0.0),
 )

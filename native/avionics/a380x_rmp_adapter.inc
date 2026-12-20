@@ -5,7 +5,8 @@
  * Commands a380x/xp12/rmp/<n>/<key> (keys of tools/cockpit_feedback_contract.py RMP_KEYS, same order as
  * rmp_key_names), <channel>_knob_push / _up / _down for the reception knobs, brightness_up / _down for the
  * OFF / BRT knob. Datarefs <channel>_rx, <channel>_volume, brightness, state, page, standby_led,
- * device_active and lamp/vhf<k>_call (transmit selected). Screens: cockpit devices a380x.xp12.rmp.<n>
+ * device_active, lamp/vhf<k>_call (transmit selected) and lamp/<channel>_rx (green pointer of a reception knob that
+ * is out, panel on). Screens: cockpit devices a380x.xp12.rmp.<n>
  * (768 x 466), drawn with the MFD display-list renderer.
  *
  * Radios: VHF 1 / VHF 2 are X-Plane COM 1 / COM 2 (active and standby, 8.33 kHz datarefs, kHz), followed both
@@ -38,7 +39,7 @@ static int rmp_key_enum(int index)
     return index <= A380X_RMP_KEY_VHF3_CALL ? index : A380X_RMP_KEY_OTHER;   /* rmp_key_names follows the enum */
 }
 
-enum { RR_RX, RR_VOLUME, RR_BRIGHTNESS, RR_STATE, RR_PAGE, RR_STANDBY_LED, RR_DEVICE_ACTIVE, RR_CALL_LAMP };
+enum { RR_RX, RR_VOLUME, RR_BRIGHTNESS, RR_STATE, RR_PAGE, RR_STANDBY_LED, RR_DEVICE_ACTIVE, RR_CALL_LAMP, RR_RX_LAMP };
 typedef struct { int kind, rmp, index; XPLMDataRef handle; char name[96]; } RmpRef;
 typedef struct { int rmp, kind, index; XPLMCommandRef handle; } RmpCommand;   /* kind 0 key, 1 knob push, 2/3 knob up/down, 4/5 brightness */
 
@@ -64,7 +65,7 @@ static struct {
     XPLMCommandRef ident;
     int last_khz[4], last_xpdr, last_tx, last_rx[2];
     float last_vol[2];
-    RmpRef refs[A380X_RMP_COUNT * (2 * RMP_KNOB_COUNT + 6 + 3)];
+    RmpRef refs[A380X_RMP_COUNT * (3 * RMP_KNOB_COUNT + 6 + 3)];
     int ref_count;
     RmpCommand commands[A380X_RMP_COUNT * (RMP_KEY_COUNT + 3 * RMP_KNOB_COUNT + 2)];
     int command_count;
@@ -228,6 +229,7 @@ static float rmpa_ref_value(const RmpRef *r)
     case RR_STANDBY_LED: return plugin_enabled && u->state == A380X_RMP_OFF_STANDBY ? 1.0f : 0.0f;
     case RR_DEVICE_ACTIVE: return (float)rmpa.bound[r->rmp];
     case RR_CALL_LAMP: return plugin_enabled && u->state == A380X_RMP_ON && u->tx == r->index + 1 ? 1.0f : 0.0f;
+    case RR_RX_LAMP: return plugin_enabled && u->state == A380X_RMP_ON && rmpa.rx[r->rmp][r->index] ? 1.0f : 0.0f;
     default: return 0.0f;
     }
 }
@@ -268,6 +270,9 @@ static void rmpa_build_refs(void)
         for (int v = 0; v < 3; ++v) {
             snprintf(name, sizeof(name), "lamp/vhf%d_call", v + 1); rmpa_add_ref(RR_CALL_LAMP, n, v, name);
         }
+        for (int k = 0; k < RMP_KNOB_COUNT; ++k) {
+            snprintf(name, sizeof(name), "lamp/%s_rx", rmp_knob_names[k]); rmpa_add_ref(RR_RX_LAMP, n, k, name);
+        }
     }
 }
 
@@ -282,8 +287,9 @@ static int rmpa_command(XPLMCommandRef handle, XPLMCommandPhase phase, void *ref
     if (c->kind == 0) {
         int key = rmp_key_enum(c->index);
         if (phase == xplm_CommandBegin) {
-            int ident_before = rmpa.radios.ident_left > 0;
+            int ident_before = rmpa.radios.ident_left > 0, tx = u->tx;
             a380x_rmp_key(u, &rmpa.radios, key);
+            if (u->tx != tx && efis_flypad.sync) a380x_rmp_sync_tx(rmpa.unit, A380X_RMP_COUNT, u->tx);
             if (!ident_before && rmpa.radios.ident_left > 0 && rmpa.ident) XPLMCommandOnce(rmpa.ident);
             rmpa_sync_radios();
         } else if (phase == xplm_CommandEnd) a380x_rmp_key_up(u, key);
@@ -410,7 +416,7 @@ static void rmpa_update(void)
     dt = now - rmpa.now;
     rmpa.now = now;
     for (int n = 0; n < A380X_RMP_COUNT; ++n) {
-        int powered = a380x_power_any(A380X_ELN_BIT(n == 2 ? A380X_ELN_DC1 : A380X_ELN_DC_ESS), 1);
+        int powered = a380x_power_any(A380X_ELN_BIT(n == 2 ? A380X_ELN_DC1 : A380X_ELN_DC_ESS), 1) && !a380x_failed(23002 + n);
         a380x_rmp_update(&rmpa.unit[n], &rmpa.radios, plugin_enabled && powered, 0, dt);
         rmpa.bound[n] = rmpa.device[n] && mfda_av.loaded && mfda_av.is_bound(rmpa.device[n]);
     }

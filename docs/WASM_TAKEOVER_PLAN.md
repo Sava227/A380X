@@ -35,7 +35,7 @@ tests, `a380x-wasm-tool flytest`, `xplane/test_plugin_host.c` on the real plugin
 | Flaps | lever -> `A32NX_FLAPS_HANDLE_INDEX`; X-Plane's handle from FBW's `A32NX_FLAPS_CONF_INDEX` | done |
 | Speed brake / spoilers | lever -> `SPOILERS_SET` / `SPOILERS_ARM_SET`; X-Plane's handle from FBW's mean spoiler deflection | done |
 | Brakes | pedals -> `AXIS_*_BRAKE_SET`; parking brake -> `PARKING_BRAKE_SET` (systems.wasm rewrites `PARK_BRAKE_LEVER_POS` every tick, so the L:var can't be set); FBW's BCU force (its re-fired brake events) -> `l/r_brake_add`, but not while X-Plane's parking brake is set (the .acf traps brake pressure for the parking brake, `_hyd_park_brake_trap 1`); autobrake lights from FBW. The parking-brake dataref is `sim/flightmodel/controls/parkbrake` (`sim/cockpit2/controls/parking_brake_ratio` is deprecated) | done |
-| Steering | tiller -> `AXIS_STEERING_SET`; X-Plane's nose / body wheels from `A32NX_NOSE_WHEEL_POSITION` | done |
+| Steering | tiller -> `AXIS_STEERING_SET`; the flyPad's Separate Tiller from Rudder Inputs -> `A32NX_REALISTIC_TILLER_ENABLED` (off: FBW ignores the tiller); X-Plane's nose / body wheels from `A32NX_NOSE_WHEEL_POSITION`, from the flyPad's tug while it is attached | done |
 | Fuel | MSFS fuel system emulated (`msfs-host/src/fuel.rs`: 16 tanks, 172 lines, 59 valves, 25 pumps, 46 triggers from flight_model.cfg); X-Plane's tanks <-> FBW's 11; feed-tank stand-in for the JS FQMS | done, unit- and host-tested |
 | Electrics | FBW's `ELEC_<bus>_BUS_IS_POWERED` replace the C network's result (DU power with boot / self-test, FCU, ISIS, X-Plane's battery / avionics switches follow) | done |
 | Hydraulics | FBW's GREEN / YELLOW pressures for the C consumers and X-Plane's pumps | done |

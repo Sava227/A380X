@@ -10,6 +10,10 @@ static int iscs_saved_load_valid;
 static struct { float l, b, r, t; int action; } iscs_hits[96];
 static int iscs_hit_count;
 
+/* Weights in the pilot's unit: METRIC UNITS here and the flyPad's weight unit are one setting */
+static int iscs_weight(float kg) { return (int)lround(metric_units ? kg : kg * A380X_EFB_LB_PER_KG); }
+static const char *iscs_unit(void) { return metric_units ? "KG" : "LB"; }
+
 static void iscs_hit(float l, float b, float r, float t, int action)
 {
     if (iscs_hit_count >= ARRAY_LEN(iscs_hits)) return;
@@ -121,6 +125,7 @@ static void iscs_startup(void)
 
 static void iscs_config_page(void)
 {
+    char v[48];
     iscs_title(232, 891, "SIMULATOR CONFIGURATION");
     iscs_label(175, 857, "ENABLE ISCS IN EFB", EFB_WHITE);
     iscs_button(438, 853, 493, 872, "N/A", 0, 0);
@@ -143,10 +148,13 @@ static void iscs_config_page(void)
     iscs_label(532, 762, "UPPER DECK DOORS: 6", EFB_WHITE);
     iscs_label(532, 732, "COCKPIT DOOR: 1", EFB_WHITE);
     iscs_title(596, 685, "PERFORMANCE LIMITS");
-    iscs_label(532, 650, "MTOW 510000 KG", EFB_HIGHLIGHT);
-    iscs_label(532, 622, "MLW  395000 KG", EFB_HIGHLIGHT);
-    iscs_label(532, 594, "MZFW 373000 KG", EFB_HIGHLIGHT);
-    iscs_label(532, 566, "FUEL 323546 KG", EFB_HIGHLIGHT);
+    snprintf(v, sizeof(v), "MTOW %d %s", iscs_weight(510000), iscs_unit());
+    iscs_label(532, 650, v, EFB_HIGHLIGHT);
+    snprintf(v, sizeof(v), "MLW  %d %s", iscs_weight(395000), iscs_unit());
+    iscs_label(532, 622, v, EFB_HIGHLIGHT);
+    snprintf(v, sizeof(v), "MZFW %d %s", iscs_weight(373000), iscs_unit());
+    iscs_label(532, 594, v, EFB_HIGHLIGHT);
+    iscs_label(532, 566, "FUEL 323546 L", EFB_HIGHLIGHT);
 }
 
 static void iscs_loading(void)
@@ -155,16 +163,19 @@ static void iscs_loading(void)
     float zfw = get_float(refs.gross_weight) - get_float(refs.fuel_total);
     iscs_title(259, 891, "AIRCRAFT LOADING");
     iscs_title(290, 866, "PAYLOAD");
-    iscs_slider(175, 815, 320, "NO PAX (100 KG EACH)", iscs_pax, 853, 30);
-    iscs_slider(175, 765, 320, "CARGO KG", iscs_cargo, 40000, 31);
-    snprintf(v, sizeof(v), "TARGET PAYLOAD %d KG", iscs_pax * 100 + iscs_cargo);
+    snprintf(v, sizeof(v), "NO PAX (%d %s EACH)", iscs_weight(100), iscs_unit());
+    iscs_slider(175, 815, 320, v, iscs_pax, 853, 30);
+    snprintf(v, sizeof(v), "CARGO %s", iscs_unit());
+    iscs_slider(175, 765, 320, v, iscs_weight(iscs_cargo), iscs_weight(40000), 31);
+    snprintf(v, sizeof(v), "TARGET PAYLOAD %d %s", iscs_weight(iscs_pax * 100 + iscs_cargo), iscs_unit());
     iscs_label(179, 728, v, EFB_WHITE);
-    snprintf(v, sizeof(v), "LIVE ZFW %.0f / 373000 KG", zfw);
+    snprintf(v, sizeof(v), "LIVE ZFW %d / %d %s", iscs_weight(zfw), iscs_weight(373000), iscs_unit());
     iscs_label(179, 702, v, zfw > 373000 ? EFB_RED : EFB_WHITE);
     iscs_button(175, 667, 495, 691, "APPLY LOAD SETTINGS", 32, on_ground() && engines_off());
     efb_rule(175, 649, 495, 649, EFB_UNSELECTED);
     iscs_title(292, 628, "BLOCK FUEL");
-    iscs_slider(175, 578, 320, "BLOCK FUEL KG", iscs_fuel_target, 323546, 33);
+    snprintf(v, sizeof(v), "BLOCK FUEL %s", iscs_unit());
+    iscs_slider(175, 578, 320, v, iscs_weight(iscs_fuel_target), iscs_weight(max_fuel_kg()), 33);
     iscs_button(175, 546, 325, 570, "QUICK DE/REFUEL", 34, on_ground() && engines_off());
     iscs_button(336, 546, 495, 570, "FUEL 100%", 35, on_ground() && engines_off());
 
@@ -175,9 +186,9 @@ static void iscs_loading(void)
     efb_rule(832, 717, 806, 844, EFB_UNSELECTED);
     efb_rule(570, 844, 806, 844, EFB_UNSELECTED);
     efb_rule(570, 744, 806, 744, EFB_UNSELECTED);
-    snprintf(v, sizeof(v), "MTOW 510000 KG  /  MLW 395000 KG");
+    snprintf(v, sizeof(v), "MTOW %d %s  /  MLW %d %s", iscs_weight(510000), iscs_unit(), iscs_weight(395000), iscs_unit());
     iscs_label(548, 818, v, EFB_WHITE);
-    snprintf(v, sizeof(v), "GROSS %.0f KG", get_float(refs.gross_weight));
+    snprintf(v, sizeof(v), "GROSS %d %s", iscs_weight(get_float(refs.gross_weight)), iscs_unit());
     iscs_label(615, 770, v, EFB_HIGHLIGHT);
     iscs_label(545, 675, "CG ENVELOPE: NO LIVE CG DATA", EFB_UNSELECTED);
     efb_rule(526, 652, 854, 652, EFB_UNSELECTED);
@@ -248,7 +259,7 @@ static void iscs_faults(void)
     efb_rule(175, 721, 850, 721, EFB_UNSELECTED);
     iscs_title(380, 694, "CUSTOM FAULT SELECTION");
     iscs_button(175, 653, 258, 677, "PREVIOUS", 73, 1);
-    snprintf(v, sizeof(v), "%d / 17  %s", selected_failure + 1, failure_names[selected_failure]);
+    snprintf(v, sizeof(v), "%d / %d  %s", selected_failure + 1, a380x_failure_count(), a380x_failure_name(selected_failure));
     iscs_label(274, 661, v, EFB_HIGHLIGHT);
     iscs_button(550, 653, 625, 677, "NEXT", 74, 1);
     iscs_button(641, 653, 745, 677, "APPLY NOW", 75, 1);
@@ -410,23 +421,23 @@ static void a380x_iscs_click(float x, float y)
     case 30: iscs_pax = (int)(853 * (x - 175) / 320); break;
     case 31: iscs_cargo = (int)(40000 * (x - 175) / 320); break;
     case 32: set_payload((float)(iscs_pax * 100 + iscs_cargo)); break;
-    case 33: iscs_fuel_target = (int)(MAX_FUEL_KG * (x - 175) / 320); break;
+    case 33: iscs_fuel_target = (int)(max_fuel_kg() * (x - 175) / 320); break;
     case 34: set_fuel((float)iscs_fuel_target); break;
-    case 35: set_fuel(MAX_FUEL_KG); break;
-    case 40: gpu_toggle(); break;
-    case 41: run_command("sim/ground_ops/pushback_straight"); break;
-    case 42: run_command("sim/ground_ops/pushback_stop"); break;
-    case 43: run_command("sim/ground_ops/jetway"); break;
-    case 44: run_command("sim/ground_ops/service_plane"); break;
+    case 35: set_fuel(max_fuel_kg()); break;
+    case 40: fp_ground_key(FP_KEY_GPU); break;
+    case 41: fp_ground_key(FP_KEY_PUSH); break;
+    case 42: fp_ground_key(FP_KEY_PUSH_STOP); break;
+    case 43: fp_ground_key(FP_KEY_JETWAY); break;
+    case 44: fp_ground_key(FP_KEY_SERVICES); break;
     case 45: toggle_all_doors(); break;
-    case 73: selected_failure = (selected_failure + 16) % 17; break;
-    case 74: selected_failure = (selected_failure + 1) % 17; break;
+    case 73: action_failures(0); break;
+    case 74: action_failures(1); break;
     case 75: action_failures(2); break;
     case 76: action_failures(3); break;
-    case 89: metric_units = !metric_units; break;
+    case 89: fp_set_metric(!metric_units); break;
     case 93: automatic_checklists = !automatic_checklists; break;
     case 94: battery_simulation = !battery_simulation; break;
-    case 95: brightness = 20 + (int)(80 * (x - 532) / 315); break;
+    case 95: fp_set_brightness(20 + (int)(80 * (x - 532) / 315)); break;
     default: break;
     }
     if (iscs_pax < 0) iscs_pax = 0;
@@ -434,5 +445,5 @@ static void a380x_iscs_click(float x, float y)
     if (iscs_cargo < 0) iscs_cargo = 0;
     if (iscs_cargo > 40000) iscs_cargo = 40000;
     if (iscs_fuel_target < 0) iscs_fuel_target = 0;
-    if (iscs_fuel_target > (int)MAX_FUEL_KG) iscs_fuel_target = (int)MAX_FUEL_KG;
+    if (iscs_fuel_target > (int)max_fuel_kg()) iscs_fuel_target = (int)max_fuel_kg();
 }

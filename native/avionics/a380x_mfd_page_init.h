@@ -48,6 +48,13 @@ void a380x_mfd_cpny_fpln_set_hooks(const A380XMfdCpnyFplnHooks *hooks); /* NULL 
  * fix of spec 03 section 3.5 uses the loaded plan for label, enable and menu) and runs it. */
 void a380x_mfd_cpny_fpln_button(MfdPageContext *ctx, MfdId id, MfdRect r, int plan);
 
+/* ---- CPNY WIND REQUEST (INIT and WIND pages) --------------------------------------------------
+ * The same protocol for the winds only: REQUEST -> RECEIVED CPNY WIND with INSERT* / CLEAR*. Not in FBW (its
+ * A380 button is disabled). Needs a FROM / TO; for ACTIVE not with a TMPY F-PLN nor from the descent on. With no
+ * hooks a click queues COM DATALINK NOT AVAIL. */
+void a380x_mfd_cpny_wind_set_hooks(const A380XMfdCpnyFplnHooks *hooks); /* NULL = none */
+void a380x_mfd_cpny_wind_button(MfdPageContext *ctx, MfdId id, MfdRect r, int plan);
+
 /* ---- Shared FMS field bindings ----------------------------------------------------------------
  * Numeric field bound to an FMS item: value, enteredByPilot (27/22 px), MANDATORY amber boxes,
  * DISABLED / INACTIVE / HIDDEN / CLEARABLE / TMPY from a380x_fms_field_flags(), the format from

@@ -120,7 +120,7 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | `ext_connected`, `ext_avail[4]`, `ext_pb_on[4]` | `elec_io.ext_connected`, `eln.st.ext_avail[]`, `elec.ext_on[]` | 0 |
 | `ext_contactor_closed[4]` | `a380x_eln_contactor(&eln.st, 990XG1..4)` (`a380x/xp12/elec/contactor/990XG1..`) - FBW `extPwrConnected` | 0 |
 | `drive_disc[4]`, `bus_tie_auto`, `ac_ess_feed_normal`, `comm_on[2]`, `galley_auto` | `elec.drive_disc[]`, `elec.normal[BUS_TIE / AC_ESS_FEED / COMM1/2 / GALLEY]` | 0 / 1 |
-| `rat_stow_ratio`, `rat_man_on`, `rat_fault` | `eln.st.rat_stow` (`a380x/xp12/elec/rat/stow_ratio`), `elec.rat_requested`, `eln.st.lamps.rat_fault` | 0 |
+| `rat_stow_ratio`, `rat_man_on`, `rat_fault` | `eln.st.rat_stow` (`a380x/xp12/elec/rat/stow_ratio`), `eln.st.rat_latched`, `eln.st.lamps.rat_fault` | 0 |
 | `tr_fault[4]` (TR 1, TR 2, TR ESS, TR APU), `stat_inv_fault` | failure inputs `a380x/xp12/elec/fail/tr1, tr2, tr_ess, tr_apu, stat_inv` | 0 |
 
 ### Engines, thrust levers, fire
@@ -195,7 +195,8 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | `antiskid_on`, `autobrake_active` | `center_right.antiskid_on`, `center_right.autobrake_active` | 1, 0 |
 | `autobrake_mode` (FBW 0 DISARM, 1 BTV, 2 LO, 3 L2, 4 L3, 5 HI, 6 RTO) | `center_right.autobrake_selected` / `rto_arm` | 0 |
 | `brakes_valid`, `autobrake_fault`, `norm_brake_fault`, `antiskid_fault` | `!center_right.autobrake_available`, `!normal_brakes_available`, `!antiskid_available` | 0 |
-| `brakes_hot`, `nw_steering_disc` | [none] | 0 |
+| `brakes_hot` | [none] | 0 |
+| `nw_steering_disc` (FBW `A32NX_HYD_NW_STRG_DISC_ECAM_MEMO`) | `a380x/xp12/pushback/nw_strg_disc`: the flyPad's pushback tug is attached | 0 |
 | `flaps_handle_index` (0, 1 = 1+F, 2, 3, 4 = FULL) | FLAPS module CSU handle index ([FLAPS_LEVER.md](FLAPS_LEVER.md)); without it `round(sim/cockpit2/controls/flap_handle_request_ratio * 4)` | 0 |
 | `flap_slat_valid`, `flap_angle_deg`, `slat_angle_deg` | FLAPS module FBW surface angles (from its FPPU drives); without it `sim/flightmodel2/controls/flap1_deploy_ratio * 33`, `slat1_deploy_ratio * 23` (converted internally to the A380 FPPU angles of `a380_systems/src/hydraulic/mod.rs:1735`) | 0 |
 | `flaps_conf_index` | FLAPS module FBW FlapsConf; without it -1 = derived from the angles (`fws_signals_flaps_conf_from_angles`) | -1 |
@@ -238,7 +239,7 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | `feed_pump_stby_valid`, `feed_pump_stby_on[4]` | [none] (STBY pumps are TEST-only lamps; invalid = follows the MAIN pump) | 0, 1 |
 | `feed_pump_main_fault[4]`, `feed_pump_stby_fault[4]` | `a380x/xp12/ovhd/fail/feed<n>_main`, `feed<n>_stby` (or `rel_fuepmp<i>`) | 0 |
 | `crossfeed_open[4]` | `sim/cockpit2/annunciators/crossfeed_on` for all four (single stock crossfeed) | 0 |
-| `refuel_panel_open`, `refuel_in_progress`, `defuel_in_progress` | [none] | 0 |
+| `refuel_panel_open`, `refuel_in_progress`, `defuel_in_progress` | `a380x_efb_refuelling()` of the flyPad's fuel page: 1 refuelling, -1 defuelling; the panel is open in both cases | 0 |
 | `hyd_valid`, `hyd_green_psi`, `hyd_yellow_psi` | `sim/cockpit2/hydraulics/indicators/hydraulic_pressure_1 / _2` (psi; pressurised switch 3700 / 2900 psi hysteresis inside) | 0 |
 | `eng_pump_pb_auto[4][2]` | [none] (ENG PMP pbs are TEST-only lamps) | 1 |
 | `eng_pump_section_low[4][2]` | adapter: `!(engine running && pump pb AUTO && system failure rel_hydpmp/rel_hydpmp2 not active)` | 0 |
@@ -246,7 +247,7 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | `green_rsv_level_low`, `yellow_rsv_level_low` | `sim/cockpit2/hydraulics/indicators/hydraulic_fluid_ratio_1 / _2 < 0.3` (port threshold) | 0 |
 | `seat_belts_on`, `no_mobile_on`, `strobe_off`, `beacon_on` | `sim/cockpit2/switches/fasten_seat_belts`, `no_smoking`, `!strobe_lights_on`, `beacon_on` | 0 |
 | `crew_oxy_off` | `!sim/cockpit2/oxygen/actuators/o2_valve_on` | 0 |
-| `emer_exit_light_off` | [none] | 0 |
+| `emer_exit_light_off` | `a380x/xp12/cockpit/emer_exit_lt == 0` (0 OFF, 1 ARM, 2 ON) | 0 |
 | `main_door_open[10]` (M1L, M1R, M2L ... M5R = FBW INTERACTIVE POINT 0..9) | `sim/flightmodel2/misc/door_open_ratio[0..9] > 0.01` | 0 |
 | `cargo_fwd_locked`, `cargo_aft_locked` | `door_open_ratio[17] / [18] <= 0.01` | 1 |
 | `xpdr_stby`, `xpdr_alt_reporting` | `sim/cockpit2/radios/actuators/transponder_mode == 1`; mode in {3, 5, 6, 7} (on ground: the MFD XPDR alt reporting request, default 1) | 0, 1 |
@@ -733,7 +734,7 @@ colour. Dictionary entries the port can derive:
 | 1000010 APPROACH | 1 SEAT BELTS |
 | 1000012 LANDING | 0 (false), 1 SEAT BELTS, 2 LDG GEAR, 3 GND SPLRs, 4 FLAPS (FULL, or 3 with CONF 3 landing) |
 | 1000013 PARKING | 1 ENGINES (all masters off), 3 FUEL PUMPs (all feed pumps and masters off) |
-| 1000014 SECURING THE AIRCRAFT | 0 OXYGEN (crew oxy off), 1 EMER EXIT LIGHT (no input, false) |
+| 1000014 SECURING THE AIRCRAFT | 0 OXYGEN (crew oxy off), 1 EMER EXIT LIGHT (switch at OFF) |
 | 1000005/6/7/8/9/11 | none sensed |
 
 ## Other outputs (`FwsSignalOutputs`)

@@ -14,7 +14,7 @@
  *   safety; FBW has no abort). Idle = running, N2 >= 50 % and N2 settled (|rate| < 0.1 percentage point/s for 1 sim second): X-Plane's idle N2
  *   depends on the flight model, so FBW's idle N3 table is not used. Each start logs simulated MASTER ON -> idle time.
  *   The starters are air turbines: they turn only with bleed air, from the APU (APU AVAIL, APU BLEED ON and native pneumatic air established)
- *   or from an engine already running (crossbleed). With APU bleed selected, the port queues starter requests
+ *   from the air starter unit of the flyPad's ground services or from an engine already running (crossbleed). With APU bleed selected, the port queues starter requests
  *   one at a time: the native duct could not sustain the measured paired start.
  *
  * The selector state is the cockpit-feedback selector a380x/xp12/eng_start/selector (0 CRANK, 1 NORM, 2 IGN
@@ -33,7 +33,7 @@
 #define ENGS_APU_N_READY 99.5f     /* XP's native APU delivers rated bleed around 100% N1 */
 #define ENGS_DUCT_PRESENT 0.05f    /* distinguish some actual native flow from an empty duct */
 enum { ENGS_CRANK, ENGS_NORM, ENGS_IGN_START };
-enum { ENGS_N2, ENGS_RUNNING, ENGS_MIXTURE, ENGS_IGNITER, ENGS_SIM_TIME, ENGS_PAUSED, ENGS_REPLAY, ENGS_APU_N1, ENGS_DUCT, ENGS_REFS };
+enum { ENGS_N2, ENGS_RUNNING, ENGS_MIXTURE, ENGS_IGNITER, ENGS_SIM_TIME, ENGS_PAUSED, ENGS_REPLAY, ENGS_APU_N1, ENGS_DUCT, ENGS_GROUND_AIR, ENGS_REFS };
 
 static struct {
     int initialized, selector_index, man_start_pb[4];
@@ -77,7 +77,8 @@ static int engs_init(void)
         "sim/cockpit2/engine/indicators/N2_percent", "sim/flightmodel/engine/ENGN_running",
         "sim/cockpit2/engine/actuators/mixture_ratio", "sim/cockpit2/engine/actuators/igniter_on",
         "sim/time/total_flight_time_sec", "sim/time/paused", "sim/time/is_in_replay",
-        "sim/cockpit2/electrical/APU_N1_percent", "sim/cockpit2/bleedair/indicators/bleed_available_center"};
+        "sim/cockpit2/electrical/APU_N1_percent", "sim/cockpit2/bleedair/indicators/bleed_available_center",
+        "sim/cockpit2/bleedair/actuators/gpu_bleed"};
     char name[64];
     memset(&engs, 0, sizeof(engs));
     for (int r = 0; r < ENGS_REFS; ++r) engs.refs[r] = XPLMFindDataRef(names[r]);
@@ -131,6 +132,7 @@ static void engs_update(void)
     if (apu_selected)
         for (int i = 0; i < 4; ++i)
             if (engs.starter_on[i]) { apu_starter = i; break; }
+    int ground_air = XPLMGetDatai(engs.refs[ENGS_GROUND_AIR]) != 0;      /* the flyPad's air starter unit is connected */
     int duct_ready = isfinite(duct) && duct >= ENGS_DUCT_PRESENT;
     unsigned engine_air = 0;
     for (int i = 0; i < 4; ++i)
@@ -139,7 +141,7 @@ static void engs_update(void)
         int master = isfinite(mixture[i]) && mixture[i] > 0.5f;
         int man = engs.man_start_pb[i] >= 0 && ovhd_in.pb[engs.man_start_pb[i]];
         int lit = (engine_air & (1u << i)) != 0;
-        int air = (apu_air && (duct_ready || engs.starter_on[i])) || (engine_air & ~(1u << i));
+        int air = ((apu_air || ground_air) && (duct_ready || engs.starter_on[i])) || (engine_air & ~(1u << i));
         int settled = dt > 0 && isfinite(engs.prev_n2[i]) && isfinite(n2[i]) &&
             fabsf(n2[i] - engs.prev_n2[i]) < ENGS_IDLE_RATE * dt;
         engs.prev_n2[i] = n2[i];

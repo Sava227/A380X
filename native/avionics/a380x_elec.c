@@ -240,12 +240,92 @@ static double bus_load_w(int bus)
     }
 }
 
+/* ---------------------------------------------------------------- ram air turbine (docs/RAT.md) */
+/* Speed the air gives the turbine: nothing below 25 kt, the governor holds it from 140 kt on (and lets it speed up a
+ * little more with the airspeed). */
+static double rat_target_rpm(double air_kt)
+{
+    const double full = 1.0 - A380X_ELN_RAT_DROOP;
+    double part;
+    if (!isfinite(air_kt) || air_kt <= A380X_ELN_RAT_STALL_KT) return 0.0;
+    if (air_kt < A380X_ELN_RAT_MIN_KT) part = full * (air_kt - A380X_ELN_RAT_STALL_KT) / (A380X_ELN_RAT_MIN_KT - A380X_ELN_RAT_STALL_KT);
+    else part = full + A380X_ELN_RAT_DROOP * fmin(1.0, (air_kt - A380X_ELN_RAT_MIN_KT) / 200.0);
+    return part * A380X_ELN_RAT_GOVERNED_RPM;
+}
+
+/* By itself only in flight: off the ground for 3 s, after main power (or a running engine) was there, with AC 1-4 lost
+ * (LMES) or all engines out (TEFO). So a cold and dark spawn, or switching everything off after a flight, never lets it
+ * out. RAT MAN ON lets it out anywhere, as long as the ESS hot bus lives. Only the ground panel takes it in again. */
+static void rat_update(A380XElnState *s, const A380XElnControls *c, const A380XElnInputs *in, int any_ac, double dt)
+{
+    int i, any_n2 = 0, flying, automatic;
+    double target, tau, k;
+    for (i = 0; i < 4; ++i) any_n2 |= in->eng_n2[i] > 50.0;
+    if (in->main_ac_other == 1) any_ac = 1;      /* FlyByWire's network still has main power */
+    if (any_ac) s->rat_main_seen = 1;
+    if (any_n2) s->rat_engines_seen = 1;
+    s->rat_air_s = in->on_ground ? 0.0 : s->rat_air_s + dt;
+    flying = in->sim_ready && s->rat_air_s >= A380X_ELN_RAT_AIR_S;
+    s->rat_lost_s = flying && s->rat_main_seen && !any_ac ? s->rat_lost_s + dt : 0.0;
+    s->rat_tefo_s = flying && s->rat_engines_seen && !any_n2 ? s->rat_tefo_s + dt : 0.0;
+    automatic = s->rat_lost_s >= A380X_ELN_RAT_LOST_S || s->rat_tefo_s >= A380X_ELN_RAT_TEFO_S;
+    s->rat_should_deploy = automatic || (c->rat_man_on && s->prev_hot_ess);
+    if (s->rat_should_deploy) { s->rat_latched = 1; s->rat_stowing = 0; }
+    else if (in->rat_stow && in->on_ground && s->rat_latched) { s->rat_latched = 0; s->rat_stowing = 1; }
+
+    if (s->rat_latched) s->rat_stow = fmin(1.0, s->rat_stow + A380X_ELN_RAT_DEPLOY_PER_S * dt);
+    else if (s->rat_stowing && s->rat_rpm < 1.0 && s->rat_rotor_deg == 0.0) {   /* stopped and in line with the leg */
+        s->rat_stow = fmax(0.0, s->rat_stow - A380X_ELN_RAT_STOW_PER_S * dt);
+        if (s->rat_stow <= 0.0) s->rat_stowing = 0;
+    }
+    target = s->rat_latched && s->rat_stow >= A380X_ELN_RAT_RELEASE ? rat_target_rpm(in->air_kt) : 0.0;
+    tau = target > s->rat_rpm ? fmin(4.0, A380X_ELN_RAT_MIN_KT / fmax(1.0, in->air_kt)) : s->rat_latched ? 2.0 : 0.5;
+    k = dt > 0.0 ? 1.0 - exp(-dt / tau) : 0.0;
+    s->rat_rpm += (target - s->rat_rpm) * k;
+    if (target <= 0.0 && s->rat_rpm < 1.0) s->rat_rpm = 0.0;
+    s->gcu_active = s->rat_latched && s->rat_stow >= 1.0;
+    s->emer_gen_supplying = s->gcu_active && !in->fail.rat &&
+        s->rat_rpm >= A380X_ELN_RAT_GOVERNED_RPM * (s->emer_gen_supplying ? A380X_ELN_RAT_SUPPLY_OFF : A380X_ELN_RAT_SUPPLY_ON);
+}
+
+void a380x_eln_rat_reset(A380XElnState *s)
+{
+    s->rat_stow = s->rat_rpm = s->rat_air_s = s->rat_lost_s = s->rat_tefo_s = 0.0;
+    s->rat_rotor_deg = s->rat_pitch_deg = s->rat_blur = 0.0;
+    s->rat_should_deploy = s->rat_latched = s->rat_stowing = s->gcu_active = s->emer_gen_supplying = 0;
+    s->rat_main_seen = s->rat_engines_seen = 0;
+    s->tefo = s->emer_config = 0;      /* the last flight's emergency ends with it */
+}
+
+void a380x_eln_rat_show(A380XElnState *s, double air_kt, double real_dt)
+{
+    const double limit = 50.0;       /* degrees between two pictures: two blades that turn faster seem to stand still or turn back */
+    double step;
+    if (!isfinite(real_dt) || real_dt <= 0.0) return;
+    if (real_dt > 0.25) real_dt = 0.25;
+    if (s->rat_stow < A380X_ELN_RAT_RELEASE && !s->rat_stowing) s->rat_rotor_deg = 0.0;
+    else if (s->rat_stowing && s->rat_rpm < 60.0) {               /* the ground panel turns it in line with the leg */
+        double left = fmod(180.0 - fmod(s->rat_rotor_deg, 180.0), 180.0);
+        s->rat_rpm = 0.0;
+        step = 45.0 * real_dt;
+        s->rat_rotor_deg = left <= step ? 0.0 : fmod(s->rat_rotor_deg + step, 360.0);
+    } else {
+        step = s->rat_rpm * 6.0 * real_dt;
+        s->rat_rotor_deg = fmod(s->rat_rotor_deg + limit * (1.0 - exp(-step / limit)), 360.0);
+    }
+    s->rat_blur = fmin(1.0, fmax(0.0, (s->rat_rpm - 200.0) / 1400.0));
+    step = fmin(1.0, fmax(0.0, (air_kt - A380X_ELN_RAT_MIN_KT) / 200.0)) * 30.0 * fmin(1.0, s->rat_rpm / 1000.0);
+    if (s->rat_stow < A380X_ELN_RAT_RELEASE || s->rat_stowing || !isfinite(step)) step = 0.0;   /* 0: the pitch it is stowed with */
+    s->rat_pitch_deg += (step - s->rat_pitch_deg) * (1.0 - exp(-real_dt / 0.6));
+    if (step == 0.0 && s->rat_pitch_deg < 0.05) s->rat_pitch_deg = 0.0;
+}
+
 static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380XElnInputs *in, double dt)
 {
     Net net, *n = &net;
     unsigned char powered_by[4];
     int i, j, gen_avail[4], ext_supply[4], ext_avail[4], apu_supply[2], apu_avail[2];
-    int any_ac, ac3, dc_ess, rat_deploy, elc, ess_lc, emer_cfg_ess, emer_evac;
+    int any_ac, ac3, dc_ess, rat_net, elc, ess_lc, emer_cfg_ess, emer_evac;
     int prev_6pc2 = s->dc_tie_6pc2, prev_980pc = s->dc_tie_980pc;
     const A380XElnFailures *f = &in->fail;
     float bat_pot[4];
@@ -258,6 +338,8 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
     if (f->dc_bus[0]) n->conductive[BUS(A380X_ELN_DC1)] = 0;
     if (f->dc_bus[1]) n->conductive[BUS(A380X_ELN_DC2)] = 0;
     if (f->dc_bus[2]) n->conductive[BUS(A380X_ELN_DC_ESS)] = 0;
+    if (f->ac_ess) n->conductive[BUS(A380X_ELN_AC_ESS)] = 0;
+    if (f->ac_emer) n->conductive[BUS(A380X_ELN_AC_EMER)] = 0;
     for (i = 0; i < 4; ++i) bat_pot[i] = (float)a380x_eln_battery_potential(s->bat_ah[i]);
 
     /* -- 1. main sources: VFGs (EGEN:75-137), APU generators, EXT ------------------- */
@@ -300,6 +382,7 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
     else if (in->ias_kt > 104.0) s->lsw3 = 1;
     else if (in->ias_kt < 100.0) s->lsw3 = 0;
     calc_ac_sources(gen_avail, ext_avail, apu_avail, s->in_flight_lsw1, powered_by);
+    if (in->main_ac_other == 2) for (i = 0; i < 4; ++i) powered_by[i] = PS_NONE;
     for (i = 0; i < 4; ++i) {
         int bus_number = i + 1, pb = powered_by[i];
         int not_self = !(pb == PS_GEN || pb == PS_EXT || pb == PS_NONE);
@@ -352,20 +435,10 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
     for (i = 0; i < 4; ++i) any_ac |= net_powered(n, BUS(A380X_ELN_AC1 + i));
 
     /* -- 2. emergency elec, RAT controller, GCU, RAT, emergency generator (EM:122-144) -- */
-    if (!any_ac && in->ias_kt > A380X_ELN_EMER_IAS_KT) s->emer_active_s += dt;
+    if (!any_ac && in->air_kt > A380X_ELN_EMER_IAS_KT) s->emer_active_s += dt;
     else s->emer_active_s = 0.0;
-    rat_deploy = in->sim_ready && ((s->prev_hot1 && s->emer_active_s > 0.0) ||
-                                   (s->prev_hot_ess && c->rat_man_on));
-    s->rat_should_deploy = rat_deploy;
-    if (rat_deploy) s->rat_latched = 1;
-    s->gcu_active = s->emer_active_s > 0.0 || (c->rat_man_on && !in->gear_compressed);
-    if (s->rat_latched) s->rat_stow = fmin(1.0, s->rat_stow + A380X_ELN_RAT_DEPLOY_PER_S * dt);
-    {
-        double target = s->rat_stow >= 1.0 ? A380X_ELN_RAT_GOVERNED_RPM * fmin(1.0, fmax(0.0, in->ias_kt) / 80.0) : 0.0;
-        double k = dt > 0.0 ? 1.0 - exp(-dt / A380X_ELN_RAT_SPOOL_TAU_S) : 0.0;
-        s->rat_rpm += (target - s->rat_rpm) * k;
-    }
-    s->emer_gen_supplying = s->gcu_active && s->rat_rpm * A380X_ELN_EMER_GEN_RATIO > 2000.0;
+    rat_update(s, c, in, any_ac, dt);
+    rat_net = s->rat_latched && !any_ac && !in->on_ground;   /* the batteries hold DC ESS whatever their pushbuttons say */
     s->emer_gen_v = s->emer_gen_supplying ? 115.0f : 0.0f;
     net_supply(n, N_EMER_GEN, A380X_ELN_SRC_EMER_GEN, s->emer_gen_v);
 
@@ -442,7 +515,7 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
     /* BAT 1 + ELC */
     for (i = 0; i < 4; ++i) n->conductive[N_BAT1 + i] = (unsigned char)!f->bat[i];
     net_supply(n, N_BAT1 + A380X_ELN_BAT1, A380X_ELN_SRC_BAT1, bat_pot[A380X_ELN_BAT1]);
-    elc = (c->bat_auto[A380X_ELN_BAT1] && c->bat_auto[A380X_ELN_BAT_ESS] && !s->bcru[0].soc_low && !any_ac) || rat_deploy;
+    elc = (c->bat_auto[A380X_ELN_BAT1] && c->bat_auto[A380X_ELN_BAT_ESS] && !s->bcru[0].soc_low && !any_ac) || rat_net;
     elc = elc && !f->bat[A380X_ELN_BAT1];
     bcru_state(&s->bcru[0], c->bat_auto[A380X_ELN_BAT1], elc);
     k_set(s, n, A380X_ELN_K_990PB1, s->bcru[0].state == BCRU_CLOSED && !f->bat[A380X_ELN_BAT1]);
@@ -460,8 +533,8 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
     net_flow(n, BUS(A380X_ELN_HOT2), N_BAT1 + A380X_ELN_BAT2);
     net_flow(n, KN(A380X_ELN_K_990PB2), BUS(A380X_ELN_DC2));
     /* ESS BAT */
-    ess_lc = (c->bat_auto[A380X_ELN_BAT1] && c->bat_auto[A380X_ELN_BAT_ESS] && !s->bcru[2].soc_low && !any_ac) || rat_deploy;
-    emer_cfg_ess = (!net_powered(n, BUS(A380X_ELN_DC1)) && s->emer_active_s > 0.0) || rat_deploy;
+    ess_lc = (c->bat_auto[A380X_ELN_BAT1] && c->bat_auto[A380X_ELN_BAT_ESS] && !s->bcru[2].soc_low && !any_ac) || rat_net;
+    emer_cfg_ess = (!net_powered(n, BUS(A380X_ELN_DC1)) && s->emer_active_s > 0.0) || rat_net;
     net_supply(n, N_BAT1 + A380X_ELN_BAT_ESS, A380X_ELN_SRC_BAT_ESS, bat_pot[A380X_ELN_BAT_ESS]);
     bcru_state(&s->bcru[2], c->bat_auto[A380X_ELN_BAT_ESS], emer_cfg_ess);
     k_set(s, n, A380X_ELN_K_6PB3, (s->bcru[2].state == BCRU_CLOSED || ess_lc) && !f->bat[A380X_ELN_BAT_ESS]);
@@ -492,7 +565,7 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
         net_supply(n, N_SI_OUT, A380X_ELN_SRC_STAT_INV, 115.0f);
     }
     k_set(s, n, A380X_ELN_K_970PN2, net_powered(n, BUS(A380X_ELN_DC2)));
-    k_set(s, n, A380X_ELN_K_14PH, s->tefo);
+    k_set(s, n, A380X_ELN_K_14PH, s->tefo || (s->emer_config && !net_powered(n, BUS(A380X_ELN_DC2))));
     net_flow(n, BUS(A380X_ELN_DC2), KN(A380X_ELN_K_970PN2));
     net_flow(n, BUS(A380X_ELN_DC_ESS), KN(A380X_ELN_K_14PH));
     net_flow(n, KN(A380X_ELN_K_970PN2), BUS(A380X_ELN_DC_EHA));
@@ -533,8 +606,10 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
         int any_n2 = 0;
         for (i = 0; i < 4; ++i) any_n2 |= in->eng_n2[i] > 50.0;
         if ((!any_n2 || (!dc_ess && !net_powered(n, BUS(A380X_ELN_DC2)))) && s->flt_condition) s->tefo = 1;
+        else if (any_n2 && any_ac) s->tefo = 0;              /* an engine is back and supplies */
     }
-    if (net_powered(n, BUS(A380X_ELN_HOT_ESS)) && rat_deploy) s->emer_config = 1;
+    if (rat_net) s->emer_config = 1;
+    else if (any_ac || !dc_ess) s->emer_config = 0;          /* main power is back, or the aircraft was switched off */
 
     /* -- 8. 108PH sub-bus (DC:333-355) ----------------------------------------------- */
     s->sply2_timer = any_ac ? 0.0 : s->sply2_timer + dt;
@@ -706,10 +781,11 @@ void a380x_eln_settle(A380XElnState *s, const A380XElnControls *c, const A380XEl
     double charge[4];
     int i;
     memcpy(charge, s->bat_ah, sizeof(charge));
-    settle.paused = 0; settle.dt = 0.25;
+    settle.paused = 0; settle.dt = 0.25; settle.sim_ready = 0;
     for (i = 0; i < 4; ++i) s->vfg_stable_s[i] = A380X_ELN_VFG_STABLE_S;
     for (i = 0; i < 48; ++i) a380x_eln_step(s, c, &settle);   /* 12 s: BCRU, 108PH and ties settle */
     memcpy(s->bat_ah, charge, sizeof(charge));
+    s->rat_air_s = 0.0;
     for (i = 0; i < 4; ++i) s->bat_v[i] = (float)fmax(s->bat_v[i], a380x_eln_battery_potential(charge[i]));
 }
 
@@ -750,7 +826,10 @@ void a380x_eln_du_step(A380XElnDu *du, int powered, float brightness, int failed
     case A380X_ELN_DU_BOOT:
         if (!live) { du->state = A380X_ELN_DU_OFF; du->timer = 0.0; break; }
         du->timer -= dt;
-        if (du->timer <= 0.0) { du->state = A380X_ELN_DU_SELFTEST; du->timer = selftest_s; }
+        if (du->timer <= 0.0) {   /* no self-test time: straight to the page, without a frame of the test picture */
+            du->state = selftest_s > 0.0 ? A380X_ELN_DU_SELFTEST : A380X_ELN_DU_ON;
+            du->timer = selftest_s;
+        }
         break;
     case A380X_ELN_DU_SELFTEST:
         if (!live) { du->state = A380X_ELN_DU_OFF; du->timer = 0.0; break; }

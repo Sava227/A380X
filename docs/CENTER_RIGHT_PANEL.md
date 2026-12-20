@@ -118,6 +118,9 @@ and warning names remain unchanged.
 The center-right command suffixes are `gear_toggle`, `autobrake_up`,
 `autobrake_down`, `rto_toggle`, `antiskid_toggle` and `accus_reinflate`.
 
+RTO ARM had only the 1 mm frame of its key as click area and ACCUS REINFLATE none; both have a click face since 20 Dec 2026
+(`tools/cockpit_panel_fixes.py`). The AUTO BRK selector's area was right.
+
 ## Verification
 
 The existing textured cockpit export carries source-driven motion for the

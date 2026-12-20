@@ -8,6 +8,11 @@
 static int xpkit_draw_sd(void) {return 0;}
 /* The native FWS is absent in this test: the SD keeps its own ECP handling. */
 static int fwsa_available(void) { return 0; }
+static int fwsa_clr_pending(void) { return 0; }
+static int fwsa_fail_page(void) { return -1; }
+static int fwsa_status_requested(void) { return 0; }
+static int fwsa_status_normal(void) { return 1; }
+static int fwsa_auto_page(void) { return -1; }
 #include "a380x_sd_adapter.inc"
 
 static float raw[32];
@@ -162,7 +167,8 @@ int main(int argc,char **argv)
     run_command(SDA_PREFIX "recall",xplm_CommandBegin);sda_filter_ewd(&filtered,&engines);CHECK(filtered.warning_count==1);
     run_command(SDA_PREFIX "clear_left",xplm_CommandBegin);sda_filter_ewd(&filtered,&engines);CHECK(filtered.warning_count==0);
     run_command(SDA_PREFIX "engine",xplm_CommandBegin);sda_update(.01f,1,&engines);CHECK(!sda.checklist&&!sda.abnormal);
-    for(int i=0;i<SDA_COMMANDS;++i){int previous=sda.action_count;sda_command(NULL,xplm_CommandBegin,(void*)(intptr_t)i);CHECK(sda.action_count==previous+1);sda_command(NULL,xplm_CommandEnd,(void*)(intptr_t)i);}
+    for(int i=0;i<SDA_COMMANDS;++i){int previous=sda.action_count;int passed=sda_command(NULL,xplm_CommandBegin,(void*)(intptr_t)i);CHECK(sda.action_count==previous+1);passed&=sda_command(NULL,xplm_CommandContinue,(void*)(intptr_t)i);passed&=sda_command(NULL,xplm_CommandEnd,(void*)(intptr_t)i);
+        CHECK(passed);}   /* X-Plane stops at a handler that returns 0: the FWS behind this one would never see CLR, RCL, C/L ... */
     mfda_av.set_popup_visible(sda.device,0);
     for(int i=0;i<20;++i)run_command(SDA_PREFIX "ewd_brightness_down",xplm_CommandBegin);
     CHECK(sda.ewd_brightness==0);

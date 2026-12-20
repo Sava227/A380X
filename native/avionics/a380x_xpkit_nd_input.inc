@@ -155,6 +155,14 @@ static float xpkit_nd_brightness(float rheo,float ambient,float bus,void *refcon
     int lit=xpkit_nd_on(d) || (plugin_enabled && a380x_power_du_lit(xpkit_nd_du(d),0));
     return lit?du_channels[d->side*DU_CHANNELS_PER_SIDE+DU_ND].level:0;
 }
+/* The airport map's zoom step is part of FlyByWire's EFIS panel (EFIS_x_OANS_RANGE): while the flyPad syncs the two
+ * panels, a new step applies to both NDs. */
+static void xpkit_nd_set_zoom(XpKitNd *d,int zoom) {
+    zoom=zoom<0?0:zoom>XPKIT_ND_ZOOM_MAX?XPKIT_ND_ZOOM_MAX:zoom;
+    if(zoom==d->zoom)return;
+    d->zoom=zoom;
+    if(efis_flypad.sync)xpkit_nd[!d->side].zoom=zoom;
+}
 static int xpkit_nd_command(XPLMCommandRef cmd,XPLMCommandPhase phase,void *refcon) {
     XpKitNd *d=refcon;
     if(phase!=xplm_CommandBegin||!plugin_enabled)return 1;
@@ -166,8 +174,8 @@ static int xpkit_nd_command(XPLMCommandRef cmd,XPLMCommandPhase phase,void *refc
         }
         else if(a==1&&xpkit_nd_input_on(d))xpkit_nd_event(d,5,d->x,d->y,0);
         else if(a==2&&xpkit_nd_input_on(d))xpkit_nd_event(d,6,d->x,d->y,0);
-        else if(a==3&&d->zoom>0)--d->zoom;
-        else if(a==4&&d->zoom<XPKIT_ND_ZOOM_MAX)++d->zoom;
+        else if(a==3)xpkit_nd_set_zoom(d,d->zoom-1);
+        else if(a==4)xpkit_nd_set_zoom(d,d->zoom+1);
     }
     return 1;
 }
@@ -218,7 +226,7 @@ static void xpkit_nd_poll(void) {
     for(int s=0;s<2;++s) {
         XpKitNd *d=&xpkit_nd[s];int x,y;
         xpkit_health[11+s]=d->device&&mfda_av.loaded&&mfda_av.is_bound(d->device);
-        if(xpkit_shared) {int delta=atomic_exchange(&xpkit_shared->zoom_delta[s],0);d->zoom=d->zoom+delta<0?0:d->zoom+delta>XPKIT_ND_ZOOM_MAX?XPKIT_ND_ZOOM_MAX:d->zoom+delta;}
+        if(xpkit_shared)xpkit_nd_set_zoom(d,d->zoom+atomic_exchange(&xpkit_shared->zoom_delta[s],0));
         if(d->device&&mfda_av.loaded&&xpkit_nd_input_on(d)&&mfda_av.cursor_over(d->device,&x,&y)) {
             x=xpkit_nd_logical(x);y=xpkit_nd_logical(y);
             if(!d->inside||d->x!=x||d->y!=1023-y)xpkit_nd_event(d,0,x,1023-y,0);

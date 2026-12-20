@@ -27,7 +27,7 @@ See [the renderer integration](../native/avionics/xp-kit-mfd/README.md).
 | `a380x_mfd*.c`, `a380x_mfd_page_*.c`, `a380x_mfd_pages.c` | display list, widgets, frame, all pages, registration |
 | `a380x_mfd_render.inc` | OpenGL executor of the display list (font atlas `a380x_mfd_font.h`) |
 | `a380x_mfd_adapter.inc` | devices, draw-on-demand, touch/drag/wheel/hover, brightness, popups, KCCU, keyboard |
-| `a380x_fms_adapter.inc` | navdata + flight plans, FMS inputs, FMS outputs to FWS/PFD/EWD/guidance, `a380x/xp12/fms/*` |
+| `a380x_fms_adapter.inc` | navdata + flight plans, FMS inputs, FMS outputs to FWS/PFD/EWD/guidance, `a380x/xp12/fms/*`, airports and settings of the flyPad |
 | `a380x_mfd_systems_host.inc` | SURV states and transponder law, FCU/EFIS BKUP, POSITION (EPU/RNP, navaid tuner), D-ATIS |
 
 Frame order in the single flight loop: ADIRS → FMS update (previous-frame guidance) → FWS phase
@@ -137,6 +137,8 @@ was observed. The user's cockpit screenshot places the yellow cursor inside
 ACTIVE, consistent with the hover coordinates. This does not establish the
 actual press/release coordinates: the hover diagnostic can change after a tap.
 
+(Since 20 Dec 2026 these traces are written only when X-Plane is started with the environment variable `A380X_MFD_TRACE`.)
+
 The `-e` staging build retains `last_down_x/y`, `last_up_x/y`, `press_target`,
 `click_target`, `click_count` and `menu_open_count` per seat as read-only datarefs.
 Short `A380X MFD input` / `resolve` log traces record raw SDK coordinates and
@@ -186,7 +188,14 @@ Added from the A380 FCOM DSC-22-FMS chapter (not in the pinned FBW MFD); each ha
   `TIME MARKER REACHED`, optional chime).
 - **Predictions**: speed schedule, ISA TAS, winds, weight-scaled fuel flow; destination TRIP / EFOB / ETA
   now fed to the FMS. Port fuel model, not the FBW performance database.
-- **WIND** page (HISTORY / CLB / CRZ / DES / ALTN), draft winds, cruise propagation, SAT; used by the predictions.
+- **WIND** page (`fms/*/wind`, tabs HISTORY / CLB / CRZ / DES + ALTN; `wind_page` in `a380x_mfd_page_fpln_rev.c`): header
+  ACTIVE > WIND, the WIND buttons of INIT and SEC INDEX, the F-PLN revision WIND and the T.WIND column (`/clb`, `/crz`, `/des`
+  open the tab at the waypoint). Entries are a draft until INSERT WIND (one draft at a time, rows kept by waypoint ident,
+  closed while a TMPY exists). Cruise winds propagate to the next waypoints, before the first entry back to the previous
+  ones; climb / descent winds start at zero at the airport elevation, up to 400 ft above it an entry is GND. The
+  predictions read the inserted winds at 2 Hz (`a380x_fpln_wind_forecast`: else the INIT TRIP WIND, corrected by the measured
+  wind); the ALTN wind and the SAT are shown and printed only. HISTORY (the last descent) is kept in
+  `Output/preferences/A380X-XP12_history_wind.prf`.
 - **RTA** (VERT REV RTA panel): RTA SPD (cruise Mach on the predicted ETA), time error, `TIME ERROR AT`, `RTA DELETED`.
 - **ALTERNATE / CLOSEST AIRPORTS / EQUI-TIME POINT** pages (F-PLN INFO).
 - **OPTIMUM STEP POINT** (STEP ALTs panel), LRC Mach from weight.
@@ -196,5 +205,25 @@ Added from the A380 FCOM DSC-22-FMS chapter (not in the pinned FBW MFD); each ha
 - **POSITION GNSS / REPORT**, FUEL PLANNING, ALTN time, more FCOM messages, **DATA/PRINTER** (text files in
   `Output/A380X-XP12_FMS_<report>.txt`).
 
-Not done: company datalink (CPNY F-PLN / WIND / T.O requests need an AOC source), EOSID strategy (no EOSIDs
+CPNY F-PLN and CPNY WIND requests use SimBrief (docs/SIMBRIEF.md). Not done: EOSID strategy (no EOSIDs
 in X-Plane navdata), POSITION UPDATE (the simulated navigation is always GPS primary).
+
+## The flyPad and the FMS
+
+Tests: `test_fms_adapter.c` (mocked SDK, own navigation data; with an X-Plane root also large airports of the real data),
+`test_fms_core.c` (messages), `test_fmgc_guidance.c` (T/D).
+
+- **Settings**: thrust reduction, acceleration and engine-out acceleration heights and the units are the flyPad's
+  (Settings, Aircraft Options / Pin Programs). The FMS reads them at start and whenever one was saved. A height is the
+  default of departures entered afterwards; one outside its range counts as 1500 ft. Values typed on PERF stay.
+- **Airports** of the Performance pages: `a380x_fms_airport_text()` writes name, position, elevation, variation and
+  runways as JSON from the navigation database that the MFD uses. A strip needs the threshold positions of both ends.
+  Lengths and elevations are in metres; `xp-kit-flypad/patches/performance.mjs` corrects the page that took them for feet.
+- **T/D**: `a380x/xp12/fms/tod_dist_nm` is measured from the aircraft and goes negative behind the T/D, as long as the
+  descent path exists; the flyPad's pause before the T/D uses it.
+- **Step climbs** (`fmsa_step_...`): in cruise, 20 NM before the next step of the STEP ALTs panel that ends at least 50 NM
+  before the T/D (FlyByWire's rule), the MFD says STEP AHEAD. With the flyPad's Automatic Step Climb on and managed flight (NAV; not V/S, FPA, OP CLB
+  or OP DES) the FMS also turns the FCU altitude to it, by the FCU's own commands so that A380XAFS takes it over, and pushes
+  the knob. A level the pilot flies past, and an engine failure, delete the steps concerned (`a380x_fpln_drop_cruise_steps`).
+- **Messages** named in FlyByWire's loading guide: INITIALIZE ZFW / ZFWCG (engine start without FUEL&LOAD) and
+  CHECK WEIGHT (gross weight more than 7 t off ZFW + FOB in flight).

@@ -247,6 +247,10 @@ static void guidance_all_off(A380XGuidanceState *s,const A380XGuidanceInputs *i)
 #include "a380x_guidance_managed.inc"
 #include "a380x_autoland.inc"
 
+void a380x_guidance_external_capability(A380XGuidanceState *s,const A380XGuidanceInputs *i,double dt) {
+    if (s && i) landing_capability(s,i,dt);
+}
+
 void a380x_guidance_init(A380XGuidanceState *s,const A380XGuidanceInputs *i) {
     memset(s,0,sizeof(*s));
     s->selected_speed_knots=250; s->selected_mach=.78; s->selected_altitude_ft=10000;

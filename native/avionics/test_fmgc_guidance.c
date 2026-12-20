@@ -667,14 +667,10 @@ static void test_capture(void)
     CHECK(!g.out.nav_capture);
 }
 
-/* Descent profile: idle path from the approach, constraints, speed-limit deceleration, T/D. */
-static void test_profile(void)
+/* Cruise to a runway at longitude 2.86 with a STAR and a 3 deg approach */
+static void descent_plan(void)
 {
-    A380XFmgc g; A380XFmgcInputs in;
-    Ac a = {0.0, 0.0, 90.0, 450.0, 0, 30000, 0};
     A380XFplnLeg *l;
-    double gr = a380x_fmgc_idle_gradient_ft_nm(15000, 10000), gr_lo = a380x_fmgc_idle_gradient_ft_nm(5000, 10000);
-    int k;
     plan_begin();
     add(A380X_LEG_IF, "ORG", 0.0, -1.0);
     add(A380X_LEG_TF, "CRZ", 0.0, 0.5);
@@ -689,6 +685,16 @@ static void test_profile(void)
     l->flags |= A380X_LEGF_DESTINATION; l->wp_desc = A380X_WPDESC_RUNWAY;
     l->alt_db.desc = '@'; l->alt_db.alt1_ft = 50;
     plan_end(1);
+}
+
+/* Descent profile: idle path from the approach, constraints, speed-limit deceleration, T/D. */
+static void test_profile(void)
+{
+    A380XFmgc g; A380XFmgcInputs in;
+    Ac a = {0.0, 0.0, 90.0, 450.0, 0, 30000, 0};
+    double gr = a380x_fmgc_idle_gradient_ft_nm(15000, 10000), gr_lo = a380x_fmgc_idle_gradient_ft_nm(5000, 10000);
+    int k;
+    descent_plan();
     a380x_fmgc_init(&g);
     inputs(&in, &a, 1);
     a380x_fmgc_update(&g, fp, &in, 0.5);
@@ -726,6 +732,101 @@ static void test_profile(void)
         if (getenv("FMGC_DEBUG")) printf("    limit: valid %d spd %.1f mach %d d2d %.2f lim %.2f\n", g.out.speed_valid, g.out.speed_kt, g.out.speed_is_mach, g.out.dist_to_dest_nm, g.out.speed_limit_dist_nm);
         CHECK(g.out.speed_valid && fabs(g.out.speed_kt - 250.0) < 1e-6 && !g.out.speed_is_mach);
     }
+}
+
+/* One guidance cycle at longitude lon of descent_plan() and the predictions from there. */
+static double tod_ahead(A380XFmgc *g, double lon, double alt, int phase, double crz, A380XFplnPredFeed *feed, A380XFplnWptPred *legs)
+{
+    A380XFmgcInputs in;
+    Ac a = {0.0, lon, 90.0, 450.0, 0, alt, phase == 4 ? -2000 : 0};
+    int k = 1;
+    while (k + 1 < R->count && R->el[k].fix.lon <= lon) ++k;
+    fp->plan[A380X_PLAN_ACTIVE].active_leg_index = k;
+    if (phase == 2) { a.gs = 300; a.vs = 2000; }
+    inputs(&in, &a, 1);
+    in.phase = phase; in.cruise_alt_ft = crz; in.vapp_kt = 140;
+    in.pred_gw_kg = 400000; in.pred_fob_kg = 20000; in.trip_wind_kt = NAN;
+    a380x_fmgc_update(g, fp, &in, 0.0);
+    a380x_fmgc_predictions(g, fp, &in, feed, legs);
+    return g->out.dist_to_dest_nm - g->out.tod_dist_nm;
+}
+
+/* The distance to the T/D is the aircraft's own: it becomes negative when the T/D is passed, in CRUISE and in DESCENT,
+ * and the predictions go on down the descent path from there. */
+static void test_tod(void)
+{
+    static A380XFplnWptPred legs[A380X_FPLN_MAX_ELEMENTS];
+    A380XFmgc g; A380XFplnPredFeed feed;
+    A380XFplnLeg *l;
+    double tod, lon, left, prev_left, prev_s, prev_efob, alt;
+    int k, down = 0;
+    descent_plan();
+    a380x_fmgc_init(&g);
+    prev_left = tod_ahead(&g, -0.5, 30000, 3, 30000, &feed, legs);
+    tod = g.out.tod_dist_nm;
+    prev_s = feed.dest_seconds; prev_efob = feed.dest_efob_kg;
+    CHECK(prev_left > 60.0 && g.out.before_tod);
+    for (lon = -0.4; lon < 2.75; lon += 0.1) {
+        left = tod_ahead(&g, lon, 30000, 3, 30000, &feed, legs);
+        if (left < 0.0) {   /* on the path in DESCENT */
+            down = 1;
+            CHECK(!g.out.before_tod && g.out.path_alt_ft < 30000.0);
+            left = tod_ahead(&g, lon, g.out.path_alt_ft, 4, 30000, &feed, legs);
+        }
+        CHECK(fabs(g.out.tod_dist_nm - tod) < (lon < 2.45 ? 0.1 : 6.0));   /* the T/D stays where it was (estimated in the approach) */
+        CHECK(left < prev_left);
+        CHECK(feed.dest_seconds < prev_s && prev_s - feed.dest_seconds < 120.0);
+        CHECK(fabs(feed.dest_efob_kg - prev_efob) < 400.0);
+        alt = left > 0.0 ? 30000.0 : g.out.path_alt_ft;
+        for (k = fp->plan[A380X_PLAN_ACTIVE].active_leg_index; k < R->count; ++k) {
+            CHECK(legs[k].altitude_ft <= alt + 1.0);                    /* never up again */
+            alt = legs[k].altitude_ft;
+        }
+        CHECK(fabs(alt - 50.0) < 1.0);
+        prev_left = left; prev_s = feed.dest_seconds; prev_efob = feed.dest_efob_kg;
+    }
+    CHECK(down && prev_left < -80.0);
+    /* late descent: still in CRUISE at the cruise level */
+    left = tod_ahead(&g, 1.4, 30000, 3, 30000, &feed, legs);
+    CHECK(left < 0.0 && left > -60.0 && !g.out.before_tod && fabs(g.out.tod_dist_nm - tod) < 1.0);
+    CHECK(legs[2].altitude_ft <= 15000.0 && fabs(legs[3].altitude_ft - 6000.0) < 1.0 && fabs(legs[5].altitude_ft - 50.0) < 1.0);
+    /* early descent: the T/D is still ahead */
+    left = tod_ahead(&g, 0.2, 25000, 4, 30000, &feed, legs);
+    CHECK(left > 20.0 && fabs(g.out.tod_dist_nm - tod) < 0.1);
+    CHECK(legs[1].altitude_ft <= 25000.0);                              /* no climb back to the cruise level */
+    /* a climb that meets the descent path below the cruise level has no T/D */
+    left = tod_ahead(&g, 1.0, 5000, 2, 40000, &feed, legs);
+    CHECK(isnan(left) && isnan(g.out.tod_dist_nm) && !g.out.before_tod);
+    CHECK(legs[2].altitude_ft <= 15000.0 && fabs(legs[5].altitude_ft - 50.0) < 1.0);
+    /* with a reachable one it is known from the gate on */
+    left = tod_ahead(&g, -1.0, 0, 0, 30000, &feed, legs);
+    CHECK(left > 60.0 && fabs(g.out.tod_dist_nm - tod) < 0.1);
+    /* a constraint below the cruise level far out: the descent begins before it */
+    descent_plan();
+    l = &R->el[1]; l->segment = A380X_SEG_STAR; l->cstr_type = A380X_CSTR_DES; l->alt_db.desc = '-'; l->alt_db.alt1_ft = 25000;
+    l->fix.lon = 0.0; plan_end(1);
+    a380x_fmgc_init(&g);
+    left = tod_ahead(&g, -0.9, 30000, 3, 30000, &feed, legs);
+    CHECK(left > 0.0 && left < 54.0 && g.out.tod_dist_nm > 2.8 * 60.0);
+    CHECK(legs[1].altitude_ft <= 25000.0 && legs[2].altitude_ft <= legs[1].altitude_ft);
+    left = tod_ahead(&g, -0.05, 25500, 4, 30000, &feed, legs);
+    CHECK(left < 0.0 && g.out.tod_dist_nm > 2.8 * 60.0 && legs[1].altitude_ft <= 25000.0);
+    /* a discontinuity in the descent: the waypoint before it keeps its altitude on the path */
+    descent_plan();
+    memmove(&R->el[5], &R->el[4], 2 * sizeof R->el[0]);
+    memset(&R->el[4], 0, sizeof R->el[0]);
+    R->el[4].flags = A380X_LEGF_DISCONTINUITY;
+    R->count++;
+    plan_end(1);
+    a380x_fmgc_init(&g);
+    left = tod_ahead(&g, 0.0, 30000, 3, 30000, &feed, legs);
+    CHECK(left > 60.0 && fabs(legs[3].altitude_ft - 6000.0) < 1.0);
+    /* no plan, no T/D */
+    plan_begin();
+    plan_end(-1);
+    a380x_fmgc_init(&g);
+    { A380XFmgcInputs in; Ac a = {0.0, 0.0, 90.0, 450.0, 0, 30000, 0}; inputs(&in, &a, 1); a380x_fmgc_update(&g, fp, &in, 0.0); }
+    CHECK(!g.out.vnav_valid && isnan(g.out.tod_dist_nm));
 }
 
 static void test_managed_altitude_and_speed(void)
@@ -799,6 +900,69 @@ static void test_predictions(void)
         a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
         CHECK(feed.dest_seconds > t0 * 1.05);
     }
+}
+
+static double path_at(const A380XFplnPathPoint *p, int n, double dist)
+{
+    int k;
+    for (k = 1; k < n; ++k) if (dist <= p[k].dist_nm)
+        return p[k - 1].alt_ft + (p[k].alt_ft - p[k - 1].alt_ft) * (dist - p[k - 1].dist_nm) / (p[k].dist_nm - p[k - 1].dist_nm);
+    return NAN;
+}
+
+/* The vertical path of the vertical display: the climb stays below the climb constraints ahead and levels off where the
+ * pseudo waypoints say, the T/D lies on it, it passes the predicted altitudes of the waypoints; and the path in the
+ * present mode, to the FCU altitude. */
+static void test_vertical_path(void)
+{
+    A380XFmgc g; A380XFmgcInputs in; Ac a = {0.0, 0.0, 90.0, 300.0, 0, 4000, 2500};
+    static A380XFplnPredFeed feed; static A380XFplnWptPred legs[A380X_FPLN_MAX_ELEMENTS];
+    const A380XFmgcNdPwp *w;
+    A380XFplnLeg *l;
+    int k;
+    plan_begin();
+    add(A380X_LEG_IF, "ORG", 0.0, -0.2);
+    l = add(A380X_LEG_TF, "AAA", 0.0, 0.5); l->cstr_type = A380X_CSTR_CLB; l->alt_db.desc = '+'; l->alt_db.alt1_ft = 6000;
+    l = add(A380X_LEG_TF, "BBB", 0.0, 1.5); l->cstr_type = A380X_CSTR_CLB; l->alt_db.desc = '-'; l->alt_db.alt1_ft = 12000;
+    add(A380X_LEG_TF, "CCC", 0.0, 2.2);
+    add(A380X_LEG_TF, "DDD", 0.0, 8.0);
+    l = add(A380X_LEG_TF, "RW09", 0.0, 10.0); l->flags |= A380X_LEGF_DESTINATION; l->wp_desc = A380X_WPDESC_RUNWAY;
+    l->segment = A380X_SEG_APPROACH; l->cstr_type = A380X_CSTR_DES;
+    plan_end(1);
+    a380x_fmgc_init(&g);
+    inputs(&in, &a, 1); in.phase = 2; in.fg_vertical_mode = A380X_FMGC_VM_CLB; in.fcu_alt_ft = 20000;
+    a380x_fmgc_update(&g, fp, &in, 0.1);
+    a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(legs[1].altitude_ft >= 6000 && legs[1].altitude_ft <= 12000 && legs[1].alt_cstr_met && legs[2].altitude_ft == 12000 && legs[2].alt_cstr_met);
+    CHECK(legs[3].altitude_ft > 20000 && legs[3].altitude_ft < 30000);          /* the climb goes on behind BBB */
+    CHECK(feed.vpath_count > 6 && feed.vpath[0].dist_nm == 0 && feed.vpath[0].alt_ft == 4000);
+    for (k = 1; k < feed.vpath_count; ++k) CHECK(feed.vpath[k].dist_nm > feed.vpath[k - 1].dist_nm);
+    for (k = 1; k <= 5; ++k) CHECK(fabs(path_at(feed.vpath, feed.vpath_count, legs[k].dist_from_aircraft_nm) - legs[k].altitude_ft) < 2.0);
+    w = find_pwp(&g.out, "LEVEL", A380X_PWP_CLIMB_LEVEL_OFF);
+    CHECK(w && fabs(path_at(feed.vpath, feed.vpath_count, w->dist_ahead_nm) - 12000) < 20 && path_at(feed.vpath, feed.vpath_count, w->dist_ahead_nm - 2) < 11500);
+    CHECK(fabs(path_at(feed.vpath, feed.vpath_count, 300) - 30000) < 1 && feed.vpath[feed.vpath_count - 1].alt_ft < 100);
+    {   /* the T/D: level before it, down behind it */
+        double td = g.out.dist_to_dest_nm - g.out.tod_dist_nm;
+        CHECK(td > 100 && fabs(path_at(feed.vpath, feed.vpath_count, td) - 30000) < 30 && path_at(feed.vpath, feed.vpath_count, td + 10) < 28500);
+    }
+    /* CLB to FL200: the same path up to there */
+    CHECK(feed.tactical_count > 3 && feed.tactical[feed.tactical_count - 1].alt_ft == 20000 && feed.tactical[2].alt_ft == feed.vpath[2].alt_ft);
+    CHECK(fabs(path_at(feed.vpath, feed.vpath_count, feed.tactical[feed.tactical_count - 1].dist_nm) - 20000) < 2);
+    /* OP CLB: straight through the constraint */
+    in.fg_vertical_mode = A380X_FMGC_VM_OP_CLB;
+    a380x_fmgc_update(&g, fp, &in, 0.1); a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(feed.tactical_count == 9 && feed.tactical[8].alt_ft == 20000 && feed.tactical[8].dist_nm < legs[2].dist_from_aircraft_nm);
+    /* levelled off at the constraint: not to the cruise level at the next waypoint (it was FL300 at BBB) */
+    in.alt_ft = 12000; in.vs_fpm = 0; in.fg_vertical_mode = A380X_FMGC_VM_ALT; in.lon_deg = 0.6;
+    a380x_fmgc_init(&g);
+    fp->plan[0].active_leg_index = 2;
+    a380x_fmgc_update(&g, fp, &in, 0.1); a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(legs[2].altitude_ft == 12000 && legs[3].altitude_ft > 15000 && legs[3].altitude_ft < 30000 && feed.tactical_count == 0);
+    /* OP DES at -2000 ft/min to 5000 ft */
+    in.fg_vertical_mode = A380X_FMGC_VM_OP_DES; in.phase = 4; in.vs_fpm = -2000; in.fcu_alt_ft = 5000; in.cruise_alt_ft = 12000;
+    a380x_fmgc_init(&g);
+    a380x_fmgc_update(&g, fp, &in, 0.1); a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(feed.tactical_count == 2 && fabs(feed.tactical[1].dist_nm - 3.5 * 5.0) < 0.01 && feed.tactical[1].alt_ft == 5000);
 }
 
 /* OFFSET (FCOM DSC-22-FMS-10-40-50): BBB -> DDD 5 NM right at 30 deg. The aircraft leaves the plan at
@@ -928,6 +1092,134 @@ static void test_ll_crossing(void)
           !a380x_fpln_is_disco(&fp->plan[0].pri.el[3]));
 }
 
+/* DIR TO and deletions: the winds entered at a waypoint that goes stay with the plan; a DIR TO that waits for INSERT keeps
+ * its target while the aircraft passes a waypoint of the ACTIVE plan; a draft row never goes to a leg off the cruise. */
+static void test_revisions_keep_winds(void)
+{
+    A380XFplnAircraft ac;
+    A380XFplnPlan *p = &fp->plan[0], *t = &fp->plan[A380X_PLAN_TEMPORARY];
+    float d, s;
+    int i, here;
+    memset(&ac, 0, sizeof ac); ac.valid = 1; ac.lat = 0.0; ac.lon = 0.4;
+    for (i = 0; i < 2; ++i) {
+        plan_begin();
+        add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0);
+        add(A380X_LEG_TF, "DDD", 0.0, 3.0); add(A380X_LEG_TF, "EEE", 0.0, 4.0);
+        plan_end(1);
+        a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+        fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+        a380x_fpln_draft_set_crz_wind(fp, 1, 0, 270.0f, 60.0f);
+        CHECK(a380x_fpln_wind_draft_insert(fp));
+        if (i == 0) CHECK(a380x_fpln_direct_to_leg(fp, A380X_PLAN_ACTIVE, &ac, 2, A380X_DIRTO_DIRECT, NAN) == A380X_FPLN_OK);
+        else CHECK(a380x_fpln_delete_element(fp, A380X_PLAN_ACTIVE, 0, 2) == A380X_FPLN_OK && a380x_fpln_tmpy_insert(fp, &ac) == 0 &&
+                   a380x_fpln_delete_element(fp, A380X_PLAN_ACTIVE, 0, 1) != A380X_FPLN_E_ARG);
+        if (i == 0) {
+            CHECK(t->active_leg_index == 1 && !strcmp(t->pri.el[1].ident, "CCC"));
+            CHECK(a380x_fpln_sequence_to(fp, 2) && p->active_leg_index == 2 && t->active_leg_index == 1);   /* BBB passed before INSERT */
+        }
+        CHECK(a380x_fpln_tmpy_insert(fp, &ac) == 0);
+        if (i == 0) CHECK(!strcmp(p->pri.el[p->active_leg_index].ident, "CCC"));
+        for (int k = 1; k < p->pri.count; ++k) if (!strcmp(p->pri.el[k].ident, "DDD") || !strcmp(p->pri.el[k].ident, "EEE"))
+            CHECK(a380x_fpln_crz_wind(p, k, 0, &d, &s, &here) && d == 270.0f && s == 60.0f);
+    }
+    /* the same with a wind draft open, which the MFD inserts with the revision: 0 DIR TO CCC, 1 BBB deleted, 2 CCC (no entry) deleted, 3 EEE */
+    for (i = 0; i < 4; ++i) {
+        plan_begin();
+        add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0);
+        add(A380X_LEG_TF, "DDD", 0.0, 3.0); add(A380X_LEG_TF, "EEE", 0.0, 4.0);
+        plan_end(1);
+        a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+        fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+        if (i != 3) a380x_fpln_draft_set_crz_wind(fp, 1, 0, 270.0f, 60.0f);
+        CHECK(i == 3 || a380x_fpln_wind_draft_insert(fp));
+        if (i != 3) a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+        if (i != 2) a380x_fpln_draft_set_crz_wind(fp, 4, 0, 280.0f, 90.0f);
+        CHECK((i ? a380x_fpln_delete_element(fp, A380X_PLAN_ACTIVE, 0, i == 3 ? 4 : i) :
+                   a380x_fpln_direct_to_leg(fp, A380X_PLAN_ACTIVE, &ac, 2, A380X_DIRTO_DIRECT, NAN)) == A380X_FPLN_OK);
+        CHECK(a380x_fpln_wind_draft_insert(fp) && a380x_fpln_tmpy_insert(fp, &ac) == 0);
+        for (int k = p->active_leg_index; k < p->pri.count; ++k) {
+            const char *n = p->pri.el[k].ident; const int last = !strcmp(n, "EEE"), own = i == 3 || (last && i != 2);
+            if (strcmp(n, "CCC") && strcmp(n, "DDD") && !last) continue;
+            CHECK(a380x_fpln_crz_wind(p, k, 0, &d, &s, &here) && d == (own ? 280.0f : 270.0f) && s == (own ? 90.0f : 60.0f));
+            CHECK(i != 2 || !here);   /* nobody entered a wind there */
+        }
+    }
+    /* DIR TO with the only entry behind the target: nobody entered a wind at the target */
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0); add(A380X_LEG_TF, "EEE", 0.0, 4.0);
+    plan_end(1);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+    a380x_fpln_draft_set_crz_wind(fp, 3, 0, 270.0f, 60.0f);
+    CHECK(a380x_fpln_wind_draft_insert(fp) && a380x_fpln_direct_to_leg(fp, A380X_PLAN_ACTIVE, &ac, 2, A380X_DIRTO_DIRECT, NAN) == A380X_FPLN_OK && a380x_fpln_tmpy_insert(fp, &ac) == 0);
+    CHECK(!strcmp(p->pri.el[p->active_leg_index].ident, "CCC") && a380x_fpln_crz_wind(p, p->active_leg_index, 0, &d, &s, &here) && s == 60.0f && !here);
+    /* the same identifier twice in the route, a draft open, DIR TO the second one */
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0);
+    add(A380X_LEG_TF, "BBB", 1.0, 3.0); add(A380X_LEG_TF, "DDD", 1.0, 4.0); add(A380X_LEG_TF, "EEE", 1.0, 5.0);
+    plan_end(1);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+    a380x_fpln_draft_set_crz_wind(fp, 1, 0, 270.0f, 10.0f); a380x_fpln_draft_set_crz_wind(fp, 3, 0, 270.0f, 60.0f); a380x_fpln_draft_set_crz_wind(fp, 5, 0, 270.0f, 80.0f);
+    CHECK(a380x_fpln_direct_to_leg(fp, A380X_PLAN_ACTIVE, &ac, 3, A380X_DIRTO_DIRECT, NAN) == A380X_FPLN_OK && a380x_fpln_wind_draft_insert(fp) && a380x_fpln_tmpy_insert(fp, &ac) == 0);
+    i = p->active_leg_index;
+    CHECK(!strcmp(p->pri.el[i].ident, "BBB") && a380x_fpln_crz_wind(p, i, 0, &d, &s, &here) && s == 60.0f && here);
+    CHECK(a380x_fpln_crz_wind(p, i + 1, 0, &d, &s, &here) && s == 60.0f && !here && a380x_fpln_crz_wind(p, i + 2, 0, &d, &s, &here) && s == 80.0f && here);
+    /* half an entry at a waypoint that is passed (the page does not show it any more) does not stop INSERT WIND */
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0); add(A380X_LEG_TF, "DDD", 0.0, 3.0);
+    plan_end(1);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+    a380x_fpln_draft_set_crz_wind(fp, 1, 0, 270.0f, NAN);
+    CHECK(a380x_fpln_draft_missing(fp, &here) == 2 && here == 1);
+    CHECK(a380x_fpln_sequence_to(fp, 2)); a380x_fpln_wind_draft_sync(fp);
+    a380x_fpln_draft_set_crz_wind(fp, 2, 0, 270.0f, 85.0f);
+    CHECK(a380x_fpln_draft_missing(fp, &here) == 0 && a380x_fpln_wind_draft_insert(fp) && a380x_fpln_crz_wind(p, 3, 0, &d, &s, &here) && s == 85.0f);
+    /* past the last cruise waypoint: the descent winds can still be inserted, the cruise level goes */
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0); add(A380X_LEG_TF, "DDD", 0.0, 3.0);
+    plan_end(1);
+    p->pri.el[2].segment = p->pri.el[3].segment = A380X_SEG_STAR;
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+    a380x_fpln_draft_set_crz_wind(fp, 1, 0, 270.0f, 60.0f);
+    CHECK(a380x_fpln_wind_draft_insert(fp) && a380x_fpln_direct_to_leg(fp, A380X_PLAN_ACTIVE, &ac, 2, A380X_DIRTO_DIRECT, NAN) == A380X_FPLN_OK && a380x_fpln_tmpy_insert(fp, &ac) == 0);
+    for (i = p->active_leg_index; i < p->pri.count; ++i) p->pri.el[i].segment = A380X_SEG_STAR;
+    for (i = 0; i < p->active_leg_index; ++i) if (p->pri.el[i].segment == A380X_SEG_ENROUTE) p->pri.el[i].segment = A380X_SEG_SID;
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    CHECK(a380x_fpln_draft_missing(fp, &here) == 0);
+    CHECK(a380x_fpln_wind_draft_insert(fp) && p->winds.crz_level_valid[0]);
+    CHECK(a380x_fpln_crz_wind(p, p->active_leg_index + 1, 0, &d, &s, NULL) && s == 60.0f);   /* DIR TO the STAR: the rest of the cruise has its wind */
+    /* DIR TO a fix outside the route, with and without an open draft: it takes the last wind passed over */
+    for (i = 0; i < 2; ++i) {
+        A380XNavFix f; memset(&f, 0, sizeof f); strcpy(f.ident, "NNN"); f.lat = 0.5; f.lon = 2.5; f.kind = A380X_NAV_USER; f.freq = f.elev_ft = NAN;
+        plan_begin();
+        add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0); add(A380X_LEG_TF, "DDD", 0.0, 3.0);
+        plan_end(1);
+        a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+        fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+        a380x_fpln_draft_set_crz_wind(fp, 1, 0, 270.0f, 20.0f); a380x_fpln_draft_set_crz_wind(fp, 2, 0, 270.0f, 40.0f);
+        CHECK(a380x_fpln_wind_draft_insert(fp) && a380x_fpln_sequence_to(fp, 2));
+        if (i) a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+        CHECK(a380x_fpln_direct_to_fix(fp, A380X_PLAN_ACTIVE, &ac, &f, A380X_DIRTO_DIRECT, NAN) == A380X_FPLN_OK);
+        if (i) CHECK(a380x_fpln_wind_draft_insert(fp));
+        CHECK(a380x_fpln_tmpy_insert(fp, &ac) == 0 && !strcmp(p->pri.el[p->active_leg_index].ident, "NNN"));
+        CHECK(a380x_fpln_crz_wind(p, p->active_leg_index, 0, &d, &s, &here) && s == 20.0f && here);
+    }
+    /* a new SID leg in front with the name of a missed-approach leg */
+    plan_begin();
+    add(A380X_LEG_IF, "AAA", 0.0, 0.0); add(A380X_LEG_TF, "BBB", 0.0, 1.0); add(A380X_LEG_TF, "CCC", 0.0, 2.0); add(A380X_LEG_TF, "4000", 0.0, 3.0);
+    plan_end(1);
+    p->pri.el[3].segment = A380X_SEG_MISSED;
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    fp->wind_draft.w.crz_level_valid[0] = 1; fp->wind_draft.w.crz_level_ft[0] = 35000.0f;
+    a380x_fpln_draft_set_crz_wind(fp, 1, 0, 270.0f, 60.0f);
+    memmove(&p->pri.el[2], &p->pri.el[1], 3 * sizeof p->pri.el[0]); p->pri.count = 5;
+    p->pri.el[1] = p->pri.el[4]; p->pri.el[1].segment = A380X_SEG_SID; p->version++;
+    CHECK(a380x_fpln_wind_draft_insert(fp) && p->pri.el[2].crz_wind[0].entered && p->pri.el[2].crz_wind[0].spd_kt == 60.0f);
+}
+
 /* WINDS (FCOM DSC-22-FMS-10-40-30/-60): climb winds interpolated (zero at the ground), cruise winds
  * propagated down-path from the waypoint they were entered at, draft INSERT; forecast used by the
  * predictions (a headwind lengthens the trip). */
@@ -956,8 +1248,88 @@ static void test_winds(void)
     CHECK(a380x_fpln_wind_forecast(p, 1, 40000.0, 0, &d, &sp) && fabs(sp - 80.0) < 0.5);
     CHECK(a380x_fpln_crz_wind(p, 3, 0, &fd, &fs, &here) && !here && fabs(fs - 50.0f) < 0.1f);   /* propagated */
     CHECK(a380x_fpln_crz_wind(p, 1, 0, &fd, &fs, &here) && here);
+    CHECK(a380x_fpln_crz_wind(p, 0, 0, &fd, &fs, &here) && !here && fabs(fs - 50.0f) < 0.1f);   /* backward: the first entry */
     CHECK(a380x_fpln_wind_forecast(p, 2, 37000.0, 1, &d, &sp) && fabs(d - 300.0) < 0.5);
     CHECK(!a380x_fpln_wind_forecast(p, 1, 20000.0, 2, &d, &sp));   /* no descent winds */
+
+    /* the winds start at the airport elevation: zero there, the GND wind up to 400 ft above it */
+    fp->plan[0].pri.origin_elev_ft = 5000.0f;
+    CHECK(a380x_fpln_wind_forecast(p, 1, 5000.0, 0, &d, &sp) && sp < 0.5);
+    CHECK(a380x_fpln_wind_forecast(p, 1, 7500.0, 0, &d, &sp) && fabs(sp - 20.0) < 0.5);
+    fp->plan[0].winds.clb[2] = (A380XFplnWindEntry){1, 0.0f, 270.0f, 10.0f};
+    CHECK(a380x_fpln_wind_forecast(p, 1, 5000.0, 0, &d, &sp) && fabs(sp - 10.0) < 0.5);
+    CHECK(a380x_fpln_wind_forecast(p, 1, 7500.0, 0, &d, &sp) && fabs(sp - 25.0) < 0.5);
+    fp->plan[0].pri.origin_elev_ft = 0.0f;
+
+    /* INSERT keeps complete entries, every altitude once, climb ascending and descent descending */
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    memset(fp->wind_draft.w.clb, 0, sizeof fp->wind_draft.w.clb);
+    fp->wind_draft.w.clb[0] = (A380XFplnWindEntry){1, 30000.0f, 270.0f, 80.0f};
+    fp->wind_draft.w.clb[1] = (A380XFplnWindEntry){1, 20000.0f, 260.0f, NAN};
+    CHECK(a380x_fpln_draft_missing(fp, NULL) == 1);
+    fp->wind_draft.w.clb[2] = (A380XFplnWindEntry){1, 10000.0f, 250.0f, 40.0f};
+    fp->wind_draft.w.clb[3] = (A380XFplnWindEntry){1, 30000.0f, 100.0f, 10.0f};
+    fp->wind_draft.w.des[0] = (A380XFplnWindEntry){1, 300.0f, 200.0f, 8.0f};
+    fp->wind_draft.w.des[3] = (A380XFplnWindEntry){1, 25000.0f, 210.0f, 60.0f};
+    CHECK(a380x_fpln_wind_draft_insert(fp));
+    CHECK(p->winds.clb[0].alt_ft == 10000.0f && p->winds.clb[1].alt_ft == 30000.0f && p->winds.clb[1].spd_kt == 80.0f && !p->winds.clb[2].valid);
+    CHECK(p->winds.des[0].alt_ft == 25000.0f && p->winds.des[1].valid && p->winds.des[1].alt_ft == 0.0f && !p->winds.des[2].valid);
+
+    /* cruise level rows: a second row with the level is refused; a changed level keeps this waypoint's wind only;
+     * a deleted level takes its winds along */
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    a380x_fpln_draft_set_crz_wind(fp, 2, 0, 310.0f, 60.0f);
+    CHECK(a380x_fpln_draft_set_crz_level(fp, 1, 1, 35000.0f) == A380X_FPLN_E_NOT_ALLOWED && !fp->wind_draft.w.crz_level_valid[1]);
+    CHECK(a380x_fpln_draft_set_crz_level(fp, 2, 1, 39000.0f) == A380X_FPLN_OK && a380x_fpln_draft_missing(fp, NULL) == 2);
+    a380x_fpln_draft_set_crz_wind(fp, 2, 1, 320.0f, NAN);
+    { int leg = -1; CHECK(a380x_fpln_draft_missing(fp, &leg) == 2 && leg == 2); }
+    a380x_fpln_draft_set_crz_wind(fp, 2, 1, 320.0f, 90.0f);
+    CHECK(a380x_fpln_draft_missing(fp, NULL) == 0);
+    CHECK(a380x_fpln_draft_set_crz_level(fp, 1, 0, 37000.0f) == A380X_FPLN_OK);
+    CHECK(a380x_fpln_draft_crz_wind(fp, 2, 0, &fd, &fs, &here) && !here && fs == 50.0f);   /* 310/060 at CCC went */
+    CHECK(a380x_fpln_wind_draft_insert(fp) && p->winds.crz_level_ft[0] == 37000.0f && p->winds.crz_level_ft[1] == 39000.0f);
+    CHECK(a380x_fpln_wind_forecast(p, 1, 38000.0, 1, &d, &sp) && sp > 50.0 && sp < 90.0);   /* between the levels */
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    CHECK(a380x_fpln_draft_set_crz_level(fp, 1, 0, NAN) == A380X_FPLN_OK && a380x_fpln_wind_draft_insert(fp));
+    CHECK(!p->winds.crz_level_valid[0] && !p->pri.el[1].crz_wind[0].entered && p->pri.el[2].crz_wind[1].entered);
+
+    /* a revision with pending draft winds: the TMPY gets them by waypoint although it has one waypoint less */
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_ACTIVE);
+    a380x_fpln_draft_set_crz_wind(fp, 3, 1, 330.0f, 100.0f);
+    CHECK(a380x_fpln_delete_element(fp, A380X_PLAN_ACTIVE, 0, 1) == A380X_FPLN_OK && a380x_fpln_has_tmpy(fp));
+    CHECK(a380x_fpln_wind_draft_insert(fp));
+    {
+        const A380XFplnPlan *t = &fp->plan[A380X_PLAN_TEMPORARY];
+        int i, ddd = -1;
+        for (i = 0; i < t->pri.count; ++i) if (!strcmp(t->pri.el[i].ident, "DDD")) ddd = i;
+        CHECK(ddd > 0 && t->pri.el[ddd].crz_wind[1].entered && t->pri.el[ddd].crz_wind[1].spd_kt == 100.0f);
+        CHECK(t->winds.crz_level_valid[1] && t->winds.clb[0].valid);
+    }
+    CHECK(a380x_fpln_tmpy_erase(fp) == A380X_FPLN_OK);
+
+    /* the rows of a draft follow the waypoints when its plan changes under it (a SEC F-PLN is edited in place) */
+    CHECK(a380x_fpln_sec_copy_from_active(fp, 1) == 0);
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_SEC1);
+    a380x_fpln_draft_set_crz_wind(fp, 3, 1, 340.0f, 110.0f);
+    CHECK(a380x_fpln_delete_element(fp, A380X_PLAN_SEC1, 0, 1) == A380X_FPLN_OK);
+    CHECK(a380x_fpln_wind_draft_insert(fp));
+    {
+        const A380XFplnPlan *s1 = &fp->plan[A380X_PLAN_SEC1];
+        int i, ddd = -1;
+        for (i = 0; i < s1->pri.count; ++i) if (!strcmp(s1->pri.el[i].ident, "DDD")) ddd = i;
+        CHECK(ddd > 0 && s1->pri.el[ddd].crz_wind[1].entered && s1->pri.el[ddd].crz_wind[1].spd_kt == 110.0f);
+    }
+    /* deleting the plan takes its draft along */
+    a380x_fpln_wind_draft_begin(fp, A380X_PLAN_SEC1);
+    CHECK(a380x_fpln_sec_delete(fp, 1) == 0 && !fp->wind_draft.active);
+
+    /* INSERT HISTORY WIND */
+    memset(fp->history_wind, 0, sizeof fp->history_wind);
+    fp->history_wind[0] = (A380XFplnWindEntry){1, 39000.0f, 280.0f, 90.0f};
+    fp->history_wind[3] = (A380XFplnWindEntry){1, 5000.0f, 200.0f, 15.0f};
+    a380x_fpln_insert_history_wind(fp);
+    CHECK(p->winds.clb[0].alt_ft == 5000.0f && p->winds.clb[1].alt_ft == 39000.0f && !p->winds.clb[2].valid);
+    memset(fp->history_wind, 0, sizeof fp->history_wind);
 }
 
 /* RTA (FCOM DSC-22-FMS-10-40-60): one per plan (a second replaces it), not on the origin / FROM waypoint;
@@ -1071,13 +1443,16 @@ int main(void)
     test_cms();
     test_ll_crossing();
     test_winds();
+    test_revisions_keep_winds();
     test_rta();
     test_etp();
     test_optimum_step();
     test_capture();
     test_profile();
+    test_tod();
     test_managed_altitude_and_speed();
     test_predictions();
+    test_vertical_path();
     test_pwp_climb();
     test_pwp_descent();
     a380x_fpln_destroy(fp);

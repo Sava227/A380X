@@ -308,10 +308,10 @@ static inline void a380x_hyd_circuit(A380XHyd *h, const A380XHydIn *in, int k, d
 
     /* ---- reservoir air pressurisation (doc: ENG 1 / ENG 4 HP air, pneumatic system, GSP) */
     if (in->gsp_depress[k] && in->on_ground) c->air_psi -= 10.0 * dt;
+    else if (in->fail_air_leak[k]) c->air_psi -= 1.0 * dt;   /* the leak is larger than what the pressurisation unit feeds */
     else if (in->hp_air[k] || in->pneumatic || (in->gsp_air_cart && in->on_ground)) {
         if (c->air_psi < A380X_HYD_AIR_NOMINAL) c->air_psi = fmin(A380X_HYD_AIR_NOMINAL, c->air_psi + 3.0 * dt);
     } else c->air_psi -= 0.05 / 60.0 * dt;   /* trapped air: a few psi per hour */
-    if (in->fail_air_leak[k]) c->air_psi -= 1.0 * dt;
     c->air_psi = a380x_hyd_clamp(c->air_psi, 0.0, 80.0);
     c->air_low = (unsigned char)!a380x_hyd_hyst(!c->air_low, c->air_psi, A380X_HYD_AIR_LOW_OFF, A380X_HYD_AIR_LOW_ON);
 

@@ -1092,6 +1092,7 @@ Note the inconsistent dots: `CHECK T.O. DATA` vs `T.O SPEED TOO LOW...`; reprodu
 | CHECK T.O. DATA | secondary F-PLN activated in PREFLIGHT/DONE; PACKS or ANTI ICE dropdown changed after engine start; origin runway changed after V-speeds entered (V1/VR/V2 cleared) | runway case: resolved when VR re-entered; others never | flex temp republished on SEC activation | `FMC:944-947`, `MfdFmsPerf.tsx:1760,1788`, `FmsPage.tsx:287-302` |
 | CHECK ZFW | SEC activation with ZFW diff > 5 and ZFWCG diff > 0.5 | removed on next ZFW change | - | `FMC:950-956` |
 | INITIALIZE ZFW / ZFWCG | an engine running (once per inhibit cycle, before T.O phase) and ZFW or ZFWCG null | removed when both defined | - | `FMC:1426-1440,386` |
+| CHECK WEIGHT | **[PORT]** in flight after the T.O phase: gross weight more than 7 t off ZFW + FOB | removed when the difference is 7 t or less, and at landing | - | FlyByWire guide, loading fuel and weight |
 | ENTER DEST DATA | entering DES or APPR phase while any of APPR QNH, TEMP, WIND dir, WIND spd is null | removed when all four entered | - | `FMC:1416-1420,400` |
 | COMPANY F-PLN RECEIVED / WAITING FOR INSERTION | company (SimBrief) F-PLN uplink available | removed when no longer available | - | `FMC:390-396` |
 | RECEIVED COMPANY F-PLN NOT VALID | uplink failed | never | - | `FMC:845` |

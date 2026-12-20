@@ -157,7 +157,8 @@ int a380x_mfd_fpln_result(MfdPageContext *ctx, int rc)
     A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
     if (rc == A380X_FPLN_OK) {
         /* FCOM WIND page: pending draft winds are inserted when a revision creates a TMPY */
-        if (fp && fp->wind_draft.active && a380x_fpln_has_tmpy(fp) && a380x_fpln_wind_draft_insert(fp))
+        if (fp && fp->wind_draft.active && fp->wind_draft.plan == A380X_PLAN_ACTIVE && a380x_fpln_has_tmpy(fp) &&
+            a380x_fpln_wind_draft_insert(fp))
             fpln_msg(ctx, MFD_MSG_DRAFT_WIND_INSERTED);
         if (ctx->fms && fp && a380x_fpln_has_tmpy(fp)) a380x_fms_tmpy_begin(ctx->fms);
         return 1;
@@ -704,6 +705,7 @@ static void fpln_special_row(FplnView *v, int s, const A380XFplnLine *ln)
 
 static void fpln_open_rev_menu(FplnView *v, int d, const A380XFplnLine *ln);
 static void fpln_vert_rev(FplnView *v, const A380XFplnLine *ln, const char *tab);
+static void fpln_wind_rev(MfdPageContext *ctx, int uplan, int altn, int leg, const A380XFplnLeg *l);
 
 static int fpln_eligible(const FplnView *v, const A380XFplnLine *ln)
 {
@@ -870,7 +872,10 @@ static void fpln_row(FplnView *v, int s, int d, const A380XFplnLine *ln, const A
         if (eligible) {
             mfd_ui_hit(ui, id_alt, MFD_PART_MAIN, box);
             if (mfd_ui_is_hovered(ui, id_alt)) mfd_draw_bevel(dl, box, 2.0f, MFD_COL_CYAN, MFD_BEVEL_SOLID);
-            if (mfd_ui_was_clicked(ui, id_alt) && !v->st->efob_mode) fpln_vert_rev(v, ln, "alt");
+            if (mfd_ui_was_clicked(ui, id_alt)) {
+                if (!v->st->efob_mode) fpln_vert_rev(v, ln, "alt");
+                else fpln_wind_rev(ctx, v->uplan, ln->is_altn, ln->leg_index, ln->leg);   /* T.WIND */
+            }
         }
         if (v->st->efob_mode) {
             if (!v->active) {
@@ -975,6 +980,18 @@ static void fpln_vert_rev(FplnView *v, const A380XFplnLine *ln, const char *tab)
     snprintf(page, sizeof(page), "f-pln-vert-rev/%.20s", tab);
     fpln_uri(v->ctx, page, uri, sizeof(uri));
     mfd_navigate(v->ctx, uri);
+}
+
+/* WIND page at a waypoint: the DES tab for the arrival (and the alternate, its wind is there), CRZ for an en-route
+ * waypoint, else CLB (FBW FplnRevisionsMenu.tsx). */
+static void fpln_wind_rev(MfdPageContext *ctx, int uplan, int altn, int leg, const A380XFplnLeg *l)
+{
+    char uri[MFD_URI_LEN];
+    A380XFplnSegmentClass c = a380x_fpln_segment_class(l->segment);
+    a380x_mfd_fpln_set_revised(ctx->side, uplan, altn, leg);
+    fpln_uri(ctx, altn || c == A380X_SEGCLASS_ARRIVAL ? "wind/des" : c == A380X_SEGCLASS_ENROUTE ? "wind/crz" : "wind/clb",
+             uri, sizeof(uri));
+    mfd_navigate(ctx, uri);
 }
 
 /* A waypoint of the constant Mach segment after its start waypoint. */
@@ -1169,8 +1186,7 @@ static void fpln_rev_menu(FplnView *v)
             mfd_navigate(ctx, uri);
             break;
         case 14:
-            fpln_uri(ctx, "wind", uri, sizeof(uri));
-            mfd_navigate(ctx, uri);
+            fpln_wind_rev(ctx, v->uplan, A, idx, L);
             break;
         case 12:
             fpln_uri(ctx, "f-pln-vert-rev/cms", uri, sizeof(uri));

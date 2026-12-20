@@ -1,172 +1,189 @@
-# A380 EFB: cockpit tablets and the ISCS window
+# The cockpit tablets: FlyByWire's A380X flyPad
 
-This document covers **Phase 1** of the new A380 EFB. It is a web page shown on both cockpit tablets.
-It follows the approved design in [efb-design/EFB_MOCKUP.dc.html](efb-design/EFB_MOCKUP.dc.html).
+Both cockpit tablets run the real flyPad of FlyByWire's A380X (flyPadOS 3), compiled from FlyByWire's source, on
+X-Plane's aircraft. What FlyByWire's page gets from Microsoft Flight Simulator comes from our plugin instead, and what
+this aircraft has in addition (announcements, doors and slides, sounds and more) has its own pages and buttons in the
+same style.
 
-The **ISCS floating window** (native, eight tabs) is unchanged. It is described at the end.
+How the page is built, changed and looked at without X-Plane: [native/avionics/xp-kit-flypad/README.md](../native/avionics/xp-kit-flypad/README.md).
+This document says how the page and the plugin work together. The **ISCS floating window** is described at the end.
 
-## 1. Phase plan
-
-| Phase | Content | State |
-| --- | --- | --- |
-| 1 | Web EFB on both tablets, with touch. Every existing tablet function is mapped onto the new sections. Typed payload, door escape slides, a Failures section, sound volumes. SimBrief, Aircraft options and Cabin as UI only. | **This change** |
-| 2 | Real take-off / landing performance, real CG and weight & balance, charts (airport diagram from apt.dat) | Next task |
-| 3 | Aircraft options take effect: engine type, brake fans, HUD that disappears when not installed | Later |
-| 4 | Cabin layout with weight changes and 3D seats, including lower-deck seating | Last |
-
-The page shows **no sample data**. Every value comes from X-Plane or the native A380 modules. Anything
-without a backing model arrives as `null` and is shown as unavailable (a grey "—", "NOT MODELLED",
-"NEXT UPDATE" or "NO EFFECT YET").
-
-## 2. Architecture
+## 1. Architecture
 
 ```
  cockpit tablet glass (OBJ: ATTR_cockpit_device + ATTR_manip_device, 1440 x 1000 texels)
       |  touch: down / drag / up (device texels, bottom-left)        ^ texture
       v                                                              |
  a380x_efb.c  (EFB translation unit)                                 |
-   a380x_efb_device.inc  cockpit devices, touch ring, web or native fallback drawing
-   a380x_efb_web.inc     native state, action validation, JSON frame per tablet
-   a380x_efb_core.c      XPLM-free rules: sections, doors/slides, entries, FQMS, JSON, grammar
-   (legacy) a380x_efb_render.inc / a380x_iscs.inc / a380x_efb_window.inc
+   a380x_efb_device.inc    cockpit devices, touch ring, page picture or native fallback drawing
+   a380x_efb_web.inc       JSON frame per tablet, the actions of our own functions
+   a380x_efb_flypad.inc/.h cabin, boarding, refuelling, services, tug, saved settings, web answers, fuel kept between flights
+   a380x_efb_announce.inc  announcements and the purser
+   a380x_efb_core.c        XPLM-free rules: doors and slides, entries, fuel tanks, JSON, action grammar
       |  a380x_efb_frame_json()        ^ a380x_efb_web_action()        ^ host.draw()/live()
       v                                |                               |
- a380x_avionics.c  -> a380x_xpkit_efb.inc  (publish frames, drain action rings, texture hook)
-      |  shared memory, protocol v8 (a380x_xpkit_shared.h): efb[2] = JSON + action ring
+ a380x_avionics.c  -> a380x_xpkit_efb.inc  (publishes frames, drains the action rings)
+      |  shared memory (a380x_xpkit_shared.h): efb[2] = JSON frame + action ring
       v                                ^
  A380XDisplayHost (macOS WebKit / Windows WebView2), views 7 and 8: xp-kit/efb.html?tablet=N
-      |  __a380Efb.apply(frame) -> HTML; capture only on change    postMessage("a380x-efb-action")
+      |  __a380Efb.apply(frame) -> bridge -> FlyByWire's React page     postMessage("a380x-efb-action")
 ```
 
-Key points:
+* **The aircraft is the plugin's.** Boarding, refuelling, doors, slides, tug, presets, failures, radios and settings
+  live in the plugin. The page shows them and asks; the plugin checks every request again and says why it refuses
+  (`fp.note`, shown as a message on the tablet that asked).
+* **Two tablets, two pages.** Each tablet runs its own copy of the flyPad and has its own page, power state and charts.
+  The aircraft, the saved settings, the checklist progress and the last SimBrief plan are shared.
+* **The page starts black**, as FlyByWire's: a tap switches it on. The `power` command and the tablet's own Sleep and
+  Power buttons work as in the flyPad.
+* **Touch path.** X-Plane calls the device's touch callback. The plugin records each sample in order in a 32-event ring
+  per tablet; the page replays new events as pointer, mouse and click events at that place (`src/bridge.ts`), including
+  hover, focus, dragging and the flyPad's own keyboard. X-Plane 12.4 sends releases without a position: the gesture
+  then ends where it last was.
+* **No network, no files.** The page's content policy forbids every connection. SimBrief, weather, controllers and
+  airport data are asked for through the plugin (`net`), which fetches them in a thread and hands them over in pieces
+  (`blob`). Other requests of the page fail at once.
+* **Cost.** A frame is built after every change and at least every 250 ms, and published only when its bytes differ. The
+  helper takes a new picture only when the page changed. An idle tablet costs one picture every 3 s.
+* **Fallback.** Without a living helper (missing, crashed, stale) the plugin draws its own simple flyPad
+  (`a380x_efb_render.inc`). The helper is started again until it delivers pictures (DISPLAY_PERFORMANCE.md, "Helper recovery").
 
-* **The native side owns all state.** Payload/fuel loading, doors and slides, presets, checklists,
-  failures, radios, sound volumes and the per-tablet navigation all live in the plugin. The page is
-  presentation and touch only. Every page action is parsed and validated natively again.
-* **Two independent tablets.** Each tablet has its own section, tabs, checklist group and touch
-  stream. The aircraft state is shared. The legacy `a380x/xp12/efb/page/<page>` commands move both
-  tablets, as both showed the one shared page before.
-* **Touch path.** X-Plane calls the device touch callback. The plugin records each sample in order
-  (type, x, y in page pixels, origin top-left) in a 32-event ring per tablet and publishes it at
-  once. The page replays only the new events, hit-tests them with `elementFromPoint`, and posts
-  `<id> <verb> [args]` back. The helper writes those strings into the tablet's action ring (single
-  producer, single consumer). The plugin drains the ring every flight loop and acknowledges the
-  highest id in the next frame. Taps and slider drags (with throttled updates) both work.
-* **Positionless releases.** X-Plane 12.4 sends drags/releases at (-16,-16) or (0,0). The plugin
-  finishes the gesture at the last position, the same handling as the MFD/ND.
-* **Renderer fallback.** When the WebKit page is not live (helper missing, crashed or stale, or a
-  Windows build without the WebView2 host), the device draws the native flyPad renderer
-  (`a380x_efb_render.inc`) at twice its atlas size. A press is then mapped back to the legacy atlas
-  hit test. A tablet never freezes or goes blank because of the helper. The page is "live" while the helper
-  delivered a frame or heartbeat in the last 3 s (short stalls keep it), and a lost helper is restarted until it
-  delivers frames again, so the web flyPad comes back by itself (DISPLAY_PERFORMANCE.md, "Helper recovery").
-* **Capture cost.** Frames are rebuilt on any EFB change (touch, action, state) and at least every
-  250 ms. They are published only when their bytes differ. The helper captures a new 1440 x 1000
-  texture only when the page reports a visual change; otherwise it renews a heartbeat. An idle
-  tablet costs no WebKit snapshot and no GPU upload.
-* **Brightness and power.** The device's brightness callback returns the tablet brightness (20-100 %).
-  It returns 0 when the tablet is off or its simulated battery is empty without aircraft power. The
-  tablet is not gated by a cockpit bus. A tap on a dark tablet wakes it (power on), unless the
-  battery is empty and not charging.
-* **Old panel-atlas tablet.** It is drawn only while the OBJ has not bound both devices. Aircraft
-  packages from before the device geometry keep working with the new plugin.
-
-## 3. Files
+## 2. Files
 
 | Area | Files |
 | --- | --- |
-| Native core (XPLM-free) | `native/avionics/a380x_efb_core.h/.c`, test `test_efb_core.c` |
-| Native adapter | `a380x_efb.c` (+ `a380x_efb_web.inc`, `a380x_efb_device.inc`), header `a380x_efb.h`, test `test_efb_adapter.c` (mock XPLM with the cockpit-device API; `--contracts`, `--frame`) |
-| Legacy renderer / ISCS | `a380x_efb_render.inc`, `a380x_iscs.inc`, `a380x_efb_window.inc`, test `test_efb_render.c` |
-| Transport | `a380x_xpkit_shared.h` (v8: GitHub's v7 per-kind capture scale plus the EFB views), `a380x_xpkit_efb.inc`, `a380x_xpkit_adapter.inc`, helpers `a380x_xpkit_host.m` (macOS) and `a380x_xpkit_host_win.cpp` (Windows), probe `test_xpkit_host.c` |
-| Page | `native/avionics/xp-kit-efb/efb.html` (template), `efb.css`, `efb.js`, `Fonts/efb/*` (+ `OFL.txt`) |
-| Packaging | `tools/package_xp_kit_cockpit.py` (`package_efb`; the page is always rebuilt from source, never reused) |
+| Page | `native/avionics/xp-kit-flypad/` (see its README): the bridge, patches to FlyByWire's pages, our pages, the built page in `dist/` |
+| Plugin | `a380x_efb.c` with `a380x_efb_web.inc`, `a380x_efb_flypad.inc` / `.h`, `a380x_efb_announce.inc` / `.h`, `a380x_efb_device.inc`; rules in `a380x_efb_core.c/.h`; the pilot's charts `a380x_efb_charts.c/.h`; weight and balance `a380x_wb.c`; files in X-Plane's preferences `a380x_prefs_file.h` |
+| Fallback renderer, ISCS window | `a380x_efb_render.inc`, `a380x_iscs.inc`, `a380x_efb_window.inc` |
+| Transport | `a380x_xpkit_shared.h`, `a380x_xpkit_efb.inc`, `a380x_xpkit_adapter.inc`, helpers `a380x_xpkit_host.m` (macOS) and `a380x_xpkit_host_win.cpp` (Windows) |
+| Packaging | `tools/package_xp_kit_cockpit.py` (`package_efb`: refuses a page that is older than its sources) |
 | Geometry | `tools/efb_cockpit_devices.py` (applied by `tools/install_xp_kit_cockpit.py`) |
-| SD DOOR page | `a380x_sd_data.inc` (per-door slide flags), `tools/patch_xp_kit_sd.py` (version 2 slides edit) |
-| Validation | `tools/validate_aircraft.py`, `tools/avionics_provider.py`, `tools/xp_kit_transport.py` |
-| Tests (Python / JS) | `tools/test_efb_page.py` + `tools/efb_page_check.js`, `tools/test_efb_cockpit_devices.py`, `tools/test_xp_kit_transport.py`, `tools/test_patch_xp_kit_sd.py`, `tools/test_reuse_xp_kit_assets.py` |
-| Previews | `tools/render_efb_page.m` (offline WebKit renderer of the packaged page) |
+| Tests | `test_efb_core.c`, `test_efb_flypad.c`, `test_efb_adapter.c` (the plugin on a mock X-Plane), `test_efb_render.c`, `test_efb_announce.c`, `test_efb_charts.c`, `tools/efb_session.m` with `tools/efb_page_check.script` (the page in WebKit on the plugin's code, run by `build.py`), `tools/test_efb_page.py` (the packed page) |
 
-## 4. The tablet frame (plugin -> page)
+## 3. The frame (plugin -> page)
 
-The plugin builds one JSON object per tablet with `a380x_efb_frame_json()`. The size cap is 49,152
-bytes; a realistic frame is about 4 KB. The writer never emits NaN/Inf: a non-finite value becomes
-`null`. If the frame does not fit, it is not published at all.
+One JSON object per tablet, built by `a380x_efb_frame_json()`, at most 49,152 bytes (normal: 12-30 KB, most of it saved
+settings). A value that is not finite, or not known, is `null`. `src/vars.ts` turns the frame into FlyByWire's simulator
+variables.
 
 | Key | Content |
 | --- | --- |
-| `v`, `tablet`, `epoch`, `ack` | Format 1, tablet 0/1, plugin-load epoch (the page resyncs touch history on change), highest page action id processed |
-| `power` | `blank` (dark screen), `on`, `battery` (%), `charging` (aircraft power available), `sim` (battery simulation) |
-| `settings` | `metric`, `autoCheck`, `brightness` |
-| `clock` | `zulu`, `local`: minutes of the day (whole minutes keep the frame stable) |
-| `ui` | `section`, `tabs` (selected tab per section), `group` (checklist group) |
-| `status` | The native status line. The page shows a change as a toast for 5 s |
-| `touch` | `serial`, `events`: up to 32 `[seq, type, x, y]` (type 1 down, 0 move, 2 up; page pixels) |
-| `ac` | Variant, engines, `onGround`, `enginesOff`, `loadingAllowed`, `elecNetwork`, `aircraftPower`, FWS `phase`, altitude, ground speed, lat/lon, QNH, wind, OAT, parking brake, beacon |
-| `weights` | `gw`, `fob`, `payload`, `zfw`, `oew` (all live, rounded to 10 kg), limits, `cg: null` (Phase 2) |
-| `load` | Planned `pax[4]` and `cargo[3]` (kg), `seats`, `holdMax`, `paxKg` 104, `planKg`, `planSet`, `liveMatches` |
-| `fuel` | 11 FQMS tanks `[name, kg, capacity kg]`, block-fuel `target`, `refuelling`, `rate` |
-| `doors` | `ratio[20]` (door_open_ratio), `slides[16]`, counts `open`, `armed` |
-| `ground` | `gpu`, `chocks`, `tug` (X-Plane pushback attached), `jetway: null`, pushback `steer` |
-| `checklists` | 10 groups: name, `done` bits (manual + automatic), `auto` bits, items `[name, response, auto-capable]` |
-| `failures` | 17 `[name, system, ATA, X-Plane failure enum or null]` |
-| `radios` | `com1`/`com2` `[active, standby]` (kHz, 8.33), `squawk`, `mode` (X-Plane transponder enum) |
-| `tod` | Altitude, target, angle, distance (nm) and average ground speed of the existing TOD calculator |
-| `presets` | `native` (A380 network present), `active`, `done`, `step`, `count`, `stepName`, `expedited` |
-| `sounds` | 10 `[id, percent]` of X-Plane's writable volume datarefs |
-| `options`, `cabin` | Stored Phase 3 / Phase 4 settings (engine, brake fans, HUD; deck seat counts, fill flags, hold types) |
+| `v`, `tablet`, `epoch`, `ack` | Format, tablet 0/1, start number of the plugin, highest action id processed |
+| `power` | `want`: a counter and on/off; a new count asks this tablet to switch on or off (`power` command); `on`: this tablet's last known state, so that a page started again (after a crash of the display helper) comes back switched on |
+| `touch` | `serial`, `events`: up to 32 `[seq, type, x, y]` (1 down, 0 move, 2 up; page pixels); `hover`: the mouse over the glass |
+| `ac`, `weights` | Aircraft state (`phase`: the FWS flight phase 1-12), weights and limits in kg; `weights.cg.ths`: the stabiliser setting for take-off |
+| `fuel` | 11 A380 tanks `[name, kg, capacity]`, `target`, `refuelling` |
+| `doors` | `ratio[20]`, `want[20]` (where the door is going: X-Plane's door switch), `slides[16]` (1 = armed), counts `open`, `armed`, `emerOps` |
+| `adirs`, `ground`, `radios`, `presets`, `sounds`, `gpwsVoice` | As their names say; units and orders in `a380x_efb_web.inc` |
+| `failures`, `failure_hours` | `[id, state]` of every failure this X-Plane offers (0 healthy, 1 armed, 2 failed; `docs/FAILURES.md`); mean hours between random failures, 0 = off |
+| `announce` | Announcement being played, the purser's line and answer |
+| `ofp`, `settings` | State of the SimBrief request and the origin of the plan the plugin holds; brightness |
+| `fp` | What only FlyByWire's page needs: clock, position, engines, switches, cabin (`pax`: 14 seat groups and 3 holds, on board and planned), CG (`wb`), vehicles (`svc`), tug (`push`), FMS values, messages (`note`), shared values (`lv`), saved settings (`store`), pieces of a web answer (`blob`), page commands (`nav`) |
 
-## 5. Page actions (page -> plugin)
+## 4. Actions (page -> plugin)
 
-Grammar: `<id> <verb> [arg ...]`. The id has 1 to 9 digits and must be positive. The verb is
-lower-case. There are at most four arguments, printable ASCII only, and the line is under 128 bytes.
-Anything else is rejected and counted in `a380x/xp12/efb/actions_rejected`.
+`<id> <verb> [arg ...]`: the id has 1-9 digits, the verb is lower case, at most four arguments of 39 printable ASCII
+characters, the whole line below 128 bytes. Anything else is refused and counted in `a380x/xp12/efb/actions_rejected`.
 
-| Verb | Arguments | Native effect (rule) |
+**FlyByWire's page** (`a380x_efb_flypad.inc`)
+
+| Verb | Arguments | Effect |
 | --- | --- | --- |
-| `nav` / `tab` | section [tab] | Tablet navigation; also sets the legacy page for `action_1..6` |
-| `door` | M1L..U3R, CKPT, FWD, AFT, BULK | `door_toggle_N` (ground only; refused when its slide is armed) |
-| `doors` | open / close | All doors; armed doors stay closed |
-| `slide` | door 0/1 | Arm needs the door closed; cargo and cockpit doors have no slide |
-| `slides` | arm / disarm | Arm the slides of all closed passenger doors / disarm all |
-| `pax` / `cargo` | class or hold, typed digits | Validated against seats / hold limit (cargo typed in kg or lb) |
-| `load` | apply / clear / full | Writes `m_fixed` (ground, engines off, at most 101,736 kg) |
-| `fuel` | target N / rate real\|fast\|instant / start / stop | Ground, engines off; instant = the old tablet |
-| `service` | gpu / jetway / trucks / chocks | Ground only |
-| `push` | steer 0-2 / start / stop | X-Plane pushback left / straight / right / stop |
-| `cl_group`, `cl_item`, `cl_next`, `cl_reset` | group [item] | Checklists. CHECK ITEM on a complete group moves on to the next group |
-| `preset` | 1-5 / expedite | Native A380 presets (a second tap stops a running one); without the network: 1, 2, 4 |
-| `fail` / `fail_clear` | index 0/1 | X-Plane failure 6 (failed now) or 0; `fix_all_systems` |
-| `radio` | swap1/2, guard, ident, stby1/2 freq, squawk code, mode 1\|3\|6\|7 | 118.000-136.990 MHz on a valid 25/8.33 kHz channel; squawk with four octal digits |
-| `tod` | target N / up / down / steeper / shallower / reset | Metres when metric is on |
-| `map` | current / low / high / zoom_in / zoom_out / airports | X-Plane map commands (the old Nav page) |
-| `vol` | id 0-100 / restore | X-Plane volume datarefs; restore = the values at aircraft load |
-| `set` | metric / autocheck / battery 0/1, brightness 20-100 | Tablet settings |
-| `power` | | Tablet standby |
-| `option`, `cabin` | ... | Stored only (Phase 3 / Phase 4); the status line says so |
+| `fp` | name, number | Writes one of the variables below |
+| `seat`, `hold` | group or hold, seats as bits or kg | The planned cabin; ignored while boarding runs |
+| `store` | pieces of `KEY=value` | A saved setting. Both tablets share them; they are kept in `Output/preferences/A380X-XP12_flypad.prf` |
+| `lv` | `XP_...`, number | A value both tablets share and that is not saved (checklist progress) |
+| `net`, `blob` | id, what / offset | Asks for a web answer (SimBrief plan, weather, controllers), an airport of the FMS or a chart file, then for its next piece |
 
-## 6. Sections: what is real and what is not
+**This aircraft's own functions** (`a380x_efb_web.inc`, `a380x_efb_announce.inc`)
 
-| Section / tab | Real (from the aircraft) | Unavailable or planned |
+| Verb | Arguments | Effect |
 | --- | --- | --- |
-| Home | GW, FOB, ZFW, door and slide counts, next checklist, ZFW/GW limit bars, presets, FWS phase, altitude, OFP origin/destination, LW (GW − OFP trip fuel) | CG (Phase 2) |
-| OFP | SimBrief pilot ID (keypad, saved), latest OFP fetch, summary / fuel plan / planned weights / route / step climbs, Load payload & fuel, Load into FMS ([SIMBRIEF.md](SIMBRIEF.md)) | Take-off performance (TLR) |
-| Ground › Doors & slides | 20 doors, 16 slides, rules, open/close all, arm/disarm all | — |
-| Ground › Services | GPU (A380 EXT or X-Plane GPU), wheel chocks, jet bridge and service-truck requests | Jet-bridge state (X-Plane does not report it), PCA, ASU |
-| Ground › Pushback | Tug attached, steering choice, start/stop, before-pushback checks | Tug speed (fixed by X-Plane) |
-| Loading › Payload | Typed passengers per class, cargo per hold, apply/unload/all seats, live payload, OEW, planned ZFW | Per-class split of a payload set outside the EFB (shown as unknown) |
-| Loading › Fuel | 11 FQMS tanks (the SD FUEL split), block fuel typed, real/fast/instant refuel | Real refuel rates are approximations (≈3 t/min, fast ≈15 t/min) |
-| Loading › W&B | Live GW / ZFW / FOB | CG envelope and CG values (Phase 2) |
-| Cabin | Stored layout (seat counts per deck, fill flag, hold types) | **PREVIEW · applies in a later update**: no 3D seats and no weight change (Phase 4) |
-| Flight › Performance | TOD calculator (target altitude typed or ±1000 ft, angle ±0.5°) | T.O / LDG performance (Phase 2) |
-| Flight › Charts & nav | Present position, wind, QNH, X-Plane map buttons | Chart viewer (Phase 2: apt.dat airport diagram) |
-| Flight › Comms | COM 1/2 active/standby (typed), swap, guard, squawk (typed), IDENT, mode | Datalink (Hoppie/CPDLC) |
-| Ops › Checklists | 10 groups, manual ticks, CHECK ITEM, auto items (seat belts, parking brake, beacon, gear, spoilers, engines, batteries) | — |
-| Ops › Presets | Native A380 presets with step progress, expedite | — |
-| Failures | 17 selectable X-Plane failures, system filters, clear all | Armed/random failures (an X-Plane-scheduled failure shows its X-Plane mode) |
-| Aircraft | Stored engine / brake fans / HUD choice | **NO EFFECT YET** (Phase 3) |
-| Settings › General | Units, clock (UTC/local, per tablet), auto check, battery simulation, brightness, tablet off, battery state | — |
-| Settings › Sounds | 10 X-Plane volume sliders: master, engines, exterior, interior, clicks (UI), environment, weather, ground, warnings, radios | No new sound assets |
+| `doors` | open / close | All doors, on the ground only; they open only while the aircraft stands and no tug is attached (FlyByWire's rule), and a door with an armed slide stays closed. One door: `fp dooropen`, `fp doorclose` |
+| `slide`, `slides` | door 0/1 / arm, disarm | Escape slides; arming needs a closed door |
+| `emerops` | 0/1 | EMERGENCY OPS: doors with armed slides open, their slides deploy |
+| `adirsalign` | | Quick Align of the IRs in NAV |
+| `service` | gpu / chocks / rat | Ground power units, wheel chocks, the ram air turbine back into its bay (RAT.md) |
+| `fail`, `fail_clear` | id 0/1 | Failure on or off; repair everything |
+| `fail_arm`, `fail_random` | id mode value; hours | Arm a failure (no controls on the page yet); random failures, 0 = off |
+| `radio` | swap1/2, guard, ident, stby1/2 freq, squawk code, mode | COM and transponder. The mode is kept in the values of the MFD's SURV page (`a380x/xp12/surv/…`), so MFD, RMP and tablets agree |
+| `vol`, `gpws` | id 0-100 / restore; voice new/old | X-Plane's volumes, the GPWS voice |
+| `pa`, `pastop`, `purser` | id / order | Announcements |
+| `simbrief` | fms | The plan on the tablet to the FMS |
+| `map` | current / low / high | X-Plane's own map |
+
+The names of `fp` (`fp_variable()`; numbers only):
+
+| Names | Meaning |
+| --- | --- |
+| `fuel`, `refuel` | Planned fuel (kg), start 1 / stop 0 |
+| `board`, `paxkg`, `bagkg` | Boarding start 1 / stop 0, weight of a passenger and of the baggage each has |
+| `preset`, `expedite`, `lightload`, `lightsave`, `aligntime` | Aircraft state 1-5 (0 stops it), fast loading, light presets 1-8, IR alignment time 0 real, 1 instant, 2 fast |
+| `svcjet`, `svcstairs`, `svcbags`, `svccater`, `svcfuel`, `svcgpu`, `svcasu`, `svcacu`, `svcwater`, `dooropen`, `doorclose` | Ground vehicles 1 call / 0 away; a door by its number in `doors.ratio` |
+| `pushsys`, `pushstate`, `pushhdg`, `pushspd`, `parkbrk` | Pushback system, tug call (FlyByWire's `K:TOGGLE_PUSHBACK`), direction and speed 0-200 (100 = none), parking brake |
+| `com1`, `com1s`, `simrate` | Frequencies in kHz; simulation rate 1 faster / 0 slower |
+| `typing`, `screen`, `checklists`, `storerev` | What the page tells about itself: an input has the keyboard, the tablet shows its pages, the Checklists page is open, settings received |
+
+## 5. Loading, refuelling and the ground
+
+These follow FlyByWire's A380 ([guide](https://docs.flybywiresim.com/aircraft/a380x/feature-guides/loading-fuel-weight/)),
+on X-Plane's aircraft:
+
+* **Cabin:** FlyByWire's 14 seat groups (484 seats, one bit each) and 3 holds. Instant loads at once; Fast and Real need
+  the aircraft standing with all engines off. Every 0.5 s or 5 s, one passenger boards through each open door that is
+  used for boarding (M1L, M2L, M4L, M5L, U1L; one altogether when none is open) and 60 kg of cargo goes into the holds.
+* **X-Plane's payload** is one number (`m_fixed`), so the aircraft weighs what the page shows, but X-Plane's own centre
+  of gravity does not follow the seats. Our weight and balance (`a380x_wb.c`, FlyByWire's loadsheet) gives the CG to
+  the page, the FMS and the take-off trim.
+* **Fuel:** Real takes 48.6 kg/s, Fast five times that; both need the aircraft standing with the engines off. X-Plane has
+  nine tanks, shown as the A380's eleven.
+* **Fuel kept between flights:** what is on board when the aircraft stands with an engine off is saved per livery
+  (`Output/preferences/A380X-XP12_fuel.prf`). The next cold start on the ground with that livery gets it back, unless the
+  fuel was changed in X-Plane's own window in between. Settings > Realism switches it off.
+* **Services:** our own vehicles (GROUND_EQUIPMENT.md), only the jet bridge is the airport's. The plugin keeps every service's
+  state (called, there, leaving), the vehicles are drawn from it, and the doors open when a vehicle has arrived.
+* **Pushback:** FlyByWire's tug model: 15 ft/s at full speed, steering by the nose wheel up to 70 degrees. The tug moves the
+  aircraft only while it is attached, on the ground, with the parking brake released; the page's line shows the path.
+
+## 6. The pages
+
+The toolbar has FlyByWire's pages in FlyByWire's order, then our two, then Settings. What this aircraft adds is marked **+**.
+
+| Page | Content, and what differs from FlyByWire's A380X |
+| --- | --- |
+| **Dashboard** | Flight card with the SimBrief import, reminders. **+** "Load into FMS" sends the plan to the MFD (INIT then shows RECEIVED CPNY F-PLN), the ADIRS with their remaining time and Quick Align, a reminder when a door is open with the beacon on |
+| **Dispatch** | OFP and Overview with this aircraft's livery, airline and limits. **+** "Load into FMS" |
+| **Ground > Services** | The vehicles and doors as FlyByWire's; the buttons show what the plugin knows, so both tablets agree. **+** air starter, air conditioning, water & lavatory, wheel chocks, "All Doors & Slides" |
+| **Ground > Fuel** | Tank capacities are those of the aircraft file. A block fuel above them is cut to the capacity, with a message |
+| **Ground > Payload** | As FlyByWire's guide describes it, including seats by tapping the cabin and typed cargo. **+** "THS for take-off", a note when the load is above X-Plane's limit |
+| **Ground > Pushback** | FlyByWire's tug and map; the map is a grid, because X-Plane gives no airport picture. **+** "Before Pushback": doors, slides, chocks, beacon |
+| **Performance** | Top of Descent and Temperature Correction are FlyByWire's. **+** Landing: FlyByWire has no A380 data, ours is an estimate and says so ([LANDING_PERF.md](LANDING_PERF.md)) |
+| **Navigation & Charts** | Local Files shows the pilot's own charts from `Output/A380X charts` (PDF on macOS only, PNG, JPG; one level of folders), Pinned Charts. **From**, **To** and **Altn** look for the airport's code in the folder and file names: a folder `EGLL` holds the charts of Heathrow. LIDO, FAA and Navigraph charts need services of MSFS and are left out. **+** X-Plane's own map |
+| **Air Traffic Control** | Controllers near the aircraft (VATSIM or IVAO) and COM 1. **+** COM 2, swap and 121.500 buttons, transponder code, mode and IDENT. Without a list the page says why |
+| **Failures** | FlyByWire's page with the 233 failures of this aircraft in 21 ATA chapters (`docs/FAILURES.md`). **+** number active, "Random", "Repair All" |
+| **Checklists** | FlyByWire's A380 lists. Both tablets share the progress; a new flight clears it. With Settings > Realism > Autofill Checklists the items tick from the aircraft's state |
+| **Presets** | Aircraft states run through our electrical network (`a380x_elec_presets.c`); eight lighting presets |
+| **Doors & Slides +** | All 20 doors and 16 slides on the aircraft's outline, open or close all, arm or disarm all, EMERGENCY OPS (section 7) |
+| **Announcements +** | The captain's and the purser's recordings, the call to the purser ([Announcements](#announcements)) |
+| **Settings** | FlyByWire's pages without the rows of services that only MSFS has. **+** Audio: X-Plane's ten volumes and the GPWS voice. **+** Realism: Keep Fuel Between Flights |
+| **Quick Controls** | Align ADIRS is the aircraft's Quick Align and says why when it cannot; Finish Boarding, on-screen keyboard, Pause at T/D, simulation rate, brightness, Sleep, Power |
+
+**Settings that act in other modules** (all read with `a380x_efb_setting()`):
+
+| Setting | Effect |
+| --- | --- |
+| Thrust reduction, acceleration and engine-out acceleration height | Defaults of the next departures in the FMS |
+| Weight unit | Tablets, MFD and ISCS window (kg or lb). The ECAM system display stays in kg and the airport map in metres |
+| Automatic call-outs | Which heights the GPWS computer calls (`CONFIG_A380X_FWC_RADIO_AUTO_CALL_OUT_PINS`; here all by default) |
+| Default barometer unit, ISIS metric altitude and baro unit | EFIS panels at the start of a flight (Auto: by the nearest airport), ISIS |
+| DMC self test, ADIRS align time, boarding time | How long these take |
+| Separate tiller, sync of EFIS and audio panels | Nose wheel steering by its own axis; both pilots' panels follow each other |
+| T/D Pause | FlyByWire's `TodGuidance.ts`: pauses once per flight before the top of descent, and above the transition altitude when the autopilot leaves the flight plan before that |
+| Automatic Step Climb | In cruise the FMS sets and starts each planned step 20 NM ahead (`fmsa_step_...` in `a380x_fms_adapter.inc`). Without it the MFD only says STEP AHEAD |
+| Exterior, engine and wind volume | This aircraft's own sounds |
+
+Left out because X-Plane or this aircraft has no counterpart: SimBridge, GSX, ACARS and Telex, Navigraph account, error reports,
+calculated ILS, flight data recorder, pilot seat, cabin lighting, ECL soft keys, the MSFS route import, OANS performance mode.
 
 ## 7. Doors and escape slides
 
@@ -180,6 +197,12 @@ Anything else is rejected and counted in `a380x/xp12/efb/actions_rejected`.
 * **An open door cannot be armed.** Arming needs `door_open_ratio <= 0.01`, so a moving door counts
   as open. If a door is opened by a path that cannot be vetoed (a direct dataref write, another
   plugin), its slide is disarmed at the next flight loop, so the state never shows "open and armed".
+* **EMERGENCY OPS** (`emerops 0|1`) lifts the veto: an armed door opens and its slide deploys. The flyPad asks before it
+  is switched on.
+* **The page Doors & Slides** (`xp-kit-flypad/src/pages/Doors.tsx`) sends `fp dooropen <i>` / `fp doorclose <i>`. They
+  name the wanted state, so a second tap, or one on the other tablet, cannot turn the door round as `door <NAME>` (a
+  toggle) would. `fp dooropen` disarms the slide of an armed door; the page therefore offers it only when the slide is
+  disarmed or EMERGENCY OPS is on.
 * **Cargo and cockpit doors have no slides.**
 * **Arm all / Disarm all** exist on the page and as the commands `a380x/xp12/efb/slides_arm_all` /
   `slides_disarm_all`. Arm all leaves open doors disarmed and says how many.
@@ -197,29 +220,29 @@ Anything else is rejected and counted in `a380x/xp12/efb/actions_rejected`.
 * **FWS.** The native FWS has no slide variables. FBW's A380 FWS defines no slide alert, so nothing
   is fed there. The door-open alerts (MAIN nL/R NOT CLOSED) keep using `door_open_ratio`.
 
-## 8. Commands and datarefs
+## 8. Saved files, commands and datarefs
 
-* **Kept for existing bindings.**
-  * `a380x/xp12/efb/page/<dashboard|dispatch|ground|performance|navigation|atc|failures|checklists|presets|settings>`.
-    Both tablets follow: dashboard → Home, dispatch → Loading › Payload, ground → Ground › Doors,
-    performance → Flight › Performance, navigation → Flight › Charts & nav, atc → Flight › Comms,
-    failures → Failures, checklists → Ops › Checklists, presets → Ops › Presets, settings →
-    Settings › General.
-  * `a380x/xp12/efb/action_1..6`: the legacy contextual actions of the current legacy page.
-  * `power`, `toggle`, `next_page`, `window_toggle`, `window_open`, `window_close`.
-* **New commands:** `a380x/xp12/efb/slides_arm_all`, `slides_disarm_all`, `captain/popup`,
-  `first_officer/popup` (the X-Plane 2D pop-up of a tablet).
-* **New datarefs (read-only):**
-  * `a380x/xp12/efb/slide_armed` (int[16]), `slides_armed_count`, `doors_open_count`.
-  * `devices_active`, `captain/device_bound`, `first_officer/device_bound`, `captain/web_live`,
-    `first_officer/web_live`.
-  * `actions_processed`, `actions_rejected`, `touch_events`.
-  * `a380x/xp12/efb/native_available` is unchanged.
-* **xp-kit health:** `a380x/xp12/xpkit/captain_efb_active`, `first_officer_efb_active`,
-  `captain_efb_presented_frames`, `first_officer_efb_presented_frames`.
-* The cockpit-device contract (devices, commands, datarefs) is stored as `efb_devices` in the avionics
-  provider manifest. `build.py` checks the native registry against `tools/efb_cockpit_devices.py`
-  and `avionics_provider.EFB_COMMANDS`.
+* **Saved files** (`Output/preferences`). Each is written to a temporary file first, so a full disk leaves the old one.
+
+  | File | Content |
+  | --- | --- |
+  | `A380X-XP12_flypad.prf` | The flyPad's settings by FlyByWire's own names, one `KEY value` per line; both tablets share them. Other modules read them with `a380x_efb_setting()` |
+  | `A380X-XP12_fuel.prf` | The fuel of the last flight, per livery |
+  | `A380X-XP12_efb.prf`, `A380X-XP12_simbrief.prf` | The GPWS voice, the SimBrief pilot ID |
+
+* **Commands.** `a380x/xp12/efb/page/<dashboard|dispatch|ground|performance|navigation|atc|failures|checklists|presets|settings>`
+  show that page on both tablets; `next_page` goes through them. `action_3` completes the next
+  checklist item; the other `action_` commands are the buttons of the simple page and do nothing while
+  FlyByWire's page is shown. `power` and `toggle` switch the tablets on and off; `captain/popup` and `first_officer/popup` open a tablet in
+  a window of its own; `window_toggle`, `window_open` and `window_close` are the ISCS window. `slides_arm_all`,
+  `slides_disarm_all` and `emergency_ops_toggle` work as their buttons.
+* **Datarefs** (read-only): `slide_armed` (int[16]), `slides_armed_count`, `doors_open_count`, `emergency_ops`; for checks
+  `devices_active`, `captain|first_officer/device_bound`, `captain|first_officer/web_live`, `actions_processed`,
+  `actions_rejected`, `touch_events`, `native_available`. `a380x/xp12/pushback/nw_strg_disc` and `steer_deg` tell the
+  other modules that the tug steers the nose wheel. The helper's state: `a380x/xp12/xpkit/captain_efb_active`,
+  `first_officer_efb_active` and their `_presented_frames`.
+* The cockpit-device contract (devices, commands, datarefs) is stored as `efb_devices` in the avionics provider
+  manifest. `build.py` checks the plugin against `tools/efb_cockpit_devices.py` and `avionics_provider.EFB_COMMANDS`.
 
 ## 9. Geometry and installation
 
@@ -264,69 +287,56 @@ Anything else is rejected and counted in `a380x/xp12/efb/actions_rejected`.
    `tools/package_windows_avionics.py` / `install_windows_avionics.py`. It carries the EFB devices
    and the WebView2 EFB views. Without it, Windows tablets have no device (see section 12).
 
-## 10. Fonts
+## 10. Licences
 
-The approved design uses **Barlow** and **IBM Plex Mono**. Neither is available offline in this
-repository, so the page uses FlyByWire flyPad's own fonts as the documented fallback:
-
-* **Manrope** (Regular/Medium/SemiBold/Bold) stands in for Barlow.
-* **JetBrains Mono** (Regular) stands in for IBM Plex Mono.
-
-Both are SIL OFL 1.1, and their license texts are in `xp-kit/Fonts/efb/OFL.txt`. The CSS families
-are `EfbSans` and `EfbMono`. To switch to Barlow / IBM Plex Mono later, replace the font files and
-the `@font-face` sources in `efb.css`.
+The page is FlyByWire's work under the GNU General Public License 3, compiled from the revision named in the page's
+README; its libraries are under MIT, ISC, BSD or the GPL, its fonts under the SIL Open Font License 1.1. The built page
+carries the notices, [ATTRIBUTION.md](ATTRIBUTION.md) lists them. Whoever passes the page on must offer its source: the
+folder `native/avionics/xp-kit-flypad` together with FlyByWire's revision.
 
 ## 11. Verification (offline)
 
 | Check | Where |
 | --- | --- |
-| Core rules, entries, FQMS view, JSON writer (NaN → null, overflow, nesting), action grammar | `test_efb_core.c` (clang + MinGW `-std=c11 -O2 -Wall -Wextra -Werror`) |
-| Devices, touch (ordered, positionless release, wake), web/native drawing, door veto, slides, presets, typed payload/fuel/radios, failures, sounds, checklists, navigation/ack, frames (realistic, NaN inputs, cold & dark, standby tablet, cap), reload | `test_efb_adapter.c` (mock XPLM incl. `XPLMCreateAvionicsEx`) |
-| Legacy flyPad renderer and ISCS window unchanged | `test_efb_render.c` |
-| Page logic on 18 real native frames: every section, unavailable values, keypad, optimistic navigation, door/slide mode, filters, units, toast, blank/stale screens; every posted verb is a native verb; offline package | `tools/test_efb_page.py` + `tools/efb_page_check.js` (JavaScriptCore) |
-| Geometry, touch mapping to the old regions, native constants | `tools/test_efb_cockpit_devices.py` |
-| Shared-memory ABI (C vs Python, v8, including every view's scaled size), Windows C/C++ ABI | `tools/test_xp_kit_transport.py`, `tools/build_windows_display_host.py` |
-| SD slides edit (anchors, idempotent, JS lookup, whole-bundle parse), SD frame slide flags | `tools/test_patch_xp_kit_sd.py`, `test_sd_data.c` |
-| Real page in WebKit at 1440 x 1000, including touches replayed at device coordinates (tap, keypad entry, slider drag) | `tools/render_efb_page.m`; previews `docs/control-anim-previews/efb-home.png`, `efb-ground-doors-slides.png`, `efb-loading-payload-keypad.png`, `efb-ops-checklists.png`, `efb-settings-sounds.png` |
-| The real display helper (`A380XDisplayHost`, views 7/8) applies native frames, captures 1440 x 1000 textures, and returns a keypad entry made by replayed touches through the action ring | `test_xpkit_host.c` with `A380X_EFB_JSON_0/1` fixtures |
+| Rules, entries, fuel tanks, JSON writer (NaN is null, overflow, nesting), action grammar | `test_efb_core.c` |
+| Seat groups, holds, boarding and refuelling steps, tug, saved settings, fuel of the last flight | `test_efb_flypad.c` |
+| The whole tablet on a mock X-Plane: devices, touch, doors and slides, presets, loading, services, pushback, radios, failures, sounds, checklists, settings, web answers, frames with missing values, reload | `test_efb_adapter.c` |
+| Announcements and purser; own charts; weight and balance; take-off figures | `test_efb_announce.c`, `test_efb_charts.c`, `test_toperf.c` |
+| Fallback renderer and ISCS window | `test_efb_render.c` |
+| The page in WebKit on the plugin's own code, driven by touches | `native/avionics/build.py` (`tools/efb_session.m` with `tools/efb_page_check.script`) |
+| The packed page: its files, hashes and licences | `tools/test_efb_page.py` |
+| Geometry and touch mapping | `tools/test_efb_cockpit_devices.py` |
+| Shared memory (C and Python, every view's scaled size), Windows C/C++ layout | `tools/test_xp_kit_transport.py`, `tools/build_windows_display_host.py` |
+| The real display helper shows the page and returns its actions | `test_xpkit_host.c` |
+
+The C files are compiled by clang and, for Windows, by MinGW with all warnings as errors. The page has also been gone
+through in Chromium, the engine of the Windows tablets, with a window that never has the keyboard focus, as there.
 
 ## 12. Not verified in the simulator
 
-Nothing in this phase has run inside X-Plane yet. Check in the simulator:
+The new page has not run inside X-Plane yet. Check there:
 
-1. **Load.** `Log.txt` shows no EFB device error. `a380x/xp12/efb/devices_active` = 1. Both
-   `…/device_bound` = 1 after the cockpit loads. `a380x/xp12/xpkit/captain_efb_active` = 1.
-2. **Picture.**
-   * Both tablets show the web EFB upright and unmirrored, filling the glass.
-   * The old atlas picture is gone.
-   * Brightness follows Settings and the tablet stays lit cold & dark.
-   * If a tablet is mirrored or upside down, the device UV convention differs from the
-     PFD/MFD screens.
-3. **Touch.**
-   * Taps land where the finger points (rail, tabs, door tiles, keypad keys).
-   * Slider drags follow the mouse.
-   * Releases outside the glass still complete a tap.
-   * The cursor is the pointing finger.
-4. **Latency.** A tap to a visible change takes about 100-250 ms (touch → frame → page → action →
-   frame → capture). Check it feels acceptable.
-5. **Doors and slides.**
-   * Arm M1L, then try to open it from the tablet, the ISCS window and a `door_toggle_1` key
-     binding: it stays closed.
-   * The SD DOOR page shows "S" on armed, closed doors.
-6. **Fallback.** Kill `A380XDisplayHost`: both tablets switch to the native flyPad renderer within
-   about 3 s and taps work there. The helper is restarted after 2 s and the web flyPad returns with its first
-   frame. `kill -STOP` the helper for 20 s, then `kill -CONT`: it is killed after 15 s, restarted, and the web
-   displays return.
-7. **Windows.**
-   * `install_xp_kit_cockpit.py` installs only the macOS plugin, but the cockpit objects are shared.
-   * The Windows `A380XAvionics.xpl` installed today predates this change and creates no EFB
-     devices. After the geometry install, Windows tablets therefore stay blank until a matching
-     Windows plugin is installed. The PFD/ND devices already have the same dependency.
-   * A Windows plugin from this source creates the EFB devices and, without the WebView2 host,
-     draws the native fallback.
-   * The WebView2 host has the EFB views and compiles (C/C++ ABI checked), but has never run.
+1. **Load.** `Log.txt` shows no EFB device error; `a380x/xp12/efb/devices_active` and both `device_bound` are 1, and
+   `a380x/xp12/xpkit/captain_efb_active` is 1 after the helper has started.
+2. **Picture.** Both tablets are black until tapped, then show the flyPad upright and filling the glass. The brightness
+   follows Settings > flyPad and the quick controls.
+3. **Touch.** Taps land where the finger points; sliders and the cabin follow the mouse; a release outside the glass
+   still ends a tap. A tap shows its effect after 100-250 ms.
+4. **Typing.** A field on the tablet takes the computer's keys while it is open, X-Plane's shortcuts get them otherwise.
+5. **Ground.** Our vehicles arrive when called (the whole list is in GROUND_EQUIPMENT.md); the tug moves the aircraft without fighting
+   X-Plane's own ground model; boarding and refuelling change the aircraft's weight.
+6. **Doors and slides.** Arm M1L, then try to open it from the tablet, the ISCS window and a key for
+   `sim/flight_controls/door_toggle_1`: it stays closed. The SD DOOR page shows "S" on armed, closed doors.
+7. **Fallback.** Kill `A380XDisplayHost`: both tablets switch to the plugin's own drawing within about 3 s, and the
+   page returns after the helper has been started again.
+8. **Windows.** The page, the plugin and the helper are built and checked here on a Mac; they have not run on a Windows
+   PC with this page.
 
-## 13. ISCS floating window (unchanged)
+Limits: X-Plane reports no state for the airport's jet bridge, so the tablet shows what was asked for.
+Boarding does not move X-Plane's own centre of gravity. PDF charts are drawn on macOS only; on Windows, pictures
+(PNG, JPG) are shown.
+
+## 13. ISCS floating window
 
 Open the window from the top-level **ISCS > Open / Close** menu, or bind `a380x/xp12/efb/window_toggle`.
 It has eight tabs:
@@ -343,88 +353,65 @@ It has eight tabs:
 It shares the native aircraft data and commands with the tablets, including the slide rule: its door
 buttons and ALL 20 DOORS keep armed doors closed. CG position, deicing, ADIRU alignment,
 random-fault scheduling, external account logins and a full take-off calculator lack a backing model
-there and are labelled unavailable. Simulator-configuration switches hold session-local UI state.
+there and are labelled unavailable. Simulator-configuration switches hold session-local UI state, except
+METRIC UNITS: it is the flyPad's weight unit (`CONFIG_USING_METRIC_UNIT`), both follow each other, and the
+window shows its weights in KG or LB accordingly.
 
-## 14. Honest limitations
+## Announcements
 
-* The MSFS React/Coherent flyPad does not run in X-Plane. The page is an original port of the
-  approved design, on the FBW flyPad page model.
-* Navigraph, ChartFox, GSX, Hoppie/online ATC and account authentication are not emulated (SimBrief: [SIMBRIEF.md](SIMBRIEF.md)).
-* EFB state is session-local: slides, the payload plan, options, the cabin preview and settings
-  reset on aircraft reload. Saving them is part of Phase 3.
-* Payload is X-Plane's single `m_fixed` value: the ACF has no payload stations. The per-class split
-  exists only in the EFB plan.
-
-## Port onto GitHub main (fc361ec, "A380X-XP12 Latest") — 2026-11-05
-
-Phase 1 exactly as built in `build/a380x-build-efb-20261103-175125` (every native source matches that
-build report's sha256; Phase 2 is not included), merged into GitHub main:
-
-* **Protocol v8.** GitHub main had its own v7 (every PFD / ND / MFD / SD view captured at its kind's
-  scale, `a380x_du_scale.h`); Phase 1's v7 added the two EFB views. v8 is both: views 7/8 are the EFB
-  tablets at 1440 x 1000 and scale 1, `XPKIT_MAX_VIEW_BYTES` covers the larger 7/4-scale MFD/SD.
-  `xpkit_view_css_width/height()` give each view's layout size (768 x 1024, or 1440 x 1000 for the
-  EFB); the macOS helper sizes its web views and snapshot rectangles with them, the Windows helper
-  keeps GitHub's `RasterizationScale = xpkit_view_scale()` (1 for the EFB). `tools/xp_kit_transport.py`
-  reads the scales from `a380x_du_scale.h` and its test compares every offset and every view size with
-  the compiled C header.
-* **Geometry** is written with `tools/obj8_numbers.fmt` (fixed point, no exponent), like every other
-  OBJ writer on main.
-* **Windows.** The `win_x64` plugin is built as main builds it (`--xpkit --xpkit-windows`, MinGW,
-  `A380X_XPKIT`), so its PFD / ND devices are unchanged. It now also creates the two EFB devices; with
-  no WebView2 host installed (main ships none) the xp-kit helper is absent, `efb_web_live()` is false
-  and both tablets draw the native flyPad renderer. The WebView2 host is still built (ABI check) but
-  not shipped. Not run on Windows.
-* The SD DOOR slide edit is applied over the shipped bundle (`60189976…`, v1-patched) and gives the
-  same bytes as Phase 1 (`69937b96…`).
-
-## Announcements (2026-11-29)
-
-A new flyPad section, **Announce** (megaphone, above Settings). It has three tabs. Everything plays on X-Plane's
-interior bus, one recording at a time; Stop ends it.
+The flyPad page **Announcements** (megaphone). Everything plays on X-Plane's interior bus, one recording at a time: a new
+one replaces the running one, a second tap or **Stop** ends it. The bar at the top of all three tabs shows what is heard
+now and the time left. A recording that is not installed is shown disabled ("Not installed").
 
 | Tab | Content |
 |---|---|
-| **Pilot announcements** | Captain to the cabin in flight: general flight information, landing preparation, final approach, diversion, medical emergency. |
-| **Purser** | The interphone with the purser (below), and the purser's own cabin announcements: welcome, descent, safety demonstration. |
-| **Ground** | Captain to the cabin on the ground: welcome aboard, boarding complete, cabin crew preparation, doors closing, safety demonstration, after landing, and after landing second part. |
+| **Pilot** | Captain to the cabin in flight: cruising altitude, flight information, landing preparation, final approach; diversion, medical emergency. |
+| **Purser** | The interphone with the purser (below), the purser's own cabin announcements (welcome, descent, safety demonstration), and the switch EMERGENCY OPS, the same as on Doors & Slides. |
+| **Ground** | Captain to the cabin on the ground: welcome aboard, boarding complete, safety demonstration, cabin crew preparation, doors closing; after landing, thank you. |
 
 ### The purser
 
-- **Call:** **Call the purser** gets a random **"Yes?"** or **"All ears"**. The purser then stays on the line for 60 s
-  after the last word.
-- **Orders:** only while the purser is on the line, else the tablet says "Call the purser first".
+- **Call Purser** gets a random **"Yes?"** or **"All ears"**. The purser then stays on the line for 60 s after the last
+  word; the page counts them down.
+- **Orders:** only while the purser is on the line. The page shows the purser's words, also when the recording is missing.
 
   | Order | Purser's answer | Effect |
   |---|---|---|
-  | **Yes** | "Affirm" | – |
-  | **Boarding status?** | "Boarding complete" | – |
-  | **Prepare the cabin** | "Affirm" | – |
-  | **Arm the slides** | "Affirm" | Arms the slides (flyPad slide logic) |
-  | **Disarm the slides** | "Affirm" | Disarms the slides |
+  | **Yes** | "Affirmative" | Answers the question about the slides (below) |
+  | **Cancel** | "Affirmative" | Takes the question back, nothing opens |
+  | **Boarding Status** | "Captain, boarding is complete"; "Boarding is not complete yet" (text only) while somebody the Payload page plans is missing | – |
+  | **Prepare the Cabin** | "Affirmative" | – |
+  | **Arm Slides** | "Affirmative" | Arms the slides of all closed doors |
+  | **Disarm Slides** | "Affirmative" | Disarms all slides |
   | **Evacuate** | see below | see below |
-  | **Cancel: false alert** | "False alert" | – |
-  | **Thank you** | "Good day" | Ends the call |
+  | **Thank You** | "Good day" | Ends the call |
 
-- **Evacuate:**
-  - With **EMERGENCY OPS** on (switch on this page or Ground > Doors): "Affirm". The doors with armed slides open
-    and their slides deploy.
+- **Evacuate:** on the ground only, after a confirmation on the page.
+  - With **EMERGENCY OPS** on: "Affirmative". The doors with armed slides open and their slides deploy. Doors without an
+    armed slide, the cargo doors and the cockpit door stay as they are; with no slide armed nothing opens, and the tablet
+    says so.
   - With it off, the purser cannot open the emergency slides alone. The purser asks **"Are we going to use the
     emergency slides?"** and nothing opens. **Yes** then evacuates if EMERGENCY OPS has been selected meanwhile;
-    otherwise the purser asks again.
+    otherwise **"Sir, I can't open the doors"**, and the question stays open. It ends with the call.
 
 ### Files
 
 - Code: `native/avionics/a380x_efb_announce.h` (XPLM-free table and purser rules, `test_efb_announce.c`) and
   `a380x_efb_announce.inc` (playback, actions `pa <id>` / `pastop` / `purser <order>`, frame object `announce`).
-- Page: the views in `xp-kit-efb/efb.js`.
+- Frame object `announce`: `playing` (id of the recording, "" none), `remain` (s), `line` (the purser is on the line),
+  `lineLeft` (s), `asked` (the question about the slides is open), `said` (the purser's last words), `emerOps`,
+  `absent` (ids without a recording on this installation), `missing` (how many).
+- Page: `xp-kit-flypad/src/pages/Announcements.tsx`, texts in `xp-kit-flypad/patches/pages.mjs`.
 - Recordings: `tools/build_announcements.py` converts the owner's MP3s into
   `plugins/A380XAvionics/sounds/announcements/*.wav` (PCM16 mono 22.05 kHz, peak −1 dBFS, with `provenance.json`):
   - captain PAs: the "Edited" set, which has the PA chimes;
   - purser replies: `Interraction A380/Capt-purser`;
   - purser PAs: `Interraction A380/Purser`.
-- Choices made without listening (the owner was away; change them in that tool):
-  - **"21-AFTER LANDING"** is split into two announcements: it is the one recording whose voice ends with a separate
-    short sentence after a full one-second pause.
-  - **`doornotopened.mp3`** is used for "Are we going to use the emergency slides?", and **`falsealert.mp3`** for
-    CANCEL.
+- What the recordings say (speech recognition on the Mac, 2026-12-18) decides which one is used for what:
+  - **"05-DOORS CLOSING"** holds two announcements glued together: the cross-check of the doors, then the one at
+    cruising altitude. `cut_from` / `cut_to` in the table of `a380x_efb_announce.h` leave the other one out, so both can
+    be played on their own; the file itself stays whole.
+  - **"21-AFTER LANDING"** is split into two files: "welcome to your destination, remain seated" and "thank you for
+    choosing …".
+  - **`falsealert.mp3`** says "Are we going to use the emergency slides?", **`doornotopened.mp3`** "Sir, I can't open
+    the doors". CANCEL has no recording of its own and is answered with "Affirmative".

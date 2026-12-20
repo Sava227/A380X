@@ -40,6 +40,10 @@ typedef enum {
     A380X_PI_SEATBELTS,
     A380X_PI_NO_SMOKING,    /* 0 OFF, 1 AUTO, 2 ON */
     A380X_PI_FUEL_PUMP,     /* index 0..3: feed tank n main pump */
+    A380X_PI_FUEL_PB,       /* the other fuel pumps, index A380XPresetFuelPb */
+    A380X_PI_EMER_EXIT,     /* 0 OFF, 1 ARM, 2 ON */
+    A380X_PI_GND_CTL,       /* RCDR GND CTL; reads 1 as well while ENG 1 or 2 runs, as FBW's condition */
+    A380X_PI_FIRE_TEST,     /* FIRE TEST pushbutton, index A380XPresetFireTest */
     A380X_PI_COCKPIT_DOOR,  /* 1 locked */
     A380X_PI_ENG_MASTER,    /* index 0..3: ENG MASTER (the FADEC starts it with IGN START selected) */
     A380X_PI_ENG_RUNNING,   /* read-only, index 0..3 */
@@ -59,6 +63,20 @@ typedef enum {
     A380X_PI_TO_CONFIG,     /* ECP T.O CONFIG held (1) / released (0) */
     A380X_PI_COUNT
 } A380XPresetItem;
+
+/* The fuel pump pushbuttons besides the four feed tank main pumps, in the order FBW switches them on. */
+typedef enum {
+    A380X_PF_FEED1_STBY, A380X_PF_FEED2_STBY, A380X_PF_FEED3_STBY, A380X_PF_FEED4_STBY,
+    A380X_PF_L_OUTR, A380X_PF_L_MID_FWD, A380X_PF_L_MID_AFT, A380X_PF_L_INR_FWD, A380X_PF_L_INR_AFT,
+    A380X_PF_R_INR_AFT, A380X_PF_R_INR_FWD, A380X_PF_R_MID_AFT, A380X_PF_R_MID_FWD, A380X_PF_R_OUTR,
+    A380X_PF_TRIM_L, A380X_PF_TRIM_R, A380X_PF_COUNT
+} A380XPresetFuelPb;
+/* FBW tests the fire detection once after power-up (L:A32NX_AIRCRAFT_PRESET_FIRE_TEST_ENG1_DONE). */
+typedef enum {
+    A380X_PFT_PRESS,        /* reads 1 when pressed or already done; set 1 = press */
+    A380X_PFT_RELEASE,      /* reads 1 while pressed; set 0 = release, test done */
+    A380X_PFT_DONE          /* set 0 = to be done again */
+} A380XPresetFireTest;
 
 typedef struct {
     const char *name;

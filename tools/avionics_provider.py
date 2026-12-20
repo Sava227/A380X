@@ -145,7 +145,8 @@ LIGHTING_COMMANDS = tuple(
     f"a380x/xp12/lighting/{channel}_{direction}"
     for channel in LIGHTING_CHANNELS for direction in ("up", "down")
 )
-LIGHTING_DATAREFS = tuple(f"a380x/xp12/lighting/{channel}" for channel in LIGHTING_CHANNELS)
+LIGHTING_DATAREFS = tuple(f"a380x/xp12/lighting/{channel}" for channel in
+                          (*LIGHTING_CHANNELS, "legend_glareshield", "legend_panel"))
 DU_CHANNELS = tuple(f"{side}_{unit}" for side in ("captain", "first_officer")
                     for unit in ("pfd", "nd", "wx_terr", "mfd"))
 DU_COMMANDS = tuple(f"a380x/xp12/du/{channel}_{direction}"
@@ -286,9 +287,16 @@ FCTL_COMMANDS = ("a380x/xp12/fbw/toggle", "a380x/xp12/steering/toggle", "a380x/x
                  "a380x/xp12/steering/tiller_right")
 FCTL_DATAREFS = (*("a380x/xp12/fbw/" + name for name in (
     "enabled", "normal_law", "law", "mode", "protections", "auto_trim")), "a380x/xp12/steering/active",
+    "a380x/xp12/fbw/afs_orders", "a380x/xp12/fbw/afs_flies",
     *("a380x/xp12/fbw/" + name for name in (
     "nz_command", "pitch_rate_command", "roll_rate_command", "alpha_prot", "alpha_max")),
-    *("a380x/xp12/steering/" + name for name in ("nose_deg", "body_deg", "tiller")))
+    *("a380x/xp12/steering/" + name for name in ("nose_deg", "body_deg", "tiller")),
+    *("a380x/xp12/fbw/gain/" + name for name in (   # writable: a380x_law.h, A380X_LAW_GAINS
+    "pitch_w", "pitch_z", "pitch_kq", "pitch_ki", "pitch_ff", "pitch_e_max", "pitch_delay", "pitch_kn",
+    "pitch_kn_tau", "pitch_kn_max", "flare_kq", "flare_ki", "flare_kn", "flare_kn_tau", "ground_kq",
+    "ground_ki", "ground_acc", "roll_w", "roll_damping", "roll_ki", "roll_delay", "roll_e_max", "yaw_w",
+    "yaw_damping", "yaw_ki", "yaw_ff_turn")),
+    "a380x/xp12/fbw/recorder")
 # MFD + KCCU (docs/mfd-spec/09-port-integration.md section 1.4, spec 01 section 12.5,
 # spec 08 sections 10.1 and 10.5, spec 07 section 10.3).
 KCCU_SIDES = ("captain", "first_officer")
@@ -326,6 +334,7 @@ FMS_DATAREFS = tuple("a380x/xp12/fms/" + name for name in (
     "landing_elevation_ft", "dest_lat_deg", "dest_lon_deg", "landing_elevation_valid", "dest_pos_valid",
     "gross_weight_kg", "zfw_kg", "zfw_cg_pct",
     "dest_efob_below_min", "msg_check_speed_mode", "msg_set_hold_speed", "msg_td_reached",
+    "dest_efob_kg", "dist_to_dest_nm", "tod_dist_nm", "dtg_active_nm",
     "nd_fm_message_flags_l", "nd_fm_message_flags_r",
     "fmc_a_healthy", "fmc_b_healthy", "fmc_c_healthy", "fms_l_failed", "fms_r_failed",
     "switching_knob", "fmc_a_failed", "fmc_b_failed", "fmc_c_failed",

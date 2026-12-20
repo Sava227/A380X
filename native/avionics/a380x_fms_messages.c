@@ -10,7 +10,7 @@
 
 #include <string.h>
 
-_Static_assert(MFD_MSG_COUNT == 41 + 8 + 26 + 27, "NX (41) + FCOM (8) + fictional (26) + ATCCOM (27) messages");
+_Static_assert(MFD_MSG_COUNT == 41 + 8 + 3 + 1 + 26 + 27, "NX (41) + FCOM (8) + company wind (3) + guide (1) + fictional (26) + ATCCOM (27) messages");
 
 /* clang-format off */
 const MfdMsgDef mfd_msg_defs[MFD_MSG_COUNT] = {
@@ -64,6 +64,10 @@ const MfdMsgDef mfd_msg_defs[MFD_MSG_COUNT] = {
     [MFD_MSG_ADJUSTING_SPD_RTA]            = {"ADJUSTING SPD DUE TO RTA", 1, 0, NULL},
     [MFD_MSG_DRAFT_WIND_INSERTED]          = {"DRAFT WIND INSERTED", 0, 0, NULL},
     [MFD_MSG_TIME_TO_EXIT]                 = {"TIME TO EXIT", 1, 1, NULL},
+    [MFD_MSG_COM_WIND_RECEIVED]            = {"COMPANY WIND DATA RECEIVED WAITING\nFOR INSERTION IN ACTIVE", 1, 0, NULL},
+    [MFD_MSG_COM_WIND_RECEIVED_SEC]        = {"COMPANY WIND DATA RECEIVED WAITING\nFOR INSERTION IN SEC %", 1, 0, "%"},
+    [MFD_MSG_RECEIVED_COM_WIND_NOT_VALID]  = {"RECEIVED COMPANY WIND DATA\nNOT VALID", 1, 0, NULL},
+    [MFD_MSG_CHECK_WEIGHT]                 = {"CHECK WEIGHT", 1, 1, NULL},
 
     /* NXFictionalMessages (MSG:124-151) */
     [MFD_MSG_NOT_YET_IMPLEMENTED]          = {"NOT YET IMPLEMENTED", 0, 0, NULL},

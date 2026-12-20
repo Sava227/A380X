@@ -127,6 +127,13 @@ static void center_right_brake_add(float value)
     XPLMSetDataf(center_right.brake_add_ref[1],value);
 }
 static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int autobrake_mode, int autobrake_active);  /* a380x_xwb_btv_adapter.inc */
+/* 0: in replay, 1: paused. */
+static int center_right_sim_flag(int which)
+{
+    static XPLMDataRef ref[2];
+    if (!ref[which]) ref[which]=XPLMFindDataRef(which ? "sim/time/paused" : "sim/time/is_in_replay");
+    return ref[which] && XPLMGetDatai(ref[which])!=0;
+}
 /* One BCU autobrake step (dt 0 from a click: edges only). */
 static void center_right_autobrake_step(float dt, const float *pedal)
 {
@@ -345,7 +352,7 @@ static void center_right_update(float dt)
         center_right.normal_brakes_available=0;
     center_right.antiskid_on=XPLMGetDatai(center_right.abs_ref)!=0;
     center_right.emergency_braking=!center_right.antiskid_on;
-    center_right.antiskid_available=center_right.antiskid_on &&
+    center_right.antiskid_available=center_right.antiskid_on && !a380x_failed(32508) &&
         (center_right.normal_brakes_available || center_right.body_accu_psi>1305);
     /* Autobrake panel: AC ESS 400XP (spec 6.4) with ADIRS attitude/heading. */
     inertial_available=a380x_power_bus(A380X_ELN_AC_ESS, XPLMGetDatai(refs.avionics_power)) &&
@@ -376,7 +383,8 @@ static void center_right_update(float dt)
         center_right.autobrake_active=wasm_get_lvar("A32NX_AUTOBRAKES_ACTIVE",0.0)>0.5;
         center_right.autobrake_decel=wasm_get_lvar("A32NX_AUTOBRAKES_DECEL_LIGHT",0.0)>0.5;
         center_right.ab_knob_moved=center_right.ab_rto_edge=center_right.ab_athr_edge=0;
-    } else center_right_autobrake_step(dt,pedal);
+    } else if (!center_right_sim_flag(0)) center_right_autobrake_step(center_right_sim_flag(1) ? 0.0f : dt,pedal);
+    /* (replay: recorded data must not drive the BCU, the brakes or the BTV / ROW-ROP callouts; pause: edges only) */
     XPLMGetDatavf(center_right.wheel_brake_ref,wheel_brakes,0,5);
     center_right.brake_left_ratio_milli=(int)lroundf(center_right_ratio(wheel_brakes[3])*1000.0f);
     center_right.brake_right_ratio_milli=(int)lroundf(center_right_ratio(wheel_brakes[4])*1000.0f);

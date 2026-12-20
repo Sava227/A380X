@@ -285,12 +285,12 @@ static void test_external_power_and_ground_services(void)
     raw("sim/flightmodel/position/groundspeed")->value = 0;
     request->callback(request, xplm_CommandBegin, request->context); frames(0.04f); assert(geti("ext/connected"));
     request->callback(request, xplm_CommandBegin, request->context); frames(0.04f); assert(!geti("ext/connected"));
-    /* flyPad: gpu_connect_toggle connects and also calls the X-Plane truck when one can come. */
+    /* flyPad: gpu_connect_toggle connects; X-Plane's own truck never comes, the carts are our own. */
     raw("sim/cockpit2/electrical/GPU_can_be_called_for")->value = 1;
-    click("gpu_connect_toggle"); frames(0.04f); assert(geti("ext/connected") && own_gpu_requests == 1);
-    click("gpu_connect_toggle"); frames(0.04f); assert(!geti("ext/connected") && own_gpu_requests == 2);
+    click("gpu_connect_toggle"); frames(0.04f); assert(geti("ext/connected") && own_gpu_requests == 0);
+    click("gpu_connect_toggle"); frames(0.04f); assert(!geti("ext/connected") && own_gpu_requests == 0);
     raw("sim/flightmodel/failures/onground_any")->value = 0;
-    click("gpu_connect_toggle"); assert(!geti("ext/connected") && own_gpu_requests == 2);   /* airborne */
+    click("gpu_connect_toggle"); assert(!geti("ext/connected") && own_gpu_requests == 0);   /* airborne */
     raw("sim/flightmodel/failures/onground_any")->value = 1;
 }
 

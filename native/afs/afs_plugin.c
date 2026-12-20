@@ -10,7 +10,8 @@
  *   plan      the native FMS wire (a380x/afs/wire/fpln) or X-Plane's FMS (XPLMNavigation), see config
  *   events    FCU commands (never consumed: A380XAvionics animates the FCU), X-Plane AP commands
  *             (consumed: X-Plane's AP stays off)
- *   outputs   virtual sidestick (override_joystick_pitch/roll + yoke ratios), pedals in roll-out,
+ *   outputs   orders for the flight law of A380XAvionics in the state wire (load factor, bank, sideslip, roll-out
+ *             pedals); without that plugin a virtual sidestick (override_joystick_pitch/roll + yoke ratios) and pedals,
  *             throttles while the A/THR is active (override_throttles + ENGN_thro_use), leg sequencing,
  *             the state wire (FCU / FMA / FD for the displays), Log.txt lines (never a popup).
  * Every override is restored to the value it had when this plugin took it. */
@@ -25,6 +26,7 @@
 #include "XPLMPlugin.h"
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
+#include "a380x_motion.h"
 #include "afs_core.h"
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -71,6 +73,7 @@ static int g_wire_ok;
 static double g_xp_read_t = -1.0;
 static uint32_t g_xp_serial, g_xp_version;
 static double g_athr_held;
+static A380XMotion g_motion;
 static char g_dir[1024];
 
 /* overrides: 1 = held by this plugin, prev = value found when taken */
@@ -167,30 +170,61 @@ static void lease_release(Lease *l, int w)
 static int g_ils_freq = -1, g_have_loc, g_have_gs;
 static double g_ils_t = -100.0, g_loc_lat, g_loc_lon, g_loc_crs, g_gs_lat, g_gs_lon, g_gs_elev_ft, g_gs_angle;
 
-static void find_ils(int freq, double lat, double lon, double now)
+static AfsRunway g_rwy;   /* the landing runway (afs_landing_runway) */
+
+static void find_ils(int freq, double lat, double lon, double hdg, double now)
 {
     float flat = (float)lat, flon = (float)lon, la = 0, lo = 0, h = 0, hd = 0;
     int f = freq, fr = 0;
     XPLMNavType type = xplm_Nav_Unknown;
     XPLMNavRef r;
+    const int near_plan = g_rwy.valid && afs_gc_dist_nm(lat, lon, g_rwy.lat, g_rwy.lon) < 40.0;
     g_ils_freq = freq;
     g_ils_t = now;
     g_have_loc = g_have_gs = 0;
     if (freq <= 0) return;
+    if (near_plan) {
+        /* The localizer stands behind the far end of the landing runway: both ends can share one frequency. */
+        double fl, fo;
+        afs_gc_dest(g_rwy.lat, g_rwy.lon, g_rwy.course, (g_rwy.length_m > 500.0 ? g_rwy.length_m : 3000.0) / AFS_NM + 0.15, &fl, &fo);
+        flat = (float)fl; flon = (float)fo;
+    }
     r = XPLMFindNavAid(NULL, NULL, &flat, &flon, &f, xplm_Nav_ILS | xplm_Nav_Localizer);
     if (r == XPLM_NAV_NOT_FOUND) return;
     XPLMGetNavAidInfo(r, &type, &la, &lo, &h, &fr, &hd, NULL, NULL, NULL);
+    if (!near_plan && fr == freq && fabs(afs_wrap180(hd - hdg)) > 90.0) {
+        /* Not the runway of the flight plan, and the nearest one points at the aircraft: the other end's antenna stands before
+         * the threshold. The right one is the nearest seen from far ahead. */
+        double fl, fo;
+        float la2, lo2, h2, hd2;
+        int fr2 = 0;
+        XPLMNavRef r2;
+        afs_gc_dest(lat, lon, hdg, 30.0, &fl, &fo);
+        flat = (float)fl; flon = (float)fo; f = freq;
+        r2 = XPLMFindNavAid(NULL, NULL, &flat, &flon, &f, xplm_Nav_ILS | xplm_Nav_Localizer);
+        if (r2 != XPLM_NAV_NOT_FOUND && r2 != r) {
+            XPLMGetNavAidInfo(r2, &type, &la2, &lo2, &h2, &fr2, &hd2, NULL, NULL, NULL);
+            if (fr2 == freq && fabs(afs_wrap180(hd2 - hdg)) <= 90.0 && afs_gc_dist_nm(la, lo, la2, lo2) < 5.0) { la = la2; lo = lo2; hd = hd2; }
+        }
+    }
     if (fr != freq) return;
     g_loc_lat = la; g_loc_lon = lo;
     g_loc_crs = afs_wrap360(hd);   /* localizer heading of the nav database: TRUE inbound course */
     g_have_loc = afs_gc_dist_nm(lat, lon, la, lo) < 60.0;
     {
-        float glat = la, glon = lo, gla = 0, glo = 0, gh = 0, ghd = 0;
+        /* The glide slope stands beside the touchdown point. Seen from the localizer antenna the one of the other end is
+         * nearer, and it can have the same frequency (EGLL, KJFK): the search starts 2 nm before the antenna. */
+        double bla, blo;
+        float glat, glon, gla = 0, glo = 0, gh = 0, ghd = 0;
         int gf = freq, gfr = 0;
-        XPLMNavRef gr = XPLMFindNavAid(NULL, NULL, &glat, &glon, &gf, xplm_Nav_GlideSlope);
+        XPLMNavRef gr;
+        afs_gc_dest(la, lo, g_loc_crs + 180.0, 2.0, &bla, &blo);
+        glat = (float)bla; glon = (float)blo;
+        gr = XPLMFindNavAid(NULL, NULL, &glat, &glon, &gf, xplm_Nav_GlideSlope);
         if (gr == XPLM_NAV_NOT_FOUND) return;
         XPLMGetNavAidInfo(gr, NULL, &gla, &glo, &gh, &gfr, &ghd, NULL, NULL, NULL);
         if (gfr != freq || afs_gc_dist_nm(gla, glo, la, lo) > 6.0) return;
+        if (ghd > 360.0f && fabs(afs_wrap180(fmod(ghd, 1000.0) - g_loc_crs)) > 90.0) return;   /* the other end's */
         g_gs_lat = gla; g_gs_lon = glo;
         g_gs_elev_ft = gh / AFS_FT;   /* XPLMGetNavAidInfo height: metres (A380XAvionics finding) */
         /* nav.dat: glide-slope heading = angle x 100000 + bearing (3.00 deg, 090 -> 300090) */
@@ -206,7 +240,7 @@ static void read_ils(AfsSensors *s, double now)
     int vvalid = g_dr[DR_NAV1_VVALID] ? (int)rd(DR_NAV1_VVALID, 0) : 1;
     double alat, alon, xtk, atk, dist;
     s->loc_valid = s->gs_valid = 0;
-    if (freq != g_ils_freq || now - g_ils_t > 10.0) find_ils(freq, s->lat, s->lon, now);
+    if (freq != g_ils_freq || now - g_ils_t > 10.0) find_ils(freq, s->lat, s->lon, s->hdg_true, now);
     if (!g_have_loc) return;
     afs_gc_dest(g_loc_lat, g_loc_lon, g_loc_crs + 180.0, 30.0, &alat, &alon);
     afs_gc_xtk(alat, alon, g_loc_lat, g_loc_lon, s->lat, s->lon, &xtk, &atk, NULL);
@@ -263,6 +297,25 @@ static void read_joystick(AfsSensors *s)
     }
 }
 
+/* Position on the destination runway of the flight plan. */
+static void read_runway(AfsSensors *s)
+{
+    double flat, flon, xtk, atk;
+    int i, known = 0, own = 0;
+    s->rwy_valid = 0;
+    if (!g_rwy.valid) return;
+    if (afs_gc_dist_nm(s->lat, s->lon, g_rwy.lat, g_rwy.lon) > 30.0) { g_rwy.valid = 0; return; }
+    if (fabs(afs_wrap180(g_rwy.course - s->hdg_true)) > 90.0) return;
+    afs_gc_dest(g_rwy.lat, g_rwy.lon, g_rwy.course, 2.0, &flat, &flon);
+    afs_gc_xtk(g_rwy.lat, g_rwy.lon, flat, flon, s->lat, s->lon, &xtk, &atk, NULL);
+    s->rwy_course = g_rwy.course;
+    s->rwy_xtk_m = xtk * AFS_NM;
+    s->rwy_thr_m = atk * AFS_NM;
+    s->rwy_valid = isfinite(s->rwy_xtk_m) && isfinite(s->rwy_thr_m);
+    for (i = 0; i < 3; ++i) if (g_rwy.ls_freq[i]) { known = 1; own |= abs(g_rwy.ls_freq[i] - g_ils_freq) <= 1; }
+    s->rwy_ls = !known || g_ils_freq <= 0 ? 0 : own ? 1 : -1;
+}
+
 static void read_sensors(AfsSensors *s, double elapsed, double now)
 {
     float f[16];
@@ -270,7 +323,8 @@ static void read_sensors(AfsSensors *s, double elapsed, double now)
     double vx, vy, vz, tpsi, psi, spd;
     int paused = (int)rd(DR_PAUSED, 0) || (int)rd(DR_REPLAY, 0);
     spd = rd(DR_SIM_SPEED, 1.0);
-    s->dt = paused ? 0.0 : afs_clamp(elapsed * (spd > 0.0 ? spd : 1.0), 0.0, 0.25);
+    /* simulated time: X-Plane slows the world down when it cannot hold 20 frames/s */
+    s->dt = a380x_motion_dt(&g_motion, elapsed * (spd > 0.0 ? spd : 1.0), rd(DR_FLIGHT_TIME, NAN), !paused);
     s->time += s->dt;
 
     s->ias = rd(DR_IAS, 0);
@@ -299,6 +353,12 @@ static void read_sensors(AfsSensors *s, double elapsed, double now)
     s->aoa = rd(DR_AOA, 0);
     s->nz = rd(DR_NZ, 1);
     s->p = rd(DR_P, 0); s->q = rd(DR_Q, 0); s->r = rd(DR_R, 0);
+    a380x_motion_rates(&g_motion, s->pitch, s->roll, psi, s->dt, &s->p, &s->q, &s->r);
+    s->beta = rd(DR_BETA, 0);
+    if (!isfinite(s->beta) || fabs(s->beta) > 45.0) s->beta = 0.0;
+    s->nose_on_ground = g_dr[DR_GEAR_WOW] ? (int)rd(DR_GEAR_WOW, 0) != 0 : (int)rd(DR_ON_GROUND, 0) != 0;
+    s->law_present = g_dr[DR_LAW_READY] != NULL;
+    s->law_ready = s->law_present && (int)rd(DR_LAW_READY, 0) != 0;
     s->lat = rd(DR_LAT, 0);
     s->lon = rd(DR_LON, 0);
     s->on_ground = (int)rd(DR_ON_GROUND, 0) != 0;
@@ -338,8 +398,19 @@ static void read_sensors(AfsSensors *s, double elapsed, double now)
         for (i = 0; i < 4; ++i) running += s->eng_running[i];
         s->powered = (g_dr[DR_AVIONICS_ON] && rd(DR_AVIONICS_ON, 0) != 0) || vmax > 18.0 || running > 0 ||
                      (!g_dr[DR_AVIONICS_ON] && !g_dr[DR_BUS_VOLTS]);
+        s->ap_dark[0] = s->ap_dark[1] = 0;
+        if (g_dr[DR_ELEC_ON] && g_dr[DR_BUS_AP1] && g_dr[DR_BUS_AP2] && rd(DR_ELEC_ON, 0) != 0) {   /* the A380's own buses */
+            static double dark_s[2];   /* a computer rides through a switch-over of its bus */
+            for (i = 0; i < 2; ++i) {
+                dark_s[i] = rd(i ? DR_BUS_AP2 : DR_BUS_AP1, 0) == 0 ? dark_s[i] + s->dt : 0.0;
+                s->ap_dark[i] = dark_s[i] > 0.5;
+            }
+            s->powered = !s->ap_dark[0] || !s->ap_dark[1];
+        }
     }
+    afs_landing_runway(&g_rwy, &g_plan, &g_afs);
     read_ils(s, now);
+    read_runway(s);
     read_joystick(s);
     s->xp_servos = (int)rd(DR_XP_SERVOS, 0) != 0 || (int)rd(DR_XP_SERVOS2, 0) != 0;
     s->xp_athr = (int)rd(DR_XP_ATHR, 0) != 0;
@@ -601,7 +672,7 @@ static const char *const k_dbg[] = {
     "fpa_cmd_deg", "bank_cmd_deg", "trk_cmd_deg", "stick_pitch", "stick_roll", "throttle_cmd", "xtk_nm",
     "dtg_nm", "to_leg", "plan_count", "des_submode", "path_alt_ft", "alt_target_ft", "fcu_alt_ft",
     "loc_dev_deg", "gs_dev_ft", "loc_valid", "gs_valid", "joy_pitch", "joy_roll", "joy_yaw", "fd_pitch",
-    "fd_roll", "nav_armed", "clb_cst_alt", "des_cst_alt", "fpa_int"
+    "fd_roll", "nav_armed", "clb_cst_alt", "des_cst_alt", "fpa_int", "rwy_xtk_m", "rwy_ls"
 };
 #define N_DBG ((int)(sizeof(k_dbg) / sizeof(k_dbg[0])))
 
@@ -645,6 +716,8 @@ static float dbg_get(void *ref)
     case 33: return (float)a->vn.clb_cst_alt;
     case 34: return (float)a->vn.des_cst_alt;
     case 35: return (float)a->law.fpa_int;
+    case 36: return g_s.rwy_valid ? (float)g_s.rwy_xtk_m : NAN;
+    case 37: return (float)(g_s.rwy_valid ? g_s.rwy_ls : 0);   /* the tuned localizer: 1 that runway's, -1 another's */
     default: return 0.0f;
     }
 }
@@ -745,7 +818,8 @@ static void apply_outputs(void)
 {
     const AfsOutputs *o = &g_afs.out;
     int i, n = g_s.n_eng;
-    if (o->ap_controls && g_w[W_YOKE_PITCH] && g_w[W_YOKE_ROLL]) {
+    int direct = g_s.law_ready;   /* the flight law reads the state wire; the sidestick and the pedals stay still */
+    if (o->ap_controls && !direct && g_w[W_YOKE_PITCH] && g_w[W_YOKE_ROLL]) {
         lease_take(&g_l_pitch, W_OVR_PITCH);
         lease_take(&g_l_roll, W_OVR_ROLL);
         XPLMSetDataf(g_w[W_YOKE_PITCH], (float)afs_clamp(o->stick_pitch, -1.0, 1.0));
@@ -756,7 +830,7 @@ static void apply_outputs(void)
         lease_release(&g_l_pitch, W_OVR_PITCH);
         lease_release(&g_l_roll, W_OVR_ROLL);
     }
-    if (o->yaw_controls && g_w[W_YOKE_HEADING]) {
+    if (o->yaw_controls && !direct && g_w[W_YOKE_HEADING]) {
         lease_take(&g_l_heading, W_OVR_HEADING);
         XPLMSetDataf(g_w[W_YOKE_HEADING], (float)afs_clamp(o->pedals, -1.0, 1.0));
     } else if (g_l_heading.held) {

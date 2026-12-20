@@ -74,8 +74,10 @@ typedef struct {
 MFD_PAGE_STATE_CHECK(MfdFplnLlState);
 
 typedef struct {
-    int tab;                   /* 0 HISTORY, 1 CLB, 2 CRZ, 3 DES */
-    int crz_leg;               /* cruise waypoint shown (-1 first) */
+    int tab;        /* 0 HISTORY, 1 CLB, 2 CRZ, 3 DES */
+    int crz_leg;    /* CRZ tab: primary element index of the waypoint shown, -1 = the first one */
+    int want_tab, want_leg;   /* + 1: change once the entry being validated is in */
+    int want_end;             /* 1 CANCEL WIND, 2 INSERT WIND clicked: the same */
 } MfdWindState;
 MFD_PAGE_STATE_CHECK(MfdWindState);
 

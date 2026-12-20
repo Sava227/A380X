@@ -155,7 +155,8 @@ void XPLMCommandOnce(XPLMCommandRef h)
 }
 void XPLMCommandBegin(XPLMCommandRef h) { MockCommand *c = h; assert(c && !c->begun); c->begun = 1; }
 void XPLMCommandEnd(XPLMCommandRef h) { MockCommand *c = h; assert(c && c->begun); c->begun = 0; }
-void XPLMDebugString(const char *text) { (void)text; }
+static char log_text[65536];
+void XPLMDebugString(const char *text) { strncat(log_text, text, sizeof(log_text) - strlen(log_text) - 1); }
 float XPLMGetElapsedTime(void) { return clock_now; }
 void XPLMGetMouseLocationGlobal(int *x, int *y) { if (x) *x = 100; if (y) *y = mouse_y; }
 XPLMPluginID XPLMGetMyID(void) { return 7; }
@@ -185,6 +186,15 @@ static struct { int rto_arm; } center_right;
 static int spawn_changes, align_now_calls;
 static int adirs_set_mode(int unit, int mode) { adirs.unit[unit].mode = mode; adirs.unit[unit].adr_valid = mode != 0; return 1; }
 static int adirs_align_now(void) { int i; ++align_now_calls; for (i = 0; i < 3; ++i) adirs.unit[i].aligned = 1; return 1; }
+#include "test_flypad_settings.h"
+static int failed_id;   /* the failure table (a380x_failures.c in the plugin): one active failure */
+static int a380x_failed(int id) { return id == failed_id; }
+static int fbw_owns;          /* A380XWasm with FlyByWire's electrics: every bus of its network on or off */
+static double fbw_bus;
+#define A380X_WASM_STUB_H
+#include "a380x_wasm_link.h"
+static int wasm_owned(uint32_t bit) { return fbw_owns && bit == A380X_WASM_OWNS_ELECTRICS; }
+static double wasm_get_lvar(const char *name, double fallback) { return fbw_owns && strstr(name, "_BUS_IS_POWERED") ? fbw_bus : fallback; }
 #include "a380x_elec_panel.inc"
 #include "a380x_elec_adapter.inc"
 static void elec_spawn_changed(void) { ++spawn_changes; }
@@ -339,6 +349,24 @@ static void test_hardware_failures_pause(void)
     XPLMSetDatai(pub("fail/tr_ess"), 0);
     XPLMSetDatai(pub("fail/drive1"), 1); frames(0.1f); assert(getf("lamp/drive1_upper") == 1.0f);
     XPLMSetDatai(pub("fail/drive1"), 0);
+    /* the flyPad's other failures: AC ESS and AC EMER buses, one display unit, the APU */
+    assert(a380x_eln_powered(&eln.st, A380X_ELN_AC_ESS) && a380x_eln_powered(&eln.st, A380X_ELN_AC_EMER));
+    XPLMSetDatai(pub("fail/ac_ess_bus"), 1); frames(0.2f);
+    assert(!a380x_eln_powered(&eln.st, A380X_ELN_AC_ESS) && a380x_eln_powered(&eln.st, A380X_ELN_AC1));
+    XPLMSetDatai(pub("fail/ac_ess_bus"), 0); XPLMSetDatai(pub("fail/ac_emer_bus"), 1); frames(0.2f);
+    assert(a380x_eln_powered(&eln.st, A380X_ELN_AC_ESS) && !a380x_eln_powered(&eln.st, A380X_ELN_AC_EMER));
+    XPLMSetDatai(pub("fail/ac_emer_bus"), 0); frames(0.2f);
+    assert(a380x_eln_powered(&eln.st, A380X_ELN_AC_EMER));
+    failed_id = 31500 + A380X_ELN_DU_CAPT_ND; frames(0.2f);
+    assert(eln.st.du[A380X_ELN_DU_CAPT_ND].state == A380X_ELN_DU_OFF && eln.st.du[A380X_ELN_DU_CAPT_PFD].state != A380X_ELN_DU_OFF);
+    failed_id = 0; frames(0.2f);
+    assert(eln.st.du[A380X_ELN_DU_CAPT_ND].state != A380X_ELN_DU_OFF);
+    {
+        A380XPw980 before = eln.apu;
+        failed_id = 49500; frames(1.0f);
+        assert(before.n > 90.0 && eln.apu.n < before.n && eln.apu.state == A380X_PW980_STOPPING);
+        failed_id = 0; eln.apu = before; frames(0.2f);
+    }
     XPLMSetDatai(pub("ann_lt"), 0); frames(0.1f); assert(getf("lamp/bus_tie_lower") == 1.0f);
     XPLMSetDatai(pub("ann_lt"), 1);
     /* pause freezes the network timers: AC lost while paused does not shed 108PH */
@@ -386,7 +414,65 @@ static void test_hardware_failures_pause(void)
         rwy->value = wing->value = logo->value = 0; ground->value = was_ground; flaps->value = was_flaps;
         elec_io.ext_connected = was_ext; frames(0.1f);
     }
+    /* Pedestal light knobs: MAIN PNL FLOOD LT raises both main panel floods (the brighter of it and the FLOOD knob),
+     * PEDESTAL FLOOD LT and AMBIENT LT their own lamps; STORM = everything but the ambient light at full */
+    {
+        MockRef *gen = raw("sim/cockpit2/switches/generic_lights_switch");
+        MockRef *mip = new_ref("a380x/xp12/cockpit/pedestal_glareshield_lt"), *ped = new_ref("a380x/xp12/cockpit/pedestal_flood_lt"),
+                *amb = new_ref("a380x/xp12/cockpit/pedestal_ambient_lt"), *flood = new_ref("a380x/xp12/lighting/captain_flood"),
+                *storm = new_ref("a380x/xp12/cockpit/storm_lt");
+        mip->value = ped->value = amb->value = flood->value = storm->value = 0; frames(0.1f);
+        assert(gen->vf[A380X_ELN_FLOOD_CAPT_LIGHT] == 0.0f && gen->vf[A380X_ELN_FLOOD_FO_LIGHT] == 0.0f &&
+               gen->vf[A380X_ELN_PEDESTAL_LIGHT] == 0.0f && gen->vf[A380X_ELN_AMBIENT_LIGHT] == 0.0f);
+        mip->value = 0.5; flood->value = 0.75; ped->value = 0.25; amb->value = 1; frames(0.1f);
+        assert(gen->vf[A380X_ELN_FLOOD_CAPT_LIGHT] == 0.75f && gen->vf[A380X_ELN_FLOOD_FO_LIGHT] == 0.5f &&
+               gen->vf[A380X_ELN_PEDESTAL_LIGHT] == 0.25f && gen->vf[A380X_ELN_AMBIENT_LIGHT] == 1.0f && gen->vf[A380X_ELN_DOME_LIGHT] == 0.0f);
+        amb->value = 0; storm->value = 1; frames(0.1f);
+        assert(gen->vf[A380X_ELN_FLOOD_FO_LIGHT] == 1.0f && gen->vf[A380X_ELN_PEDESTAL_LIGHT] == 1.0f &&
+               gen->vf[A380X_ELN_DOME_LIGHT] == 1.0f && gen->vf[A380X_ELN_AMBIENT_LIGHT] == 0.0f);
+        mip->value = ped->value = amb->value = flood->value = storm->value = 0; frames(0.1f);
+    }
     (void)battery;
+}
+
+/* Cold & dark, then the batteries: seconds until the E/WD shows its page; *tested = its test picture was shown. */
+static float du_start_s(int *tested)
+{
+    float t = 0.0f;
+    *tested = 0;
+    elec_plane_loaded(); eln_plane_loaded(); frames(0.2f);
+    assert(geti("du/ewd_state") == A380X_ELN_DU_OFF);
+    click("bat1_toggle"); click("bat_ess_toggle");
+    while (geti("du/ewd_state") != A380X_ELN_DU_ON && t < 70.0f) {
+        frames(0.05f); t += 0.05f;
+        if (geti("du/ewd_state") == A380X_ELN_DU_SELFTEST) *tested = 1;
+    }
+    return t;
+}
+/* DMC Self Test Time of the flyPad's Realism page */
+static void test_saved_selftest(void)
+{
+    int tested;
+    float t = du_start_s(&tested);                              /* nothing saved: 40 s as before */
+    assert(getf("settings/du_selftest_s") == 40.0f && tested && t > 40.2f && t < 40.9f);
+    flypad_save("CONFIG_SELF_TEST_TIME", "0"); t = du_start_s(&tested);
+    assert(getf("settings/du_selftest_s") == 0.0f && !tested && t < 0.9f);
+    flypad_save("CONFIG_SELF_TEST_TIME", "5"); t = du_start_s(&tested);
+    assert(getf("settings/du_selftest_s") == 5.0f && tested && t > 5.2f && t < 5.9f);
+    flypad_save("CONFIG_SELF_TEST_TIME", "12"); t = du_start_s(&tested);
+    assert(getf("settings/du_selftest_s") == 40.0f && tested && t > 40.2f && t < 40.9f);
+    /* another writer of the dataref keeps its value until the pilot chooses another time; other texts do nothing */
+    XPLMSetDataf(pub("settings/du_selftest_s"), 20.0f);
+    flypad_save("EFB_LANGUAGE", "en"); frames(0.1f); assert(getf("settings/du_selftest_s") == 20.0f);
+    flypad_save("CONFIG_SELF_TEST_TIME", "7"); frames(0.1f); assert(getf("settings/du_selftest_s") == 20.0f);
+    flypad_save("CONFIG_SELF_TEST_TIME", "5"); frames(0.1f); assert(getf("settings/du_selftest_s") == 5.0f);
+    /* a running self-test is not cut short */
+    elec_plane_loaded(); eln_plane_loaded(); frames(0.2f);
+    click("bat1_toggle"); click("bat_ess_toggle"); frames(2.0f);
+    flypad_save("CONFIG_SELF_TEST_TIME", "0"); frames(3.0f); assert(geti("du/ewd_state") == A380X_ELN_DU_SELFTEST);
+    frames(1.0f); assert(geti("du/ewd_state") == A380X_ELN_DU_ON);
+    flypad_save("CONFIG_SELF_TEST_TIME", "12"); frames(0.1f); assert(getf("settings/du_selftest_s") == 40.0f);
+    assert(!flypad_saves);
 }
 
 static void test_presets_and_reload(void)
@@ -400,6 +486,12 @@ static void test_presets_and_reload(void)
     assert(geti("external_logic") && !geti("bus/dc_ess_powered"));
     /* flyPad TURNAROUND, expedited: batteries, GPU, EXT, APU, ADIRS, lights, fuel pumps */
     XPLMSetDatai(pub("preset/expedited"), 1);
+    {   /* the overhead pushbuttons of the other pumps, RCDR GND CTL and the EMER EXIT LT switch (other modules') */
+        int i;
+        for (i = 0; i < A380X_PF_COUNT; ++i) new_ref(eln_fuel_pbs[i]);
+        new_ref("a380x/xp12/ovhd/pb/rcdr_gnd_ctl"); new_ref("a380x/xp12/cockpit/emer_exit_lt");
+        XPLMCreateCommand("a380x/xp12/fire/test", "");
+    }
     click("preset/2");
     assert(geti("preset/active") == 2 && geti("preset/step_count") > 20);
     for (frames_run = 0; frames_run < 400 && geti("preset/active"); ++frames_run) {
@@ -410,6 +502,51 @@ static void test_presets_and_reload(void)
     assert(geti("pb/bat1") && geti("pb/bat_apu") && geti("ext/connected") && geti("pb/ext1") && geti("pb/ext4"));
     assert(adirs.unit[0].mode == A380X_ADIRS_NAV && adirs.unit[2].mode == A380X_ADIRS_NAV);
     assert(pumps->vi[0] == 1 && pumps->vi[3] == 1 && strobe->vi[0] == 0 && geti("a380x/xp12/apu/avail"));
+    {   /* all of them, EMER EXIT LT ARM, RCDR GND CTL ON, the logo light's switch AUTO; off again with COLD & DARK */
+        MockCommand *test = XPLMFindCommand("a380x/xp12/fire/test");
+        int i, on = 0;
+        for (i = 0; i < A380X_PF_COUNT; ++i) on += (int)raw(eln_fuel_pbs[i])->value;
+        assert(on == 16 && raw("a380x/xp12/ovhd/pb/rcdr_gnd_ctl")->value == 1 && raw("a380x/xp12/cockpit/emer_exit_lt")->value == 1);
+        assert(raw("a380x/xp12/cockpit/logo_lt")->value == 1 && raw("sim/cockpit2/switches/navigation_lights_on")->value == 1);
+        raw("a380x/xp12/cockpit/logo_lt")->value = 0; assert(eln_preset_get(NULL, A380X_PI_NAV_LOGO, 0) == -1);
+        raw("a380x/xp12/cockpit/logo_lt")->value = 2; eln_preset_set(NULL, A380X_PI_NAV_LOGO, 0, 1);
+        assert(raw("a380x/xp12/cockpit/logo_lt")->value == 2);   /* ON stays ON */
+        assert(!test->begun);   /* expedited: no fire test */
+        click("preset/1");
+        for (frames_run = 0; frames_run < 1600 && geti("preset/active"); ++frames_run) frames(0.05f);   /* the APU cools down for 60 s */
+        for (on = i = 0; i < A380X_PF_COUNT; ++i) on += (int)raw(eln_fuel_pbs[i])->value;
+        assert(!geti("preset/active") && geti("preset/done") == 1 && on == 0 && pumps->vi[0] == 0 && pumps->vi[3] == 0);
+        assert(raw("a380x/xp12/ovhd/pb/rcdr_gnd_ctl")->value == 0 && raw("a380x/xp12/cockpit/emer_exit_lt")->value == 0);
+        assert(raw("a380x/xp12/cockpit/logo_lt")->value == 0 && raw("sim/cockpit2/switches/navigation_lights_on")->value == 0);
+        /* normal loading tests the fire detection once; stopping the preset lets the pushbutton go */
+        XPLMSetDatai(pub("preset/expedited"), 0);
+        eln_preset_set(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS, 1); assert(test->begun && eln_preset_get(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS) == 1);
+        frames(0.05f); assert(!test->begun && eln_preset_get(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS) == 0);
+        eln_preset_set(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS, 1); eln_preset_set(NULL, A380X_PI_FIRE_TEST, A380X_PFT_RELEASE, 0);
+        assert(!test->begun && eln_preset_get(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS) == 1);
+        eln_preset_set(NULL, A380X_PI_FIRE_TEST, A380X_PFT_DONE, 0); assert(eln_preset_get(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS) == 0);
+        /* another preset is tapped during the test: let go at once */
+        click("preset/2"); eln_preset_set(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS, 1); assert(geti("preset/active") == 2 && test->begun);
+        click("preset/1"); assert(geti("preset/active") == 1 && !test->begun);
+        click("preset/1"); assert(!geti("preset/active"));
+        /* "Fast loading" switched on while a preset runs: that one gets faster */
+        click("preset/2");
+        for (i = 0; i < 40; ++i) frames(0.05f);
+        assert(geti("preset/active") == 2);
+        XPLMSetDatai(pub("preset/expedited"), 1);
+        for (frames_run = 0; frames_run < 40 && geti("preset/active"); ++frames_run) {
+            frames(0.05f);
+            if (raw("sim/cockpit2/electrical/APU_starter_switch")->value == 2) raw("sim/cockpit2/electrical/APU_N1_percent")->value = 100.0;
+        }
+        assert(!geti("preset/active") && geti("preset/done") == 2);
+    }
+    /* and powered again, as the checks below expect */
+    click("preset/2");
+    for (frames_run = 0; frames_run < 400 && geti("preset/active"); ++frames_run) {
+        frames(0.05f);
+        if (raw("sim/cockpit2/electrical/APU_starter_switch")->value == 2) raw("sim/cockpit2/electrical/APU_N1_percent")->value = 100.0;
+    }
+    assert(!geti("preset/active") && geti("preset/done") == 2);
     assert(raw("sim/cockpit2/bleedair/actuators/apu_bleed")->value == 1);
     assert(XPLMGetDatab(pub("preset/step_name"), text, 0, sizeof(text)) > 0 && strstr(text, "DONE"));
     /* presets are refused in flight */
@@ -454,6 +591,104 @@ static void test_presets_and_reload(void)
     elec_shutdown();
 }
 
+/* The ram air turbine (docs/RAT.md) as X-Plane sees it: never by itself on the ground, out in the air without main power,
+ * MAN ON a press, stowed on the ground by the command and by every preset, in its bay after another airport is chosen. */
+static void test_rat(void)
+{
+    MockRef *ground = raw("sim/flightmodel/failures/onground_any"), *ias = raw("sim/flightmodel/position/equivalent_airspeed");
+    MockRef *gen = raw("sim/cockpit2/switches/generic_lights_switch"), *nav = raw("sim/operation/failures/rel_lites_nav");
+    MockRef *beacon = raw("sim/operation/failures/rel_lites_beac"), *storm = raw("a380x/xp12/cockpit/storm_lt") ? raw("a380x/xp12/cockpit/storm_lt") : new_ref("a380x/xp12/cockpit/storm_lt");
+    int i;
+    float turned;
+    /* cold & dark at the gate: the doors stay shut, also in a storm */
+    engines(0.0f, 0.0f, 0); ground->value = 1; ias->value = 0.0;
+    assert(elec_init() && eln_init());
+    log_text[0] = 0;
+    frames(8.0f); ias->value = 60.0; frames(8.0f); ias->value = 0.0;
+    assert(geti("spawn_mode") == A380X_ELN_SPAWN_COLD_DARK && getf("rat/stow_ratio") == 0.0f && geti("rat/state") == 0 && !geti("rat/can_stow"));
+    /* engines running, take-off, cruise */
+    engines(70.0f, 85.0f, 1); elec_plane_loaded(); eln_plane_loaded(); frames(6.0f);
+    assert(geti("spawn_mode") == A380X_ELN_SPAWN_READY && geti("bus/ac1_powered"));
+    ground->value = 0; ias->value = 250.0; frames(20.0f);
+    assert(geti("rat/state") == 0 && !strstr(log_text, "RAT"));
+    nav->value = 0; beacon->value = 3;   /* the pilot armed a failure of the beacon (at a speed) */
+    raw("sim/operation/failures/rel_lites_taxi")->value = 6;   /* and the taxi light has failed */
+    storm->value = 1; frames(0.1f);
+    assert(gen->vf[A380X_ELN_FLOOD_FO_LIGHT] == 1.0f && gen->vf[A380X_ELN_PEDESTAL_LIGHT] == 1.0f);
+    /* all four engines out: it comes out by itself, is faster in faster air, and feeds the essential buses */
+    engines(0.0f, 0.0f, 0); frames(3.2f);
+    assert(geti("rat/state") >= 1 && getf("rat/stow_ratio") > 0.0f && !geti("rat/can_stow"));
+    frames(6.0f);
+    assert(geti("rat/state") == 2 && getf("rat/stow_ratio") == 1.0f && strstr(log_text, "RAT extends"));
+    assert(geti("bus/ac_ess_powered") && geti("bus/dc_ess_powered") && geti("bus/dc_ess_inflt_powered") && geti("bus/ac_emer_powered"));
+    assert(!geti("bus/ac1_powered") && !geti("bus/ac2_powered") && !geti("bus/ac3_powered") && !geti("bus/ac4_powered") && !geti("bus/dc2_powered"));
+    assert(a380x_power_du_on(A380X_ELN_DU_CAPT_PFD, 0) && !a380x_power_du_on(A380X_ELN_DU_FO_PFD, 1) && !a380x_power_du_on(A380X_ELN_DU_SD, 1));
+    assert(getf("rat/rpm") > 3000.0f && getf("rat/blur_ratio") > 0.6f);
+    turned = getf("rat/rotor_deg"); frames(0.05f); assert(getf("rat/rotor_deg") != turned);
+    /* lights: the captain's flood and the dome stay, X-Plane's outside lights go dark */
+    assert(gen->vf[A380X_ELN_FLOOD_CAPT_LIGHT] == 1.0f && gen->vf[A380X_ELN_DOME_LIGHT] == 1.0f && gen->vf[A380X_ELN_FLOOD_FO_LIGHT] == 0.0f &&
+           gen->vf[A380X_ELN_PEDESTAL_LIGHT] == 0.0f && nav->value == 6);
+    /* the command does nothing in flight */
+    click("rat_stow"); frames(2.0f); assert(geti("rat/state") == 2);
+    /* slower air, slower turbine; too slow for its generator */
+    ias->value = 100.0; frames(8.0f); i = (int)getf("rat/rpm"); assert(!geti("bus/ac_ess_powered"));
+    ias->value = 60.0; frames(8.0f); assert(getf("rat/rpm") < (float)i && getf("rat/rpm") > 0.0f);
+    assert(geti("bus/dc_ess_powered"));   /* the batteries take over */
+    /* engines again: main power back, lights back, the turbine stays out */
+    ias->value = 250.0; engines(70.0f, 85.0f, 1); frames(6.0f);
+    assert(geti("bus/ac1_powered") && geti("rat/state") == 2 && nav->value == 0 && gen->vf[A380X_ELN_FLOOD_FO_LIGHT] == 1.0f);
+    assert(raw("sim/operation/failures/rel_lites_strobe")->value == 0 && beacon->value == 3 && raw("sim/operation/failures/rel_lites_taxi")->value == 6);
+    beacon->value = raw("sim/operation/failures/rel_lites_taxi")->value = 0;
+    storm->value = 0;
+    /* landed: it stands still; stowed only when the aircraft stands */
+    ground->value = 1; ias->value = 0.0; raw("sim/flightmodel/position/groundspeed")->value = 8.0; frames(2.0f);
+    click("rat_stow"); frames(2.0f); assert(geti("rat/state") == 2 && !geti("rat/can_stow"));
+    raw("sim/flightmodel/position/groundspeed")->value = 0.0; frames(0.1f); assert(geti("rat/can_stow"));
+    frames(20.0f); turned = getf("rat/rotor_deg"); frames(1.0f); assert(getf("rat/rotor_deg") == turned && getf("rat/rpm") == 0.0f);
+    click("rat_stow"); frames(1.0f); assert(geti("rat/state") == 3 && !geti("rat/can_stow"));
+    frames(14.0f); assert(geti("rat/state") == 0 && getf("rat/stow_ratio") == 0.0f && strstr(log_text, "RAT stowed"));
+    /* engines off after the flight, batteries off, wind: it stays in */
+    engines(0.0f, 0.0f, 0); frames(10.0f);
+    assert(geti("rat/state") == 0);
+    click("bat1_toggle"); click("bat2_toggle"); click("bat_ess_toggle"); click("bat_apu_toggle"); ias->value = 50.0; frames(10.0f);
+    assert(!geti("bus/dc_ess_powered") && geti("rat/state") == 0);
+    ias->value = 0.0;
+    /* the guarded MAN ON on the ground: the pilot's wish, one press, then a preset takes it in again */
+    click("rat_man_on_press"); frames(1.0f); assert(geti("rat/state") == 0);   /* under its guard */
+    click("rat_man_on_cover_open"); frames(0.5f); click("rat_man_on_press"); frames(0.1f);
+    assert(geti("rat/state") == 1 && !geti("pb/rat_man_on"));
+    frames(3.0f); assert(geti("rat/state") == 2 && getf("rat/rpm") == 0.0f && strstr(log_text, "MAN ON on the ground"));
+    click("preset/1"); assert(geti("preset/active") == 1 || geti("preset/done") == 1);
+    frames(14.0f); assert(geti("rat/state") == 0);
+    frames(3.0f); assert(geti("rat/state") == 0);   /* the press is not remembered */
+    if (geti("preset/active")) click("preset/1");
+    /* another airport chosen with the turbine out: in its bay at once, and it does not come out again */
+    click("rat_man_on_press"); frames(3.0f); assert(geti("rat/state") == 2);
+    eln_new_flight(); frames(0.1f); assert(geti("rat/state") == 0 && getf("rat/stow_ratio") == 0.0f);
+    frames(8.0f); assert(geti("rat/state") == 0);
+    /* FlyByWire owns the electrics: its first seconds without power are no loss, a real one is, and power back ends it */
+    engines(70.0f, 85.0f, 1); elec_plane_loaded(); eln_plane_loaded();
+    fbw_owns = 1; fbw_bus = 0.0; ground->value = 0; ias->value = 250.0;
+    frames(12.0f); assert(geti("rat/state") == 0);
+    fbw_bus = 1.0; frames(5.0f); assert(geti("rat/state") == 0 && geti("bus/ac1_powered"));
+    fbw_bus = 0.0; frames(1.0f); assert(geti("rat/state") == 0);   /* a change-over */
+    fbw_bus = 1.0; frames(5.0f); assert(geti("rat/state") == 0);
+    fbw_bus = 0.0; frames(8.0f); assert(geti("rat/state") == 2 && geti("bus/dc_ess_powered") && geti("bus/ac_ess_powered") && !geti("bus/ac1_powered"));
+    fbw_bus = 1.0; frames(1.0f); assert(geti("bus/ac1_powered") && geti("bus/dc2_powered"));
+    fbw_owns = 0;
+    /* a flight ends on the turbine and the next one starts at a gate, batteries still AUTO: nothing is left of the emergency */
+    engines(0.0f, 0.0f, 0); frames(8.0f); assert(geti("emer/config") && geti("rat/state") == 2);
+    ground->value = 1; ias->value = 0.0; eln_new_flight(); frames(15.0f);
+    assert(!geti("emer/config") && !geti("emer/tefo") && geti("rat/state") == 0 && nav->value == 0);
+    assert(geti("bus/dc_ess_powered") && !geti("bus/dc_ess_inflt_powered") && !geti("contactor/14PH") && !a380x_power_du_on(A380X_ELN_DU_CAPT_PFD, 1));
+    ground->value = 0; ias->value = 250.0; engines(70.0f, 85.0f, 1); frames(6.0f); assert(geti("rat/state") == 0);
+    /* disabled while dark: X-Plane's lights are given back */
+    engines(0.0f, 0.0f, 0); frames(8.0f); assert(nav->value == 6);
+    eln_disable(); assert(nav->value == 0);
+    eln_shutdown(); elec_shutdown();
+    ground->value = 1; ias->value = 0.0;
+}
+
 int main(int argc, char **argv)
 {
     int n;
@@ -471,12 +706,14 @@ int main(int argc, char **argv)
     }
     test_cold_dark_power_up();
     test_hardware_failures_pause();
+    test_saved_selftest();
     test_presets_and_reload();
+    test_rat();
     /* registration failure: the network stays off, the panel keeps working */
     assert(elec_init());
     fail_registration_after = 5; assert(!eln_init()); fail_registration_after = -1;
     assert(!a380x_power.available && !geti("external_logic"));
     elec_shutdown();
-    puts("A380 ELEC network adapter: spawn, cold & dark power-up, stock slaving, interception, failures, pause, APU, presets and reload passed");
+    puts("A380 ELEC network adapter: spawn, cold & dark power-up, stock slaving, interception, failures, pause, APU, the flyPad's self-test time, presets, reload and the RAT passed");
     return 0;
 }

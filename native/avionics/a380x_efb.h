@@ -28,8 +28,21 @@ void a380x_efb_needs_drawing(int tablet);                 /* a new web frame for
 int a380x_efb_gpws_voice(void);
 void a380x_efb_set_gpws_voice(int old_voice);
 int a380x_efb_atlas_needed(void);                         /* legacy panel-atlas tablet still needed */
-/* Payload split for weight & balance: the flyPad's applied load while X-Plane's payload still equals it
- * (returns 1), else the live payload as passengers over the cabin, no freight (returns 0). */
-int a380x_efb_payload_split(int pax[4], double cargo_kg[3]);
+/* Payload split for weight & balance: passengers per cabin section (a380x_wb.h), their weight in the seat, and the
+ * three holds with the bags. Returns 1 while this is the load the flyPad boarded, 0 when X-Plane's payload was set
+ * elsewhere (then: that payload as passengers with bags, the rest as freight). */
+int a380x_efb_payload_split(int pax[7], double *pax_kg, double cargo_kg[3]);
+/* Settings saved on the flyPad, under FlyByWire's names without "A380X_" and as the page saves them (percent-encoded; some
+ * are JSON: true, "NONE"). The revision changes with every saved setting. */
+const char *a380x_efb_setting(const char *key, const char *fallback);
+unsigned a380x_efb_settings_revision(void);
+int a380x_efb_set_setting(const char *key, const char *value);   /* changed elsewhere in the cockpit; 0 = not saved */
+int a380x_efb_refuelling(void);                           /* 1 refuelling, -1 defuelling, 0 neither */
+void a380x_efb_plane_loaded(void);                        /* a new flight: loading, tug and ground services end */
+/* Implemented by the FMS (a380x_fms_adapter.inc): an airport with its runways from X-Plane's navigation data as JSON for
+ * the flyPad's performance pages (xp-kit-flypad/src/network.ts AirportData). Length, 0 when it is unknown. */
+int a380x_fms_airport_text(const char *icao, char *out, size_t cap);
+const char *a380x_fms_uplink_refusal(void);              /* why the FMS takes no plan from the tablet now; NULL: it does */
+int a380x_fms_ap_in_nav(void);                            /* an autopilot is engaged and follows the flight plan (NAV) */
 
 #endif

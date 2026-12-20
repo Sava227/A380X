@@ -8,8 +8,9 @@ areas; its name is not used to restrict the restored geometry to the forward hol
 
 Open **ISCS → Ground Services → Cargo Holds**, then single-click **FWD**, **AFT**
 or **BULK**. Each button reports CLOSED, MOVING or OPEN from its own actual native
-door ratio. The controls are ground-only. The existing tablet's **ALL 20 DOORS**
-also includes cargo; passenger doors and cockpit door keep their old channels.
+door ratio. The controls are ground-only. The flyPad's **Doors & Slides** page shows
+and moves every door on its own, or all 20 at once; passenger doors and cockpit
+door keep their old channels.
 
 | Door | Native ratio | Assignable native command | Motion |
 | --- | --- | --- | --- |

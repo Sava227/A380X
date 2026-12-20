@@ -1242,6 +1242,86 @@ int a380x_nav_nearby(A380XNavdata *nav, double lat, double lon, double radius, u
     return count;
 }
 
+void a380x_nav_scan_begin(A380XNavScan *s, double lat, double lon, double radius_nm, unsigned kind_mask,
+                          int enroute_only, float min_runway_ft, int max)
+{
+    memset(s, 0, sizeof *s);
+    s->lat = lat; s->lon = lon; s->radius_nm = radius_nm;
+    s->kind_mask = kind_mask; s->enroute_only = enroute_only; s->min_runway_ft = min_runway_ft;
+    s->max = max < 0 ? 0 : max > A380X_NAV_SCAN_MAX ? A380X_NAV_SCAN_MAX : max;
+}
+
+static void scan_sift(A380XNavScan *s, int k)
+{
+    for (;;) {
+        int worst = k, c = 2 * k + 1;
+        if (c < s->count && s->hit[c].d2 > s->hit[worst].d2) worst = c;
+        if (c + 1 < s->count && s->hit[c + 1].d2 > s->hit[worst].d2) worst = c + 1;
+        if (worst == k) return;
+        float d2 = s->hit[k].d2; int32_t index = s->hit[k].index;
+        s->hit[k] = s->hit[worst];
+        s->hit[worst].d2 = d2; s->hit[worst].index = index;
+        k = worst;
+    }
+}
+
+int a380x_nav_scan_step(A380XNavdata *nav, A380XNavScan *s, int points)
+{
+    if (!ensure(nav) || !isfinite(s->lat) || !isfinite(s->lon)) return 0;
+    if (s->base != nav->pts || s->total != nav->pt_count) {
+        s->base = nav->pts; s->total = nav->pt_count;
+        s->next = s->count = s->done = 0;
+    }
+    if (s->done) return 1;
+    /* flat-earth distance in degrees of latitude: good enough to pick the nearest ones */
+    const float coslat = (float)fmax(cos(s->lat * DEG2RAD), 0.01), r = (float)(s->radius_nm / 60.0), r2 = r * r;
+    const float lat = (float)s->lat, lon = (float)s->lon;
+    const int end = points < s->total - s->next ? s->next + points : s->total;
+    for (int i = s->next; i < end; i++) {
+        const NavPoint *p = &nav->pts[i];
+        float y = p->lat - lat, x, d2;
+        if (!(fabsf(y) <= r) || !(s->kind_mask & A380X_NAVMASK(p->kind))) continue;
+        x = fabsf(p->lon - lon);
+        if (x > 180.0f) x = 360.0f - x;
+        x *= coslat;
+        d2 = x * x + y * y;
+        if (!(d2 <= r2) || (s->count == s->max && (!s->max || d2 >= s->hit[0].d2))) continue;
+        if (p->kind == A380X_NAV_WAYPOINT && s->enroute_only && p->area[0]) continue;
+        if (p->kind == A380X_NAV_AIRPORT && s->min_runway_ft > 0.0f
+            && !(p->extra >= 0 && nav->apt[p->extra].longest_ft >= s->min_runway_ft)) continue;
+        if (s->count < s->max) {
+            int k = s->count++;
+            while (k > 0 && s->hit[(k - 1) / 2].d2 < d2) { s->hit[k] = s->hit[(k - 1) / 2]; k = (k - 1) / 2; }
+            s->hit[k].d2 = d2; s->hit[k].index = i;
+        } else {
+            s->hit[0].d2 = d2; s->hit[0].index = i;
+            scan_sift(s, 0);
+        }
+    }
+    s->next = end;
+    s->done = end >= s->total;
+    if (s->done) {   /* nearest first */
+        const int n = s->count;
+        while (s->count > 1) {
+            const int last = --s->count;
+            float d2 = s->hit[0].d2; int32_t index = s->hit[0].index;
+            s->hit[0] = s->hit[last];
+            s->hit[last].d2 = d2; s->hit[last].index = index;
+            scan_sift(s, 0);
+        }
+        s->count = n;
+    }
+    return s->done;
+}
+
+int a380x_nav_scan_fix(const A380XNavdata *nav, const A380XNavScan *s, int k, A380XNavFix *out)
+{
+    if (!nav || !s->done || s->base != nav->pts || s->total != nav->pt_count || k < 0 || k >= s->count) return 0;
+    fill_from_point(nav, s->hit[k].index, out);
+    out->dist_nm = sqrt((double)s->hit[k].d2) * 60.0;
+    return 1;
+}
+
 /* ---------------- magnetic variation ---------------- */
 
 static double estimate_var(A380XNavdata *nav, double lat, double lon)
@@ -2025,6 +2105,14 @@ static void runway_finish(A380XNavdata *nav, A380XNavRunway *rw, int n, const ch
                 if (!o && !strcmp(e->runway, r->designator) && isfinite(e->loc_true)) r->true_brg = e->loc_true;
                 break;
             }
+        }
+        for (int k = 0, m = 0; k < nav->pt_count && m < 2; k++) {   /* further localizers that earth_nav names for this runway */
+            const NavPoint *p = &nav->pts[k];
+            if (p->kind != A380X_NAV_LOC || p->extra < 0 || strcmp(p->area, icao)) continue;
+            const NavExtra *e = &nav->ext[p->extra];
+            if (strcmp(e->runway, r->designator) || !(e->freq > 100.0f) || fabsf(e->freq - r->ls_freq_mhz) < 0.005f ||
+                (m && fabsf(e->freq - r->ls_other_mhz[0]) < 0.005f)) continue;
+            r->ls_other_mhz[m++] = e->freq;
         }
         if (o && isfinite(r->thr_lat) && isfinite(o->thr_lat)) {
             double d_ft = a380x_geo_distance_nm(r->thr_lat, r->thr_lon, o->thr_lat, o->thr_lon) * 6076.115;

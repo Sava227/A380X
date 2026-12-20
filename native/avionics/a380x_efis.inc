@@ -4,10 +4,13 @@
  * WX and ETACS selections are recorded for an explicit INOP annunciation only.
  * WX and TERR select the ND's one surveillance overlay (FBW A380FcuComputer pSurvFilter NONE/WX/TERR):
  * pressing the selected one deselects it, pressing the other replaces it (docs/ND_TERRAIN.md).
+ * From the flyPad's settings: the pressure unit both panels start with, and whether a change on one panel is set on
+ * the other one too.
  */
 #include "a380x_elec_power.h"
 #include <stddef.h>
 
+#include "a380x_efb.h"
 #include "a380x_efis.h"
 #include "a380x_control_motion.h"
 static EfisSide efis[2];
@@ -25,6 +28,26 @@ static EfisBoundary efis_boundary[2];
 static int efis_previous_loc_active;
 static const float efis_ranges_nm[] = {1.0f, 10.0f, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 640.0f};
 static const float efis_hpa_per_inhg = 33.8638867f;
+
+#define EFIS_UNIT_WAIT_S 3.0f      /* X-Plane loads the aircraft before it puts a new flight in its place */
+#define EFIS_UNIT_RANGE_NM 27.0f   /* FBW BaroUnitSelector.ts: the nearest airport within 50 km */
+enum { EFIS_UNIT_HPA, EFIS_UNIT_INHG, EFIS_UNIT_AUTO };
+enum { EFIS_UNIT_DONE, EFIS_UNIT_SEARCH, EFIS_UNIT_LOADING };
+static struct {
+    unsigned settings;             /* the flyPad's settings as last read */
+    int sync;                      /* FO_SYNC_EFIS_ENABLED */
+    int unit;                      /* CONFIG_INIT_BARO_UNIT */
+    int unit_state;
+    float unit_wait;
+} efis_flypad;
+/* CSTR, WPT, VORD, NDB and ARPT are off at the start of a flight (FlyByWire A380FcuComputer). X-Plane puts its own map
+ * options in place while it loads the aircraft, so they are kept off for this long; a key of the pilot ends that. */
+#define EFIS_OPTIONS_OFF_S 3.0f
+static float efis_options_off;
+/* a380x_efis_nd.inc, which scans the airports around the aircraft: the nearest one with an ICAO code. 1 = found,
+ * 0 = none in that range, -1 = not known yet. */
+static int efis_nd_nearest_airport(float range_nm, char icao[5]);
+static void efis_nd_rescan(void);
 
 enum {
     EFIS_CSTR, EFIS_WPT, EFIS_VORD, EFIS_NDB, EFIS_ARPT, EFIS_VOR1, EFIS_VOR2,
@@ -104,6 +127,23 @@ static void efis_set_mode(EfisSide *s, int mode)
     else if (s->mode != 3 && mode == 3) efis_set_range(s, s->range_index - 1);
     s->mode = mode;
 }
+/* WPT, VORD and NDB are one selection (FlyByWire A380FcuComputer): the selected key deselects, another one replaces it.
+ * CSTR and ARPT are keys of their own. */
+static void efis_select_fixes(EfisSide *s, int *key)
+{
+    int on = !*key;
+    s->wpt = s->vord = s->ndb = 0;
+    *key = on;
+    efis_options_off = 0.0f;
+}
+/* The same selection from X-Plane's datarefs (hardware, other plugins), which know no such rule: the newest one stays. */
+static void efis_read_fixes(EfisSide *s, int wpt, int vord, int ndb)
+{
+    const int on[3] = {wpt, vord, ndb}, was[3] = {s->wpt, s->vord, s->ndb};
+    int k, pick = -1;
+    for (k = 0; k < 3; ++k) if (on[k] && (pick < 0 || (was[pick] && !was[k]))) pick = k;
+    s->wpt = pick == 0; s->vord = pick == 1; s->ndb = pick == 2;
+}
 static void efis_sync_side(int side)
 {
     EfisSide *s = &efis[side];
@@ -128,10 +168,95 @@ static void efis_sync_side(int side)
     display->ls_visible = s->ls;
 }
 
+/* "Sync EFIS and Audio Controls Between Captain and FO" of the flyPad: whatever changed on this panel since `before` gets
+ * the same value on the other one; 1 = the other panel changed. Selections that belong together go together. Values are
+ * set, never toggled, so the two panels cannot end up crossed. */
+static int efis_copy_changes(int side, const EfisSide *before)
+{
+    const EfisSide *s = &efis[side];
+    EfisSide *o = &efis[!side], old = *o;
+    if (!efis_flypad.sync) return 0;
+#define EFIS_COPY(field) if (s->field != before->field) o->field = s->field
+    EFIS_COPY(cstr); EFIS_COPY(arpt);
+    EFIS_COPY(vor1); EFIS_COPY(vor2); EFIS_COPY(traf); EFIS_COPY(taxi_requested); EFIS_COPY(vv);
+    EFIS_COPY(baro_inhg);
+#undef EFIS_COPY
+    if (s->wpt != before->wpt || s->vord != before->vord || s->ndb != before->ndb) {
+        o->wpt = s->wpt; o->vord = s->vord; o->ndb = s->ndb;
+    }
+    if (s->terr != before->terr || s->wx_requested != before->wx_requested) {
+        o->terr = s->terr; o->wx_requested = s->wx_requested;
+    }
+    if (s->mode != before->mode || s->range_index != before->range_index) {   /* range 0 = ZOOM, the airport map */
+        o->mode = s->mode;
+        efis_set_range(o, s->range_index);
+    }
+    if (s->baro_std != before->baro_std || s->qnh_hpa != before->qnh_hpa ||
+        s->baro_preset_hpa != before->baro_preset_hpa || s->baro_preset_visible != before->baro_preset_visible) {
+        o->baro_std = s->baro_std; o->qnh_hpa = s->qnh_hpa;
+        o->baro_preset_hpa = s->baro_preset_hpa; o->baro_preset_visible = s->baro_preset_visible;
+    }
+    if (s->ls != before->ls) {
+        o->ls = s->ls;
+        if (side) guidance.ls1 = s->ls; else guidance.ls2 = s->ls;
+    }
+    return memcmp(&old, o, sizeof(old)) != 0;
+}
+
+/* FBW BaroUnitSelector.ts IN_HG_REGIONS: first letters of the ICAO codes where QNH is given in inches of mercury. */
+static int efis_inhg_region(const char *icao)
+{
+    static const char *const region[] = {"K", "C", "M", "P", "RJ", "RO", "TI", "TJ"};
+    int i;
+    for (i = 0; i < ARRAY_LEN(region); ++i) if (!strncmp(icao, region[i], strlen(region[i]))) return 1;
+    return 0;
+}
+
+/* "Sync EFIS ..." (Realism) and "Default Barometer Unit" (Sim Options) of the flyPad. The unit is set on both panels once
+ * per flight and when the pilot chooses another one there; after that each panel's own knob rules. */
+static void efis_settings(float dt)
+{
+    unsigned revision = a380x_efb_settings_revision();
+    int inhg;
+    if (revision != efis_flypad.settings) {
+        const char *text = a380x_efb_setting("CONFIG_INIT_BARO_UNIT", "AUTO");
+        int unit = !strcmp(text, "HPA") ? EFIS_UNIT_HPA : !strcmp(text, "IN%20HG") ? EFIS_UNIT_INHG : EFIS_UNIT_AUTO;
+        if (unit != efis_flypad.unit && efis_flypad.unit_state == EFIS_UNIT_DONE) efis_flypad.unit_state = EFIS_UNIT_SEARCH;
+        efis_flypad.unit = unit;
+        efis_flypad.sync = !strcmp(a380x_efb_setting("FO_SYNC_EFIS_ENABLED", "0"), "1");
+        efis_flypad.settings = revision;
+    }
+    if (efis_flypad.unit_state == EFIS_UNIT_DONE) return;
+    inhg = efis_flypad.unit == EFIS_UNIT_INHG;
+    if (efis_flypad.unit == EFIS_UNIT_AUTO) {   /* as the airport where the aircraft is */
+        char icao[5];
+        int found;
+        if (efis_flypad.unit_state == EFIS_UNIT_LOADING) {
+            efis_flypad.unit_wait -= dt > 0.0f ? fminf(dt, 0.1f) : 0.0f;
+            if (efis_flypad.unit_wait > 0.0f) return;
+            efis_nd_rescan();
+            efis_flypad.unit_state = EFIS_UNIT_SEARCH;
+        }
+        found = efis_nd_nearest_airport(EFIS_UNIT_RANGE_NM, icao);
+        if (found < 0) return;
+        inhg = found && efis_inhg_region(icao);
+    }
+    efis[0].baro_inhg = efis[1].baro_inhg = inhg;
+    efis_flypad.unit_state = EFIS_UNIT_DONE;
+}
+
+/* The start of the plugin, and every new flight: XPLM_MSG_PLANE_LOADED, XPLM_MSG_AIRPORT_LOADED */
+static void efis_new_flight(void)
+{
+    efis_flypad.unit_state = EFIS_UNIT_LOADING;
+    efis_flypad.unit_wait = EFIS_UNIT_WAIT_S;
+    efis_options_off = EFIS_OPTIONS_OFF_S;
+}
+
 static int efis_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, void *refcon)
 {
     EfisCommand *c = (EfisCommand *)refcon;
-    EfisSide *s = &efis[c->side];
+    EfisSide *s = &efis[c->side], before = *s;
     float now = XPLMGetElapsedTime();
     int repeatable = c->action >= EFIS_MODE_UP && c->action <= EFIS_BARO_DOWN;
     (void)command;
@@ -148,8 +273,11 @@ static int efis_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, 
     c->next_repeat = now + (phase == xplm_CommandBegin ? 0.4f : 0.10f);
     switch (c->action) {
 #define EFIS_TOGGLE(action, field) case action: s->field = !s->field; break
-        EFIS_TOGGLE(EFIS_CSTR, cstr); EFIS_TOGGLE(EFIS_WPT, wpt); EFIS_TOGGLE(EFIS_VORD, vord);
-        EFIS_TOGGLE(EFIS_NDB, ndb); EFIS_TOGGLE(EFIS_ARPT, arpt);
+        case EFIS_CSTR: s->cstr = !s->cstr; efis_options_off = 0.0f; break;
+        case EFIS_ARPT: s->arpt = !s->arpt; efis_options_off = 0.0f; break;
+        case EFIS_WPT: efis_select_fixes(s, &s->wpt); break;
+        case EFIS_VORD: efis_select_fixes(s, &s->vord); break;
+        case EFIS_NDB: efis_select_fixes(s, &s->ndb); break;
         EFIS_TOGGLE(EFIS_VOR1, vor1); EFIS_TOGGLE(EFIS_VOR2, vor2);
         EFIS_TOGGLE(EFIS_TRAF, traf);
         EFIS_TOGGLE(EFIS_TAXI, taxi_requested);
@@ -178,7 +306,7 @@ static int efis_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, 
         }
         case EFIS_BARO_STD: s->baro_std = 1; s->baro_preset_visible = 0; break;
         case EFIS_BARO_QNH: s->baro_std = 0; s->baro_preset_visible = 0; s->qnh_hpa = s->baro_preset_hpa; break;
-        case EFIS_BARO_UNIT: s->baro_inhg = !s->baro_inhg; break;
+        case EFIS_BARO_UNIT: s->baro_inhg = !s->baro_inhg; efis_flypad.unit_state = EFIS_UNIT_DONE; break;
         case EFIS_PLAN_NEXT:
         case EFIS_PLAN_PREVIOUS: {
             int count = XPLMCountFMSEntries();
@@ -189,6 +317,7 @@ static int efis_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, 
         default: break;
     }
     efis_sync_side(c->side);
+    if (efis_copy_changes(c->side, &before)) efis_sync_side(!c->side);
     return 1;
 }
 
@@ -198,7 +327,9 @@ static void efis_update(float dt)
     int loc_active = guidance.loc_armed || guidance.lateral_mode == A380X_C1_LOC
         || guidance.lateral_mode == A380X_C1_LOC_STAR;
     float now = XPLMGetElapsedTime(), wall = now - efis_motion_clock;
-    (void)dt;
+    EfisSide before[2];
+    efis_settings(dt);
+    if (efis_options_off > 0.0f && dt > 0.0f) efis_options_off -= fminf(dt, 0.1f);
     /* Key travel uses wall time so it also works while the simulation is paused. */
     if (!(wall >= 0.0f) || wall > 0.5f) wall = 0.0f;
     efis_motion_clock = now;
@@ -211,6 +342,7 @@ static void efis_update(float dt)
     }
     if (loc_active && !efis_previous_loc_active) guidance.ls1 = guidance.ls2 = 1;
     efis_previous_loc_active = loc_active;
+    memcpy(before, efis, sizeof(before));
     for (side = 0; side < 2; ++side) {
         EfisSide *s = &efis[side];
         EfisBoundary *b = &efis_boundary[side];
@@ -222,9 +354,11 @@ static void efis_update(float dt)
         s->powered = a380x_power_bus(side ? A380X_ELN_DC2 : A380X_ELN_DC_ESS,
                                      guidance_inputs.powered && refs.side[side].display_valid);
 #define EFIS_READ(field) s->field = XPLMGetDatai(b->field) != 0
-        EFIS_READ(cstr); EFIS_READ(wpt); EFIS_READ(vord); EFIS_READ(ndb); EFIS_READ(arpt);
+        EFIS_READ(cstr); EFIS_READ(arpt);
         EFIS_READ(traf);
 #undef EFIS_READ
+        efis_read_fixes(s, XPLMGetDatai(b->wpt) != 0, XPLMGetDatai(b->vord) != 0, XPLMGetDatai(b->ndb) != 0);
+        if (efis_options_off > 0.0f) s->cstr = s->wpt = s->vord = s->ndb = s->arpt = 0;
         {   /* stock EFIS_terrain_on (hardware, other plugins): selecting TERR there replaces WX */
             int terr = XPLMGetDatai(b->terr) != 0;
             if (terr && !s->terr) s->wx_requested = 0;
@@ -253,8 +387,9 @@ static void efis_update(float dt)
             s->baro_preset_visible = 0;
             if (!standard) s->qnh_hpa = s->baro_preset_hpa;
         }
-        efis_sync_side(side);
     }
+    for (side = 0; side < 2; ++side) efis_copy_changes(side, &before[side]);
+    for (side = 0; side < 2; ++side) efis_sync_side(side);
 }
 
 static void efis_shutdown(void)
@@ -286,6 +421,9 @@ static int efis_init(void)
     memset(efis, 0, sizeof(efis));
     memset(efis_boundary, 0, sizeof(efis_boundary));
     memset(efis_press, 0, sizeof(efis_press));
+    memset(&efis_flypad, 0, sizeof(efis_flypad));
+    efis_flypad.unit = EFIS_UNIT_AUTO;
+    efis_new_flight();
     efis_motion_clock = 0.0f;
     efis_previous_loc_active = 0;
     for (side = 0; side < 2; ++side) {

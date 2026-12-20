@@ -138,6 +138,27 @@ static void afsf_leg(A380XAfsWireLeg *w, const A380XFplnLeg *l)
     afsf_ident(w->navaid_ident, sizeof(w->navaid_ident), l->navaid.ident);
 }
 
+/* The landing runway from the navigation data: its threshold and true course. The course of a localizer there is
+ * rounded and can be 0.2 deg off the runway, which is 12 m at the touchdown point. */
+static void afsf_runway(A380XAfsFplnHeader *h, const A380XFplnRoute *r)
+{
+    const A380XNavAirport *apt = NULL;
+    const A380XNavRunway *rw = NULL;
+    h->rwy_lat = h->rwy_lon = NAN;
+    h->rwy_course_true = h->rwy_length_m = h->rwy_elev_ft = NAN;
+    if (!r || !fmsa_fpln || !fmsa_fpln->nav || !r->dest_icao[0] || !r->dest_rwy[0]) return;
+    apt = a380x_nav_airport(fmsa_fpln->nav, r->dest_icao);
+    if (apt) rw = a380x_nav_runway(apt, r->dest_rwy);
+    if (!rw || !isfinite(rw->thr_lat) || !isfinite(rw->thr_lon) || !isfinite(rw->true_brg)) return;
+    h->rwy_valid = 1;
+    h->rwy_lat = rw->thr_lat; h->rwy_lon = rw->thr_lon;
+    h->rwy_course_true = rw->true_brg;
+    h->rwy_length_m = isfinite(rw->length_ft) ? (float)(rw->length_ft * 0.3048) : NAN;
+    h->rwy_elev_ft = rw->thr_elev_ft;
+    h->rwy_ls_mhz[0] = rw->ls_freq_mhz;
+    h->rwy_ls_mhz[1] = rw->ls_other_mhz[0]; h->rwy_ls_mhz[2] = rw->ls_other_mhz[1];
+}
+
 static void afsf_build(A380XAfsFplnWire *b, const A380XFplnPlan *p, const A380XFmsOutputs *o)
 {
     A380XAfsFplnHeader *h = &b->h;
@@ -192,7 +213,8 @@ static void afsf_build(A380XAfsFplnWire *b, const A380XFplnPlan *p, const A380XF
     }
     h->origin_elev_ft = r ? afsf_f(r->origin_elev_ft) : NAN;
     h->dest_elev_ft = r ? afsf_f(r->dest_elev_ft) : NAN;
-    for (i = 0; i < 4; ++i) h->spare_f[i] = 0.0f;
+    h->spare_f[0] = 0.0f;
+    afsf_runway(h, r);
     if (r) {
         afsf_ident(h->origin, sizeof(h->origin), r->origin_icao);
         afsf_ident(h->dest, sizeof(h->dest), r->dest_icao);

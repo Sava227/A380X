@@ -11,8 +11,9 @@ Windows flight test. Use the checklist below on a Windows PC before flying.
 WHAT IS INCLUDED
 - A380XAvionics.xpl: the existing aircraft's ADIRS, FCU/EFIS/guidance, FMS,
   MFD/KCCU/keyboard, EWD, flyPad, clocks, brightness and ECAM state.
-- A380XDisplayHost.exe: seven independent WebView2 views for captain/FO PFD,
-  captain/FO ND/OANS, captain/FO MFD and ECAM SD. Existing display HTML/fonts
+- A380XDisplayHost.exe: nine independent WebView2 views for captain/FO PFD,
+  captain/FO ND/OANS, captain/FO MFD, ECAM SD and the two flyPads. Existing
+  display HTML/fonts
   are reused; no website, server, Web API or external demo feed drives avionics.
 - Official x64 WebView2Loader.dll and an isolated official Python 3.14.8 runtime
   for reading the same X-Plane airport scenery as the Mac host.

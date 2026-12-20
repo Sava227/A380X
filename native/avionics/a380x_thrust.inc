@@ -240,6 +240,7 @@ static void thr_limits(A380XThrustLimits *l, double flex_temp)
         if (flex_temp > 0.0)
             l->flex_valid = a380x_ewd_fadec_flex_n1(oat, pressure * 0.01, altitude, mach, packs, engine_ai, wing,
                                                     flex_temp, &l->flex);
+        if (l->flex_valid) l->flex = a380x_thrust_flex_floor(l->flex, l->idle, l->toga);
     }
 }
 

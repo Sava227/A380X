@@ -36,6 +36,7 @@
 #define A380X_WASM_MSG_LVAR_SET    0x0A380F02   /* param: A380XWasmSet* */
 #define A380X_WASM_MSG_EVENT       0x0A380F03   /* param: A380XWasmEvent* */
 #define A380X_WASM_MSG_LVAR_GET    0x0A380F04   /* param: A380XWasmGet* */
+#define A380X_WASM_MSG_COMMBUS     0x0A380F05   /* param: A380XWasmCommBus* */
 
 /* L:vars changed after `cursor` (0: all), as "NAME=value\n" lines (value: shortest exact decimal) in buf.
  * On return cursor is the revision to pass next time. When cap is too small nothing is written, len is the
@@ -73,5 +74,14 @@ typedef struct {
     const char *name;
     double value;
 } A380XWasmGet;
+
+/* Call FlyByWire's CommBus listeners, e.g. FBW_FAILURE_UPDATE with "[24020,27000]". len counts the final NUL: their
+ * C++ side rejects a message that does not end with one. */
+typedef struct {
+    uint32_t size;
+    uint32_t len;
+    const char *name;
+    const char *data;
+} A380XWasmCommBus;
 
 #endif

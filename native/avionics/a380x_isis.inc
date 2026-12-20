@@ -18,6 +18,7 @@
  * No XPLM and no OpenGL here: include after a380x_isis.h and a380x_isis_font.h, plus
  * <math.h>, <stdio.h>, <stdlib.h>, <string.h>. All statics are prefixed isis_.
  */
+#include "a380x_efb.h"   /* the flyPad's saved settings */
 
 /* ---- Colours (FBW Common/definitions.scss + ISISlegacy/style.scss) ------------------------- */
 typedef struct { float r, g, b; } IsisColor;
@@ -207,6 +208,43 @@ static void isis_pair_swap(IsisState *unit)
     for (i = 0; i < 2; ++i) {
         unit[i].page = ISIS_PAGE_PFD; unit[i].att_rst = 0;
         unit[i].menu_held = 0; unit[i].plus_held = unit[i].minus_held = 0;
+    }
+}
+
+/* The two options of the MENU page that are also on the flyPad (Settings > Aircraft Options / Pin Programs): '0' or '1'. */
+static const char *const isis_option_keys[2] = {"ISIS_BARO_UNIT_INHG", "ISIS_METRIC_ALTITUDE"};
+typedef struct { unsigned revision; int saved[2]; } IsisOptions;   /* the flyPad's settings as last read or saved */
+
+static int *isis_option(IsisState *s, int option) { return option ? &s->metric_alt : &s->baro_unit_inhg; }
+
+/* After isis_reset(): the next isis_options_read() takes over what is saved. */
+static void isis_options_reset(IsisOptions *o) { memset(o, 0, sizeof(*o)); }
+
+/* Both units follow an option that was changed on the flyPad; 1 = something changed. */
+static int isis_options_read(IsisOptions *o, IsisState *unit)
+{
+    unsigned revision = a380x_efb_settings_revision();
+    int i, changed = 0;
+    if (revision == o->revision) return 0;
+    o->revision = revision;
+    for (i = 0; i < 2; ++i) {
+        int on = !strcmp(a380x_efb_setting(isis_option_keys[i], "0"), "1");
+        if (on == o->saved[i]) continue;
+        o->saved[i] = on;
+        *isis_option(&unit[0], i) = *isis_option(&unit[1], i) = on;
+        changed = 1;
+    }
+    return changed;
+}
+
+/* The pilot changed one on the MENU page (the SFD's): the flyPad gets it. Not called for changes that came from there. */
+static void isis_options_save(IsisOptions *o, IsisState *unit)
+{
+    IsisState *sfd = &unit[unit[0].role == ISIS_ROLE_SFD ? 0 : 1];
+    int i;
+    for (i = 0; i < 2; ++i) {
+        int on = *isis_option(sfd, i);
+        if (on != o->saved[i] && a380x_efb_set_setting(isis_option_keys[i], on ? "1" : "0")) o->saved[i] = on;
     }
 }
 

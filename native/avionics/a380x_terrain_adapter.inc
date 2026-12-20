@@ -22,6 +22,7 @@
  *     native PFD and the FBW PFD's EGPWS discrete word (a380x_xpkit_terrain.inc).
  * Diagnostics (read-only): a380x/xp12/terrain/... (probe cost, frame time, coverage, pointer, TAWS).
  */
+#include "a380x_elec_power.h"
 #include "a380x_terrain.h"
 #include "a380x_taws.h"
 
@@ -59,8 +60,6 @@ static struct {
     double taws_at, takeoff_at;
     float taws_track, taws_turn_dps, taws_eval_us, taws_clearance_out, taws_ttc_out, taws_rtc_out, taws_lookahead_out;
     XPLMDataRef refs[32];
-    /* the elevation levels of this frame, for the vertical display profile (a380x_xpkit_terrain.inc) */
-    const TerrLevel *side_level[2], *taws_level;
 } terrain;
 
 static double terrain_clock(void)
@@ -176,8 +175,9 @@ static int terrain_taws_available(void)
 {
     terrain.taws_sys = survh_state[SURV_WXR_TAWS_SYS];
     terrain.terr_off = survh_state[SURV_TERR_OFF] != 0;
-    terrain.failed = terrain.probe == NULL;
-    return !terrain.failed && terrain.taws_sys != 0 && !terrain.terr_off;
+    terrain.failed = terrain.probe == NULL || (terrain.taws_sys && a380x_failed(34004 + terrain.taws_sys));   /* TERR SYS 1 / 2: the selected one */
+    return !terrain.failed && terrain.taws_sys != 0 && !terrain.terr_off &&
+           a380x_power_any(A380X_ELN_BIT(A380X_ELN_DC_ESS) | A380X_ELN_BIT(A380X_ELN_DC1) | A380X_ELN_BIT(A380X_ELN_DC2), 1);
 }
 
 static int terrain_side_active(int side, int taws)
@@ -325,7 +325,6 @@ static void terrain_update(void)
         terrain.active_out[side] = terrain.active[side];
         probes += terrain_pointer_update(side, &ac, now);
     }
-    terrain.side_level[0] = side_level[0]; terrain.side_level[1] = side_level[1]; terrain.taws_level = taws_level;
     elapsed = terrain_clock() - start;
     budget = fmin(TERRAIN_BUDGET_S, TERRAIN_FRAME_LIMIT_S - elapsed);
     memset(&st, 0, sizeof(st));

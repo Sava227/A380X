@@ -133,7 +133,7 @@ typedef struct {
     unsigned char rta_missed;       /* RTA time error beyond dT1 (amber) */
     double rta_mach, rta_error_s;   /* RTA SPD Mach and ETA - RTA (s), NAN when the RTA is not taken into account */
     unsigned char fuel_penalty_active; /* PENALTY tag */
-    unsigned char metric_units;     /* 1 = kg / m (a380x/xp12/config/metric_units) */
+    unsigned char metric_units;     /* 1 = kg / m (the flyPad's unit setting) */
     int flight_phase;               /* FMGC phase 0..7 */
 } A380XMfdInputs;
 

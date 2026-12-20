@@ -353,7 +353,7 @@ static void xpkit_start(void) {
     }
 #endif
     xpkit_web=XPKIT_WEB_RUNNING; memset(&xpkit_sup,0,sizeof(xpkit_sup)); xpkit_hold_native=0;
-    xpkit_health[0]=1; xpkit_last_state=xpkit_last_slow=0;
+    xpkit_health[0]=1; xpkit_last_state=xpkit_last_slow=0; xpkit_loop_time=0;
     a380x_xpkit_sup_spawned(&xpkit_sup,xpkit_now(),0,0.0);
     XPLMDebugString("A380X xp-kit: aircraft-local display renderer started (no web server).\n");
 }
@@ -407,6 +407,28 @@ static void xpkit_pfd_to_body(double e,double u,double n,double psi,double th,do
     double f_=f*cos(th)+u*sin(th), u2=u*cos(th)-f*sin(th);
     *r3=r*cos(ph)-u2*sin(ph); *f2=f_;
 }
+/* FD orders: the same test for the words and for their "no computed data" (xpkit_pfd_inputs). */
+typedef struct { int roll, pitch, yaw; double yaw_command; } XpKitFd;
+static XpKitFd xpkit_fd_orders(void) {
+    const A380XGuidanceState *g=&guidance;
+    XpKitFd fd; int lat;
+    fd.roll=g->initialized && g->guidance_valid && !g->fd_bars_hidden && isfinite(g->fd_roll_error_deg);
+    fd.pitch=fd.roll && g->vertical_guidance_selected && isfinite(g->fd_pitch_error_deg);
+    /* FD yaw bar (FDYawBar: -cmd x 0.44 px, as the v2024.1 PFD's A32NX_FLIGHT_DIRECTOR_YAW): RWY, FLARE, ROLL OUT */
+    lat=(int)lround(wasm_get_lvar("A32NX_FMA_LATERAL_MODE",0.0));
+    fd.yaw=wasm_owned(A380X_WASM_OWNS_AUTOPILOT) && (lat==40 || lat==41 || lat==33 || lat==34);
+    fd.yaw_command=wasm_get_lvar("A32NX_FLIGHT_DIRECTOR_YAW",0.0);
+    if(afsl_active()) {
+        /* A380XAFS: its pedal order (+1 full right). The bar moves -cmd x 0.44 px, so a right order is a negative
+         * command; 20 per full pedal (8.8 px). TODO: confirm the scale against the real yaw bar. */
+        fd.yaw=afsl_state()->fd_yaw_valid && (g->fd1 || g->fd2);
+        fd.yaw_command=fd.yaw ? -20.0*afsl_state()->fd_yaw_cmd : 0.0;
+    }
+    fd.yaw=fd.yaw && isfinite(fd.yaw_command);
+    return fd;
+}
+/* Plain L:vars and A:vars only: this is the state's "numbers" object. An ARINC word (xpkit_word) put here reaches the page as
+ * an array and is never valid; words go into xpkit_pfd_words. */
 static void xpkit_pfd_inputs(XpKitJson *j) {
     static XPLMDataRef burning,psi,theta,phi,vx,vy,vz,ax,ay,az,aoa,trim,trim_up,trim_dn,hpath,om,mm,im,lat,lon,nav_hz,
         nav_dme,nav_has_dme,yoke_roll,yoke_pitch;
@@ -450,22 +472,54 @@ static void xpkit_pfd_inputs(XpKitJson *j) {
     xpkit_number(j,"NAV FREQUENCY:3",xpkit_pfd_f(&nav_hz,"sim/cockpit2/radios/actuators/nav1_frequency_hz",0)/100.0);
     xpkit_number(j,"NAV HAS DME:3",xpkit_pfd_f(&nav_has_dme,"sim/cockpit2/radios/indicators/nav1_has_dme",0)!=0);
     xpkit_number(j,"NAV DME:3",xpkit_pfd_f(&nav_dme,"sim/cockpit2/radios/indicators/nav1_dme_distance_nm",0));
+    {   /* LS deviation in the pages' units (LandingSystemIndicator.tsx, the ND's G/S scale): LOC 0.8 deg per dot, + = fly
+         * right; G/S 0.4 deg per dot, + = aircraft above. One receiver for both PFDs, as FlyByWire's. */
+        const A380XIlsInputs *ls=&guidance_inputs.ils[0];
+        xpkit_number(j,"L:A32NX_RADIO_RECEIVER_LOC_IS_VALID",ls->loc_valid);
+        xpkit_number(j,"L:A32NX_RADIO_RECEIVER_LOC_DEVIATION",ls->loc_valid?ls->loc_deviation_dots*0.8:0);
+        xpkit_number(j,"L:A32NX_RADIO_RECEIVER_GS_IS_VALID",ls->gs_valid);
+        xpkit_number(j,"L:A32NX_RADIO_RECEIVER_GS_DEVIATION",ls->gs_valid?-ls->gs_deviation_dots*0.4:0);
+    }
+    /* the LOC / G/S scale is dark in this half second (excessive deviation below 200 ft, with the AUTOLAND light; animation-clock.js) */
+    xpkit_number(j,"L:A380X_XP_LS_DARK",glare.land_mode && fmodf(glare.flash_time,1.0f)>=0.5f ? (glare.autoland_mask>>1)&3 : 0);
+    /* ROSE LS on the NDs: the F/O's shows MMR 1 (index 3), the captain's MMR 2 (index 4) */
+    for(i=0;i<2;++i) {
+        const Side *s=&refs.side[i]; const A380XIlsInputs *ls=&guidance_inputs.ils[i]; const int n=3+i;
+#define XPN(simvar,value) do { snprintf(name,sizeof(name),simvar ":%d",n); xpkit_number(j,name,value); } while(0)
+        XPN("NAV ACTIVE FREQUENCY",s->nav_frequency_mhz);
+        XPN("NAV HAS NAV",s->loc_valid);
+        XPN("NAV OBS",s->loc_valid && isfinite(ls->course_deg)?fmod(ls->course_deg+360.0,360.0):0);
+        XPN("NAV RADIAL ERROR",s->loc_valid?s->loc_dots*0.8:0);
+        if(i) { XPN("NAV HAS DME",s->nav_dme_valid); XPN("NAV DME",s->nav_dme_valid?s->nav_dme_nm:0); }
+#undef XPN
+    }
+    /* Flight phases: V1/VR marks, THS display after landing, landing-elevation band, QNH/STD reminder */
+    xpkit_number(j,"L:A32NX_FWC_FLIGHT_PHASE",published.flight_phase);
+    if(!wd.active) {   /* FlyByWire's echo of the same values while its modules run */
+        xpkit_number(j,"L:A32NX_FMGC_FLIGHT_PHASE",fms_feed.phase_valid?fms_feed.phase:0);
+        for(i=0;i<4;++i) {   /* thrust lever angles (IDLE 0, CL 25, FLX/MCT 35, TOGA 45): tail-strike pitch limit, THS display */
+            snprintf(name,sizeof(name),"L:A32NX_AUTOTHRUST_TLA:%d",i+1);
+            xpkit_number(j,name,thr.core.tla[i]);
+        }
+    }
+    {   /* FD orders the AFS does not give: ARINC 429 "no computed data" (SSM 1 = 1 << 32). A word published as invalid is a
+         * failure warning: a red FD flag on both PFDs at the gate. The valid orders are in the words (xpkit_guidance_words). */
+        const XpKitFd fd=xpkit_fd_orders();
+        for(int unit=1;unit<=3;++unit) for(i=1;i<=2;++i) {
+            snprintf(name,sizeof(name),"L:A32NX_PRIM_%d_ROLL_FD_COMMAND_%d",unit,i); if(!fd.roll) xpkit_number(j,name,4294967296.0);
+            snprintf(name,sizeof(name),"L:A32NX_PRIM_%d_PITCH_FD_COMMAND_%d",unit,i); if(!fd.pitch) xpkit_number(j,name,4294967296.0);
+            snprintf(name,sizeof(name),"L:A32NX_PRIM_%d_YAW_FD_COMMAND_%d",unit,i); if(!fd.yaw) xpkit_number(j,name,4294967296.0);
+        }
+    }
     /* sidestick (FBW: X + right, Y + aft = X-Plane's yoke ratios) */
     xpkit_number(j,"L:A32NX_SIDESTICK_POSITION_X",xpkit_pfd_f(&yoke_roll,"sim/joystick/yoke_roll_ratio",0));
     xpkit_number(j,"L:A32NX_SIDESTICK_POSITION_Y",xpkit_pfd_f(&yoke_pitch,"sim/joystick/yoke_pitch_ratio",0));
-    /* FMS: V1 / VR marks, DH / MDA (FBW: -1 = no DH), transition altitude (baro STD reminder) */
+    /* FMS: V1 / VR marks, DH / MDA (FBW: -1 = no DH) */
     xpkit_number(j,"L:AIRLINER_V1_SPEED",fms_feed.valid?fms_feed.v1_knots:0);
     xpkit_number(j,"L:AIRLINER_VR_SPEED",fms_feed.valid?fms_feed.vr_knots:0);
     mode=fms_feed.valid?fms_feed.minimum_mode:0;
     xpkit_number(j,"L:AIRLINER_DECISION_HEIGHT",mode==1?fms_feed.minimum_ft:-1);
     xpkit_number(j,"L:AIRLINER_MINIMUM_DESCENT_ALTITUDE",mode==2?fms_feed.minimum_ft:0);
-    if(fmsa_initialized) {
-        double ta=fmsa_perf(A380X_FMS_F_TRANS_ALT), tl=fmsa_perf(A380X_FMS_F_TRANS_FL);
-        xpkit_word(j,"L:A32NX_FM1_","TRANS_ALT",ta,ta>0);
-        xpkit_word(j,"L:A32NX_FM2_","TRANS_ALT",ta,ta>0);
-        xpkit_word(j,"L:A32NX_FM1_","TRANS_LVL",tl,tl>0);   /* FL (the PFD compares it x 100 in descent) */
-        xpkit_word(j,"L:A32NX_FM2_","TRANS_LVL",tl,tl>0);
-    }
     /* FMA "FLX +nn" (FBW PFD flexTemp; 0 = none, 0.1 = FLEX 0 degC): it showed "FLX +0" with 50 entered (2026-12-15) */
     if(fmsa_initialized) {
         A380XFmsValue fx=a380x_fms_get(&fmsa_fms,A380X_FMS_PLAN_ACTIVE,A380X_FMS_F_FLEX_TEMP);
@@ -485,16 +539,7 @@ static void xpkit_pfd_inputs(XpKitJson *j) {
     /* sideslip target (engine-out beta target): not modelled, inactive */
     xpkit_number(j,"L:A32NX_BETA_TARGET_ACTIVE",0);
     xpkit_number(j,"L:A32NX_BETA_TARGET",0);
-    /* EGPWS alert words (AttitudeIndicatorWarningsA380): the TAWS look-ahead (a380x_taws.h) warning = PULL UP
-     * (bit 12), caution = TERRAIN (bit 13); word 2 (windshear, bit 15) has nothing to report */
-    for(i=1;i<=2;++i) {
-        char prefix[40]; double w1=0;
-        snprintf(prefix,sizeof(prefix),"L:A32NX_EGPWS_ALERT_%d_",i);
-        if(terrain.taws_warning_out) w1=(double)(1u<<11);        /* bit 12 */
-        else if(terrain.taws_caution_out) w1=(double)(1u<<12);   /* bit 13 */
-        xpkit_word(j,prefix,"DISCRETE_WORD_1",w1,1);
-        xpkit_word(j,prefix,"DISCRETE_WORD_2",0,1);
-    }
+    /* EGPWS alert words: xpkit_taws_words */
     /* FWS lines in the PFD's lower area (FwsPfdPublisher): memo lines 1-3, limitations 1-8, FlyByWire codes */
     {
         const FwsStatusLists *lists=&fwsa_fws.status;
@@ -517,8 +562,7 @@ static void xpkit_pfd_inputs(XpKitJson *j) {
         xpkit_number(j,"L:A32NX_AFDX_4_2_REACHABLE",1);
         xpkit_number(j,"L:A32NX_AFDX_14_12_REACHABLE",1);
     }
-    /* OANS (RWY AHEAD bit 11): no runway-ahead model, a valid empty word; CPIOMs C3 / D2 / E3 powered with the FMS */
-    xpkit_word(j,"L:A32NX_OANS_","WORD_1",0,1);
+    /* CPIOMs C3 / D2 / E3 powered with the FMS */
     xpkit_number(j,"L:A32NX_CPIOM_C3_AVAIL",fms_feed.valid);
     xpkit_number(j,"L:A32NX_CPIOM_D2_AVAIL",fms_feed.valid);
     xpkit_number(j,"L:A32NX_CPIOM_E3_AVAIL",fms_feed.valid);
@@ -533,6 +577,37 @@ static void xpkit_word(XpKitJson *j,const char *prefix,const char *suffix,double
                  valid && isfinite(value)?"true":"false");
 }
 #define XPKIT_BIT(n,condition) ((condition)?(UINT32_C(1)<<((n)-1)):0)
+/* The PFD's ARINC 429 words beside the guidance words (the state's "words" object). */
+static void xpkit_pfd_words(XpKitJson *j) {
+    const A380XFmsOutputs *fms=fmsa_initialized?a380x_fms_outputs(&fmsa_fms):NULL;
+    double ta=fmsa_initialized?fmsa_perf(A380X_FMS_F_TRANS_ALT):0, tl=fmsa_initialized?fmsa_perf(A380X_FMS_F_TRANS_FL):0;
+    int elevation=fms_feed.valid && fms && fms->landing_elevation_valid && isfinite(fms->landing_elevation_ft);
+    for(int unit=1;unit<=2;++unit) {
+        char prefix[40]; snprintf(prefix,sizeof(prefix),"L:A32NX_FM%d_",unit);
+        xpkit_word(j,prefix,"TRANS_ALT",ta,ta>0);
+        xpkit_word(j,prefix,"TRANS_LVL",tl,tl>0);   /* FL (the PFD compares it x 100 in descent) */
+        xpkit_word(j,prefix,"LANDING_ELEVATION",elevation?fms->landing_elevation_ft:0,elevation);   /* band on the altitude tape */
+        xpkit_word(j,prefix,"NAV_DISCRETE",0,fms_feed.valid);   /* no manual tuning: the ND's ident without the RMP "R" */
+    }
+    xpkit_word(j,"L:A32NX_OANS_","WORD_1",0,1);   /* RWY AHEAD bit 11: no runway-ahead model, a valid empty word */
+    for(int unit=1;unit<=2;++unit) {   /* FWC word 126: 17 stall warning, 28 on ground (STALL on the PFD, the rudder trim's failed-engine case) */
+        char prefix[40]; snprintf(prefix,sizeof(prefix),"L:A32NX_FWC_%d_",unit);
+        xpkit_word(j,prefix,"DISCRETE_WORD_126",XPKIT_BIT(17,pfd_guidance.stall_warning && !guidance_inputs.on_ground)|XPKIT_BIT(28,guidance_inputs.on_ground),1);
+    }
+    /* Below: FlyByWire's own values win in xpkit_word() while its modules fly and brake (wasm_display_ours). */
+    /* FCDC word 1 (Fcdc.cpp): 11 pitch normal law, 15 pitch direct, 16 lateral normal, 17 lateral direct: the green "=" marks */
+    for(int unit=1;unit<=2;++unit) {
+        char prefix[40]; int direct=fctl.out.law==A380X_FCTL_LAW_DIRECT;
+        snprintf(prefix,sizeof(prefix),"L:A32NX_FCDC_%d_",unit);
+        xpkit_word(j,prefix,"DISCRETE_WORD_1",XPKIT_BIT(11,!direct)|XPKIT_BIT(15,direct)|XPKIT_BIT(16,!direct)|XPKIT_BIT(17,direct),1);
+    }
+    {   /* ROW / ROP (AttitudeIndicatorWarnings): 11 MAX BRAKING (the page adds MAX REVERSE), 14 IF WET: RWY TOO SHORT,
+         * 15 RWY TOO SHORT, from the brake-to-vacate core; nothing in pause or replay */
+        const XwbBtv *b=&btva.b; int live=btva.bound && !guidance_inputs.paused;
+        xpkit_word(j,"L:A32NX_ROW_ROP_","WORD_1",XPKIT_BIT(11,live && (b->rop || b->abrop || b->mrop==1))|
+            XPKIT_BIT(14,live && b->row==1)|XPKIT_BIT(15,live && b->row==2),1);
+    }
+}
 static void xpkit_guidance_words(XpKitJson *j) {
     const A380XGuidanceState *g=&guidance;
     uint32_t d1=XPKIT_BIT(11,g->ap1)|XPKIT_BIT(12,g->ap2)|XPKIT_BIT(13,g->fd1)|XPKIT_BIT(14,g->fd2);
@@ -578,7 +653,7 @@ static void xpkit_guidance_words(XpKitJson *j) {
             d3&=~(XPKIT_BIT(21,1)|XPKIT_BIT(22,1)); d4&=~(XPKIT_BIT(13,1)|XPKIT_BIT(14,1));
         }
         d1|=XPKIT_BIT(23,l->land_active)|(cap_bit>=0?XPKIT_BIT(27+cap_bit,1):0);
-        d2|=XPKIT_BIT(28,g->approach_selected && !l->land_active);
+        d2|=XPKIT_BIT(28,guidance_land_armed());
         d3|=XPKIT_BIT(24,l->land_active && l->flare_active);
         d4|=XPKIT_BIT(25,l->align_active)|XPKIT_BIT(26,l->rollout_active);
     }
@@ -601,6 +676,7 @@ static void xpkit_guidance_words(XpKitJson *j) {
      * there; the native PFD and the FWS show it. */
     ats|=XPKIT_BIT(25,g->a3_message==A380X_A3_LVR_ASYM)|XPKIT_BIT(26,g->a3_message==A380X_A3_LVR_CLB)|
         XPKIT_BIT(27,g->a3_message==A380X_A3_LVR_MCT);
+    const XpKitFd fd=xpkit_fd_orders();   /* absent orders: "no computed data" in xpkit_pfd_inputs, no word here */
     for(int unit=1;unit<=3;++unit) {
         char prefix[64]; snprintf(prefix,sizeof(prefix),"L:A32NX_PRIM_%d_",unit);
         /* These are display encodings of ONE native controller, not three simulated PRIMs. */
@@ -632,10 +708,9 @@ static void xpkit_guidance_words(XpKitJson *j) {
         XPW("FM_ALTITUDE_CONSTRAINT",guidance_inputs.managed_altitude_ft,
             g->initialized && g->alt_constraint && guidance_inputs.managed_altitude_is_constraint);
         /* FCOM DSC-22-FG-40-30: the FD bars disappear at excessive attitudes (FDs stay engaged). */
-        XPW("ROLL_FD_COMMAND_1",g->fd_roll_error_deg,g->guidance_valid && !g->fd_bars_hidden);
-        XPW("ROLL_FD_COMMAND_2",g->fd_roll_error_deg,g->guidance_valid && !g->fd_bars_hidden);
-        XPW("PITCH_FD_COMMAND_1",-g->fd_pitch_error_deg,g->guidance_valid && g->vertical_guidance_selected && !g->fd_bars_hidden);
-        XPW("PITCH_FD_COMMAND_2",-g->fd_pitch_error_deg,g->guidance_valid && g->vertical_guidance_selected && !g->fd_bars_hidden);
+        if(fd.roll) { XPW("ROLL_FD_COMMAND_1",g->fd_roll_error_deg,1); XPW("ROLL_FD_COMMAND_2",g->fd_roll_error_deg,1); }
+        if(fd.pitch) { XPW("PITCH_FD_COMMAND_1",-g->fd_pitch_error_deg,1); XPW("PITCH_FD_COMMAND_2",-g->fd_pitch_error_deg,1); }
+        if(fd.yaw) { XPW("YAW_FD_COMMAND_1",fd.yaw_command,1); XPW("YAW_FD_COMMAND_2",fd.yaw_command,1); }
         /* VMAX: VMO/MMO, VFE and landing-gear limits (a380x_pfd_inputs.inc): the overspeed barber pole. */
         XPW("V_MAX",pfd_guidance.vmax_knots,pfd_guidance.vmax_knots>0);
         /* Low-speed envelope: VSW (red/black barber pole) from the port stall-warning speed; alpha prot /
@@ -655,19 +730,6 @@ static void xpkit_guidance_words(XpKitJson *j) {
         /* Speed trend arrow (SpeedTrendArrow: kt in 10 s, shown above |2| kt): the IAS trend of the native PFD
          * (read_guidance_inputs: d(IAS)/dt x 10 s, 1.5 s lag, 12 kt/s rate limit), from the captain's ADR. */
         XPW("SPEED_TREND",refs.side[0].ias_trend_value,refs.side[0].air_valid && refs.side[0].trend_initialized);
-        {   /* FD yaw bar (FDYawBar: -cmd x 0.44 px, as the v2024.1 PFD's A32NX_FLIGHT_DIRECTOR_YAW): RWY, FLARE, ROLL OUT */
-            int lat=(int)lround(wasm_get_lvar("A32NX_FMA_LATERAL_MODE",0.0));
-            int yaw_valid=wasm_owned(A380X_WASM_OWNS_AUTOPILOT) && (lat==40 || lat==41 || lat==33 || lat==34);
-            double yaw=wasm_get_lvar("A32NX_FLIGHT_DIRECTOR_YAW",0.0);
-            if (afsl_active()) {
-                /* A380XAFS: its pedal order (+1 full right). The bar moves -cmd x 0.44 px, so a right order is a negative
-                 * command; 20 per full pedal (8.8 px). TODO: confirm the scale against the real yaw bar. */
-                yaw_valid=afsl_state()->fd_yaw_valid && (g->fd1 || g->fd2);
-                yaw=yaw_valid ? -20.0*afsl_state()->fd_yaw_cmd : 0.0;
-            }
-            XPW("YAW_FD_COMMAND_1",yaw,yaw_valid);
-            XPW("YAW_FD_COMMAND_2",yaw,yaw_valid);
-        }
         /* the FMS's managed speed while the selected one flies (magenta short-term target) */
         XPW("PFD_SHORT_TERM_MANAGED_SPEED",fms_feed.managed_speed_knots,fms_feed.valid && fms_feed.managed_speed_valid);
         {   /* DES speed margins (FBW SpeedMargins), as the legacy L:A32NX_PFD_*_SPEED_MARGIN below */
@@ -724,6 +786,7 @@ static void xpkit_guidance_words(XpKitJson *j) {
 #undef XPKIT_BIT
 #include "a380x_xpkit_nd_data.inc"
 #include "a380x_xpkit_terrain.inc"   /* TERRAIN on ND rasters for the web NDs */
+#include "a380x_xpkit_vd.inc"        /* the terrain on their vertical display */
 #include "a380x_wxr.inc"             /* WX on ND from X-Plane 12's weather (XPLMGetWeatherAtLocation) */
 #include "a380x_xpkit_mfd.inc"
 #include "a380x_xpkit_sd.inc"
@@ -809,7 +872,7 @@ static void xpkit_supervise(double now) {
             int recovered=0, started_before;
             started_before=xpkit_sup.first_frame_at>0.0;
             if(a380x_xpkit_sup_watch(&xpkit_sup,now,atomic_load(&xpkit_shared->frame_seq[0]),xpkit_shared->frame_time[0],
-                                     xpkit_loop_time>0 && now-xpkit_loop_time>1.0,&recovered)) {
+                                     a380x_xpkit_sup_sim_stalled(xpkit_loop_time,now),&recovered)) {
 #if APL
                 xpkit_kill_helper();
 #else
@@ -1023,7 +1086,16 @@ static void xpkit_publish_state(double now) {
     xpkit_append(&j,"\"_end\":0},\"words\":{");
     xpkit_guidance_words(&j);
     xpkit_taws_words(&j);   /* a380x_xpkit_terrain.inc: PULL UP / TERRAIN on the FBW PFD */
+    xpkit_pfd_words(&j);
     xpkit_append(&j,"\"_end\":[0,false]},\"numbers\":{");
+    {   /* FlyByWire's module stopped: the page never forgets a name, so its last values would stay for the rest of the
+         * flight. 0 for 3 s, before our own numbers (of a name given twice the last one wins; words win over numbers). */
+        static int had; static double until;
+        if(wd.active) had=1; else if(had) { had=0; until=now+3.0; }
+        if(!wd.active && now<until) for(int k=0;k<ARRAY_LEN(wasm_pfd_fbw_names);++k) {
+            char name[200]; snprintf(name,sizeof(name),"L:%s",wasm_pfd_fbw_names[k]); xpkit_number(&j,name,0);
+        }
+    }
     if(flaps_feed.ready) {   /* plain L: vars of the FBW PFD (pitch-trim display, TRUE reference) */
         xpkit_number(&j,"L:A32NX_FLAPS_HANDLE_INDEX",flaps_feed.handle_index);
         xpkit_number(&j,"L:A32NX_FLAPS_CONF_INDEX",flaps_feed.conf);
@@ -1061,17 +1133,23 @@ static void xpkit_publish_state(double now) {
     xpkit_pfd_inputs(&j);
     wasm_display_emit_list(j.data,&j.size,sizeof(j.data),&j.failed,wasm_pfd_fbw_names,
                            sizeof(wasm_pfd_fbw_names)/sizeof(wasm_pfd_fbw_names[0]));   /* owns & DISPLAYS */
-    {   /* text simvars (animation-clock.js puts them in the bridge's text map): the LS ident on the PFD */
-        static XPLMDataRef nav_id;
-        char raw[160]={0}, ident[16]; int n=0;
-        if(!nav_id) nav_id=XPLMFindDataRef("sim/cockpit2/radios/indicators/nav1_nav_id");
-        if(nav_id) XPLMGetDatab(nav_id,raw,0,(int)sizeof(raw)-1);
-        for(int k=0;raw[k] && n<(int)sizeof(ident)-1;++k) {
-            char c=raw[k];
-            if((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')) ident[n++]=c;
+    xpkit_nd_fma_numbers(&j);   /* behind that list, the last value counts: fbw.wasm's own autopilot does not fly (A380XAFS) */
+    {   /* text simvars (animation-clock.js and fpln-layer.js put them in the bridge's text map): the LS ident on the PFD and
+         * on the first officer's ND, and MMR 2's for the captain's ND */
+        static XPLMDataRef nav_id[2];
+        char ident[2][16];
+        for(int r=0;r<2;++r) {
+            char raw[160]={0}; int n=0;
+            if(!nav_id[r]) nav_id[r]=XPLMFindDataRef(r?"sim/cockpit2/radios/indicators/nav2_nav_id":"sim/cockpit2/radios/indicators/nav1_nav_id");
+            if(nav_id[r]) XPLMGetDatab(nav_id[r],raw,0,(int)sizeof(raw)-1);
+            for(int k=0;raw[k] && n<(int)sizeof(ident[r])-1;++k) {
+                char c=raw[k];
+                if((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')) ident[r][n++]=c;
+            }
+            ident[r][n]=0;
         }
-        ident[n]=0;
-        xpkit_append(&j,"\"_end\":0},\"strings\":{\"NAV IDENT:3\":\"%s\",\"A:NAV IDENT:3\":\"%s\"},\"nav\":",ident,ident);
+        xpkit_append(&j,"\"_end\":0},\"strings\":{\"NAV IDENT:3\":\"%s\",\"A:NAV IDENT:3\":\"%s\",\"NAV IDENT:4\":\"%s\",\"A:NAV IDENT:4\":\"%s\"},\"nav\":",
+                     ident[0],ident[0],ident[1],ident[1]);
     }
     xpkit_nd_json(&j);
     xpkit_append(&j,",\"terrain\":");

@@ -338,6 +338,8 @@ Four selectors, `flex: 1`, each **192 px**: `x0 = 192*i`. Each has the down tria
 | 2 | `SEC INDEX` | `sec`, `sec1`, `sec2`, `sec3` | `SEC 1` -> `fms/sec/index/1` · `SEC 2` -> `fms/sec/index/2` · `SEC 3` -> `fms/sec/index/3` |
 | 3 | `DATA` | `data` | `STATUS` -> `fms/data/status` · **`WAYPOINT`** (disabled) · **`NAVAID`** (disabled) · **`ROUTE`** (disabled) · `AIRPORT` -> `fms/data/airport` · **`PRINTER`** (disabled) |
 
+[PORT] WIND is enabled: FBW has no WIND page yet, the port has its own (docs/MFD_DEVELOPMENT.md).
+
 Disabled targets: `fms/active/wind`, `fms/position/report`, `fms/position/gnss`, `fms/position/time`,
 `fms/data/waypoint`, `fms/data/navaid`, `fms/data/route`, `fms/data/printer`. None of these is routed (they would render
 NOT FOUND).

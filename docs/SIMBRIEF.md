@@ -6,20 +6,25 @@ following FlyByWire's A380X (`SimBriefUplinkAdapter`, `FlightManagementComputer.
 
 ## Using it
 
-1. **flyPad → OFP**: tap the **SimBrief pilot ID** field and type the number on your simbrief.com account page.
-   It is saved in `X-Plane 12/Output/preferences/A380X-XP12_simbrief.prf` (a Navigraph alias also works when
-   typed into that file as `pilot_id <alias>`).
-2. **Fetch latest OFP**: the page shows the summary, fuel plan, planned weights, route and step climbs.
-3. **Load payload & fuel**: passengers are spread over the cabin classes, SimBrief's freight over the holds
-   (bags are inside the 104 kg per passenger), and the block fuel is loaded at the selected refuel rate.
+1. **flyPad → Settings → 3rd Party Options**: type your SimBrief user name or pilot ID. It is saved in
+   `X-Plane 12/Output/preferences/A380X-XP12_simbrief.prf` and used by the flyPad and the FMS.
+2. **flyPad → Dashboard → Import SimBrief Data**: both tablets show the flight; **Dispatch** has the OFP and its
+   overview.
+3. **flyPad → Ground → Fuel** and **Ground → Payload**: the cloud buttons fill in the planned fuel, passengers, bags and
+   freight; then start refuelling and boarding.
 4. **Flight plan**, either way:
    * **MFD FMS → ACTIVE → INIT → CPNY F-PLN REQUEST** (fetches the latest OFP), or
-   * **flyPad → Load into FMS** (sends the OFP already on the tablet).
+   * **flyPad → Dashboard → Load into FMS** (sends the OFP already on the tablet).
 
    The MFD shows **COMPANY F-PLN RECEIVED WAITING FOR INSERTION** and the button becomes **RECEIVED CPNY F-PLN**:
    open it and choose **INSERT\*** (or **CLEAR\***). The request for the ACTIVE plan is possible while no
    ACTIVE flight plan with FROM/TO exists, until the TAKEOFF phase (FBW and the aircraft stop it at engine start; the port
    allows it with engines running on the ground, so a runway spawn can use it). SEC INIT has its own button.
+5. **Winds only**: **CPNY WIND REQUEST** on the MFD INIT or WIND page fetches the latest OFP for its winds, for the F-PLN that
+   is already there (typed by hand, or inserted hours ago). When the OFP is for the same FROM / TO the MFD shows **COMPANY
+   WIND DATA RECEIVED WAITING FOR INSERTION IN ACTIVE** (or IN SEC n) and the button becomes **RECEIVED CPNY WIND** with
+   **INSERT\*** / **CLEAR\***; otherwise **RECEIVED COMPANY WIND DATA NOT VALID**. INSERT replaces the winds of the plan; from the
+   climb on the climb winds stay. Not possible with a TMPY F-PLN and from the descent on.
 
 ## What INSERT\* loads
 
@@ -45,7 +50,7 @@ data is left out (the X-Plane log names it) and the route keeps going.
 | `native/avionics/a380x_simbrief.c` | OFP model: fields (kg), route chunks, step climbs, winds (XPLM-free) |
 | `native/avionics/a380x_simbrief_net.c` | HTTPS fetch on a worker thread (macOS libcurl, Windows WinHTTP), pilot ID storage |
 | `native/avionics/a380x_simbrief_uplink.inc` | MFD CPNY F-PLN hooks and the INSERT\* build into the FMS |
-| `native/avionics/a380x_efb_web.inc`, `xp-kit-efb/efb.js` | flyPad OFP page and actions (`simbrief id / fetch / load / fms`) |
+| `native/avionics/a380x_efb_flypad.inc`, `xp-kit-flypad/src/network.ts` | The plan for the flyPad's pages (`net`, `blob`) and the action `simbrief fms` |
 | `test_simbrief.c`, `test_simbrief_uplink.c` | Parser on `testdata/simbrief_ofp.json`; uplink on the real FMS and X-Plane navdata |
 
 SimBrief is only contacted on a crew action (it asks clients not to poll), at

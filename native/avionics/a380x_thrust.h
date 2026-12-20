@@ -396,6 +396,30 @@ static inline int a380x_thrust_limit_type(double tla, int on_ground, int engine_
     return type;
 }
 
+/* ---- X-Plane's engine behind the throttle (the installed ACF, "throttle drives N2"):
+ *   N2 = 69.5 + 30.5 u (idle N2 69.2..69.6 in the logs), N1 = N2^_n2_power_curve (3.6),
+ *   static thrust / rated = N1^(_n1_power_curve1 2.84 at 0 % .. _n1_power_curve2 1.80 at 100 % N1).
+ * Reproduces the N1 measured at KPDX / KDEN (test_thrust.c test_xp_plant) within 0.3 %. Change with the ACF. */
+#define A380X_XP_IDLE_N2 0.695
+#define A380X_XP_N2_POWER 3.6
+static inline double a380x_thrust_xp_n1(double u)
+{
+    return 100.0 * pow(A380X_XP_IDLE_N2 + (1.0 - A380X_XP_IDLE_N2) * a380x_detent_clamp(u, 0.0, 1.0), A380X_XP_N2_POWER);
+}
+static inline double a380x_thrust_xp_fraction(double u)
+{
+    double n = 0.01 * a380x_thrust_xp_n1(u);
+    return pow(n, 2.84 - (2.84 - 1.80) * n);
+}
+
+/* FLEX never asks for less than 75 % of the full take-off thrust (the 25 % limit of FAA AC 25-13):
+ * a380x_thrust_xp_fraction(A380X_FLEX_MIN_USE) = 0.75. A higher FLEX temperature gives this thrust. */
+#define A380X_FLEX_MIN_USE 0.868
+static inline double a380x_thrust_flex_floor(double flex, double idle, double toga)
+{
+    return fmax(flex, idle + A380X_FLEX_MIN_USE * (toga - idle));
+}
+
 /* FBW N1 law of the lever (rtb_N1c before the low-speed rules). */
 static inline double a380x_thrust_lever_n1(double tla, int on_ground, int flex, const A380XThrustLimits *l, double clb)
 {

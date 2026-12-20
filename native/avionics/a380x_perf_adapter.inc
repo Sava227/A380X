@@ -45,8 +45,7 @@ static void perf_update(void)
     if (!perf.ready) return;
     memset(&in, 0, sizeof(in));
     in.oew_kg = perf.raw[PERFR_OEW] ? XPLMGetDataf(perf.raw[PERFR_OEW]) : 0.0;
-    in.pax_kg = A380X_EFB_PAX_KG;
-    perf.from_flypad = a380x_efb_payload_split(in.pax, in.cargo_kg);
+    perf.from_flypad = a380x_efb_payload_split(in.pax, &in.pax_kg, in.cargo_kg);
     if (perf.raw[PERFR_FUEL]) XPLMGetDatavf(perf.raw[PERFR_FUEL], fuel, 0, A380X_WB_TANKS);
     for (i = 0; i < A380X_WB_TANKS; ++i) in.fuel_kg[i] = fuel[i];
     a380x_wb_compute(&in, &perf.wb);
@@ -92,6 +91,18 @@ static int perf_to_available(void *ctx, int plan)
            a380x_fms_outputs(&fmsa_fms)->flight_phase < A380X_FMS_PHASE_TAKEOFF && perf_dep_runway(plan, &icao) != NULL;
 }
 
+/* Thrust X-Plane's engines give at a FLEX temperature / full take-off thrust (packs on, anti-ice off, static). */
+typedef struct { double oat_c, hpa, pa_ft; } PerfFlexDay;
+static double perf_flex_thrust(void *ctx, int flex_c)
+{
+    const PerfFlexDay *d = (const PerfFlexDay *)ctx;
+    A380xEwdFadecLimits n;
+    double flex;
+    if (!a380x_ewd_fadec_limits(d->oat_c, d->hpa, d->pa_ft, 0.0, 2, 0, 0, &n) || !(n.toga_n1 > n.idle_n1) ||
+        !a380x_ewd_fadec_flex_n1(d->oat_c, d->hpa, d->pa_ft, 0.0, 2, 0, 0, flex_c, &flex)) return NAN;
+    return a380x_thrust_xp_fraction((flex - n.idle_n1) / (n.toga_n1 - n.idle_n1));
+}
+
 static void perf_to_request(void *ctx, int plan)
 {
     const char *icao = "";
@@ -100,6 +111,8 @@ static void perf_to_request(void *ctx, int plan)
     A380XToOut o;
     A380XFmsValue taxi = a380x_fms_get(&fmsa_fms, plan, A380X_FMS_F_TAXI);
     double wind_dir, wind_kt, rad;
+    PerfFlexDay day;
+    int flex = 0;
     MfdFmsError err;
     (void)ctx;
     if (!rw || !perf.valid || !isfinite(rw->length_ft)) return;
@@ -118,7 +131,15 @@ static void perf_to_request(void *ctx, int plan)
     in.wet = perf.raw[PERFR_FRICTION] && XPLMGetDataf(perf.raw[PERFR_FRICTION]) >= 1.0f;
     in.conf = 0;
     if (!a380x_toperf_compute(&in, &o)) return;
+    if (isfinite(in.oat_c)) {
+        day.oat_c = in.oat_c;
+        day.pa_ft = in.elevation_ft + (1013.25 - (isfinite(in.qnh_hpa) ? in.qnh_hpa : 1013.25)) * 27.0;
+        day.hpa = 1013.25 * pow(1.0 - 6.8756e-6 * day.pa_ft, 5.2559);
+        flex = a380x_toperf_flex(&in, &o, perf_flex_thrust, &day);
+    }
     memset(&err, 0, sizeof(err));
+    a380x_fms_enter(&fmsa_fms, plan, A380X_FMS_F_TO_POWER, flex ? A380X_FMS_TO_FLEX : A380X_FMS_TO_TOGA, &err);
+    if (flex) a380x_fms_enter(&fmsa_fms, plan, A380X_FMS_F_FLEX_TEMP, flex, &err);
     a380x_fms_enter(&fmsa_fms, plan, A380X_FMS_F_TO_FLAPS, o.conf, &err);
     a380x_fms_enter(&fmsa_fms, plan, A380X_FMS_F_V1, o.v1, &err);
     a380x_fms_enter(&fmsa_fms, plan, A380X_FMS_F_VR, o.vr, &err);
@@ -126,10 +147,11 @@ static void perf_to_request(void *ctx, int plan)
     a380x_fms_enter(&fmsa_fms, plan, A380X_FMS_F_THS_FOR, o.ths_for_pct, &err);
     if (!o.ok) mfd_msg_add(&fmsa_fms.msgs, MFD_MSG_CHECK_TO_DATA, NULL, NULL, NULL, NULL, NULL);
     {
-        char line[400];
+        char line[440], power[24];
+        if (flex) snprintf(power, sizeof(power), "FLEX %d C", flex); else snprintf(power, sizeof(power), "TOGA");
         snprintf(line, sizeof(line), "A380X T.O perf: %s %s %.0f m, TOW %.0f kg CG %.1f %%, OAT %.0f C QNH %.0f, wind %+.0f kt, %s -> "
-                 "FLAPS %d V1 %d VR %d V2 %d, THS %.1f %s; needs %.0f m%s\n", icao, rw->ident, in.rwy_length_m, in.tow_kg,
-                 in.cg_pct, in.oat_c, in.qnh_hpa, in.headwind_kt, in.wet ? "WET" : "DRY", o.conf, o.v1, o.vr, o.v2,
+                 "%s FLAPS %d V1 %d VR %d V2 %d, THS %.1f %s; needs %.0f m%s\n", icao, rw->ident, in.rwy_length_m, in.tow_kg,
+                 in.cg_pct, in.oat_c, in.qnh_hpa, in.headwind_kt, in.wet ? "WET" : "DRY", power, o.conf, o.v1, o.vr, o.v2,
                  fabs(o.ths_deg), o.ths_deg >= 0 ? "UP" : "DN", o.required_m, o.ok ? "" : " - RUNWAY TOO SHORT");
         XPLMDebugString(line);
     }

@@ -6,15 +6,11 @@
 #define LEMAC_FT 21.09
 #define MAC_FT 40.35
 #define OEW_ARM_FT 6.47        /* FBW LOADSHEET operating_empty_position */
-#define BAG_KG 20.0            /* of the flyPad's 104 kg per passenger: 84 kg in the seat (FBW per_pax_weight) */
 
-/* Cabin classes over FBW's stations (seat-weighted arms):
- * F 14 = PAX_UPPER_FWD 60.8; J 76 = UPPER_MID 58 @ 11.7 + UPPER_AFT 18 @ -29.3;
- * W 56 = MAIN_FWD 56 @ 75.7; Y 338 = MAIN_MID_1 132 @ 30.6 + MAIN_MID_2 124 @ -11.1 + MAIN_AFT 82 @ -46.9. */
-static const double CLASS_ARM[A380X_WB_CLASSES] = {
-    60.8, (58 * 11.7 + 18 * -29.3) / 76.0, 75.7, (132 * 30.6 + 124 * -11.1 + 82 * -46.9) / 338.0};
+/* FlyByWire's passenger stations (payload/mod.rs); the lettered stations of a section share its arm:
+ * MAIN FWD 56 seats, MAIN MID 1 132, MAIN MID 2 124, MAIN AFT 82, UPPER FWD 14, UPPER MID 58, UPPER AFT 18. */
+static const double CABIN_ARM[A380X_WB_CABINS] = {75.7, 30.6, -11.1, -46.9, 60.8, 11.7, -29.3};
 static const double HOLD_ARM[A380X_WB_HOLDS] = {67.4, -18.5, -52.9};   /* CARGO_FWD / AFT / BULK */
-static const double HOLD_MAX_KG[2] = {28577.0, 20310.0};              /* bags over FWD / AFT by size */
 
 /* X-Plane tank z (feet, + aft) of the installed ACF (acf/_tank_xyz/N,2), mapped onto FBW's frame by two
  * points that exist in both: the wing tanks' centroid when full (ACF ratios: z 96.72; FBW tanks 1..10 by
@@ -29,17 +25,11 @@ double a380x_wb_pct_mac(double arm_ft) { return -100.0 * (arm_ft - LEMAC_FT) / M
 
 void a380x_wb_compute(const A380XWbIn *in, A380XWbOut *out)
 {
-    double m = fin(in->oew_kg), mom = m * OEW_ARM_FT, bags = 0.0, seat_kg, fuel = 0.0;
+    double m = fin(in->oew_kg), mom = m * OEW_ARM_FT, seat_kg = fin(in->pax_kg), fuel = 0.0;
     int i;
-    seat_kg = fin(in->pax_kg) > BAG_KG ? in->pax_kg - BAG_KG : fin(in->pax_kg);
-    for (i = 0; i < A380X_WB_CLASSES; ++i) {
+    for (i = 0; i < A380X_WB_CABINS; ++i) {
         double n = in->pax[i] > 0 ? in->pax[i] : 0;
-        m += n * seat_kg; mom += n * seat_kg * CLASS_ARM[i];
-        bags += n * (fin(in->pax_kg) - seat_kg);
-    }
-    for (i = 0; i < 2; ++i) {
-        double b = bags * HOLD_MAX_KG[i] / (HOLD_MAX_KG[0] + HOLD_MAX_KG[1]);
-        m += b; mom += b * HOLD_ARM[i];
+        m += n * seat_kg; mom += n * seat_kg * CABIN_ARM[i];
     }
     for (i = 0; i < A380X_WB_HOLDS; ++i) { m += fin(in->cargo_kg[i]); mom += fin(in->cargo_kg[i]) * HOLD_ARM[i]; }
     out->zfw_kg = m;

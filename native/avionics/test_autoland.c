@@ -196,6 +196,13 @@ static void test_capability_downgrade_and_freeze(void) {
     assert(s.land.capability == A380X_LAND_CAPABILITY_LAND3_DUAL && s.land.capability_raw == A380X_LAND_CAPABILITY_LAND3_SINGLE);
     run(&s, &i, .2); assert(s.land.capability == A380X_LAND_CAPABILITY_LAND3_SINGLE && s.land.capability_downgrade);
     run(&s, &i, 3); assert(!s.land.capability_downgrade);
+    /* The limit of the autopilot in charge (A380XAFS) is a downgrade like any other: 1 s, then the triple click; back at once. */
+    i.land_capability_limit = A380X_LAND_CAPABILITY_LAND2; run(&s, &i, .9);
+    assert(s.land.capability == A380X_LAND_CAPABILITY_LAND3_SINGLE && !s.land.capability_downgrade);
+    run(&s, &i, .2); assert(s.land.capability == A380X_LAND_CAPABILITY_LAND2 && s.land.capability_downgrade);
+    run(&s, &i, 3); i.land_capability_limit = A380X_LAND_CAPABILITY_LAND3_DUAL; run(&s, &i, .1);
+    assert(s.land.capability == A380X_LAND_CAPABILITY_LAND3_SINGLE && !s.land.capability_downgrade);
+    i.land_capability_limit = 0; run(&s, &i, .1); assert(s.land.capability == A380X_LAND_CAPABILITY_LAND3_SINGLE);
     /* A brief loss (< 1 s) is not annunciated; an upgrade is immediate and silent. */
     i.ils[1].gs_valid = 0; run(&s, &i, .5); i.ils[1].gs_valid = 1; run(&s, &i, .5);
     assert(s.land.capability == A380X_LAND_CAPABILITY_LAND3_SINGLE && !s.land.capability_downgrade);

@@ -44,9 +44,10 @@ engine start the ECAM shows **NAV IR NOT ALIGNED** with the IRs concerned
 (`IR 1 IN ALIGN` … `IR 1+2+3 IN ALIGN`; FBW `FwsAbnormalSensed` 340800045,
 inhibited in phases 1, 4-10 and 12). An aligned IR is not affected by taxiing.
 
-**flyPad quick align** (Home → ADIRS): the card shows IR 1-3 (OFF, ALIGN m:ss,
-NAV, ATT, EXCESS MOTION, FAULT) and a **Quick align** button that skips the
-8-minute alignment of every powered IR in NAV (`align_now`). It aligns only with
+**flyPad Quick Align** (Dashboard → ADIRS, also "Align ADIRS" in the quick
+controls): the reminder shows IR 1-3 with the time left, the button skips the
+alignment of every powered IR in NAV (`align_now`). Settings → Realism → ADIRS
+Align Time makes every alignment Instant, Fast or Real. Quick Align works only with
 the aircraft stopped on the ground; otherwise the tablet says why it cannot:
 moving, in flight, above 82°, no IR in NAV, no power, or already aligned
 (`quick_align_status`).
@@ -71,7 +72,7 @@ requests a heading. The ADIRS window supports later heading updates as well.
 Leaving NAV for ATT or OFF airborne locks NAV for the rest of that loaded
 flight, including subsequent touchdown. Switching back to NAV or pressing
 ALIGN NOW cannot bypass that lock. Loading a new aircraft/flight resets it.
-**ALIGN NOW** (the flyPad's Quick align) is a simulator convenience available
+**ALIGN NOW** (the flyPad's Quick Align) is a simulator convenience available
 only stationary on ground, with healthy powered units already selected to NAV.
 
 ## Model boundary
@@ -92,7 +93,7 @@ failures cover IR 1/2, and independently writable failure inputs cover all
 three units. Native standby pitot/static failures affect ADR 3. The ADR 3 Mach
 sample uses native aircraft Mach because X-Plane has no standby Mach indicator.
 Barometric correction on backup source uses the port's 1000 ft/inHg
-approximation. Overspeed uses the aircraft's native Vne/Mmo limits, not a full
+approximation. Overspeed uses the aircraft file's Vno (VMO, 340 kt) and Mmo limits, not a full
 Airbus envelope computer.
 
 The PFDs, NDs, flight guidance and autobrake availability consume selected

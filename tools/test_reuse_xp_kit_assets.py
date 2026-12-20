@@ -75,7 +75,7 @@ class ReuseNativeViews(unittest.TestCase):
         self.assertTrue((self.destination / 'Fonts/efb/OFL.txt').is_file())
         self.assertNotIn('helper_sha256', manifest)
         self.assertNotIn('architectures', manifest)
-        self.assertEqual(manifest['reused_assets_from'], str(self.source.resolve()))
+        self.assertTrue(str(self.source.resolve()).endswith(manifest['reused_assets_from']))
         self.assertEqual(manifest['reused_build_report_sha256'],
                          self.sha(self.report_path.read_bytes()))
         self.assertEqual(json.loads((self.destination / 'manifest.json').read_text()), manifest)

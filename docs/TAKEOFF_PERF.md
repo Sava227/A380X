@@ -2,9 +2,10 @@
 
 ## Using it
 
-1. Load the aircraft on the flyPad: **Loading → Payload** (or **OFP → Load payload & fuel**) and fuel.
-2. **flyPad → Loading → Weight & balance** shows the ZFW CG, the T.O (gross-weight) CG on a 23–48 %MAC scale with
-   the take-off trim band, and the THS for take-off (`UP 3.6°`). Home shows the CG too.
+1. Load the aircraft on the flyPad: **Ground → Payload** and **Ground → Fuel** (both fill in the SimBrief plan when one
+   has been imported).
+2. **Ground → Payload** shows ZFW, ZFW CG, GW and GW CG as planned and as loaded, the CG envelope, and the trim for
+   take-off.
 3. **MFD → FMS → ACTIVE → INIT → CPNY F-PLN REQUEST → INSERT\*** also enters **ZFW / ZFWCG** of the loaded aircraft.
 4. Select the departure runway (F-PLN → departure), then **PERF → T.O → CPNY T.O REQUEST**. It fills **V1 / VR / V2,
    FLAPS and THS FOR** (the take-off CG). The X-Plane log line `A380X T.O perf:` lists the inputs and the runway needed.
@@ -23,9 +24,9 @@ FlyByWire's A380 loadsheet (`a380_systems` airframe / payload / fuel): moments a
 | Freight | FWD / AFT / BULK hold arm |
 | Fuel, X-Plane tanks 0–8 | the ACF tank positions mapped onto FBW's frame by the wing-tank centroid and the trim tank |
 
-The split comes from the flyPad's last applied load while X-Plane's payload still equals it; otherwise the payload is
-treated as evenly seated passengers (the flyPad says so). The ACF has no payload stations, so X-Plane's own flight-model
-CG does not follow the cabin; the W&B CG is used for the FMS (FQMS CG: F / S speeds), the FWS
+The split comes from the seats and holds loaded with the flyPad while X-Plane's payload still equals them; otherwise the
+payload is treated as evenly seated passengers. The aircraft file has seven payload stations, but
+X-Plane's own flight-model CG does not match the W&B; the W&B CG is used for the FMS (FQMS CG: F / S speeds), the FWS
 **F/CTL PITCH TRIM/FMS/CG DISAGREE** check and the THS.
 
 Datarefs: `a380x/xp12/wb/zfw_kg`, `zfw_cg_pct`, `gw_kg`, `gw_cg_pct`, `to_ths_deg`, `split_from_flypad`.
@@ -63,23 +64,12 @@ Inputs come from the FMS ACTIVE plan (departure runway: length, threshold elevat
 and X-Plane (`sim/weather/aircraft/temperature_ambient_deg_c`, `qnh_pas`, `wind_now_*`, `sim/weather/region/runway_friction`).
 The navdata has no clearway / stopway: TODA = ASDA = TORA = the runway length.
 
-Not modelled: FLEX / derated thrust, contaminated runways, obstacle and climb-gradient limits, improved climb.
+Not modelled: contaminated runways, obstacle and climb-gradient limits, improved climb.
 Tests: `test_toperf.c` (24 checks).
 
 ## VD vertical path
 
-FCOM DSC-31-20-40-20: in a managed vertical mode the FMS trajectory is solid green; in a selected mode (OP CLB,
-OP DES, V/S, FPA) the aircraft's own trajectory (current V/S, level-off at the FCU altitude:
-`a380x_fmgc_vd_trajectory`, `state.nav.vda` -> `a32nx_fms_vertical_actual_profile`) is solid and the FMS
-trajectory dashed. Flight-plan waypoints ahead (green diamond + ident, TO waypoint white) with their altitude
-constraints, and the pseudo waypoints, are published as `vdSymbols_L/R` from `state.nav.route[].vd/cst`.
-
-The ND's vertical display draws FlyByWire's `a32nx_fms_vertical_target_profile`: the plugin sends `state.nav.vd`
-(`a380x_xpkit_nd_data.inc`: the aircraft, then the FMGC predicted altitude at each waypoint and pseudo waypoint ahead,
-missed approach excluded) and `xp-kit-nd/fmgc-vd-layer.js` publishes it (on change, 4 Hz at most, and every second unchanged: the VD only repaints on new data). Check:
-`tools/vd_layer_check.js`.
-
-The waypoint altitudes are `a380x_fmgc_predictions`: the climb follows the T/C model (the current rate, or 2200 ft/min
-at sea level, decaying to zero at 43 000 ft), levels off below AT / AT OR BELOW climb constraints until they are
-passed and at the cruise level; from the T/D (and in DES) the FMGC descent profile. Test: `test_fmgc_guidance.c`
-`test_climb_predictions`.
+See "Vertical display" in ND_TERRAIN.md. The waypoint altitudes are `a380x_fmgc_predictions`: the climb follows the T/C model
+(the current rate, or 2200 ft/min at sea level, decaying to zero at 43 000 ft), levels off below AT / AT OR BELOW climb
+constraints until they are passed and at the cruise level; from the T/D (and in DES) the FMGC descent profile. Test:
+`test_fmgc_guidance.c` `test_vertical_path`.

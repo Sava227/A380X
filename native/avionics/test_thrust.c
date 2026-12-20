@@ -438,6 +438,18 @@ static void test_measured_ground_plant(void)
     CHECK(a380x_thrust_engine_command(&t,0,&in,.05)==base, "diagnostic N1-loop unchanged");
 }
 
+static void test_xp_plant(void)
+{
+    /* N1 measured statically at KPDX / KDEN against the applied ENGN_thro_use (a380x_thrust_ground_command). */
+    static const double use[] = {.756, .798, .840, .882}, n1[] = {75.43, 79.29, 83.45, 87.43};
+    int k;
+    for (k = 0; k < 4; ++k) CHECK(fabs(a380x_thrust_xp_n1(use[k]) - n1[k]) < 0.3, "X-Plane N1 at %.3f: %.2f, measured %.2f",
+                                  use[k], a380x_thrust_xp_n1(use[k]), n1[k]);
+    CHECK(fabs(a380x_thrust_xp_n1(0) - 27.0) < 0.3 && a380x_thrust_xp_n1(1) == 100.0 && a380x_thrust_xp_fraction(1) == 1.0, "idle and rated");
+    CHECK(fabs(a380x_thrust_xp_fraction(A380X_FLEX_MIN_USE) - 0.75) < 0.001, "FLEX floor = 75 %% thrust: %.4f", a380x_thrust_xp_fraction(A380X_FLEX_MIN_USE));
+    CHECK(a380x_thrust_flex_floor(66.68, 18.60, 83.83) > 75.1 && a380x_thrust_flex_floor(82.17, 18.60, 83.83) == 82.17, "FLEX 90 limited, FLEX 50 unchanged");
+}
+
 static void test_flex_temperature_latch_and_transition(void)
 {
     A380XThrust t;
@@ -543,6 +555,7 @@ int main(void)
     test_low_speed_and_reverse_n1();
     test_schedule_and_loop();
     test_measured_ground_plant();
+    test_xp_plant();
     test_flex_temperature_latch_and_transition();
     test_instinctive_disconnect_inhibit();
     test_disconnect_buttons();

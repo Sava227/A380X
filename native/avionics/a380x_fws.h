@@ -52,6 +52,7 @@ typedef struct {
     FwsEcpButtons ecp;                        /* L:A32NX_BTN_* levels (both ECP sides merged) */
     unsigned char sd_status_shown;            /* SD STATUS page is the current page */
     unsigned char baro_std;                   /* PFD baro reference STD (approach auto display) */
+    unsigned char emer_canc;                  /* EMER CANC pressed this cycle */
 } FwsCycleInput;
 
 void fws_init(Fws *f);

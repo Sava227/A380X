@@ -45,6 +45,7 @@ static struct {
     unsigned generation[AUR_SLOTS];   /* a completion callback only clears the play it belongs to */
     XPLMDataRef seatbelt, tla[4], stall_raw;
     int audible;
+    unsigned settings, ra_off;        /* the flyPad's settings as last read; heights switched off there */
 } aur;
 
 static int aural_parse_wav(AuralSample *s, const unsigned char *b, size_t n)
@@ -193,6 +194,15 @@ static void aurals_stop(void)
     aur.loaded = 0;
 }
 
+/* Settings > Aircraft Options / Pin Programs > Automatic Call Outs on the flyPad; nothing saved = every height. */
+static void aurals_settings(void)
+{
+    unsigned revision = a380x_efb_settings_revision();
+    if (revision == aur.settings) return;
+    aur.settings = revision;
+    aur.ra_off = aurals_ra_off(a380x_efb_setting("CONFIG_A380X_FWC_RADIO_AUTO_CALL_OUT_PINS", ""));
+}
+
 static void aurals_update_frame(float dt)
 {
     static const char *const tla_names[4] = {"a380x/xp12/thrust/tla_1", "a380x/xp12/thrust/tla_2",
@@ -201,7 +211,9 @@ static void aurals_update_frame(float dt)
     AurOutputs out;
     int i, audible;
     if (!aur.loaded) return;
+    aurals_settings();
     memset(&in, 0, sizeof(in));
+    in.ra_off = aur.ra_off;
     if (!aur.seatbelt) aur.seatbelt = XPLMFindDataRef("sim/cockpit2/switches/fasten_seat_belts");
     for (i = 0; i < 4; ++i) {
         if (!aur.tla[i]) aur.tla[i] = XPLMFindDataRef(tla_names[i]);

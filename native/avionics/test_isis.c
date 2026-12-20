@@ -14,6 +14,7 @@
 #include <string.h>
 #include "a380x_isis.h"
 #include "a380x_isis_font.h"
+#include "test_flypad_settings.h"
 #include "a380x_isis.inc"
 
 static IsisList list;
@@ -328,6 +329,55 @@ static void test_display_list(void)
     }
 }
 
+/* BARO UNIT and METERS of the MENU page and the same two options of the flyPad stay equal, in both directions. */
+static void test_flypad_options(void)
+{
+    IsisState u[2];
+    IsisOptions o;
+    IsisInputs in = flight(250, 10000, 0, 0);
+    unsigned revision;
+    flypad_entries = flypad_saves = 0;
+    isis_reset(&u[0], 1); isis_reset(&u[1], 1); u[1].role = ISIS_ROLE_SND;
+    isis_options_reset(&o);
+    /* nothing saved: hPa only, feet only */
+    CHECK(!isis_options_read(&o, u) && !u[0].baro_unit_inhg && !u[0].metric_alt);
+    /* from the flyPad, to both units, read once per change */
+    flypad_save("ISIS_BARO_UNIT_INHG", "1");
+    CHECK(isis_options_read(&o, u) && u[0].baro_unit_inhg && u[1].baro_unit_inhg && !u[0].metric_alt && !u[1].metric_alt);
+    CHECK(!isis_options_read(&o, u));
+    flypad_save("ISIS_METRIC_ALTITUDE", "1"); flypad_save("ISIS_BARO_UNIT_INHG", "0");
+    CHECK(isis_options_read(&o, u) && !u[0].baro_unit_inhg && !u[1].baro_unit_inhg && u[0].metric_alt && u[1].metric_alt);
+    flypad_save("EFB_LANGUAGE", "en"); CHECK(!isis_options_read(&o, u) && u[0].metric_alt);
+    isis_options_save(&o, u); CHECK(!flypad_saves);              /* what came from the flyPad does not go back */
+    /* on the MENU page: METERS off, BARO UNIT on; saved once, and reading it back changes nothing */
+    press(&u[0], &in, ISIS_BTN_MENU);
+    for (int i = 0; i < ISIS_MENU_METERS; ++i) press(&u[0], &in, ISIS_BTN_MINUS);
+    press(&u[0], &in, ISIS_BTN_SET_PUSH); isis_options_save(&o, u);
+    CHECK(!u[0].metric_alt && flypad_saves == 1 && !strcmp(a380x_efb_setting("ISIS_METRIC_ALTITUDE", "?"), "0"));
+    press(&u[0], &in, ISIS_BTN_MINUS); press(&u[0], &in, ISIS_BTN_SET_PUSH); isis_options_save(&o, u);
+    CHECK(u[0].baro_unit_inhg && flypad_saves == 2 && !strcmp(a380x_efb_setting("ISIS_BARO_UNIT_INHG", "?"), "1"));
+    revision = flypad_revision;
+    for (int i = 0; i < 5; ++i) { CHECK(!isis_options_read(&o, u)); isis_options_save(&o, u); }
+    CHECK(flypad_saves == 2 && flypad_revision == revision && u[0].baro_unit_inhg && !u[0].metric_alt);
+    /* a button of the SND saves nothing of its older options; MODE takes the SFD's along */
+    press(&u[1], &in, ISIS_BTN_PLUS); isis_options_save(&o, u); CHECK(flypad_saves == 2);
+    isis_pair_swap(u); isis_options_save(&o, u); CHECK(flypad_saves == 2 && u[1].baro_unit_inhg && !u[1].metric_alt);
+    /* a full store: the ISIS keeps the pilot's choice and saves it with the next button */
+    flypad_full = 1;
+    press(&u[1], &in, ISIS_BTN_MENU);
+    for (int i = 0; i < ISIS_MENU_METERS; ++i) press(&u[1], &in, ISIS_BTN_MINUS);
+    press(&u[1], &in, ISIS_BTN_SET_PUSH); isis_options_save(&o, u);
+    flypad_save("EFB_LANGUAGE", "fr"); CHECK(!isis_options_read(&o, u) && u[1].metric_alt);
+    flypad_full = 0; press(&u[1], &in, ISIS_BTN_MENU); isis_options_save(&o, u);
+    CHECK(u[1].metric_alt && !strcmp(a380x_efb_setting("ISIS_METRIC_ALTITUDE", "?"), "1"));
+    /* a new flight resets the units: the saved options return */
+    isis_reset(&u[0], 0); isis_reset(&u[1], 0); u[1].role = ISIS_ROLE_SND;
+    CHECK(!u[0].baro_unit_inhg && !u[0].metric_alt);
+    isis_options_reset(&o); flypad_saves = 0;
+    CHECK(isis_options_read(&o, u) && u[0].baro_unit_inhg && u[0].metric_alt && u[1].baro_unit_inhg && u[1].metric_alt);
+    isis_options_save(&o, u); CHECK(!flypad_saves);
+}
+
 static void previews(const char *dir)
 {
     IsisState s;
@@ -414,6 +464,7 @@ int main(int argc, char **argv)
     test_pair();
     test_menu_and_att();
     test_baro_ls_brightness();
+    test_flypad_options();
     test_display_list();
     previews(argc > 1 ? argv[1] : NULL);
     free(atlas);

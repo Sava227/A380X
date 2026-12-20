@@ -54,7 +54,11 @@ local mirror = {
   { "A32NX_OVHD_ELEC_COMMERCIAL_PB_IS_ON", function()
       local a, b = get(E .. "comm1"), get(E .. "comm2"); if a == nil then return nil end
       return on(a) * on(b or 1) end },
-  { "A32NX_OVHD_EMER_ELEC_RAT_AND_EMER_GEN_IS_PRESSED", function() return get(E .. "rat_man_on") end },
+  -- A380XAvionics has the RAT (docs/RAT.md). FlyByWire's, which never goes in again, gets the press while ours comes out
+  -- in flight, so that its own network lives on too; nothing on the ground.
+  { "A32NX_OVHD_EMER_ELEC_RAT_AND_EMER_GEN_IS_PRESSED", function()
+      local s = get("a380x/xp12/elec/rat/state"); if s == nil then return get(E .. "rat_man_on") end
+      return on(s == 1 and (get("sim/flightmodel/failures/onground_any") or 0) == 0) end },
   -- APU (START: FlyByWire clears it at AVAIL; only the press is sent, below)
   { "A32NX_OVHD_APU_MASTER_SW_PB_IS_ON", function() return get("a380x/xp12/apu/master_on") end },
   -- AIR

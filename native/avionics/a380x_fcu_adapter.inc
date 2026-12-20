@@ -389,13 +389,15 @@ static void guidance_from_afs(void)
     guidance.fd_roll_error_deg = w->fd_valid ? w->fd_roll_error_deg : 0.0;     /* + right */
     guidance.vertical_guidance_selected = w->vertical_guidance != 0;
     guidance.guidance_valid = w->fd_valid != 0 || guidance.ap1 || guidance.ap2;
-    l->land_active = w->land_active != 0;
+    l->land_active = w->land_active || w->flare_active || w->rollout_active;   /* LAND stays through FLARE and ROLL OUT */
+    /* An AP was engaged in LAND: an automatic landing (AUTOLAND light and tone, a380x_glareshield.inc; native LOC/GS flash). */
+    if (!l->land_active) l->autoland = 0;
+    else if (guidance.ap1 || guidance.ap2) l->autoland = 1;
     l->flare_active = w->flare_active != 0;
     l->rollout_active = w->rollout_active != 0;
     l->align_active = w->align_active != 0;
     l->retard_active = w->retard_active != 0;
     l->go_around_active = w->go_around_active != 0;
-    l->capability = w->land_capability;
     l->bc1 = !l->land_active ? A380X_BC1_NONE : l->rollout_active ? A380X_BC1_ROLL_OUT :
              l->flare_active ? A380X_BC1_FLARE : A380X_BC1_LAND;
     l->yaw_active = w->fd_yaw_valid != 0 && (guidance.ap1 || guidance.ap2);
@@ -669,7 +671,8 @@ static void read_guidance_inputs(float dt)
         if (!(isfinite(pressure) && pressure>=900.0f)) guidance_inputs.hydraulics_valid=0;
     }
     guidance_inputs.rudder_valid=XPLMGetDatai(fcu.rudder_failure[0])<6 && XPLMGetDatai(fcu.rudder_failure[1])<6;
-    guidance_inputs.yaw_channel_available=fcu.own_yaw || !XPLMGetDatai(fcu.override_heading);
+    /* A380XAFS takes the yaw override itself in ALIGN / ROLL OUT: not a foreign owner */
+    guidance_inputs.yaw_channel_available=fcu.own_yaw || afsl_active() || !XPLMGetDatai(fcu.override_heading);
     for (i=0;i<2;++i) {
         A380XIlsInputs *ils=&guidance_inputs.ils[i];
         Side *side=&refs.side[i];
@@ -719,6 +722,11 @@ static void read_guidance_inputs(float dt)
     }
 }
 
+/* LAND armed (PRIM FG word 2 bit 28): the AFS says when it flies. */
+static int guidance_land_armed(void)
+{
+    return !guidance.land.land_active && (afsl_active() ? afsl_state()->land_armed!=0 : guidance.approach_selected!=0);
+}
 static void publish_guidance(void)
 {
     int i=0;
@@ -763,7 +771,7 @@ static void publish_guidance(void)
         /* Landing capability (a380x_autoland.inc): the annunciated APPR 1 / LAND 2 / LAND 3 SINGLE /
          * LAND 3 DUAL, exactly one (FBW computeD1D2Message would show LAND 2 before LAND 3). */
         A380XD1D2Inputs d1d2; memset(&d1d2,0,sizeof(d1d2));
-        d1d2.land_mode_armed=guidance.approach_selected && !guidance.land.land_active;
+        d1d2.land_mode_armed=guidance_land_armed();
         d1d2.land_mode_active=guidance.land.land_active;
         d1d2.land2_capacity=guidance.land.capability==A380X_LAND_CAPABILITY_LAND2;
         d1d2.land3_single_capacity=guidance.land.capability==A380X_LAND_CAPABILITY_LAND3_SINGLE;
@@ -795,6 +803,17 @@ static void update_guidance(float dt)
         guidance.simulation_seconds+=dt;   /* the native guidance's flight timers keep running (see below) */
         guidance.airborne_seconds=guidance_inputs.on_ground?0:guidance.airborne_seconds+dt;
         guidance_from_afs();
+        {   /* LAND 2 / LAND 3 from the redundancy (docs/AUTOLAND.md), not from the number of APs. MMR 1 / 2 = X-Plane's
+             * NAV 1 / 2; NAV 2 tuned to something else is this port's VOR 2 / RMP radio, not a failed MMR 2. */
+            static A380XGuidanceInputs cap;
+            cap=guidance_inputs;
+            if (fabsf(refs.side[1].nav_frequency_mhz-refs.side[0].nav_frequency_mhz)>0.004f) cap.ils[1]=cap.ils[0];
+            /* What the AFS itself can fly (its flight law ready, its APs and A/THR) is the upper limit; inside the monitor, so
+             * that losing it is a downgrade like any other: confirmed for 1 s, with the triple click. */
+            cap.land_capability_limit=afsl_state()->land_capability;
+            a380x_guidance_external_capability(&guidance,&cap,dt);
+            if (afsl_state()->land_capability==A380X_LAND_CAPABILITY_NONE) guidance.land.capability=A380X_LAND_CAPABILITY_NONE;
+        }
         publish_guidance();
         published.fma_a3=afsl_state()->fma_a3;
         return;
@@ -967,7 +986,7 @@ static int fcu_init(void)
     RAW(magvar,"sim/flightmodel/position/magnetic_variation"); RAW(tas,"sim/flightmodel/position/true_airspeed");
     RAW(pitch_rate,"sim/flightmodel/position/Q"); RAW(roll_rate,"sim/flightmodel/position/P");
     RAW(yaw_rate,"sim/flightmodel/position/R"); RAW(alpha,"sim/flightmodel/position/alpha"); RAW(beta,"sim/flightmodel/position/beta");
-    RAW(weight,"sim/flightmodel/weight/m_total"); RAW(vmax,"sim/aircraft/view/acf_Vne");
+    RAW(weight,"sim/flightmodel/weight/m_total"); RAW(vmax,"sim/aircraft/view/acf_Vno");
     RAW(mmo,"sim/aircraft/view/acf_Mmo");
     RAW(pressure_altitude,"sim/flightmodel2/position/pressure_altitude");
     RAW(g_axial,"sim/flightmodel/forces/g_axil"); RAW(g_side,"sim/flightmodel/forces/g_side");

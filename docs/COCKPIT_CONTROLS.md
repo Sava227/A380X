@@ -1,7 +1,7 @@
 # Cockpit control interaction
 
-The interaction pass covers 34 physical flyPad touch
-regions across both tablets and the configured pushbuttons, selector knobs,
+The interaction pass covers the touch screens of both tablets and the
+configured pushbuttons, selector knobs,
 switches, levers, and the aft cockpit door handle, plus both KCCUs and the
 two MFD touch screens (see "MFDs and KCCUs" below). It reuses each named
 FlyByWire button, switch, lever, reverse-handle, or door-click mesh as an
@@ -19,8 +19,8 @@ read-only `position` and `locked` datarefs under the same prefix. The modeled
 three-frame `SWITCH_DOOR_LOCK` animation follows `position` (-1, 0, +1), and
 its invisible mouse target is placed at the NORM pose. The keypad, buzzer,
 operator lockout timing, dead bolt, and CDLS failures do not yet
-have simulator-side controls. The flyPad
-regions call aircraft-local page, action, and power commands. See
+have simulator-side controls. Each tablet is one touch screen: it passes
+touches, the mouse wheel and typed keys to FlyByWire's flyPad page. See
 `EFB_DEVELOPMENT.md` for the flyPad runtime and rendering boundary.
 
 The same generated cockpit object also contains ten main-deck passenger-door
@@ -65,6 +65,13 @@ its aircraft-local lighting dataref by 5%. The outer knobs drive separate
 X-Plane panel spotlights, while the center knobs dim the native FCU digits and
 labels independently. Their command/dataref prefix is `a380x/xp12/lighting/`.
 
+Since 20 Dec 2026 the printed legends have two levels, both read only and 0 without DC 1 and DC ESS:
+`lighting/legend_glareshield` follows the glareshield's INTEG knob (`lighting/integral`, the bare knob), and
+`lighting/legend_panel` follows the pedestal's INTEG LT knob for all other panels. MAIN PNL FLOOD LT raises the two main
+panel floods (the brighter of it and the glareshield's FLOOD knob counts), PEDESTAL FLOOD LT and AMBIENT LT have lamps of
+their own (generic lights 11 and 12, `tools/cockpit_lights.py`). All four only moved before. The objects
+(`tools/cockpit_panel_fixes.py`) and the plugin must be installed together: with an older plugin the legends are dark.
+
 The captain and first officer Display Unit Control Panels use the original
 `KNOB_EFIS_*` meshes. PFD and ND inner knobs dim their respective native
 displays and turn them fully off at zero. The ND outer knob has an independent
@@ -84,10 +91,24 @@ port exposes equivalent local state rather than MSFS SimConnect variables.
 | EFIS control | Side | Native development action |
 | --- | --- | --- |
 | WX; TERR; TRAF | Captain and first officer | Toggle the side-specific weather, terrain, or traffic selection |
-| CSTR; WPT; VOR D; NDB; ARPT | Captain and first officer | Toggle the side-specific constraint or navigation-symbol selection |
+| CSTR; ARPT | Captain and first officer | Toggle the side-specific constraints or airports |
+| WPT; VOR D; NDB | Captain and first officer | One side-specific selection: a key replaces the other two, pressed again it deselects |
 | RANGE | Captain and first officer | Increase or decrease the side-specific map range |
 | MODE | Captain and first officer | Rotate through the side-specific native map modes |
 | BARO | Captain and first officer | Increase or decrease the side-specific altimeter setting |
+
+Two settings of the flyPad act on both EFIS panels (`a380x_efis.inc`):
+
+- **Default Barometer Unit** (Settings > Sim Options, `CONFIG_INIT_BARO_UNIT`) sets inHg or hPa once per flight
+  and when the setting changes; afterwards the knob rules. `AUTO`, the default, takes inHg when the nearest
+  airport within 50 km has an ICAO code that starts with K, C, M, P, RJ, RO, TI or TJ, as in FBW's
+  `BaroUnitSelector.ts`, and hPa otherwise. `IN HG` and `HPA` are fixed.
+- **Sync EFIS and Audio Controls Between Captain and FO** (Settings > Realism, `FO_SYNC_EFIS_ENABLED`, off by
+  default): a change on one panel is set on the other one as well. This covers ND mode and range with ZOOM and
+  the airport map's own zoom step, CSTR, WPT, VOR D, NDB, ARPT, TRAF, TAXI, VV, WX and TERR, both VOR selectors,
+  LS, the altimeter setting with STD and its unit. Switching the option on changes nothing by itself. The PLAN
+  view's waypoint scroll stays each pilot's own. On the RMPs a transmit key (CALL) selects the same radio on all
+  three, as in FBW's `AudioControlManager.ts`; the reception knobs stay separate.
 
 | Overhead group | Interactive controls | Native development action |
 | --- | --- | --- |
@@ -162,8 +183,8 @@ of stock X-Plane EFIS/map/FD/VNAV/GPSS instruments, and matching cockpit-region
 UV quads. These checks read the finished package rather than trusting the
 external build directory. The focused panel/control tests separately check the
 exact `SCREEN_DU_PFDL`/`SCREEN_DU_PFDR`, `SCREEN_DU_NDL`/`SCREEN_DU_NDR`, and
-both physical flyPad bounds, all six display UV quads, and all 34 tablet touch
-zones. Native mouse hit testing, GPU panel rendering,
+both physical flyPad bounds, all six display UV quads, and one touch quad per
+tablet. Native mouse hit testing, GPU panel rendering,
 and command behavior still require an in-simulator cockpit check.
 
 ## MFDs and KCCUs

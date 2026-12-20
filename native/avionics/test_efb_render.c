@@ -13,6 +13,7 @@
 #define XPLM300 1
 #define XPLM301 1
 #include "a380x_efb.c"
+#include "a380x_failures.c"
 
 typedef struct {
     char name[160];
@@ -28,8 +29,8 @@ typedef struct {
 } MockCommand;
 typedef struct { float x, y; } Vertex;
 typedef struct { float x, y; char value[192]; } Label;
-static MockData mock_data[128];
-static MockCommand mock_commands[128];
+static MockData mock_data[1024];
+static MockCommand mock_commands[192];
 static int mock_data_count, mock_command_count, command_calls;
 static XPLMCreateWindow_t mock_window;
 static int window_destroyed, menu_destroyed, menu_removed;
@@ -57,9 +58,17 @@ XPLMDataRef XPLMFindDataRef(const char *name)
     if (!strncmp(name, "a380x/", 6)) return NULL;
     return data_named(name);
 }
+XPLMDataTypeID XPLMGetDataRefTypes(XPLMDataRef ref) { (void)ref; return xplmType_Double; }
+void XPLMGetVersions(int *xp, int *xplm, XPLMHostApplicationID *host) { *xp = 12400; *xplm = 411; *host = xplm_Host_XPlane; }
+void *XPLMFindSymbol(const char *name) { (void)name; return NULL; }
+int a380x_fms_airport_text(const char *icao, char *out, size_t cap) { (void)icao; if (cap) out[0] = 0; return 0; }
+int a380x_fms_ap_in_nav(void) { return 0; }
+const char *a380x_fms_uplink_refusal(void) { return NULL; }
+void XPLMSpeakString(const char *text) { (void)text; }
 float XPLMGetDataf(XPLMDataRef ref) { return (float)((MockData *)ref)->value; }
 double XPLMGetDatad(XPLMDataRef ref) { return ((MockData *)ref)->value; }
 void XPLMGetPrefsPath(char *out) { out[0] = 0; }   /* no preferences folder: default GPWS voice */
+void XPLMGetSystemPath(char *out) { out[0] = 0; }  /* no charts */
 int XPLMGetDatai(XPLMDataRef ref) { return (int)((MockData *)ref)->value; }
 int XPLMGetDatab(XPLMDataRef ref, void *values, int offset, int max) { (void)ref; (void)values; (void)offset; (void)max; return 0; }
 void XPLMSetDataf(XPLMDataRef ref, float value) { ((MockData *)ref)->value = value; }
@@ -77,6 +86,11 @@ int XPLMGetDatavf(XPLMDataRef ref, float *out, int offset, int count)
     assert(offset >= 0 && offset + count <= 32);
     memcpy(out, ((MockData *)ref)->floats + offset, count * sizeof(*out));
     return count;
+}
+void XPLMSetDatavi(XPLMDataRef ref, int *values, int offset, int count)
+{
+    assert(offset >= 0 && offset + count <= 32);
+    memcpy(((MockData *)ref)->integers + offset, values, (size_t)count * sizeof(*values));
 }
 void XPLMSetDatavf(XPLMDataRef ref, float *values, int offset, int count)
 {
@@ -251,7 +265,7 @@ static void realistic_state(void)
     ((MockData *)refs.gross_weight)->value = 491000;
     ((MockData *)refs.qnh)->value = 101325;
     ((MockData *)refs.wind_direction)->value = 250;
-    ((MockData *)refs.wind_speed)->value = 8;
+    ((MockData *)refs.wind_speed)->value = 8 / 1.943844;
     ((MockData *)refs.latitude)->value = 43.3521;
     ((MockData *)refs.longitude)->value = 77.0405;
     ((MockData *)refs.com1)->value = 121900;
@@ -454,6 +468,37 @@ static void test_iscs_aircraft_controls(void)
     a380x_iscs_click(335, 770);
     assert(fabs(data_named("sim/operation/sound/engine_volume_ratio")->value - .5) < .01);
 }
+static void iscs_show(int tab)
+{
+    iscs_tab = tab; clear_capture(); a380x_iscs_draw_window(152, 516, 872, 1016);
+    validate_capture(152, 516, 872, 1016);
+}
+/* METRIC UNITS of the onboard information system and the flyPad's weight unit are one setting. */
+static void test_iscs_units(void)
+{
+    unsigned revision;
+    realistic_state();
+    iscs_pax = 400; iscs_cargo = 20000; iscs_fuel_target = 100000;
+    assert(a380x_efb_set_setting("CONFIG_USING_METRIC_UNIT", "true") && metric_units);
+    iscs_show(7); assert(has_label("METRIC UNITS") && has_label("ON"));
+    iscs_show(2); assert(has_label("CARGO KG") && has_label("20000") && has_label("BLOCK FUEL KG") && has_label("100000"));
+    assert(has_label("TARGET PAYLOAD 60000 KG") && has_label("GROSS 491000 KG") && has_label("NO PAX (100 KG EACH)"));
+    /* changed here: saved as the flyPad's page saves it, and every weight follows */
+    revision = a380x_efb_settings_revision();
+    iscs_show(7); a380x_iscs_click(810, 855);
+    assert(!metric_units && !strcmp(a380x_efb_setting("CONFIG_USING_METRIC_UNIT", ""), "false"));
+    assert(a380x_efb_settings_revision() != revision);
+    iscs_show(2); assert(has_label("CARGO LB") && has_label("44092") && has_label("BLOCK FUEL LB") && has_label("220462"));
+    assert(has_label("TARGET PAYLOAD 132277 LB") && has_label("GROSS 1082470 LB") && has_label("NO PAX (220 LB EACH)"));
+    assert(has_label("LIVE ZFW 738549 / 822324 LB") && has_label("MTOW 1124358 LB  /  MLW 870826 LB"));
+    iscs_show(1); assert(has_label("MTOW 1124358 LB") && has_label("MLW  870826 LB") && has_label("MZFW 822324 LB"));
+    assert(iscs_cargo == 20000 && iscs_fuel_target == 100000);   /* still kilograms inside */
+    /* changed on the flyPad: the switch and the weights here follow */
+    assert(a380x_efb_set_setting("CONFIG_USING_METRIC_UNIT", "true"));
+    iscs_show(2); assert(metric_units && has_label("GROSS 491000 KG"));
+    iscs_show(7); a380x_iscs_click(810, 855); a380x_iscs_click(810, 855);
+    assert(metric_units && !strcmp(a380x_efb_setting("CONFIG_USING_METRIC_UNIT", ""), "true"));
+}
 int main(int argc, char **argv)
 {
     int page, popup;
@@ -462,7 +507,7 @@ int main(int argc, char **argv)
         for (page = 0; page < PAGE_COUNT; ++page)
             render_page(argc > 1 ? argv[1] : NULL, page, popup);
     test_clicks(); test_checklists_and_units(); test_command_phases(); test_popup();
-    test_iscs_aircraft_controls();
+    test_iscs_aircraft_controls(); test_iscs_units();
     a380x_efb_shutdown();
     /* An in-simulator aircraft reload must reuse persistent XPLM commands. */
     assert(a380x_efb_init()); realistic_state();

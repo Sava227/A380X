@@ -130,10 +130,19 @@ typedef enum { A380X_ELN_SPAWN_COLD_DARK = 0, A380X_ELN_SPAWN_TURNAROUND = 1, A3
 #define A380X_ELN_LOAD_DC_MAIN_W 800.0      /* L DC 1 / DC 2 when a battery carries them */
 #define A380X_ELN_LOAD_HOT_W 15.0           /* L hot-bus quiescent load (clock, ADIRU backup excluded) */
 #define A380X_ELN_LOAD_ADIRU_BACKUP_W 120.0 /* L one ADIRU running on its hot-bus backup */
-#define A380X_ELN_RAT_DEPLOY_PER_S 1.0      /* H RAT stow ratio rate */
-#define A380X_ELN_RAT_GOVERNED_RPM 4150.0   /* H */
-#define A380X_ELN_RAT_SPOOL_TAU_S 1.5       /* M first-order spool */
-#define A380X_ELN_EMER_GEN_RATIO 2.4286     /* H gen rpm / turbine rpm */
+/* Ram air turbine (docs/RAT.md): manual ATA 24 and the ECAM's "MIN RAT SPEED 140 KT"; speeds and times are ours (L). */
+#define A380X_ELN_RAT_DEPLOY_PER_S 0.5      /* L doors and leg: out in 2 s (spring) */
+#define A380X_ELN_RAT_STOW_PER_S 0.125      /* L back in 8 s (ground panel) */
+#define A380X_ELN_RAT_GOVERNED_RPM 3400.0   /* L 1.63 m turbine: 290 m/s at the blade tips */
+#define A380X_ELN_RAT_STALL_KT 25.0         /* L the air no longer turns it */
+#define A380X_ELN_RAT_MIN_KT 140.0          /* manual: slowest speed with full power */
+#define A380X_ELN_RAT_DROOP 0.10            /* L the governor lets it slow by this much from 340 kt to 140 kt */
+#define A380X_ELN_RAT_SUPPLY_ON 0.88        /* L of the governed speed: the generator connects (137 kt) */
+#define A380X_ELN_RAT_SUPPLY_OFF 0.82       /* L ... and drops out (130 kt) */
+#define A380X_ELN_RAT_RELEASE 0.97          /* the rotor is locked in line with the leg until it is out */
+#define A380X_ELN_RAT_AIR_S 3.0             /* L off the ground this long before it can come out by itself */
+#define A380X_ELN_RAT_LOST_S 0.5            /* L main power gone this long */
+#define A380X_ELN_RAT_TEFO_S 1.5            /* L all engines out this long */
 #define A380X_ELN_DU_BOOT_MIN_S 0.25        /* H CDS Thales boot */
 #define A380X_ELN_DU_BOOT_SPAN_S 0.20       /* H */
 #define A380X_ELN_DU_SELFTEST_S 40.0        /* user: 40 s before a DU shows its page (FBW default 15 s) */
@@ -152,19 +161,21 @@ typedef struct {
     unsigned char gen_on[4], apu_gen_on[2], ext_on[4], drive_disc[4];
     unsigned char bus_tie_auto, ac_ess_feed_normal;
     unsigned char galley_auto, pax_sys_on, comm_on[2], elmu_on;
-    unsigned char rat_man_on;                      /* RAT MAN ON pressed (latched request) */
+    unsigned char rat_man_on;                      /* RAT MAN ON pressed (a press: nothing stays latched in it) */
 } A380XElnControls;
 
 typedef struct {
     unsigned char gen[4], bat[4], tr[4], stat_inv, ac_bus[4], dc_bus[3] /* DC1, DC2, DC ESS */;
     unsigned char ext[4], drive_oil[4], apu_gen[2], elmu, galley;
+    unsigned char ac_ess, ac_emer, rat;
 } A380XElnFailures;
 
 /* Simulator inputs (filled by the adapter each frame). */
 typedef struct {
     double dt;                       /* simulator seconds; ignored while paused */
-    int paused, on_ground, sim_ready;
+    int paused, on_ground, sim_ready;  /* sim_ready: the loading transients are over, the RAT may come out by itself */
     double ias_kt;                   /* ADR 1/3 CAS (or raw IAS) */
+    double air_kt;                   /* the air itself (EAS): what turns the RAT, whatever the instruments show */
     int adr_lsw_valid;               /* ADR 1 or 3 running: low-speed discretes exist (spec 3.1) */
     int gear_compressed;             /* both main gear compressed */
     double eng_n2[4];                /* percent */
@@ -173,6 +184,8 @@ typedef struct {
     double apu_n;                    /* APU N percent */
     int apu_master;                  /* APU MASTER SW pushed in */
     int adiru_on[3];                 /* ADIRU selector not OFF (backup supply draw) */
+    int main_ac_other;               /* AC 1-4 in another network (FlyByWire's): 0 no such network, 1 alive, 2 lost (dead here too) */
+    int rat_stow;                    /* ground panel: take the RAT in (on the ground only) */
     A380XElnFailures fail;
 } A380XElnInputs;
 
@@ -216,8 +229,11 @@ typedef struct {
     double sply2_timer;              /* time since the last AC main bus was powered */
     float stat_inv_v, stat_inv_hz;
     /* emergency */
-    double emer_active_s, rat_stow, rat_rpm;
-    int rat_should_deploy, rat_latched, gcu_active, emer_gen_supplying;
+    double emer_active_s, rat_stow, rat_rpm;   /* rat_stow 0 in its bay .. 1 out */
+    double rat_air_s, rat_lost_s, rat_tefo_s;  /* time off the ground, without main power, without engines */
+    double rat_rotor_deg, rat_pitch_deg, rat_blur;   /* what the 3D turbine shows (a380x_eln_rat_show) */
+    int rat_should_deploy, rat_latched, rat_stowing, gcu_active, emer_gen_supplying;
+    int rat_main_seen, rat_engines_seen;       /* main power / a running engine seen since the aircraft was loaded */
     float emer_gen_v, emer_gen_load_pct;
     int tefo, emer_config, flt_condition, in_flight_lsw1, lsw3;
     int prev_hot1, prev_hot_ess;
@@ -251,6 +267,12 @@ static inline int a380x_eln_contactor(const A380XElnState *s, int k)
     return k >= 0 && k < A380X_ELN_K_COUNT && ((s->contactors >> k) & 1u) != 0;
 }
 int a380x_eln_any_ac_main(const A380XElnState *s);
+/* The RAT is out, or on its way: 0 in its bay with the doors closed. */
+static inline int a380x_eln_rat_out(const A380XElnState *s) { return s->rat_latched || s->rat_stowing || s->rat_stow > 0.0; }
+/* Once per picture, after the steps: the angle, blade pitch and blur of the 3D turbine. real_dt = seconds between pictures. */
+void a380x_eln_rat_show(A380XElnState *s, double air_kt, double real_dt);
+/* Another flight: the RAT is in its bay, its safeguards start again. */
+void a380x_eln_rat_reset(A380XElnState *s);
 
 /* APU START pb pressed (latched until AVAIL or MASTER off). Returns 0 when already AVAIL. */
 int a380x_eln_apu_start_press(A380XElnState *s);

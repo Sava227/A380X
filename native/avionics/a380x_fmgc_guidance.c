@@ -773,6 +773,15 @@ static double propagate(Prop *p, double h, double d, double len, double fpa_grad
     return h;
 }
 
+/* Distance-to-destination of a T/D behind the aircraft: the idle path goes on from altitude h at distance d
+ * to the cruise level. */
+static double tod_behind(Prop p, double h, double d)
+{
+    int k;
+    for (k = 0; k < 120 && !isfinite(p.tod); ++k, d += 5.0) h = propagate(&p, h, d, 5.0, 0.0, NULL);
+    return p.tod;
+}
+
 /* Fly-by transition at the end of leg k: anticipation distance and arc length (flown path). The
  * active leg uses its flown final course; later legs their coded geometry. */
 static void transition_at(const A380XFmgc *g, const A380XFplnRoute *r, int k, int active, const A380XFmgcInputs *in,
@@ -910,7 +919,8 @@ static void compute_profile(A380XFmgc *g, const A380XFplnRoute *r, int a, const 
                     && sb.speed > 2.0 && sb.speed < vpre[a - 1] - 1.0) behind /= 3.0;   /* decelerating segment behind */
                 h_raw = rem_active <= lc ? h + (h_prev - h) * rem_active / lc : h_prev + behind * (rem_active - lc);
                 seg = h_prev < h_full ? 1 : 2;
-                if (!isfinite(p.tod) && h < p.crz && h_raw >= p.crz) p.tod = d + rem_active * (p.crz - h) / (h_raw - h);
+                if (h_prev < p.crz) p.tod = d + lc + (p.crz - h_prev) / behind;   /* the descent began before that point */
+                else if (h < p.crz) p.tod = d + lc * (p.crz - h) / (h_prev - h);
                 h = h_raw;
                 goto stored;
             }
@@ -922,7 +932,11 @@ static void compute_profile(A380XFmgc *g, const A380XFplnRoute *r, int a, const 
             int prev_k = k - 1;
             while (prev_k > a && !is_leg(&r->el[prev_k])) pv = &r->el[--prev_k];
             if (is_leg(pv) && pv->cstr_type != A380X_CSTR_CLB && cstr_window(pv, &lo, &hi)) {
-                if (isfinite(hi) && h > hi) { h = hi; if (seg == 0 || seg == 3) seg = 1; }
+                if (isfinite(hi) && h > hi) {
+                    h = hi;
+                    if (seg == 0 || seg == 3) seg = 1;
+                    if (hi < p.crz) p.tod = NAN;   /* the descent begins before this constraint */
+                }
                 if (isfinite(lo) && h < lo) { h = lo; seg = 2; }
             }
         }
@@ -952,6 +966,8 @@ static void compute_profile(A380XFmgc *g, const A380XFplnRoute *r, int a, const 
     o->profile_count = n;
     o->path_alt_ft = h;
     o->vdev_ft = in->alt_ft - h;
+    if (!isfinite(p.tod) && h < p.crz) p.tod = tod_behind(p, h, o->dist_to_dest_nm);
+    if (in->phase < PH_CRUISE && p.tod > o->dist_to_dest_nm) p.tod = NAN;   /* the climb does not reach the cruise level */
     o->tod_dist_nm = p.tod;
     o->before_tod = isfinite(p.tod) ? o->dist_to_dest_nm > p.tod + 0.05 : 0;
     o->speed_limit_dist_nm = p.speed_limit_start;
@@ -1744,6 +1760,78 @@ int a380x_fmgc_etp(const A380XFlightPlans *fp, const A380XFmgcInputs *in, double
     return 0;
 }
 
+/* Altitude of the descent path at the termination of leg k, NAN without one (the path point before a
+ * discontinuity is stored with the discontinuity). */
+static double path_alt_at(const A380XFmgcOutputs *o, const A380XFplnRoute *r, int k)
+{
+    int j;
+    if (!o->vnav_valid || k > r->destination_leg_index) return NAN;
+    if (k == r->destination_leg_index) return o->profile[0].alt_ft;
+    if (is_disco(&r->el[k + 1])) ++k;
+    for (j = 1; j < o->profile_count; ++j) if (o->profile[j].leg_index == k) return o->profile[j].alt_ft;
+    return NAN;
+}
+
+static void path_add(A380XFplnPathPoint *p, int *count, double dist, double alt)
+{
+    if (!isfinite(dist) || !isfinite(alt) || *count >= A380X_FPLN_MAX_VPATH) return;
+    if (*count > 0 && dist < p[*count - 1].dist_nm + 0.01) { if (*count > 1) p[*count - 1].alt_ft = (float)alt; return; }
+    p[*count].dist_nm = (float)dist;
+    p[(*count)++].alt_ft = (float)alt;
+}
+
+/* Altitude after len NM of climb from alt, at most lim. The rate falls linearly with altitude to zero at the ceiling,
+ * k per minute (the law of a380x_fmgc_climb_distance_nm, so the path and the (T/C) symbol agree). *level: NM to the
+ * level-off, NAN when lim is not reached. */
+static double climb_over(double alt, double lim, double k, double gs, double len, double *level)
+{
+    const double c = FMGC_CLIMB_CEILING_FT;
+    const double vs = k * fmax(c - alt, 1000.0);
+    double d;
+    *level = NAN;
+    if (!(lim > alt)) return alt;
+    d = a380x_fmgc_climb_distance_nm(alt, lim, vs, gs);
+    if (d <= len) { *level = d; return lim; }
+    if (alt >= c - 1000.0 || lim >= c - 500.0) return fmin(lim, alt + vs * len / gs * 60.0);
+    return fmin(lim, c - (c - alt) * exp(-k * len / gs * 60.0));
+}
+
+/* The path in the present vertical mode to the FCU altitude (FBW VerticalProfileManager computeTacticalNdProfile). The
+ * vertical display draws it solid, the managed path dashed. CLB / DES: the managed path, cut at the FCU altitude. */
+static void tactical_path(const A380XFmgc *g, const A380XFmgcInputs *in, A380XFplnPredFeed *f)
+{
+    const int vm = in->fg_vertical_mode;
+    const double vs = isfinite(g->vs_filt_fpm) ? g->vs_filt_fpm : 0.0, gs = fmax(in->gs_kt, 60.0), sel = in->fcu_alt_ft;
+    const int up = vm == A380X_FMGC_VM_CLB || vm == A380X_FMGC_VM_OP_CLB || vm == A380X_FMGC_VM_SRS || (vm == A380X_FMGC_VM_VS_FPA && vs > 100.0);
+    const int dn = vm == A380X_FMGC_VM_DES || vm == A380X_FMGC_VM_OP_DES || (vm == A380X_FMGC_VM_VS_FPA && vs < -100.0);
+    int k, *n = &f->tactical_count;
+    *n = 0;
+    if (in->on_ground || !(up || dn) || (up ? sel < in->alt_ft + 50.0 : sel > in->alt_ft - 50.0)) return;
+    if (vm == A380X_FMGC_VM_CLB || vm == A380X_FMGC_VM_DES) {
+        for (k = 0; k < f->vpath_count; ++k) {
+            const A380XFplnPathPoint *q = &f->vpath[k];
+            if (k && up && q->alt_ft < q[-1].alt_ft - 1.0f) return;   /* T/D before the FCU altitude: no descent by itself */
+            if (k && (up ? q->alt_ft >= sel : q->alt_ft <= sel)) {
+                double h = q->alt_ft - q[-1].alt_ft, s = fabs(h) > 1.0 ? (sel - q[-1].alt_ft) / h : 1.0;
+                path_add(f->tactical, n, q[-1].dist_nm + s * (q->dist_nm - q[-1].dist_nm), sel);
+                return;
+            }
+            path_add(f->tactical, n, q->dist_nm, q->alt_ft);
+        }
+        return;
+    }
+    path_add(f->tactical, n, 0.0, in->alt_ft);
+    if (up && vm != A380X_FMGC_VM_VS_FPA) {
+        if (vs < 300.0) return;                                       /* no rate yet */
+        for (k = 1; k <= 8; ++k) {
+            double alt = in->alt_ft + (sel - in->alt_ft) * k / 8.0;
+            path_add(f->tactical, n, a380x_fmgc_climb_distance_nm(in->alt_ft, alt, vs, gs), alt);
+        }
+    } else if (fabs(vs) >= 100.0 && (up ? vs > 0.0 : vs < 0.0)) {
+        path_add(f->tactical, n, (sel - in->alt_ft) / vs * gs / 60.0, sel);
+    }
+}
+
 void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, const A380XFmgcInputs *in,
                             A380XFplnPredFeed *feed, A380XFplnWptPred *legs)
 {
@@ -1756,6 +1844,8 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
     double des_kt = in->descent_speed_kt > 150.0 ? in->descent_speed_kt : 300.0;
     double des_m = in->descent_mach > 0.3 ? in->descent_mach : mach_crz;
     int k, a, dleg, fuel_ok = in->pred_fob_kg > 0.0 && gw > 0.0;
+    int down = in->phase == PH_DESCENT || in->phase == PH_APPROACH;   /* no climb back to the cruise level */
+    double clb_max[A380X_FPLN_MAX_ELEMENTS], below = INFINITY, clb_k, path_prev = o->vnav_valid ? o->path_alt_ft : NAN;
     memset(feed, 0, sizeof *feed);
     feed->hold_speed_kt = NAN;
     feed->hold_leg_index = -1;
@@ -1774,9 +1864,19 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
         legs[k].dist_from_aircraft_nm = NAN;
         legs[k].alt_cstr_met = legs[k].spd_cstr_met = 1;
     }
+    /* A managed climb stays below the AT and AT OR BELOW constraints of the climb that are still ahead. */
+    for (k = r->count - 1; k >= a; --k) {
+        double lo, hi;
+        if (k < r->first_missed_appr_index && is_leg(&r->el[k]) && r->el[k].cstr_type == A380X_CSTR_CLB && cstr_window(&r->el[k], &lo, &hi) && hi < below) below = hi;
+        clb_max[k] = below;
+    }
+    /* climb rate per ft below the ceiling, 1/min: the present one, nominal 2200 ft/min at sea level while not climbing */
+    clb_k = !in->on_ground && g->vs_filt_fpm > 300.0 ? g->vs_filt_fpm / fmax(FMGC_CLIMB_CEILING_FT - in->alt_ft, 1000.0) : 2200.0 / FMGC_CLIMB_CEILING_FT;
+    path_add(feed->vpath, &feed->vpath_count, 0.0, in->alt_ft);
     for (k = a; k < r->count && k < A380X_FPLN_MAX_ELEMENTS; ++k) {
         const A380XFplnLeg *l = &r->el[k];
-        double len, alt = NAN, lo, hi, d2d, mid, tas, tail, leg_gs, spd, trk = in->true_track_deg, w;
+        double len, alt, path, lo, hi, d2d, mid, tas, tail, leg_gs, spd, trk = in->true_track_deg, w;
+        double level = NAN, lim = crz, free_alt, top = NAN;   /* free_alt: without the descent path; top: NM where the path is met */
         int regime;
         if (!is_leg(l)) continue;
         if (k >= r->first_missed_appr_index) break;
@@ -1788,18 +1888,32 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
         if (!isfinite(len)) break;
         cum += len;
         d2d = isfinite(o->dist_to_dest_nm) ? o->dist_to_dest_nm - cum : NAN;
-        if (o->vnav_valid && isfinite(d2d) && isfinite(o->tod_dist_nm) && d2d <= o->tod_dist_nm && k <= dleg) {
-            int j;
-            for (j = 1; j < o->profile_count; ++j)
-                if (o->profile[j].leg_index == k) { alt = o->profile[j].alt_ft; break; }
-            if (k == dleg) alt = o->profile[0].alt_ft;
-            if (isnan(alt)) alt = fmin(alt_prev, crz);
-        } else if (in->phase <= PH_CLIMB && (in->vs_fpm > 300.0 || in->phase <= PH_TAKEOFF || in->on_ground)) {
-            /* climbing: the current rate, or a nominal 2200 ft/min before takeoff */
-            double rate = in->vs_fpm > 300.0 && !in->on_ground ? in->vs_fpm : 2200.0;
-            alt = fmin(crz, alt_prev + rate * len / gs * 60.0);
+        if (down) {
+            free_alt = alt_prev;   /* level until the descent path is met */
+        } else if (in->phase <= PH_CLIMB || alt_prev < crz) {
+            if (in->phase <= PH_CLIMB) lim = fmin(crz, clb_max[k]);
+            free_alt = climb_over(alt_prev, lim, clb_k, gs, len, &level);
         } else {
-            alt = crz;
+            free_alt = crz;
+        }
+        alt = free_alt;
+        path = path_alt_at(o, r, k);
+        if (isfinite(path) && path < alt) {
+            alt = path;
+            if (!down && isfinite(o->tod_dist_nm) && o->tod_dist_nm >= d2d && o->tod_dist_nm <= d2d + len) top = d2d + len - o->tod_dist_nm;
+            else if (path_prev > alt_prev + 1.0) top = len * (path_prev - alt_prev) / (path_prev - alt_prev + free_alt - path);
+        }
+        if (isfinite(d2d) && isfinite(o->tod_dist_nm) && d2d <= o->tod_dist_nm) down = 1;
+        {   /* the same inside the leg, for the vertical display: climb, level-off, start of the descent */
+            const double s0 = cum - len, end = isfinite(top) ? top : len, climb = isfinite(level) ? fmin(level, end) : end;
+            double s, x;
+            if (free_alt > alt_prev + 1.0) {
+                for (s = 10.0; s < climb; s += 10.0) path_add(feed->vpath, &feed->vpath_count, s0 + s, climb_over(alt_prev, lim, clb_k, gs, s, &x));
+                if (level < end) path_add(feed->vpath, &feed->vpath_count, s0 + level, lim);
+            }
+            if (isfinite(top)) path_add(feed->vpath, &feed->vpath_count, s0 + top, free_alt > alt_prev + 1.0 ? climb_over(alt_prev, lim, clb_k, gs, top, &x) : alt_prev);
+            path_add(feed->vpath, &feed->vpath_count, cum, alt);
+            path_prev = path;
         }
         /* regime, speed schedule, true airspeed at the mid altitude */
         mid = 0.5 * (alt_prev + alt);
@@ -1846,6 +1960,7 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
     }
     feed->leg_pred = legs;
     feed->leg_pred_count = r->count;
+    tactical_path(g, in, feed);
     /* pseudo waypoints: the FMGC list (nearest first, same distances as the ND symbols), placed by
      * leg and distance in the plan's cumulative distance reference */
     for (k = 0; k < o->nd_pwp_count && feed->pwp_count < A380X_FPLN_MAX_PWP; ++k) {

@@ -449,6 +449,13 @@ static void test_flex_rating_and_engines(void)
     assert(fabs(pub(T("n1_command_1")) - flex_n1) < 1e-6);
     assert(fabsf(thro_use()[0] - (float)((flex_n1 - idle_n1) / (toga_n1 - idle_n1))) < 1e-5f && thro_use()[0] < 1.0f);
     assert(fcu_thrust_link.ceiling_valid && fabs(fcu_thrust_link.ceiling[0] - (flex_n1 - idle_n1) / (toga_n1 - idle_n1)) < 1e-6);
+    /* FLEX 90: limited to 75 % thrust (a lever out of FLX re-latches the temperature). */
+    ref("a380x/xp12/fms/to_flex_temp_c")->value = 90.0;
+    drag(T("lever_1_input"), 34.4, 20.0); run(0.3f); drag(T("lever_1_input"), 20.0, 34.4); run(0.3f);
+    assert(fabs(pub(T("flex_temp_c")) - 90.0) < 1e-9 && fabsf(thro_use()[0] - (float)A380X_FLEX_MIN_USE) < 1e-4f);
+    ref("a380x/xp12/fms/to_flex_temp_c")->value = 60.0;
+    drag(T("lever_1_input"), 34.4, 20.0); run(0.3f); drag(T("lever_1_input"), 20.0, 34.4); run(0.3f);
+    assert(fabs(pub(T("n1_command_1")) - flex_n1) < 1e-6);
     /* TAT above the FLEX temperature: FLX/MCT gives MCT (TOGA rating on the ground, as FBW). */
     ref("sim/cockpit2/temperature/outside_air_LE_temp_degc")->value = 61.0;
     run(0.1f);

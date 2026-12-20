@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * XPLM-free checks of the A380 EFB core (a380x_efb_core.c): sections, door / slide rules, typed
- * payload and radio entries, the FQMS tank view, the bounded JSON writer and the action grammar.
+ * XPLM-free checks of the A380 EFB core (a380x_efb_core.c): door / slide rules, the split of a load,
+ * number and radio entries, the FQMS tank view, the bounded JSON writer and the action grammar.
  *
  * clang -std=c11 -Wall -Wextra -Werror test_efb_core.c a380x_efb_core.c -lm -o test_efb_core
  */
@@ -12,25 +12,6 @@
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
-
-static void test_sections(void)
-{
-    int page, section, tab;
-    CHECK(a380x_efb_section_find("home") == A380X_EFB_HOME && a380x_efb_section_find("settings") == A380X_EFB_SETTINGS);
-    CHECK(a380x_efb_section_find("nope") == -1 && a380x_efb_section_find(NULL) == -1 && a380x_efb_section_name(A380X_EFB_SECTIONS) == NULL
-          && a380x_efb_section_find("announce") == A380X_EFB_ANNOUNCE && a380x_efb_tab_count(A380X_EFB_ANNOUNCE) == 3);
-    CHECK(a380x_efb_tab_count(A380X_EFB_GROUND) == 3 && a380x_efb_tab_count(A380X_EFB_HOME) == 0 && a380x_efb_tab_count(-1) == 0);
-    CHECK(!strcmp(a380x_efb_tab_name(A380X_EFB_OPS, 1), "presets") && a380x_efb_tab_name(A380X_EFB_OPS, 2) == NULL);
-    CHECK(a380x_efb_tab_find(A380X_EFB_FLIGHT, "comms") == 2 && a380x_efb_tab_find(A380X_EFB_FLIGHT, "doors") == -1);
-    /* Every legacy page lands on a section whose closest legacy page is itself. */
-    for (page = 0; page < 10; ++page) {
-        a380x_efb_legacy_page_target(page, &section, &tab);
-        CHECK(section >= 0 && section < A380X_EFB_SECTIONS);
-        CHECK(a380x_efb_section_legacy_page(section, tab) == page);
-    }
-    a380x_efb_legacy_page_target(99, &section, &tab);
-    CHECK(section == A380X_EFB_HOME);
-}
 
 static void test_doors(void)
 {
@@ -67,22 +48,19 @@ static void test_doors(void)
 
 static void test_payload(void)
 {
-    A380XEfbLoad load = {{14, 76, 56, 338}, {28577, 20310, 2513}};
     long value = -1;
-    int kg = -1;
     CHECK(a380x_efb_class_seats[0] + a380x_efb_class_seats[1] + a380x_efb_class_seats[2] + a380x_efb_class_seats[3] == 484);
     CHECK(a380x_efb_hold_max_kg[0] + a380x_efb_hold_max_kg[1] + a380x_efb_hold_max_kg[2] == 51400);
-    CHECK(a380x_efb_load_pax(&load) == 484 && fabs(a380x_efb_load_kg(&load) - (484 * 104.0 + 51400)) < 1e-9);
-    CHECK(a380x_efb_load_kg(&load) <= A380X_EFB_MAX_PAYLOAD_KG);
-    {   /* SimBrief load split: exact totals, seat / hold limits, proportional */
+    CHECK(484 * A380X_EFB_PAX_KG + 51400 <= A380X_EFB_MAX_PAYLOAD_KG);
+    {   /* load split: exact totals, seat / hold limits, proportional */
         A380XEfbLoad sb;
         a380x_efb_load_distribute(279, 6960.0, &sb);
-        CHECK(a380x_efb_load_pax(&sb) == 279 && sb.cargo_kg[0] + sb.cargo_kg[1] + sb.cargo_kg[2] == 6960);
+        CHECK(sb.pax[0] + sb.pax[1] + sb.pax[2] + sb.pax[3] == 279 && sb.cargo_kg[0] + sb.cargo_kg[1] + sb.cargo_kg[2] == 6960);
         CHECK(sb.pax[3] > sb.pax[1] && sb.pax[1] > sb.pax[0] && sb.cargo_kg[0] > sb.cargo_kg[1] && sb.cargo_kg[1] > sb.cargo_kg[2]);
         a380x_efb_load_distribute(600, 99999.0, &sb);
-        CHECK(a380x_efb_load_pax(&sb) == 484 && sb.pax[0] == 14 && sb.pax[3] == 338 && sb.cargo_kg[2] == 2513);
+        CHECK(sb.pax[0] == 14 && sb.pax[1] == 76 && sb.pax[2] == 56 && sb.pax[3] == 338 && sb.cargo_kg[2] == 2513);
         a380x_efb_load_distribute(0, 0.0, &sb);
-        CHECK(a380x_efb_load_kg(&sb) == 0.0);
+        CHECK(!sb.pax[0] && !sb.pax[3] && !sb.cargo_kg[0] && !sb.cargo_kg[2]);
     }
     CHECK(a380x_efb_parse_count("338", 338, &value) == A380X_EFB_ENTRY_OK && value == 338);
     CHECK(a380x_efb_parse_count("0", 14, &value) == A380X_EFB_ENTRY_OK && value == 0);
@@ -92,11 +70,6 @@ static void test_payload(void)
     CHECK(a380x_efb_parse_count("1e3", 9999, &value) == A380X_EFB_ENTRY_NOT_A_NUMBER);
     CHECK(a380x_efb_parse_count("12.5", 99, &value) == A380X_EFB_ENTRY_NOT_A_NUMBER);
     CHECK(a380x_efb_parse_count("12345678", 99999999, &value) == A380X_EFB_ENTRY_TOO_LARGE);   /* > 7 digits */
-    CHECK(a380x_efb_parse_cargo("2513", 2, 0, &kg) == A380X_EFB_ENTRY_OK && kg == 2513);
-    CHECK(a380x_efb_parse_cargo("2514", 2, 0, &kg) == A380X_EFB_ENTRY_TOO_LARGE);
-    CHECK(a380x_efb_parse_cargo("5540", 2, 1, &kg) == A380X_EFB_ENTRY_OK && kg == 2513);   /* 5540 lb ~ 2512.9 kg */
-    CHECK(a380x_efb_parse_cargo("5541", 2, 1, &kg) == A380X_EFB_ENTRY_TOO_LARGE);
-    CHECK(a380x_efb_parse_cargo("1000", 3, 0, &kg) == A380X_EFB_ENTRY_NOT_A_NUMBER);
 }
 
 static void test_radios(void)
@@ -184,7 +157,6 @@ static void test_actions(void)
 
 int main(void)
 {
-    test_sections();
     test_doors();
     test_payload();
     test_radios();
@@ -192,6 +164,6 @@ int main(void)
     test_json();
     test_actions();
     if (failures) { fprintf(stderr, "%d EFB core check(s) failed\n", failures); return 1; }
-    puts("EFB core: eleven sections (with ANNOUNCEMENTS) and legacy pages, door/slide rules, typed payload/radio entries, FQMS tanks, bounded JSON and action grammar passed");
+    puts("EFB core: door and slide rules, load split, number and radio entries, FQMS tanks, bounded JSON and action grammar passed\n");
     return 0;
 }

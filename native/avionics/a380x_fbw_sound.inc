@@ -33,12 +33,13 @@
  * Sources: datarefs, and FlyByWire L:vars read from A380XWasm (wasm_get_lvar; FlyByWire's own trigger variables,
  * e.g. A32NX_ELEC_AC_1_BUS_IS_POWERED) with an X-Plane fallback while the WASM host is absent.
  * Datarefs (a380x/xp12/sound/): fbw_enabled (rw), interior_engine_volume / exterior_volume / interior_wind_volume
- * (rw, -50..50, the FBW EFB sliders), fbw_loaded, fbw_voices, fbw_clicks, fbw_filters (filtered voices),
+ * (rw, -50..50, the sliders of the flyPad's Audio page), fbw_loaded, fbw_voices, fbw_clicks, fbw_filters (filtered voices),
  * fbw_lvars (L:var sources FlyByWire answers) (ro). docs/FBW_SOUNDS.md.
  * Unity-build include of a380x_avionics.c (after a380x_cockpit_lever.inc: cockpit_sound_* helpers).
  */
 #ifndef A380X_FBW_SOUND_INC
 #define A380X_FBW_SOUND_INC
+#include "a380x_efb.h"
 #include "a380x_fbw_sound.h"
 #include "XPLMSound.h"
 #include "a380x_fmod_doppler.h"
@@ -73,6 +74,8 @@ static struct {
     int pending[FBS_PENDING], npending;
     int loaded, enabled, voices, clicks, unresolved, next_shot, filters, lvars;
     float int_volume, ext_volume, wind_volume;
+    unsigned settings;                   /* the flyPad's settings as last read ... */
+    float saved_volume[3];               /* ... and its three volumes then, NAN = not saved */
     float makeup_db, makeup;             /* make-up gain (fs_makeup_db), smoothed; linear */
     float engine_volume;                 /* X-Plane's engine volume ratio, applied to the Engine_* events */
     double level;                        /* this frame's estimated pack power (sum of (clip rms * gain)^2) */
@@ -307,6 +310,27 @@ static float fbs_get_volume(void *r) { return *(float *)r; }
 static void fbs_set_volume(void *r, float v) { if (isfinite(v)) *(float *)r = v < -50.0f ? -50.0f : v > 50.0f ? 50.0f : v; }
 static int fbs_get_count(void *r) { return *(int *)r; }
 
+/* Settings > Audio on the flyPad. A volume counts once the pilot has saved it, and is written when it changes there, so
+ * the datarefs stay free for others in between and nothing saved keeps the levels of fbs_start. */
+static void fbs_settings(void)
+{
+    static const struct { const char *key; float *volume; } saved[3] = {
+        {"SOUND_INTERIOR_ENGINE", &fbs.int_volume}, {"SOUND_EXTERIOR_MASTER", &fbs.ext_volume},
+        {"SOUND_INTERIOR_WIND", &fbs.wind_volume} };
+    unsigned revision = a380x_efb_settings_revision();
+    int i;
+    if (revision == fbs.settings) return;
+    fbs.settings = revision;
+    for (i = 0; i < 3; ++i) {
+        const char *text = a380x_efb_setting(saved[i].key, "");
+        char *end;
+        float v = strtof(text, &end);
+        if (end == text || *end || !isfinite(v) || v == fbs.saved_volume[i]) continue;
+        fbs.saved_volume[i] = v;
+        fbs_set_volume(saved[i].volume, v);
+    }
+}
+
 static void fbs_register(void)
 {
     static const char *const names[9] = {
@@ -412,6 +436,8 @@ static void fbs_start(void)
         fbs.enabled = 1; fbs.int_volume = fbs.ext_volume = 0.0f; fbs.rng = 0x2380u;
         /* -50 = the wind slider's minimum (-6 dB): with the make-up gain the airflow drowned the flight deck. */
         fbs.wind_volume = -50.0f;
+        fbs.settings = 0;
+        for (i = 0; i < 3; ++i) fbs.saved_volume[i] = NAN;
     }
     fbs_register();
     if (fbs.loaded) return;
@@ -469,6 +495,7 @@ static void fbs_update(float dt)
     FsActions act;
     int i, k, external, shots = 0, voices = 0, replay, allowed;
     if (!fbs.loaded) return;
+    fbs_settings();
     if (!(dt > 0.0f) || dt > 1.0f) dt = dt > 1.0f ? 1.0f : 0.0f;
     fbs.clock += dt;
     fbs.since_load += dt;

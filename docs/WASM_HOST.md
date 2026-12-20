@@ -59,7 +59,15 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
 - **A:vars** come from `simvars.lua`. It maps each MSFS simvar to a dataref (scale, offset, index) or to a Lua
   function, in base units, and can be edited without a rebuild. It has 242 entries: the A350 port's generic
   set plus the A380X work list.
-- **FlyByWire flies** (`config.json "shadow": false`, the default since 2026-12-01; `crates/a380x-wasm/src/fctl.rs`):
+- **Who flies** (since 2026-12-20): A380XAvionics' own law moves the surfaces and trims (docs/FLIGHT_CONTROLS.md);
+  FlyByWire's modules keep the hydraulics and the other systems. `config.json "owns"` therefore has no
+  `flight_controls`, `pitch_trim`, `spoilers` and `brakes` (the own braking law and BTV brake). The spoilers belong
+  to the surfaces: FlyByWire's PRIMs see a sidestick at rest while our autopilot banks, answer with roll spoilers,
+  and their mean would reach X-Plane as speed brake. Adding `flight_controls` gives
+  the surfaces to FlyByWire's laws again, which works as follows. A plugin built before 2026-12-20 takes the
+  surfaces whatever the file says: A380XAvionics then hands them back once, within a minute after loading, with
+  `a380x/wasm/toggle_flight_controls`; pressing the command again gives them to FlyByWire.
+- **When FlyByWire flies** (`"owns"` has `flight_controls`, `"shadow": false`; `crates/a380x-wasm/src/fctl.rs`):
   - X-Plane's yoke ratios go to the modules every frame as the MSFS axis events, sign reversed: −16384 is full
     aft, full right roll and full right pedal (the A350 port's check; FBW's `SIDESTICK_POSITION_X/Y = −input`).
   - The chain then runs as in MSFS: `fbw.wasm` (the PRIM/SEC laws) computes actuator orders, and `systems.wasm`
@@ -69,12 +77,17 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
   - MSFS's sense matches X-Plane's: + is right roll, trailing edge up and nose right. This comes from FBW's own
     sums (the roll feedback adds right − left elevator and spoiler terms; the elevator maps 30° TE up to +1).
   - The elevator is rescaled to the ACF's up/down travel.
-  - When FBW takes over, the A380XAvionics C law is switched off with `a380x/xp12/fbw/toggle`. It is switched
-    back on when FBW gives up: plugin stop, `a380x/wasm/toggle_flight_controls`, or the surfaces stop coming.
+  - When FBW takes over, the A380XAvionics C law is switched off with `a380x/xp12/fbw/toggle`. When FBW gives up
+    (plugin stop, `a380x/wasm/toggle_flight_controls`, or the surfaces stop coming), A380XAvionics switches its law
+    on again itself, at the moment the `flight_controls` bit falls (`wasm_gave` in `a380x_fctl.inc`). A380XWasm
+    cannot do it: `a380x/xp12/fbw/enabled` says that the laws exist and always reads 1.
   - While the autopilot's servos fly, the corrections are zero.
   - `"shadow": true` applies nothing.
 - **The other systems** (`config.json "owns"`, since 2026-12-01; docs/WASM_TAKEOVER_PLAN.md has each one):
-  - `a380x/wasm/owns` is the bitmask of the systems FlyByWire runs, published while the four backend gauges run.
+  - `a380x/wasm/owns` is the bitmask of the systems FlyByWire runs. A module that stops takes only its own systems
+    with it (`link.rs still_owned`): without `fbw` the flight controls, displays, engines, autopilot, spoilers and
+    pitch trim go back; without `Gauge_Fadec` the engines and the fuel; without `systems` or
+    `Gauge_Extra_Backend` all of them.
     A380XAvionics reads it every frame and each matching C system stands down: it releases its X-Plane overrides
     and stops writing X-Plane, while its cockpit controls keep working. A380XTrim does the same for pitch trim.
   - `systems.lua` (editable, no rebuild) is the glue per system: the cockpit's switches into FlyByWire's L:vars
@@ -109,6 +122,13 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
   - The A350 mapping fed `P` and `Q` unsigned, which would have turned the laws' rate damping into divergence.
   - Sideslip (`INCIDENCE BETA`) is computed from the body velocities in the standard sense.
 - **Every FBW L:var is a dataref** `a380x/fbw/L/<NAME>` (double, read/write).
+- **Turn rates** reach FlyByWire as `STRUCT BODY ROTATION VELOCITY / ACCELERATION` (three doubles); the host fills
+  them from the `BODY X / Y / Z` simvars. Until 2026-12-20 they were zero, so the laws flew without rate damping.
+- **A gauge call may take 5 s** (`CALL_BUDGET`). It was 250 ms, and `fbw.wasm` writes a flight recorder
+  (`work/<date>.fdr`, compressed) on every flight: one slow disk write while X-Plane loaded scenery ended the
+  module for the rest of both flights of 18 and 19 December, with its last orders frozen. The recorder's files now
+  go to the null device. With a plugin built before that, take the write permission from the `work` folder
+  (`AircraftStates` inside stays writable): the module then runs without its recorder.
 - **Status datarefs:** `a380x/wasm/running` (gauges running), `a380x/wasm/ms_per_frame`, `a380x/wasm/lvars`,
   `a380x/wasm/flight_controls` (1 while FBW flies).
 

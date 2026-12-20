@@ -208,11 +208,21 @@ void XPLMGetPluginInfo(XPLMPluginID id, char *name, char *path, char *sig, char 
 }
 XPLMPluginID XPLMFindPluginBySignature(const char *s) { (void)s; return XPLM_NO_PLUGIN_ID; }
 void XPLMSendMessageToPlugin(XPLMPluginID p, int m, void *v) { (void)p; (void)m; (void)v; }
+/* a runway 09/27 of 3.5 km on the 47 N parallel, threshold 09 at 8.45 E; both ends with one frequency */
+static int g_loc_freq, g_one_end;
+static const struct { XPLMNavType type; float lon, hdg; } k_nav[4] = {
+    { xplm_Nav_ILS, 8.500f, 90.0f }, { xplm_Nav_GlideSlope, 8.454f, 300090.0f }, { xplm_Nav_ILS, 8.446f, 270.0f }, { xplm_Nav_GlideSlope, 8.492f, 300270.0f } };
 XPLMNavRef XPLMFindNavAid(const char *a, const char *b, float *la, float *lo, int *f, XPLMNavType t)
-{ (void)a; (void)b; (void)la; (void)lo; (void)f; (void)t; return XPLM_NAV_NOT_FOUND; }
+{
+    int k, best = XPLM_NAV_NOT_FOUND;
+    (void)a; (void)b; (void)la;
+    for (k = 0; k < (g_one_end ? 2 : 4); ++k)
+        if (g_loc_freq && *f == g_loc_freq && (t & k_nav[k].type) && (best < 0 || fabsf(k_nav[k].lon - *lo) < fabsf(k_nav[best].lon - *lo))) best = k;
+    return best;
+}
 void XPLMGetNavAidInfo(XPLMNavRef r, XPLMNavType *t, float *la, float *lo, float *h, int *f, float *hd, char *id,
                        char *nm, char *rg)
-{ (void)r; (void)t; (void)la; (void)lo; (void)h; (void)f; (void)hd; (void)id; (void)nm; (void)rg; }
+{ (void)r; (void)t; (void)id; (void)nm; (void)rg; if (la) *la = 47.0f; if (lo) *lo = k_nav[r].lon; if (h) *h = 0; if (f) *f = g_loc_freq; if (hd) *hd = k_nav[r].hdg; }
 
 /* X-Plane FMS: three fixes on the 47 N parallel, the aircraft at 8.00 E flying east */
 static const float k_fms_lon[3] = { 7.5f, 7.9f, 8.5f };
@@ -322,6 +332,7 @@ static void world_init(void)
     int k;
     for (k = 0; k < DR_COUNT; ++k) {
         const char *n = k_dr_names[k];
+        if (!strcmp(n, A380X_AFS_LAW_DATAREF)) continue;   /* A380XAvionics is not there yet */
         if (strstr(n, "ENGN_running") || strstr(n, "joystick_axis_assignments")) mraw(n, xplmType_IntArray, strstr(n, "joystick") ? 500 : 16);
         else if (strstr(n, "ENGN_") || strstr(n, "bus_volts") || strstr(n, "throttle_ratio") || strstr(n, "joystick_axis_"))
             mraw(n, xplmType_FloatArray, strstr(n, "joystick") ? 500 : strstr(n, "bus_volts") ? 6 : 16);
@@ -367,7 +378,11 @@ static void world_init(void)
 static void frames(int n)
 {
     int k;
-    for (k = 0; k < n; ++k) { g_now += 0.05; assert(g_cb); g_cb(0.05f, 0.05f, k, NULL); }
+    for (k = 0; k < n; ++k) {
+        g_now += 0.05;
+        setf("sim/time/total_flight_time_sec", (float)g_now);   /* the laws run on X-Plane's simulated time */
+        assert(g_cb); g_cb(0.05f, 0.05f, k, NULL);
+    }
 }
 static float dbg(const char *n) { char full[128]; snprintf(full, sizeof(full), "a380x/afs/debug/%s", n); return XPLMGetDataf((XPLMDataRef)M(full)); }
 
@@ -432,6 +447,30 @@ int main(int argc, char **argv)
     CHECK(XPLMGetDatai(XPLMFindDataRef("a380x/afs/fpln_source_active")) == AFS_FPLN_NATIVE, "source forced NATIVE");
     XPLMSetDatai(XPLMFindDataRef("a380x/afs/fpln_source"), AFS_FPLN_AUTO);
 
+    /* ---- is the tuned localizer the flight plan runway's own? (centreline() in afs_fg.c) ---- */
+    g_nw.h.rwy_valid = 1; g_nw.h.rwy_lat = 47.0; g_nw.h.rwy_lon = 8.45; g_nw.h.rwy_course_true = 90.0f; g_nw.h.rwy_length_m = 3500.0f;
+    for (k = 0; k < 3; ++k) {
+        static const float mhz[3] = { 110.90f, 109.30f, 0.0f };
+        g_loc_freq = 11090; seti("sim/cockpit2/radios/actuators/nav1_frequency_hz", g_loc_freq);
+        g_nw.h.rwy_ls_mhz[2] = mhz[k]; ++g_nw.h.serial; ++g_nw.h.plan_version;
+        frames(3);
+        CHECK(fabsf(dbg("rwy_xtk_m")) < 120.0f /* 34 km on the parallel */ && dbg("rwy_ls") == (k == 0 ? 1.0f : k == 1 ? -1.0f : 0.0f), "runway's LS %.2f, tuned 110.90: %g", mhz[k], dbg("rwy_ls"));
+    }
+    seti("sim/cockpit2/radios/indicators/nav1_display_horizontal", 1); seti("sim/cockpit2/radios/indicators/nav1_display_vertical", 1);
+    /* both ends on one frequency (EGLL, KJFK): this end's localizer and glide slope, whatever runway the flight plan has */
+    for (k = 0; k < 4; ++k) {
+        static float alone;
+        g_one_end = k == 0;
+        g_nw.h.rwy_valid = k != 2; if (k == 3) { g_nw.h.rwy_lat = 40.6; g_nw.h.rwy_lon = -73.8; }   /* the plan's, the same, none, KJFK */
+        ++g_nw.h.serial; ++g_nw.h.plan_version;
+        frames(220);   /* the ILS is looked up again every 10 s */
+        if (k == 0) alone = dbg("gs_dev_ft");
+        CHECK(dbg("loc_valid") == 1.0f && fabsf(dbg("gs_dev_ft") - alone) < 5.0f && fabsf(alone) > 100.0f, "shared ILS frequency, case %d: localizer %g, glide slope %.0f ft, alone %.0f ft", k, dbg("loc_valid"), dbg("gs_dev_ft"), alone);
+    }
+    seti("sim/cockpit2/radios/indicators/nav1_display_horizontal", 0); seti("sim/cockpit2/radios/indicators/nav1_display_vertical", 0);
+    g_loc_freq = 0; seti("sim/cockpit2/radios/actuators/nav1_frequency_hz", 0); g_nw.h.rwy_valid = 0; g_nw.h.rwy_ls_mhz[2] = 0; ++g_nw.h.serial; ++g_nw.h.plan_version;
+    frames(3);
+
     /* ---- AP1: sidestick lease while engaged; the stock AP is switched off without a self-disconnect ---- */
     frames(120);   /* > 5 s airborne (manual p.14) */
     writes0 = M("sim/joystick/yoke_pitch_ratio")->writes;
@@ -462,6 +501,39 @@ int main(int argc, char **argv)
     CHECK(dbg("ap1") == 0.0f, "sidestick takeover disconnects the AP");
     setfa("sim/joystick/joystick_axis_values", 0, 0.5f);
     frames(2);
+
+    /* ---- the flight law of A380XAvionics takes the orders: no yoke lease, the sidesticks stay where they are (p.4) ---- */
+    {
+        MRef *ready = mraw(A380X_AFS_LAW_DATAREF, xplmType_Int, 0);
+        ready->i = 1;
+        frames(50);   /* late datarefs are looked up every 2 s */
+        writes0 = M("sim/joystick/yoke_pitch_ratio")->writes;
+        press("a380x/xp12/fcu/ap1_toggle");
+        frames(10);
+        XPLMGetDatab((XPLMDataRef)M(A380X_AFS_STATE_DATAREF), &sw, 0, (int)sizeof(sw));
+        CHECK(dbg("ap1") == 1.0f && sw.ap_controls && sw.law_orders, "AP1 through the flight law (ap_controls %d, law_orders %d)",
+              sw.ap_controls, sw.law_orders);
+        CHECK(M("sim/operation/override/override_joystick_pitch")->i == 0 && M("sim/operation/override/override_joystick_roll")->i == 0
+              && M("sim/joystick/yoke_pitch_ratio")->writes == writes0, "no yoke lease, sidestick not moved");
+        CHECK(isfinite(sw.law_nz) && fabsf(sw.law_nz) <= 0.25f && isfinite(sw.law_bank_deg) && fabsf(sw.law_bank_deg) <= 33.0f
+              && sw.law_nz_rate > 0 && sw.law_roll_rate > 0 && sw.law_roll_acc > 0,
+              "orders on the wire: nz %+.3f bank %.1f", (double)sw.law_nz, (double)sw.law_bank_deg);
+        ready->i = 0;
+        frames(5);
+        CHECK(dbg("ap1") == 1.0f, "a quarter of a second without the law does not drop the AP");
+        frames(20);
+        CHECK(dbg("ap1") == 0.0f, "the AP disconnects when the law is gone");
+        press("a380x/xp12/fcu/ap1_toggle");
+        frames(4);
+        CHECK(dbg("ap1") == 0.0f, "no AP without the law");
+        ready->i = 1; frames(4);
+        press("a380x/xp12/fcu/ap1_toggle"); frames(10);
+        CHECK(dbg("ap1") == 1.0f, "AP1 again");
+        press("a380x/xp12/fcu/ap1_toggle"); frames(10);
+        press("sim/autopilot/servos_off_any"); frames(4);   /* silence the warning */
+        ready->active = 0; g_dr[DR_LAW_READY] = NULL;       /* the rest of the test is without A380XAvionics again */
+        frames(50);
+    }
 
     /* ---- A/THR: throttle lease only while active, restored to the value found ---- */
     thr_writes0 = M("sim/flightmodel/engine/ENGN_thro_use")->writes;
@@ -517,6 +589,28 @@ int main(int argc, char **argv)
         press("a380x/afs/gains_reload");
         CHECK(fabsf(XPLMGetDataf(kv) - 0.123f) < 1e-6f, "gains.ini read back");
         remove(ini);
+    }
+
+    /* ---- the A380's buses: on the ram air turbine AP 1 lives, AP 2 does not ---- */
+    if (dbg("ap1") == 1.0f) { press("a380x/xp12/fcu/ap1_toggle"); frames(10); press("sim/autopilot/servos_off_any"); frames(4); }
+    {
+        const char *net = "a380x/xp12/elec/network_active", *b1 = "a380x/xp12/elec/bus/dc_ess_inflt_powered", *b2 = "a380x/xp12/elec/bus/dc2_powered";
+        setf(net, 1.0f); setf(b1, 1.0f); setf(b2, 1.0f); seti(net, 1); seti(b1, 1); seti(b2, 1);
+        frames(20);
+        press("a380x/xp12/fcu/ap2_toggle"); frames(4);
+        CHECK(dbg("ap2") == 1.0f, "AP2 engages with DC 2 alive");
+        setf(b2, 0.0f); seti(b2, 0); frames(4); setf(b2, 1.0f); seti(b2, 1); frames(20);
+        CHECK(dbg("ap2") == 1.0f, "a switch-over of the bus does not disconnect it");
+        setf(b2, 0.0f); seti(b2, 0); frames(20);
+        CHECK(dbg("ap2") == 0.0f, "AP2 disconnects without DC 2");
+        press("a380x/xp12/fcu/ap2_toggle"); frames(4);
+        CHECK(dbg("ap2") == 0.0f, "AP2 does not engage without DC 2");
+        press("a380x/xp12/fcu/ap1_toggle"); frames(20);
+        CHECK(dbg("ap1") == 1.0f, "AP1 flies on the essential bus");
+        setf(b1, 0.0f); seti(b1, 0); frames(20);
+        CHECK(dbg("ap1") == 0.0f, "no bus at all: AP1 disconnects, engines running or not");
+        setf(net, 0.0f); seti(net, 0); frames(20);
+        press("sim/autopilot/servos_off_any"); frames(4);
     }
 
     /* ---- disable: every override back to the value found; stop: nothing left registered ---- */

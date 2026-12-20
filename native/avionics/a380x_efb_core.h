@@ -1,31 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  *
- * XPLM-free core of the A380 EFB (docs/EFB_DEVELOPMENT.md): the ten sections and their tabs,
- * door / escape-slide rules, typed payload and radio entries, the FQMS tank view, a bounded JSON
- * writer for the tablet frame and the page -> plugin action grammar. The X-Plane boundary is
+ * XPLM-free core of the A380 EFB (docs/EFB_DEVELOPMENT.md): door / escape-slide rules, the cabin
+ * classes and holds, numbers and radio entries, the FQMS tank view, a bounded JSON writer for the
+ * tablet frame and the page -> plugin action grammar. The X-Plane boundary is
  * a380x_efb.c; this file never touches the simulator, so test_efb_core.c covers it directly.
  */
 #ifndef A380X_EFB_CORE_H
 #define A380X_EFB_CORE_H
 
 #include <stddef.h>
-
-/* ---- Sections and tabs (the side rail of the approved design) -------------------------------- */
-enum {
-    A380X_EFB_HOME, A380X_EFB_OFP, A380X_EFB_GROUND, A380X_EFB_LOADING, A380X_EFB_CABIN,
-    A380X_EFB_FLIGHT, A380X_EFB_OPS, A380X_EFB_FAILURES, A380X_EFB_AIRCRAFT, A380X_EFB_ANNOUNCE, A380X_EFB_SETTINGS,
-    A380X_EFB_SECTIONS
-};
-#define A380X_EFB_MAX_TABS 3
-const char *a380x_efb_section_name(int section);           /* "home" ... "settings"; NULL out of range */
-int a380x_efb_section_find(const char *name);               /* -1 when unknown */
-int a380x_efb_tab_count(int section);                       /* 0 for sections without tabs */
-const char *a380x_efb_tab_name(int section, int tab);       /* NULL out of range */
-int a380x_efb_tab_find(int section, const char *name);      /* -1 when unknown */
-/* The ten pre-existing flyPad pages (a380x/xp12/efb/page/<name>, index = native PAGE_*) in the new
- * layout, and the closest legacy page of a section/tab (keeps action_1..6 meaningful). */
-void a380x_efb_legacy_page_target(int page, int *section, int *tab);
-int a380x_efb_section_legacy_page(int section, int tab);
 
 /* ---- Doors and escape slides ----------------------------------------------------------------- */
 /* sim/flightmodel2/misc/door_open_ratio order: 0..9 main deck M1L M1R .. M5L M5R, 10..15 upper deck
@@ -61,21 +44,15 @@ int a380x_efb_doors_open(const float open_ratio[A380X_EFB_DOORS]);
 #define A380X_EFB_LB_PER_KG 2.20462262
 extern const int a380x_efb_class_seats[A380X_EFB_CLASSES];   /* F 14, J 76, W 56, Y 338 = 484 */
 extern const int a380x_efb_hold_max_kg[A380X_EFB_HOLDS];     /* FWD 28577, AFT 20310, BULK 2513 */
-extern const char *const a380x_efb_class_names[A380X_EFB_CLASSES];
-extern const char *const a380x_efb_hold_names[A380X_EFB_HOLDS];
 typedef struct { int pax[A380X_EFB_CLASSES]; int cargo_kg[A380X_EFB_HOLDS]; } A380XEfbLoad;
 typedef enum {
     A380X_EFB_ENTRY_OK = 0, A380X_EFB_ENTRY_EMPTY, A380X_EFB_ENTRY_NOT_A_NUMBER, A380X_EFB_ENTRY_TOO_LARGE
 } A380XEfbEntry;
-/* Unsigned whole number typed on the keypad: digits only (no sign, no exponent, at most 7). */
+/* Unsigned whole number of an action: digits only (no sign, no exponent, at most 7). */
 A380XEfbEntry a380x_efb_parse_count(const char *text, long maximum, long *value);
-/* Cargo typed in the display unit; result in whole kilograms, limited to the hold. */
-A380XEfbEntry a380x_efb_parse_cargo(const char *text, int hold, int pounds, int *kilograms);
-int a380x_efb_load_pax(const A380XEfbLoad *load);
-/* SimBrief load: passengers over the cabin classes in proportion to their seats, freight over the holds in
+/* Passengers over the cabin classes in proportion to their seats, freight over the holds in
  * proportion to their limits (largest remainder, each capped). Baggage is in A380X_EFB_PAX_KG. */
 void a380x_efb_load_distribute(int pax, double freight_kg, A380XEfbLoad *out);
-double a380x_efb_load_kg(const A380XEfbLoad *load);
 
 /* ---- Radios ---------------------------------------------------------------------------------- */
 /* "121.9", "121.900" or "121900" -> kHz; 118.000-136.990 MHz on a 25 / 8.33 kHz channel name. */
@@ -103,6 +80,7 @@ void a380x_efbj_array(A380XEfbJson *j, const char *key);
 void a380x_efbj_end(A380XEfbJson *j, char closer);           /* '}' or ']' */
 void a380x_efbj_number(A380XEfbJson *j, const char *key, double value, int decimals);
 void a380x_efbj_int(A380XEfbJson *j, const char *key, long value);
+void a380x_efbj_u64(A380XEfbJson *j, const char *key, unsigned long long value);
 void a380x_efbj_bool(A380XEfbJson *j, const char *key, int value);
 void a380x_efbj_null(A380XEfbJson *j, const char *key);
 void a380x_efbj_string(A380XEfbJson *j, const char *key, const char *value);

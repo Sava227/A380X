@@ -7,12 +7,12 @@ normalised to -1 dBFS. Output: <out>/*.wav (plugins/A380XAvionics/sounds/announc
     python3 build_announcements.py --pa ~/Downloads/A380/Edited --replies "~/Downloads/Interraction A380/Capt-purser" \
         --purser "~/Downloads/Interraction A380/Purser" --out <folder>
 
-Captain PAs: the "Edited" set (PA chime before and after the voice). One recording holds two announcements glued
-together (the owner did not remember which). "21-AFTER LANDING" is split: it is the only one whose voice ends with a
-separate short sentence after a full one-second pause (in both the edited and the pure take). Part 1 keeps the closing
-chime, part 2 gets the opening chime. Change SPLITS below to split another one.
-Purser replies: "doornotopened" is used for the purser's question when an evacuation is ordered without EMERGENCY OPS
-("Are we going to use the emergency slides?"); "falsealert" answers CANCEL.
+Captain PAs: the "Edited" set (PA chime before and after the voice). "21-AFTER LANDING" is split: its voice ends with a
+separate short sentence ("Thank you for choosing ...") after a full one-second pause. Part 1 keeps the closing chime,
+part 2 gets the opening chime. Change SPLITS below to split another one. "05-DOORS CLOSING" holds two announcements glued
+together (the doors, then the cruising altitude); it stays whole, and the plugin leaves out the part that is not wanted
+(cut_from / cut_to in a380x_efb_announce.h).
+Purser replies: "falsealert" says "Are we going to use the emergency slides?", "doornotopened" "Sir, I can't open the doors".
 """
 from __future__ import annotations
 

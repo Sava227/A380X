@@ -15,6 +15,10 @@
 #define VMCA_KT 123.0          /* assumed: FBW's A380 VMCL (no A380 VMCA / VMCG is published) */
 #define VMCG_KT 118.0
 #define DVR_KT 10.0            /* VR to V2 (A380 line figure: 500 t, VR 140 / V2 150) */
+#define FLEX_MAX_C 75
+#define FLEX_MIN_THRUST 0.75   /* at most 25 % less than the full take-off thrust (FAA AC 25-13) */
+#define SEG2_LAPSE 0.75        /* thrust at V2 (M 0.2) / static: FBW engines.cfg n1_and_mach_on_thrust_table, N1 80..85 */
+#define SEG2_GRADIENT 0.030    /* 25.121(b), four engines */
 
 typedef struct {
     double tas, hw, a_aeo, a_oei, a_stop;   /* TAS / CAS, wind credit kt, accelerations m/s2 */
@@ -64,31 +68,63 @@ static int one_conf(const A380XToIn *in, const Env *e, double vmc_scale, int con
     return o->ok;
 }
 
-int a380x_toperf_compute(const A380XToIn *in, A380XToOut *o)
+/* Accelerations for a fraction of the full take-off thrust; *vmc: VMC scale, sqrt of the FULL thrust ratio;
+ * *thrust_weight: all engines, static. */
+static int environment(const A380XToIn *in, double ratio, Env *e, double *vmc, double *thrust_weight)
 {
     double qnh = isfinite(in->qnh_hpa) ? in->qnh_hpa : 1013.25, slope = isfinite(in->slope_pct) ? in->slope_pct / 100.0 : 0.0;
-    double pa = in->elevation_ft + (1013.25 - qnh) * 27.0, delta, t_isa, t, sigma, thrust, w, hw;
-    Env e;
-    int conf;
-    if (!o || !in || !(in->tow_kg > 100e3) || !isfinite(in->elevation_ft) || !(in->rwy_length_m > 0)) return 0;
+    double pa = in->elevation_ft + (1013.25 - qnh) * 27.0, delta, t_isa, t, sigma, thrust, w;
+    if (!(in->tow_kg > 100e3) || !isfinite(in->elevation_ft) || !(in->rwy_length_m > 0)) return 0;
     delta = pow(1.0 - 6.8756e-6 * pa, 5.2559);
     t_isa = 288.15 - 0.0019812 * pa;
     t = isfinite(in->oat_c) ? in->oat_c + 273.15 : t_isa;
     sigma = delta * 288.15 / t;
     /* Flat rated to ISA + 15; about 1 %/K above it. */
     thrust = THRUST_N * delta * (t > t_isa + 15.0 ? fmax(0.6, 1.0 - 0.01 * (t - t_isa - 15.0)) : 1.0);
+    *vmc = sqrt(thrust / THRUST_N);   /* VMC follows the thrust of the failed engine */
+    thrust *= ratio;
     w = in->tow_kg * G;
-    hw = isfinite(in->headwind_kt) ? (in->headwind_kt > 0 ? 0.5 : 1.5) * in->headwind_kt : 0.0;
-    e.tas = 1.0 / sqrt(sigma); e.hw = hw;
-    e.a_aeo = G * (ROLL_EFF * thrust / w - MU_ROLL - slope);
-    e.a_oei = G * (ROLL_EFF * 0.75 * thrust / w - MU_ROLL - slope);
-    e.a_stop = G * ((in->wet ? MU_STOP_WET : MU_STOP_DRY) + slope);
-    if (!(e.a_oei > 0.05) || !(e.a_stop > 0.5)) return 0;
-    /* VMC follows the thrust of the failed engine (sqrt of the thrust ratio). */
+    e->tas = 1.0 / sqrt(sigma);
+    e->hw = isfinite(in->headwind_kt) ? (in->headwind_kt > 0 ? 0.5 : 1.5) * in->headwind_kt : 0.0;
+    e->a_aeo = G * (ROLL_EFF * thrust / w - MU_ROLL - slope);
+    e->a_oei = G * (ROLL_EFF * 0.75 * thrust / w - MU_ROLL - slope);
+    e->a_stop = G * ((in->wet ? MU_STOP_WET : MU_STOP_DRY) + slope);
+    *thrust_weight = thrust / w;
+    return e->a_oei > 0.05 && e->a_stop > 0.5;
+}
+
+int a380x_toperf_compute(const A380XToIn *in, A380XToOut *o)
+{
+    double vmc, tw;
+    Env e;
+    int conf;
+    if (!o || !in || !environment(in, 1.0, &e, &vmc, &tw)) return 0;
     for (conf = in->conf >= 1 && in->conf <= 3 ? in->conf : 1; conf <= 3; ++conf)
-        if (one_conf(in, &e, sqrt(thrust / THRUST_N), conf, o) || in->conf) break;
-    if (conf > 3) one_conf(in, &e, sqrt(thrust / THRUST_N), 3, o);   /* none fits: CONF 3 (shortest), ok = 0 */
+        if (one_conf(in, &e, vmc, conf, o) || in->conf) break;
+    if (conf > 3) one_conf(in, &e, vmc, 3, o);   /* none fits: CONF 3 (shortest), ok = 0 */
     o->ths_for_pct = round((isfinite(in->cg_pct) ? in->cg_pct : 35.0) * 10.0) / 10.0;
     o->ths_deg = a380x_wb_ths_deg(o->ths_for_pct);
     return 1;
+}
+
+int a380x_toperf_flex(const A380XToIn *in, A380XToOut *o, double (*thrust_ratio)(void *ctx, int flex_c), void *ctx)
+{
+    /* V2 / gear-up lift-to-drag ratio (trimmed, one engine windmilling): assumed, no A380 low-speed polar is public. */
+    static const double LD_V2[4] = {0, 13.0, 12.0, 11.0};
+    int flex, conf;
+    if (!in || !o || !thrust_ratio || !o->ok || o->conf < 1 || o->conf > 3) return 0;
+    conf = o->conf;
+    for (flex = FLEX_MAX_C; flex > 0 && !(isfinite(in->oat_c) && flex <= in->oat_c); --flex) {
+        double r = thrust_ratio(ctx, flex), vmc, tw;
+        A380XToOut t = *o;
+        Env e;
+        if (!isfinite(r) || r < FLEX_MIN_THRUST) continue;
+        if (r > 0.995) break;   /* as good as full thrust: no FLEX */
+        if (!environment(in, r, &e, &vmc, &tw)) continue;
+        if (0.75 * SEG2_LAPSE * tw - 1.0 / LD_V2[conf] < SEG2_GRADIENT) continue;
+        if (!one_conf(in, &e, vmc, conf, &t)) continue;
+        *o = t;
+        return flex;
+    }
+    return 0;
 }

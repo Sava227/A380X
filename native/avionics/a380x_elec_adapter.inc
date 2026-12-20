@@ -17,6 +17,7 @@
  * Unity-build include of a380x_avionics.c after a380x_elec_panel.inc.
  */
 #include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
+#include "a380x_efb.h"
 #include "a380x_elec.h"
 #include "a380x_elec_presets.h"
 #include "a380x_elec_power.h"
@@ -28,7 +29,7 @@ static int cds_overlay(int du, float x, float y, float w, float h);
 static void elec_spawn_changed(void);
 
 enum {
-    ENR_N1, ENR_N2, ENR_RUNNING, ENR_ON_GROUND, ENR_GROUNDSPEED, ENR_IAS, ENR_PAUSED, ENR_REPLAY, ENR_SPEED,
+    ENR_N1, ENR_N2, ENR_RUNNING, ENR_ON_GROUND, ENR_GROUNDSPEED, ENR_IAS, ENR_EAS, ENR_PAUSED, ENR_REPLAY, ENR_SPEED,
     ENR_APU_N, ENR_APU_SWITCH, ENR_APU_GEN_ON, ENR_APU_RUNNING, ENR_BATTERY_ON, ENR_NUM_BAT, ENR_CHARGE, ENR_CHARGE_MAX,
     ENR_GEN_ON, ENR_GPU_ON, ENR_AVIONICS, ENR_CROSS_TIE, ENR_INVERTER, ENR_GPU_CALLABLE,
     ENR_FAIL_GEN0, ENR_FAIL_GEN1, ENR_FAIL_GEN2, ENR_FAIL_GEN3,
@@ -44,7 +45,8 @@ enum {
 enum { A380X_ELN_TO_LIGHT, A380X_ELN_RWY_LIGHT, A380X_ELN_WING_LIGHT, A380X_ELN_LOGO_LIGHT,
        /* cockpit lights (objects/interior/cockpit/a380x_cockpit_lights.obj, tools/cockpit_lights.py) */
        A380X_ELN_FLOOD_CAPT_LIGHT, A380X_ELN_FLOOD_FO_LIGHT, A380X_ELN_DOME_LIGHT, A380X_ELN_READING_CAPT_LIGHT,
-       A380X_ELN_READING_FO_LIGHT, A380X_ELN_CONSOLE_CAPT_LIGHT, A380X_ELN_CONSOLE_FO_LIGHT, A380X_ELN_GENERIC_LIGHTS };
+       A380X_ELN_READING_FO_LIGHT, A380X_ELN_CONSOLE_CAPT_LIGHT, A380X_ELN_CONSOLE_FO_LIGHT, A380X_ELN_PEDESTAL_LIGHT,
+       A380X_ELN_AMBIENT_LIGHT, A380X_ELN_GENERIC_LIGHTS };
 static const char *const eln_raw_names[ENR_COUNT] = {
     "sim/cockpit2/engine/indicators/N1_percent",
     "sim/flightmodel/engine/ENGN_N2_",
@@ -52,6 +54,7 @@ static const char *const eln_raw_names[ENR_COUNT] = {
     "sim/flightmodel/failures/onground_any",
     "sim/flightmodel/position/groundspeed",
     "sim/cockpit2/gauges/indicators/airspeed_kts_pilot",
+    "sim/flightmodel/position/equivalent_airspeed",
     "sim/time/paused",
     "sim/operation/prefs/replay_mode",
     "sim/time/sim_speed_actual",
@@ -98,11 +101,11 @@ static const char *const eln_raw_names[ENR_COUNT] = {
 /* Extra native failure inputs (the panel already owns fail/<pb id>). */
 enum {
     EF_TR1, EF_TR2, EF_TR_ESS, EF_TR_APU, EF_STAT_INV, EF_AC_BUS1, EF_AC_BUS2, EF_AC_BUS3, EF_AC_BUS4,
-    EF_DC_BUS1, EF_DC_BUS2, EF_DC_ESS_BUS, EF_EXT1, EF_EXT2, EF_EXT3, EF_EXT4, EF_GALLEY, EF_COUNT
+    EF_DC_BUS1, EF_DC_BUS2, EF_DC_ESS_BUS, EF_EXT1, EF_EXT2, EF_EXT3, EF_EXT4, EF_GALLEY, EF_AC_ESS_BUS, EF_AC_EMER_BUS, EF_COUNT
 };
 static const char *const eln_fail_names[EF_COUNT] = {
     "tr1", "tr2", "tr_ess", "tr_apu", "stat_inv", "ac_bus1", "ac_bus2", "ac_bus3", "ac_bus4",
-    "dc_bus1", "dc_bus2", "dc_ess_bus", "ext1", "ext2", "ext3", "ext4", "galley"
+    "dc_bus1", "dc_bus2", "dc_ess_bus", "ext1", "ext2", "ext3", "ext4", "galley", "ac_ess_bus", "ac_emer_bus"
 };
 
 static struct {
@@ -114,8 +117,15 @@ static struct {
     A380XElnInputs in;
     unsigned char fail[EF_COUNT];
     float selftest_s;
+    float selftest_saved;             /* the same as last taken from the flyPad */
+    unsigned settings;                /* the flyPad's settings as last read */
     int bat_selector;                 /* 0 ESS, 1 APU, 2 OFF, 3 BAT 1, 4 BAT 2 */
     int written_starter, avionics_logged;
+    int rat_stow_request, rat_out;    /* ground panel: take the RAT in; the RAT was out in the last frame */
+    XPLMDataRef light_failure[5];
+    unsigned char light_dark[5], light_was[5];      /* X-Plane's exterior lights: we switched them off (main power lost) */
+    int fbw_main_seen;                /* FlyByWire's network has had main power since the aircraft was loaded */
+    double fbw_main_lost_s;           /* ... and has lost it in flight this long */
     /* a380x/xp12/ovhd/settings/lamp_supply = 1 (a380x_ovhd_lamps.inc): simplified, non-FBW
      * annunciator supply for the ELEC panel legends too (eln_simple_lamp_power). */
     int lamp_supply_simple;
@@ -126,9 +136,11 @@ static struct {
     XPLMDataRef generic_lights;       /* sim/cockpit2/switches/generic_lights_switch */
     XPLMDataRef rwy_sw, wing_sw, logo_sw;   /* the cockpit feedback switches (0 = bottom), found on first use */
     XPLMDataRef storm_sw, console_sw[2], flood_knob[2], reading_knob[2];   /* cockpit light controls, same */
+    XPLMDataRef pedestal_knob[3];     /* MAIN PNL FLOOD LT, PEDESTAL FLOOD LT, AMBIENT LT, same */
     char preset_text[64];
-    XPLMCommandRef flaps_down, to_config;
-    int to_config_held;
+    XPLMDataRef fuel_pb[A380X_PF_COUNT], gnd_ctl_pb, emer_exit_sw;   /* overhead pushbuttons, same */
+    XPLMCommandRef flaps_down, to_config, fire_test;
+    int to_config_held, fire_test_held, fire_test_done;
     A380XPw980 apu;
 } eln;
 
@@ -268,6 +280,27 @@ static void eln_lamps_to_panel(void)
 }
 
 /* ---------------------------------------------------------------- sim inputs */
+/* FlyByWire's network, where it owns the electrics: 1 it has main power (AC 1-4), 2 lost it in flight, 0 no answer. Its
+ * first seconds after a load, without power yet, are no loss; nor is anything on the ground. Our own failures, which an
+ * A380XWasm built before 2026-12-20 does not learn of, leave the decision to our network. */
+static int eln_fbw_main_ac(double dt)
+{
+    static const char *const bus[4] = {"A32NX_ELEC_AC_1_BUS_IS_POWERED", "A32NX_ELEC_AC_2_BUS_IS_POWERED",
+                                       "A32NX_ELEC_AC_3_BUS_IS_POWERED", "A32NX_ELEC_AC_4_BUS_IS_POWERED"};
+    static const A380XElnFailures healthy;
+    int i, known = 0, on = 0;
+    if (!wasm_owned(A380X_WASM_OWNS_ELECTRICS)) { eln.fbw_main_seen = 0; eln.fbw_main_lost_s = 0.0; return 0; }
+    for (i = 0; i < 4; ++i) {
+        double v = wasm_get_lvar(bus[i], -1.0);
+        known |= v >= 0.0;
+        on |= v > 0.5;
+    }
+    if (on) eln.fbw_main_seen = 1;
+    eln.fbw_main_lost_s = known && !on && eln.fbw_main_seen && !eln_rawi(ENR_ON_GROUND) ? eln.fbw_main_lost_s + dt : 0.0;
+    if (eln.fbw_main_lost_s >= 1.5) return 2;
+    if (!on && eln.fbw_main_lost_s <= 0.0) return 0;
+    return memcmp(&eln.in.fail, &healthy, sizeof(healthy)) ? 0 : 1;
+}
 static void eln_read_inputs(double sim_dt)
 {
     A380XElnInputs *in = &eln.in;
@@ -277,8 +310,12 @@ static void eln_read_inputs(double sim_dt)
     in->paused = eln_rawi(ENR_PAUSED) || eln_rawi(ENR_REPLAY);
     in->on_ground = eln_rawi(ENR_ON_GROUND) != 0;
     in->gear_compressed = in->on_ground;
-    in->sim_ready = eln.since_load > 1.0;
+    in->sim_ready = eln.since_load > 5.0;
+    in->rat_stow = eln.rat_stow_request;
+    eln.rat_stow_request = 0;
+    in->main_ac_other = eln_fbw_main_ac(sim_dt);
     in->ias_kt = eln_rawf(ENR_IAS);
+    in->air_kt = eln_rawf(ENR_EAS);       /* a blocked pitot tube does not stop the turbine */
     /* ADR 1/3 discretes exist only with the ADR running (spec 3.1). */
     in->adr_lsw_valid = adirs.unit[0].adr_valid || adirs.unit[2].adr_valid;
     if (eln.raw[ENR_N2]) XPLMGetDatavf(eln.raw[ENR_N2], n2, 0, 4);
@@ -291,7 +328,7 @@ static void eln_read_inputs(double sim_dt)
         eln_rawf(ENR_APU_N) >= 95.0f)
         a380x_pw980_set_running(&eln.apu);
     a380x_pw980_update(&eln.apu, a380x_pw980_signal(&eln.apu, eln.st.apu_ecb_powered, in->apu_master,
-                                                    a380x_eln_contactor(&eln.st, A380X_ELN_K_10KA_5KA), 0),
+                                                    a380x_eln_contactor(&eln.st, A380X_ELN_K_10KA_5KA), a380x_failed(49500)),
                        in->apu_master, eln.preset.running && eln.preset.expedited, sim_dt);
     in->apu_n = eln.apu.n;
     for (i = 0; i < 3; ++i) in->adiru_on[i] = adirs.unit[i].mode != A380X_ADIRS_OFF;
@@ -313,6 +350,9 @@ static void eln_read_inputs(double sim_dt)
     in->fail.apu_gen[1] = (unsigned char)(elec_io.fault_input[A380X_ELEC_APU_GEN_B] != 0);
     in->fail.elmu = (unsigned char)(elec_io.fault_input[A380X_ELEC_ELMU] != 0);
     in->fail.galley = eln.fail[EF_GALLEY];
+    in->fail.ac_ess = eln.fail[EF_AC_ESS_BUS];
+    in->fail.ac_emer = eln.fail[EF_AC_EMER_BUS];
+    in->fail.rat = (unsigned char)(elec_io.fault_input[A380X_ELEC_RAT_FAULT] != 0);
 }
 
 /* ---------------------------------------------------------------- outputs to consumers */
@@ -432,6 +472,26 @@ static void eln_apply_spawn(int mode, int secure)
 
 /* ---------------------------------------------------------------- flyPad preset host */
 static int eln_eng_running(int i) { return eln_vi(ENR_RUNNING, i) && eln_vf(ENR_N2, i) > 55.0f; }
+/* The overhead pushbuttons of a380x_ovhd_lamps.inc, in the order of A380XPresetFuelPb. */
+static const char *const eln_fuel_pbs[A380X_PF_COUNT] = {
+    "a380x/xp12/ovhd/pb/feed1_stby", "a380x/xp12/ovhd/pb/feed2_stby", "a380x/xp12/ovhd/pb/feed3_stby", "a380x/xp12/ovhd/pb/feed4_stby",
+    "a380x/xp12/ovhd/pb/outer_tk_left", "a380x/xp12/ovhd/pb/mid_tk_left_fwd", "a380x/xp12/ovhd/pb/mid_tk_left_aft",
+    "a380x/xp12/ovhd/pb/inr_tk_left_fwd", "a380x/xp12/ovhd/pb/inr_tk_left_aft", "a380x/xp12/ovhd/pb/inr_tk_right_aft",
+    "a380x/xp12/ovhd/pb/inr_tk_right_fwd", "a380x/xp12/ovhd/pb/mid_tk_right_aft", "a380x/xp12/ovhd/pb/mid_tk_right_fwd",
+    "a380x/xp12/ovhd/pb/outer_tk_right", "a380x/xp12/ovhd/pb/trim_tk_left", "a380x/xp12/ovhd/pb/trim_tk_right"
+};
+static void eln_switch_to(XPLMDataRef *ref, const char *name, int value) { if (eln_switch(ref, name) != value && *ref) XPLMSetDatai(*ref, value); }
+/* Commands a preset step holds down. */
+static void eln_hold(XPLMCommandRef *command, const char *name, int *held, int on)
+{
+    if ((on != 0) == *held) return;
+    if (!*command) *command = XPLMFindCommand(name);
+    if (!*command) return;
+    if (on) XPLMCommandBegin(*command); else XPLMCommandEnd(*command);
+    *held = on != 0;
+}
+static void eln_hold_to_config(int on) { eln_hold(&eln.to_config, "a380x/xp12/ecam/sd/to_config", &eln.to_config_held, on); }
+static void eln_hold_fire_test(int on) { eln_hold(&eln.fire_test, "a380x/xp12/fire/test", &eln.fire_test_held, on); }
 static int eln_preset_get(void *ctx, int item, int index)
 {
     float n1[8] = {0};
@@ -453,11 +513,20 @@ static int eln_preset_get(void *ctx, int item, int index)
     case A380X_PI_ADIRS_ALIGN_NOW: return adirs.unit[0].aligned && adirs.unit[1].aligned && adirs.unit[2].aligned;
     case A380X_PI_CREW_OXY: return eln_rawi(ENR_O2) != 0;
     case A380X_PI_STROBE: return eln_rawi(ENR_STROBE) ? 2 : eln.strobe_auto ? 1 : 0;
-    case A380X_PI_NAV_LOGO: return eln_rawi(ENR_NAV) != 0;
+    case A380X_PI_NAV_LOGO: {   /* both lights; -1 = only one of them */
+        int nav = eln_rawi(ENR_NAV) != 0, logo = eln_switch(&eln.logo_sw, "a380x/xp12/cockpit/logo_lt") >= 1;
+        return !eln.logo_sw || nav == logo ? nav : -1;
+    }
     case A380X_PI_BEACON: return eln_rawi(ENR_BEACON) != 0;
     case A380X_PI_SEATBELTS: return eln_rawi(ENR_SEATBELT) != 0;
     case A380X_PI_NO_SMOKING: return eln_rawi(ENR_NO_SMOKING) ? (eln.no_smoking_auto ? 1 : 2) : 0;
     case A380X_PI_FUEL_PUMP: return eln_vi(ENR_FUEL_PUMP, index) != 0;
+    case A380X_PI_FUEL_PB: return index >= 0 && index < A380X_PF_COUNT && eln_switch(&eln.fuel_pb[index], eln_fuel_pbs[index]) != 0;
+    case A380X_PI_EMER_EXIT: return eln_switch(&eln.emer_exit_sw, "a380x/xp12/cockpit/emer_exit_lt");
+    case A380X_PI_GND_CTL: return eln_switch(&eln.gnd_ctl_pb, "a380x/xp12/ovhd/pb/rcdr_gnd_ctl") != 0 || eln_eng_running(0) || eln_eng_running(1);
+    case A380X_PI_FIRE_TEST:
+        return index == A380X_PFT_RELEASE ? eln.fire_test_held : index == A380X_PFT_DONE ? eln.fire_test_done
+             : eln.fire_test_held || eln.fire_test_done;
     case A380X_PI_COCKPIT_DOOR: return cockpit_door.locked != 0;
     case A380X_PI_ENG_MASTER: return eln_vf(ENR_MIXTURE, index) > 0.5f;
     case A380X_PI_ENG_RUNNING: return eln_eng_running(index);
@@ -514,11 +583,21 @@ static void eln_preset_set(void *ctx, int item, int index, int value)
     case A380X_PI_ADIRS_ALIGN_NOW: if (value) adirs_align_now(); break;
     case A380X_PI_CREW_OXY: eln_seti(ENR_O2, value != 0); break;
     case A380X_PI_STROBE: eln.strobe_auto = value == 1; eln_seti(ENR_STROBE, value == 2); break;
-    case A380X_PI_NAV_LOGO: eln_seti(ENR_NAV, value != 0); break;
+    case A380X_PI_NAV_LOGO:   /* the logo light's switch: AUTO */
+        eln_seti(ENR_NAV, value != 0);
+        if (!value || !eln_switch(&eln.logo_sw, "a380x/xp12/cockpit/logo_lt")) eln_switch_to(&eln.logo_sw, "a380x/xp12/cockpit/logo_lt", value != 0);
+        break;
     case A380X_PI_BEACON: eln_seti(ENR_BEACON, value != 0); break;
     case A380X_PI_SEATBELTS: eln_seti(ENR_SEATBELT, value != 0); break;
     case A380X_PI_NO_SMOKING: eln.no_smoking_auto = value == 1; eln_seti(ENR_NO_SMOKING, value != 0); break;
     case A380X_PI_FUEL_PUMP: eln_set_vi(ENR_FUEL_PUMP, index, value != 0); break;
+    case A380X_PI_FUEL_PB: if (index >= 0 && index < A380X_PF_COUNT) eln_switch_to(&eln.fuel_pb[index], eln_fuel_pbs[index], value != 0); break;
+    case A380X_PI_EMER_EXIT: eln_switch_to(&eln.emer_exit_sw, "a380x/xp12/cockpit/emer_exit_lt", value); break;
+    case A380X_PI_GND_CTL: eln_switch_to(&eln.gnd_ctl_pb, "a380x/xp12/ovhd/pb/rcdr_gnd_ctl", value != 0); break;
+    case A380X_PI_FIRE_TEST:
+        if (index != A380X_PFT_DONE) eln_hold_fire_test(value);
+        if (index != A380X_PFT_PRESS) eln.fire_test_done = index == A380X_PFT_RELEASE;
+        break;
     case A380X_PI_COCKPIT_DOOR: eln_run_command(value ? "a380x/xp12/cockpit_door/lock" : "a380x/xp12/cockpit_door/unlock"); break;
     case A380X_PI_ENG_MASTER:
         if (index < 0 || index > 3) break;
@@ -539,7 +618,7 @@ static void eln_preset_set(void *ctx, int item, int index, int value)
     case A380X_PI_RUDDER_TRIM_ZERO: eln_setf(ENR_RUDDER_TRIM, 0.0f); break;
     case A380X_PI_NOSE_LIGHT: eln.nose = value ? (eln.nose ? eln.nose : 1) : 0; eln_seti(ENR_TAXI, eln.nose != 0); break;
     case A380X_PI_NOSE_TO_LIGHT: eln.nose = value ? 2 : (eln.nose == 2 ? 1 : eln.nose); eln_seti(ENR_TAXI, eln.nose != 0); break;
-    case A380X_PI_RWY_TURNOFF: if (eln_switch(&eln.rwy_sw, "a380x/xp12/cockpit/rwy_turn_off") != (value != 0)) XPLMSetDatai(eln.rwy_sw, value != 0); break;
+    case A380X_PI_RWY_TURNOFF: eln_switch_to(&eln.rwy_sw, "a380x/xp12/cockpit/rwy_turn_off", value != 0); break;
     case A380X_PI_LANDING_LIGHTS: eln_run_command(value ? "sim/lights/landing_lights_on" : "sim/lights/landing_lights_off"); break;
     case A380X_PI_AUTOBRAKE_RTO:
         if ((center_right.rto_arm != 0) != (value != 0)) eln_run_command("a380x/xp12/center_right/rto_toggle");
@@ -551,17 +630,23 @@ static void eln_preset_set(void *ctx, int item, int index, int value)
         if (sel) XPLMSetDatai(sel, value);
         break;
     }
-    case A380X_PI_TO_CONFIG:
-        if (!eln.to_config) eln.to_config = XPLMFindCommand("a380x/xp12/ecam/sd/to_config");
-        if (eln.to_config && (value != 0) != eln.to_config_held) {
-            if (value) XPLMCommandBegin(eln.to_config); else XPLMCommandEnd(eln.to_config);
-            eln.to_config_held = value != 0;
-        }
-        break;
+    case A380X_PI_TO_CONFIG: eln_hold_to_config(value); break;
     default: break;
     }
 }
 static const A380XPresetHost eln_preset_host = {eln_preset_get, eln_preset_set, NULL};
+
+/* The RAT's ground panel (flyPad: Ground > Services): only on the ground, standing still. */
+static int eln_rat_can_stow(void)
+{
+    return eln.st.rat_latched && eln_rawi(ENR_ON_GROUND) && eln_rawf(ENR_GROUNDSPEED) < 1.0f;
+}
+static int eln_rat_stow(void)
+{
+    if (!eln.active || !eln_rat_can_stow()) return 0;
+    eln.rat_stow_request = 1;
+    return 1;
+}
 
 /* flyPad presets: ground only; COLD & DARK and TURNAROUND with the engines stopped (port rule). */
 static int eln_preset_request(int preset)
@@ -575,16 +660,60 @@ static int eln_preset_request(int preset)
         snprintf(eln.preset_text, sizeof(eln.preset_text), "STOP THE ENGINES FIRST");
         return 0;
     }
+    eln_hold_to_config(0);                /* what the preset that still runs holds at this moment */
+    eln_hold_fire_test(0);
+    eln_rat_stow();                       /* whichever state was chosen, its RAT is in */
     a380x_preset_start(&eln.preset, preset, eln.preset_expedited);
     eln.preset_last = preset;
     return eln.preset.running;
 }
 
 /* ---------------------------------------------------------------- per frame */
+static float eln_knob(XPLMDataRef *ref, const char *name)   /* a cockpit light knob, 0..1 (found on first use) */
+{
+    float v;
+    if (!*ref) *ref = XPLMFindDataRef(name);
+    v = *ref ? XPLMGetDataf(*ref) : 0.0f;
+    return isfinite(v) ? fminf(1.0f, fmaxf(0.0f, v)) : 0.0f;
+}
 /* Exterior light switches -> X-Plane lights. NOSE: TAXI lights the taxi light, T.O. also the take-off lights;
  * a taxi light switched elsewhere (key binding) moves the switch to OFF or TAXI. RWY TURN OFF, WING (wing and
  * engine scan lights) and LOGO (0 OFF, 1 AUTO, 2 ON; AUTO: on the ground or with flaps out, FBW
  * A380_COCKPIT.xml) are the cockpit feedback switches. Each drives a generic light (tools/exterior_lights.py). */
+/* X-Plane powers its lights from one bus, on while any DC bus lives. On the batteries and the RAT only the captain's
+ * flood and reading lights and the dome stay (DC ESS); the others are on the main buses (docs/RAT.md). X-Plane's own
+ * exterior lights go dark through its light failures: the cockpit switches stay where the crew left them. */
+static const char *const eln_light_failures[5] = {
+    "sim/operation/failures/rel_lites_nav", "sim/operation/failures/rel_lites_strobe", "sim/operation/failures/rel_lites_beac",
+    "sim/operation/failures/rel_lites_taxi", "sim/operation/failures/rel_lites_land"};
+static void eln_exterior_dark(int dark)
+{
+    int i;
+    for (i = 0; i < 5; ++i) {
+        if (!eln.light_failure[i]) eln.light_failure[i] = XPLMFindDataRef(eln_light_failures[i]);
+        if (!eln.light_failure[i]) continue;
+        if (dark && XPLMGetDatai(eln.light_failure[i]) != 6) {
+            eln.light_was[i] = XPLMGetDatai(eln.light_failure[i]);      /* 1..5: a failure the pilot armed in X-Plane */
+            XPLMSetDatai(eln.light_failure[i], 6);
+            eln.light_dark[i] = 1;
+        }
+        else if (!dark && eln.light_dark[i]) {
+            if (XPLMGetDatai(eln.light_failure[i]) == 6) XPLMSetDatai(eln.light_failure[i], eln.light_was[i]);
+            eln.light_dark[i] = 0;
+        }
+    }
+}
+static void eln_shed_lights(float *on)
+{
+    int i, main_ac = a380x_eln_any_ac_main(&eln.st), main_dc = a380x_eln_powered(&eln.st, A380X_ELN_DC1) || a380x_eln_powered(&eln.st, A380X_ELN_DC2);
+    int emergency = eln.since_load > 5.0 && !main_ac && eln.st.rat_latched;
+    eln_exterior_dark(emergency);
+    if (!emergency) return;
+    for (i = 0; i < A380X_ELN_GENERIC_LIGHTS; ++i) {
+        if (i == A380X_ELN_FLOOD_CAPT_LIGHT || i == A380X_ELN_READING_CAPT_LIGHT || i == A380X_ELN_DOME_LIGHT) continue;
+        if (i < A380X_ELN_FLOOD_CAPT_LIGHT || !main_dc) on[i] = 0.0f;
+    }
+}
 static void eln_ext_lights(void)
 {
     float on[A380X_ELN_GENERIC_LIGHTS];
@@ -599,33 +728,31 @@ static void eln_ext_lights(void)
     on[A380X_ELN_LOGO_LIGHT] = logo == 2 || (logo == 1 && (eln_rawi(ENR_ON_GROUND) || eln_rawf(ENR_FLAP_RATIO) > 0.0f));
     {   /* Cockpit lights (testers: flood and dome lights did nothing, 2026-12-15). The glareshield FLOOD knobs
          * (a380x_lighting.inc), the STORM switch (all floods and the dome at full; the model has no DOME
-         * switch), the READING LT knobs and the CONSOLE & FLOOR LT switches (OFF / DIM / BRT). X-Plane's
-         * electrical system powers the generic lights. */
+         * switch), the READING LT knobs and the CONSOLE & FLOOR LT switches (OFF / DIM / BRT). The pedestal's MAIN
+         * PNL FLOOD LT turns on both main panel floods (the brighter of it and the FLOOD knob counts), PEDESTAL FLOOD
+         * LT and AMBIENT LT their own lamps (testers 2026-12: those knobs did nothing). X-Plane's electrical system
+         * powers the generic lights. */
         static const char *const side_name[2] = {"captain", "first_officer"};
         static const char *const reading_name[2] = {"left", "right"};
         int storm = eln_switch(&eln.storm_sw, "a380x/xp12/cockpit/storm_lt") >= 1, k;
+        float main_flood = eln_knob(&eln.pedestal_knob[0], "a380x/xp12/cockpit/pedestal_glareshield_lt");
+        float pedestal = eln_knob(&eln.pedestal_knob[1], "a380x/xp12/cockpit/pedestal_flood_lt");
         for (k = 0; k < 2; ++k) {
             char name[96];
-            float flood, reading;
             int console;
-            if (!eln.flood_knob[k]) {
-                snprintf(name, sizeof(name), "a380x/xp12/lighting/%s_flood", side_name[k]);
-                eln.flood_knob[k] = XPLMFindDataRef(name);
-            }
-            if (!eln.reading_knob[k]) {
-                snprintf(name, sizeof(name), "a380x/xp12/cockpit/reading_light_%s", reading_name[k]);
-                eln.reading_knob[k] = XPLMFindDataRef(name);
-            }
             snprintf(name, sizeof(name), "a380x/xp12/lighting/%s_console_floor", side_name[k]);
             console = eln_switch(&eln.console_sw[k], name);
-            flood = eln.flood_knob[k] ? XPLMGetDataf(eln.flood_knob[k]) : 0.0f;
-            reading = eln.reading_knob[k] ? XPLMGetDataf(eln.reading_knob[k]) : 0.0f;
-            on[A380X_ELN_FLOOD_CAPT_LIGHT + k] = storm ? 1.0f : fminf(1.0f, fmaxf(0.0f, isfinite(flood) ? flood : 0.0f));
-            on[A380X_ELN_READING_CAPT_LIGHT + k] = fminf(1.0f, fmaxf(0.0f, isfinite(reading) ? reading : 0.0f));
+            snprintf(name, sizeof(name), "a380x/xp12/lighting/%s_flood", side_name[k]);
+            on[A380X_ELN_FLOOD_CAPT_LIGHT + k] = storm ? 1.0f : fmaxf(main_flood, eln_knob(&eln.flood_knob[k], name));
+            snprintf(name, sizeof(name), "a380x/xp12/cockpit/reading_light_%s", reading_name[k]);
+            on[A380X_ELN_READING_CAPT_LIGHT + k] = eln_knob(&eln.reading_knob[k], name);
             on[A380X_ELN_CONSOLE_CAPT_LIGHT + k] = console >= 2 ? 1.0f : console == 1 ? 0.4f : 0.0f;
         }
         on[A380X_ELN_DOME_LIGHT] = storm ? 1.0f : 0.0f;
+        on[A380X_ELN_PEDESTAL_LIGHT] = storm ? 1.0f : pedestal;
+        on[A380X_ELN_AMBIENT_LIGHT] = eln_knob(&eln.pedestal_knob[2], "a380x/xp12/cockpit/pedestal_ambient_lt");
     }
+    eln_shed_lights(on);
     if (eln.generic_lights) XPLMSetDatavf(eln.generic_lights, on, 0, A380X_ELN_GENERIC_LIGHTS);
 }
 /* FlyByWire's electrical network (systems.wasm) powers the buses: its ELEC_<bus>_BUS_IS_POWERED L:vars replace the
@@ -654,11 +781,48 @@ static void eln_powered_from_fbw(A380XElnState *s)
     }
 }
 
+/* Main power lost in flight: the turbine, the batteries and what they feed are our network's (docs/RAT.md). FlyByWire's RAT
+ * never goes in again and turns at full speed down to 80 kt, so its essential buses would live on where ours are dead. */
+static void eln_emergency_buses(A380XElnState *s, uint32_t own)
+{
+    const uint32_t essential = A380X_ELN_BIT(A380X_ELN_AC_ESS) | A380X_ELN_BIT(A380X_ELN_AC_EMER) | A380X_ELN_BIT(A380X_ELN_AC_EHA) |
+                               A380X_ELN_BIT(A380X_ELN_DC_ESS) | A380X_ELN_BIT(A380X_ELN_DC_ESS_INFLT) | A380X_ELN_BIT(A380X_ELN_DC_EHA) |
+                               A380X_ELN_BIT(A380X_ELN_DC1) | A380X_ELN_BIT(A380X_ELN_DC2);
+    s->powered = (s->powered & ~essential) | (own & essential);
+}
+
+/* A bus failed on the flyPad stays dead also when FlyByWire's network, which may not know that failure, powers it. */
+static void eln_failed_buses_off(A380XElnState *s, const A380XElnFailures *f)
+{
+    static const int dc[3] = {A380X_ELN_DC1, A380X_ELN_DC2, A380X_ELN_DC_ESS};
+    int i;
+    for (i = 0; i < 4; ++i) if (f->ac_bus[i]) s->powered &= ~A380X_ELN_BIT(A380X_ELN_AC1 + i);
+    for (i = 0; i < 3; ++i) if (f->dc_bus[i]) s->powered &= ~A380X_ELN_BIT(dc[i]);
+    if (f->ac_ess) s->powered &= ~A380X_ELN_BIT(A380X_ELN_AC_ESS);
+    if (f->ac_emer) s->powered &= ~A380X_ELN_BIT(A380X_ELN_AC_EMER);
+}
+
+/* Settings > Realism > DMC Self Test Time on the flyPad: Instant, Fast or Real. Real is this aircraft's own time (12 s
+ * in FlyByWire's). A self-test that is running keeps the time it started with. */
+static void eln_settings(void)
+{
+    unsigned revision = a380x_efb_settings_revision();
+    const char *text;
+    float seconds;
+    if (revision == eln.settings) return;
+    eln.settings = revision;
+    text = a380x_efb_setting("CONFIG_SELF_TEST_TIME", "");
+    seconds = !strcmp(text, "0") ? 0.0f : !strcmp(text, "5") ? 5.0f :
+              !strcmp(text, "12") ? (float)A380X_ELN_DU_SELFTEST_S : eln.selftest_saved;
+    if (seconds != eln.selftest_saved) eln.selftest_s = eln.selftest_saved = seconds;
+}
+
 static void eln_update(float dt_real, const float *brightness)
 {
     double speed, sim_dt;
     int paused;
     if (!eln.ready || !eln.active || !plugin_enabled) { a380x_power.available = 0; return; }
+    eln_settings();
     elec_io.external_logic = 1;  /* a reload (panel reset) handed the panel back: take it over again */
     eln.since_load += isfinite(dt_real) && dt_real > 0.0f ? dt_real : 0.0f;
     speed = eln_rawf(ENR_SPEED);
@@ -681,20 +845,42 @@ static void eln_update(float dt_real, const float *brightness)
             XPLMDebugString("A380X ELEC: on the ground with the engines stopped after load: cold & dark\n");
         }
     }
-    if (eln.to_config_held && !eln.preset.running) eln_preset_set(NULL, A380X_PI_TO_CONFIG, 0, 0);  /* cancelled */
+    if (!eln.preset.running) { eln_hold_to_config(0); eln_hold_fire_test(0); }   /* cancelled */
     eln_ext_lights();
     /* Ground power cannot stay plugged in once the aircraft rolls or flies (GPUM). */
     if (elec_io.ext_connected && (!eln_rawi(ENR_ON_GROUND) || eln_rawf(ENR_GROUNDSPEED) > 1.0f)) elec_io.ext_connected = 0;
     eln_read_inputs(sim_dt);
     eln_controls_from_panel(&eln.ctl);
     a380x_eln_step(&eln.st, &eln.ctl, &eln.in);
-    if (wasm_owned(A380X_WASM_OWNS_ELECTRICS)) eln_powered_from_fbw(&eln.st);
-    a380x_eln_du_update(&eln.st, brightness, NULL, sim_dt, eln.selftest_s);
+    elec.rat_requested = 0;   /* RAT MAN ON is a press: what it did stays in the model (rat_latched) */
+    if (wasm_owned(A380X_WASM_OWNS_ELECTRICS)) {
+        static const A380XElnFailures healthy;
+        const uint32_t own = eln.st.powered;
+        eln_powered_from_fbw(&eln.st);
+        if (eln.in.main_ac_other == 2) eln_emergency_buses(&eln.st, own);
+        eln_failed_buses_off(&eln.st, &eln.in.fail);
+        /* An A380XWasm built before 2026-12-20 does not learn of our failures: what this network lost with them is lost. */
+        if (memcmp(&eln.in.fail, &healthy, sizeof(healthy))) eln.st.powered &= own;
+    }
+    {
+        unsigned char du_failed[A380X_ELN_DU_COUNT];
+        int du;
+        for (du = 0; du < A380X_ELN_DU_COUNT; ++du) du_failed[du] = (unsigned char)a380x_failed(31500 + du);
+        a380x_eln_du_update(&eln.st, brightness, du_failed, sim_dt, eln.selftest_s);
+    }
+    a380x_eln_rat_show(&eln.st, eln.in.air_kt, paused ? 0.0 : dt_real);
+    if (a380x_eln_rat_out(&eln.st) != eln.rat_out) {
+        eln.rat_out = !eln.rat_out;
+        XPLMDebugString(!eln.rat_out ? "A380X ELEC: RAT stowed, doors closed\n" : eln.in.on_ground ? "A380X ELEC: RAT MAN ON on the ground: RAT extends\n" :
+                        a380x_eln_any_ac_main(&eln.st) ? "A380X ELEC: RAT extends in flight (MAN ON, or all engines out)\n" :
+                        "A380X ELEC: main electrical power lost in flight: RAT extends\n");
+    }
     eln_publish();
     eln_lamps_to_panel();
     eln_slave_stock();
     eln_apu();
     if (eln.preset.running) {
+        eln.preset.expedited = eln.preset_expedited;   /* the switch counts for the preset that runs, as FlyByWire's */
         a380x_preset_update(&eln.preset, &eln_preset_host, sim_dt);
         snprintf(eln.preset_text, sizeof(eln.preset_text), "%s", eln.preset.current ? eln.preset.current : "");
         if (!eln.preset.running && eln.preset.done) snprintf(eln.preset_text, sizeof(eln.preset_text), "%s DONE", a380x_preset_names[eln.preset.preset]);
@@ -776,7 +962,7 @@ static int eln_intercept_handler(XPLMCommandRef command, XPLMCommandPhase phase,
 enum {
     EK_BUS_POWERED, EK_BUS_VOLTS, EK_CONTACTOR, EK_GEN_POT, EK_GEN_FREQ, EK_GEN_LOAD, EK_GEN_LINE,
     EK_DRIVE_CONN, EK_APU_GEN_POT, EK_APU_GEN_FREQ, EK_APU_GEN_LOAD, EK_EXT_POT, EK_EXT_FREQ,
-    EK_EMER_POT, EK_EMER_LOAD, EK_RAT_STOW, EK_SI_POT, EK_SI_FREQ, EK_BAT_POT, EK_BAT_CUR, EK_BAT_AH,
+    EK_EMER_POT, EK_EMER_LOAD, EK_RAT_STOW, EK_RAT_ROTOR, EK_RAT_PITCH, EK_RAT_BLUR, EK_RAT_RPM, EK_RAT_STATE, EK_RAT_CAN_STOW, EK_SI_POT, EK_SI_FREQ, EK_BAT_POT, EK_BAT_CUR, EK_BAT_AH,
     EK_BAT_SELECTOR, EK_BAT_DISPLAY, EK_TR_POT, EK_TR_CUR, EK_EMER_ACTIVE, EK_TEFO, EK_EMER_CONFIG,
     EK_GALLEY_SHED, EK_DU_STATE, EK_ISIS_POWERED, EK_SPAWN, EK_DEFAULT_SPAWN, EK_SELFTEST, EK_ACTIVE,
     EK_AC_MAIN, EK_FAIL, EK_PRESET_ACTIVE, EK_PRESET_STEP, EK_PRESET_TOTAL, EK_PRESET_TEXT,
@@ -808,6 +994,12 @@ static double eln_scalar(const ElnRef *r, int i)
     case EK_EMER_POT: return s->emer_gen_v;
     case EK_EMER_LOAD: return s->emer_gen_load_pct;
     case EK_RAT_STOW: return s->rat_stow;
+    case EK_RAT_ROTOR: return s->rat_rotor_deg;
+    case EK_RAT_PITCH: return s->rat_pitch_deg;
+    case EK_RAT_BLUR: return s->rat_blur;
+    case EK_RAT_RPM: return s->rat_rpm;
+    case EK_RAT_STATE: return s->rat_stowing ? 3 : s->rat_latched ? (s->rat_stow >= 1.0 ? 2 : 1) : 0;
+    case EK_RAT_CAN_STOW: return eln_rat_can_stow();
     case EK_SI_POT: return s->stat_inv_v;
     case EK_SI_FREQ: return s->stat_inv_hz;
     case EK_BAT_POT: return s->bat_v[i];
@@ -940,6 +1132,12 @@ static void eln_build_refs(void)
     eln_add("emer_gen/potential", EK_EMER_POT, 0, 1, ET_FLOAT, 0);
     eln_add("emer_gen/load_pct", EK_EMER_LOAD, 0, 1, ET_FLOAT, 0);
     eln_add("rat/stow_ratio", EK_RAT_STOW, 0, 1, ET_FLOAT, 0);
+    eln_add("rat/rotor_deg", EK_RAT_ROTOR, 0, 1, ET_FLOAT, 0);
+    eln_add("rat/pitch_deg", EK_RAT_PITCH, 0, 1, ET_FLOAT, 0);
+    eln_add("rat/blur_ratio", EK_RAT_BLUR, 0, 1, ET_FLOAT, 0);
+    eln_add("rat/rpm", EK_RAT_RPM, 0, 1, ET_FLOAT, 0);
+    eln_add("rat/state", EK_RAT_STATE, 0, 1, ET_INT, 0);              /* 0 stowed, 1 coming out, 2 out, 3 being stowed */
+    eln_add("rat/can_stow", EK_RAT_CAN_STOW, 0, 1, ET_INT, 0);
     eln_add("stat_inv/potential", EK_SI_POT, 0, 1, ET_FLOAT, 0);
     eln_add("stat_inv/freq", EK_SI_FREQ, 0, 1, ET_FLOAT, 0);
     eln_add("bat/potential", EK_BAT_POT, 0, 4, ET_FLOATV, 0);
@@ -985,7 +1183,7 @@ static void eln_build_refs(void)
 }
 
 /* ---------------------------------------------------------------- own commands */
-enum { EC_PRESET, EC_PRESET_CANCEL, EC_EXPEDITE, EC_APU_START, EC_BAT_SEL_LEFT, EC_BAT_SEL_RIGHT, EC_NOSE_UP, EC_NOSE_DOWN };
+enum { EC_PRESET, EC_PRESET_CANCEL, EC_EXPEDITE, EC_APU_START, EC_BAT_SEL_LEFT, EC_BAT_SEL_RIGHT, EC_NOSE_UP, EC_NOSE_DOWN, EC_RAT_STOW };
 typedef struct { char name[96]; int action, value; XPLMCommandRef handle; } ElnCommand;
 static ElnCommand eln_commands[16];
 static int eln_command_count;
@@ -1012,6 +1210,7 @@ static int eln_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     case EC_BAT_SEL_RIGHT: if (eln.bat_selector < 4) ++eln.bat_selector; break;
     case EC_NOSE_UP: if (eln.nose < 2) ++eln.nose; break;
     case EC_NOSE_DOWN: if (eln.nose > 0) --eln.nose; break;
+    case EC_RAT_STOW: eln_rat_stow(); break;
     default: break;
     }
     return 1;
@@ -1042,7 +1241,7 @@ static int eln_init(void)
 {
     int i;
     memset(&eln, 0, sizeof(eln));
-    eln.selftest_s = (float)A380X_ELN_DU_SELFTEST_S;
+    eln.selftest_s = eln.selftest_saved = (float)A380X_ELN_DU_SELFTEST_S;
     eln.bat_selector = 2;
     if (!elec_io.ready) return 0;
     for (i = 0; i < ENR_COUNT; ++i) {
@@ -1095,6 +1294,7 @@ static int eln_init(void)
     eln_add_command("lights/nose_up", EC_NOSE_UP, 0);
     eln_add_command("lights/nose_down", EC_NOSE_DOWN, 0);
     eln_add_command("apu/start", EC_APU_START, 0);
+    eln_add_command("rat_stow", EC_RAT_STOW, 0);
     for (i = 0; i < eln_command_count; ++i) {
         ElnCommand *c = &eln_commands[i];
         c->handle = XPLMCreateCommand(c->name, c->name);
@@ -1120,10 +1320,25 @@ static void eln_plane_loaded(void)
     if (!eln.ready || !eln.active) return;
     elec_io.external_logic = 1;
     eln.since_load = 0.0;
+    eln_exterior_dark(0);
+    eln.fire_test_done = 0;
+    eln.fbw_main_seen = eln.rat_stow_request = eln.rat_out = 0;
+    eln.fbw_main_lost_s = 0.0;
     eln_apply_spawn(eln_detect_spawn(), 1);
     eln.spawn_checks = 90;
+}
+/* XPLM_MSG_AIRPORT_LOADED: the same aircraft stands at another airport. The crew's switches stay, the RAT is in its bay. */
+static void eln_new_flight(void)
+{
+    if (!eln.ready || !eln.active) return;
+    a380x_eln_rat_reset(&eln.st);
+    eln.rat_out = eln.rat_stow_request = eln.fbw_main_seen = 0;
+    eln.fbw_main_lost_s = 0.0;
 }
 static void eln_disable(void)
 {
     a380x_preset_cancel(&eln.preset);
+    if (!eln.ready) return;
+    eln_exterior_dark(0);
+    eln_hold_to_config(0); eln_hold_fire_test(0);
 }

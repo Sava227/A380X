@@ -69,6 +69,13 @@ static void efis_nd_begin_scan(void)
     nd_data.nav_scanning=nd_source.cursor!=XPLM_NAV_NOT_FOUND;
 }
 
+/* For the pressure unit of the EFIS panels (a380x_efis.inc) */
+static int efis_nd_nearest_airport(float range_nm, char icao[5])
+{
+    return nd_source.initialized && nd_data.position_valid ? efis_nd_nearest_icao(&nd_data,range_nm,icao) : -1;
+}
+static void efis_nd_rescan(void) { nd_source.initialized=0; }   /* a new flight: the aircraft may be elsewhere */
+
 static void efis_nd_read_route(void)
 {
     int i,count=XPLMCountFMSEntries();

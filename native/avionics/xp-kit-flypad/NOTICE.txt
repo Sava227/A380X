@@ -1,0 +1,21 @@
+A380X flyPad for X-Plane 12 (efb.html)
+
+This page is the flyPad of FlyByWire's A380X (flyPadOS 3), changed to run in X-Plane.
+
+  Copyright (c) 2020-2026 FlyByWire Simulations and its contributors
+  https://flybywiresim.com - https://github.com/flybywiresim/aircraft
+  Built from revision 2baa2b35eadaf4c78e172ce41bbe6b40b4aeafb2
+
+Changes for X-Plane, 2026: the simulator's variables, saved settings and services come from the A380X-XP12 plugin; texts
+and pages that belong to the other simulator are changed; pages for this aircraft's own functions are added. This is not
+an official FlyByWire product, and FlyByWire gives no support for it.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is
+distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The licence is in the file LICENSE beside this one.
+
+Source code: https://github.com/Sava227/A380X, folder native/avionics/xp-kit-flypad (our changes, build script and how to
+build it), and FlyByWire's repository at the revision above.
+
+Libraries inside the page: flypad-licenses.txt. Fonts: Fonts/efb/OFL.txt.

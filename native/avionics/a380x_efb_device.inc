@@ -31,11 +31,11 @@ static int efb_web_live(int tablet)
 
 #if defined(XPLM410)
 /* ---- Touch events --------------------------------------------------------------------------------- */
-static void efb_touch_event(EfbTablet *t, int type, int x, int y)
+static void efb_touch_event(EfbTablet *t, int type, int x, int y, int n)
 {
     unsigned seq = ++t->touch_serial;
     if (seq == 0) seq = t->touch_serial = 1;
-    t->events[(seq - 1) % EFB_TOUCH_EVENTS] = (EfbTouchEvent){seq, type, x, y};
+    t->events[(seq - 1) % EFB_TOUCH_EVENTS] = (EfbTouchEvent){seq, type, x, y, n};
     ++efb_touch_count;
     efb_changed();
 }
@@ -80,7 +80,7 @@ static int efb_tablet_touch(int index, int x, int y, int phase)
     }
     if (efb_web_live(index)) {
         /* Page coordinates: origin top-left, CSS pixels of the 1440x1000 page. */
-        efb_touch_event(t, phase == 1 ? 1 : phase == 2 ? 2 : 0, x, EFB_DEVICE_H - 1 - y);
+        efb_touch_event(t, phase == 1 ? 1 : phase == 2 ? 2 : 0, x, EFB_DEVICE_H - 1 - y, 0);
         t->pressed = phase != 2;
         return 1;
     }
@@ -98,11 +98,13 @@ typedef XPLMAvionicsID (*EfbAvCreate)(XPLMCreateAvionics_t *);
 typedef void (*EfbAvHandle)(XPLMAvionicsID);
 typedef int (*EfbAvQuery)(XPLMAvionicsID);
 typedef void (*EfbAvSetInt)(XPLMAvionicsID, int);
+typedef int (*EfbAvCursor)(XPLMAvionicsID, int *, int *);
 static struct {
     EfbAvCreate create;
     EfbAvHandle destroy, needs_drawing;
     EfbAvQuery is_bound, is_popup_visible;
     EfbAvSetInt set_popup_visible;
+    EfbAvCursor cursor_over;   /* optional */
     int loaded;
 } efb_av;
 
@@ -121,6 +123,7 @@ static int efb_av_load(void)
     EFB_AV(is_popup_visible, EfbAvQuery, "XPLMIsAvionicsPopupVisible");
     EFB_AV(set_popup_visible, EfbAvSetInt, "XPLMSetAvionicsPopupVisible");
 #undef EFB_AV
+    efb_av.cursor_over = (EfbAvCursor)XPLMFindSymbol("XPLMIsCursorOverAvionics");
     efb_av.loaded = 1;
     return 1;
 }
@@ -163,10 +166,78 @@ static int efb_device_right(int x, int y, XPLMMouseStatus status, void *refcon)
     return 0;   /* keep right-drag camera look */
 }
 
+/* ---- The mouse over the tablet: highlights, tooltips, wheel and keyboard, as in FlyByWire's simulator ------ */
+static void efb_hover_at(EfbTablet *t, int x, int y)
+{
+    if (x < 0 || y < 0 || x >= EFB_DEVICE_W || y >= EFB_DEVICE_H) return;
+    t->hover_seen = 1;
+    t->hover_now[0] = 1;
+    t->hover_now[1] = x;
+    t->hover_now[2] = EFB_DEVICE_H - 1 - y;
+}
 static XPLMCursorStatus efb_device_cursor(int x, int y, void *refcon)
 {
-    (void)x; (void)y; (void)refcon;
+    efb_hover_at(refcon, x, y);
     return xplm_CursorDefault;   /* the OBJ's ATTR_manip_device "button" (pointing finger) */
+}
+static int efb_device_scroll(int x, int y, int wheel, int clicks, void *refcon)
+{
+    EfbTablet *t = refcon;
+    if (wheel || !clicks || efb_tablet_blank() || !efb_web_live((int)(t - tablets))) return 0;
+    efb_hover_at(t, x, y);
+    efb_touch_event(t, 5, t->hover_now[1], t->hover_now[2], clicks);
+    return 1;
+}
+/* 20 times a second: where the mouse is, from the cursor callback or by asking X-Plane (as the ND does); the page hears
+ * of every change. */
+static void efb_hover_update(EfbTablet *t, float dt)
+{
+    int x, y;
+    if ((t->hover_clock += dt) < 0.05f) return;
+    t->hover_clock = 0.0f;
+    if (!t->hover_seen) {
+        t->hover_now[0] = 0;
+        if (efb_av.cursor_over && efb_av.cursor_over(t->device, &x, &y)) efb_hover_at(t, x, y);
+    }
+    t->hover_seen = 0;
+    if (!memcmp(t->hover, t->hover_now, sizeof(t->hover)) || (!t->hover[0] && !t->hover_now[0])) return;
+    memcpy(t->hover, t->hover_now, sizeof(t->hover));
+    if (efb_web_live((int)(t - tablets))) efb_changed();
+}
+/* Keys typed while a text field of the page is active and the mouse is over that tablet go to the page; all other
+ * keys stay X-Plane's. A key's release is taken only when its press was. */
+static int efb_sniffer_registered;
+static unsigned char efb_key_taken[256];
+static int efb_key_code(char ch, char vkey)
+{
+    switch ((unsigned char)vkey) {
+    case XPLM_VK_BACK: return 8;
+    case XPLM_VK_RETURN: case XPLM_VK_ENTER: case XPLM_VK_NUMPAD_ENT: return 13;
+    case XPLM_VK_ESCAPE: return 27;
+    case XPLM_VK_DELETE: return 127;
+    case XPLM_VK_LEFT: return 1;
+    case XPLM_VK_RIGHT: return 2;
+    case XPLM_VK_HOME: return 3;
+    case XPLM_VK_END: return 4;
+    default: return ch >= 32 && ch < 127 ? ch : 0;
+    }
+}
+static int efb_key_sniffer(char ch, XPLMKeyFlags flags, char vkey, void *refcon)
+{
+    unsigned char *taken = &efb_key_taken[(unsigned char)vkey];
+    int i, code;
+    (void)refcon;
+    if (flags & xplm_UpFlag) {
+        if (!*taken) return 1;
+        *taken = 0;
+        return 0;
+    }
+    if (flags & (xplm_ControlFlag | xplm_OptionAltFlag)) return 1;
+    for (i = 0; i < 2; ++i) if (tablets[i].typing && tablets[i].hover_now[0] && !efb_tablet_blank() && efb_web_live(i)) break;
+    if (i == 2 || !(code = efb_key_code(ch, vkey))) return 1;
+    *taken = 1;
+    efb_touch_event(&tablets[i], 6, 0, 0, code);
+    return 0;
 }
 
 static float efb_device_brightness(float rheo, float ambient, float bus, void *refcon)
@@ -195,6 +266,7 @@ static void efb_devices_create(void)
         p.screenTouchCallback = efb_device_touch;
         p.screenRightTouchCallback = efb_device_right;
         p.screenCursorCallback = efb_device_cursor;
+        p.screenScrollCallback = efb_device_scroll;
         p.brightnessCallback = efb_device_brightness;
         p.deviceID = (char *)efb_device_ids[i];
         p.deviceName = (char *)efb_device_names[i];
@@ -202,11 +274,14 @@ static void efb_devices_create(void)
         tablets[i].device = efb_av.create(&p);
         if (tablets[i].device == NULL) XPLMDebugString("A380X EFB: cockpit device creation failed; panel-atlas renderer stays active.\n");
     }
+    memset(efb_key_taken, 0, sizeof(efb_key_taken));
+    if (!efb_sniffer_registered) efb_sniffer_registered = XPLMRegisterKeySniffer(efb_key_sniffer, 0, NULL);
 }
 
 static void efb_devices_destroy(void)
 {
     int i;
+    if (efb_sniffer_registered) { XPLMUnregisterKeySniffer(efb_key_sniffer, 0, NULL); efb_sniffer_registered = 0; }
     for (i = 0; i < 2; ++i) {
         if (tablets[i].device && efb_av.loaded) efb_av.destroy(tablets[i].device);
         tablets[i].device = NULL;
@@ -233,7 +308,9 @@ static void efb_devices_update(float dt)
         EfbTablet *t = &tablets[i];
         int live = efb_web_live(i), blank = efb_tablet_blank();
         t->bound = t->device && efb_av.loaded && efb_av.is_bound(t->device);
+        if (!live) t->typing = t->screen_on = t->checklists = 0;
         if (!t->device || !efb_av.loaded) { t->web_live = live; continue; }
+        efb_hover_update(t, dt);
         /* Redraw on a renderer or power transition, and keep the native fallback animated at 4 Hz. */
         efb_fallback_clock[i] += dt;
         if (live != t->web_live || blank != t->blank_drawn || (!live && !blank && efb_fallback_clock[i] >= 0.25f)) {
@@ -264,16 +341,16 @@ int a380x_efb_atlas_needed(void) { return !efb_devices_bound(); }
 /* ---- Datarefs ------------------------------------------------------------------------------------ */
 enum {
     EFBR_SLIDES_COUNT, EFBR_DOORS_OPEN, EFBR_DEVICES, EFBR_BOUND0, EFBR_BOUND1, EFBR_LIVE0, EFBR_LIVE1,
-    EFBR_PROCESSED, EFBR_REJECTED, EFBR_TOUCHES, EFBR_EMER_OPS, EFBR_COUNT
+    EFBR_PROCESSED, EFBR_REJECTED, EFBR_TOUCHES, EFBR_EMER_OPS, EFBR_NW_STRG_DISC, EFBR_COUNT
 };
 static const char *const efb_dataref_names[EFBR_COUNT] = {
     "a380x/xp12/efb/slides_armed_count", "a380x/xp12/efb/doors_open_count", "a380x/xp12/efb/devices_active",
     "a380x/xp12/efb/captain/device_bound", "a380x/xp12/efb/first_officer/device_bound",
     "a380x/xp12/efb/captain/web_live", "a380x/xp12/efb/first_officer/web_live",
     "a380x/xp12/efb/actions_processed", "a380x/xp12/efb/actions_rejected", "a380x/xp12/efb/touch_events",
-    "a380x/xp12/efb/emergency_ops"
+    "a380x/xp12/efb/emergency_ops", "a380x/xp12/pushback/nw_strg_disc"
 };
-static XPLMDataRef efb_datarefs[EFBR_COUNT], efb_slides_ref;
+static XPLMDataRef efb_datarefs[EFBR_COUNT], efb_slides_ref, efb_tug_steer_ref, efb_ground_refs[2];
 
 static int efb_read_int(void *refcon)
 {
@@ -290,9 +367,12 @@ static int efb_read_int(void *refcon)
     case EFBR_REJECTED: return (int)efb_actions_rejected;
     case EFBR_TOUCHES: return (int)efb_touch_count;
     case EFBR_EMER_OPS: return emergency_ops;
+    case EFBR_NW_STRG_DISC: return fp_push.stage >= 2;   /* the tug's pin is in: N/W STRG DISC */
     default: return 0;
     }
 }
+/* Nose wheels turned by the tug, degrees, + right */
+static float efb_read_tug_steer(void *refcon) { (void)refcon; return fp_push.stage == 2 ? (float)fp_push.move.steer_deg : 0.0f; }
 
 static int efb_read_slides(void *refcon, int *values, int offset, int count)
 {
@@ -305,12 +385,32 @@ static int efb_read_slides(void *refcon, int *values, int offset, int count)
     return count;
 }
 
+/* How far each ground service has come and gone (native/ground/a380x_ground_model.h): A380XGround draws it */
+static int efb_read_ground(void *refcon, float *values, int offset, int count)
+{
+    const double *from = refcon ? fp_services.out : fp_services.in;
+    int i;
+    if (values == NULL) return GS_SERVICES;
+    if (offset < 0 || offset >= GS_SERVICES || count <= 0) return 0;
+    if (count > GS_SERVICES - offset) count = GS_SERVICES - offset;
+    for (i = 0; i < count; ++i) values[i] = (float)from[offset + i];
+    return count;
+}
+
 static int efb_datarefs_register(void)
 {
     int i;
+    for (i = 0; i < 2; ++i) {
+        efb_ground_refs[i] = XPLMRegisterDataAccessor(i ? "a380x/xp12/ground/out" : "a380x/xp12/ground/in", xplmType_FloatArray, 0,
+            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, efb_read_ground, NULL, NULL, NULL, (void *)(intptr_t)i, NULL);
+        if (efb_ground_refs[i] == NULL) return 0;
+    }
     efb_slides_ref = XPLMRegisterDataAccessor("a380x/xp12/efb/slide_armed", xplmType_IntArray, 0,
         NULL, NULL, NULL, NULL, NULL, NULL, efb_read_slides, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     if (efb_slides_ref == NULL) return 0;
+    efb_tug_steer_ref = XPLMRegisterDataAccessor("a380x/xp12/pushback/steer_deg", xplmType_Float, 0, NULL, NULL,
+        efb_read_tug_steer, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    if (efb_tug_steer_ref == NULL) return 0;
     for (i = 0; i < EFBR_COUNT; ++i) {
         efb_datarefs[i] = XPLMRegisterDataAccessor(efb_dataref_names[i], xplmType_Int, 0, efb_read_int, NULL,
             NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, (void *)(intptr_t)i, NULL);
@@ -323,7 +423,9 @@ static void efb_datarefs_unregister(void)
 {
     int i;
     if (efb_slides_ref) XPLMUnregisterDataAccessor(efb_slides_ref);
-    efb_slides_ref = NULL;
+    if (efb_tug_steer_ref) XPLMUnregisterDataAccessor(efb_tug_steer_ref);
+    for (i = 0; i < 2; ++i) { if (efb_ground_refs[i]) XPLMUnregisterDataAccessor(efb_ground_refs[i]); efb_ground_refs[i] = NULL; }
+    efb_slides_ref = efb_tug_steer_ref = NULL;
     for (i = 0; i < EFBR_COUNT; ++i) {
         if (efb_datarefs[i]) XPLMUnregisterDataAccessor(efb_datarefs[i]);
         efb_datarefs[i] = NULL;

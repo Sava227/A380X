@@ -582,6 +582,16 @@ static int min_fuel_below(const A380XFms *f)
     return has(m) && has(a) && has(fi) && m < a + fi;
 }
 static int res_min_fuel(void *ctx) { return !min_fuel_below((const A380XFms *)ctx); }
+
+/* In flight: the gross weight and the entered ZFW plus the fuel on board are more than 7 t apart. */
+static int weight_disagree(const A380XFms *f)
+{
+    const double zfw = ACT(f)->zfw;
+    return !f->in.on_ground && f->phase > A380X_FMS_PHASE_TAKEOFF && f->phase < A380X_FMS_PHASE_DONE &&
+           f->in.fqms_gw_valid && f->in.fqms_fob_valid && has(zfw) &&
+           fabs(f->in.fqms_gw_kg - (zfw + f->in.fqms_fob_kg)) > 7000.0;
+}
+static int res_weight(void *ctx) { return !weight_disagree((const A380XFms *)ctx); }
 static int res_dest_efob(void *ctx) { return !((const A380XFms *)ctx)->prev_dest_efob_msg; }
 static int res_spd_lim(void *ctx) { return !((const A380XFms *)ctx)->speed_limit_exceeded; }
 static int res_check_spd_mode(void *ctx)
@@ -727,6 +737,7 @@ static void on_phase_changed(A380XFms *f, int prev, int next)
         mfd_msg_clear_latest(&f->msgs);
         a380x_fms_clear_destination_prediction(f);
         f->cold_and_dark = 1;
+        f->zfw_init_displayed = f->init_msg_settable = 0;   /* INITIALIZE ZFW / ZFWCG: once per flight */
         nav_request(f, A380X_FMS_NAV_DATA_STATUS); /* [PORT] both MFDs */
         f->is_reset = 1;
         break;
@@ -795,6 +806,10 @@ static void step_climb_descent(A380XFms *f)
     double target = f->in.fcu_selected_alt_ft / 100.0;
     if ((clb && target > nz(d->crz_fl)) || (crz && target != d->crz_fl)) {
         char tok[16];
+        /* deleteOutdatedCruiseSteps */
+        if (has(d->crz_fl) && f->fpln.delete_passed_cruise_steps &&
+            f->fpln.delete_passed_cruise_steps(f->fpln.plans, d->crz_fl * 100.0, f->in.fcu_selected_alt_ft) > 0)
+            mfd_msg_remove_id(&f->msgs, MFD_MSG_STEP_AHEAD);
         snprintf(tok, sizeof tok, "%.0f", f->in.fcu_selected_alt_ft);
         msg_add(f, MFD_MSG_NEW_CRZ_ALT, tok, NULL);
         d->crz_fl = target;
@@ -1348,9 +1363,10 @@ static void thr_red_acc_reconcile(A380XFms *f)
     }
 }
 
+/* [PORT] FBW looks at engines 2 and 3 only; its guide says "before starting an engine". */
 static void check_zfw_params(A380XFms *f)
 {
-    if (f->in.engine_starting[1] || f->in.engine_starting[2]) {
+    if (f->in.engine_starting[0] || f->in.engine_starting[1] || f->in.engine_starting[2] || f->in.engine_starting[3]) {
         if (f->zfw_init_displayed < 1 && f->phase < A380X_FMS_PHASE_TAKEOFF) f->init_msg_settable = 1;
     }
     const A380XFmsPerf *d = ACT(f);
@@ -1407,6 +1423,13 @@ static void check_min_fuel(A380XFms *f)
     int below = min_fuel_below(f);
     if (below && !f->prev_min_fuel_below) msg_add(f, MFD_MSG_CHECK_MIN_FUEL_AT_DEST, NULL, res_min_fuel);
     f->prev_min_fuel_below = below;
+}
+
+static void check_weight(A380XFms *f)
+{
+    int disagree = weight_disagree(f);
+    if (disagree && !f->prev_weight_disagree) msg_add(f, MFD_MSG_CHECK_WEIGHT, NULL, res_weight);
+    f->prev_weight_disagree = disagree;
 }
 
 /* checkCruiseLevelChangeDueToFcu (spec 07 §6.4).  [PORT] the 3 s confirmation is evaluated while
@@ -1597,6 +1620,7 @@ static void heavy_cycle(A380XFms *f, double dt)
     check_crz_level_fcu(f, dt); /* t */
     update_managed_speed(f);    /* u */
     check_zfw_params(f);
+    check_weight(f);
     check_min_fuel(f);
     check_dest_data_cruise(f, dt);
     check_nav_primary(f);
@@ -1647,6 +1671,7 @@ void a380x_fms_init(A380XFms *f, const A380XFmsConfig *cfg, const A380XFmsNavHoo
     f->out.to_ths_for_pct = NAN;
     f->out.dest_qnh_hpa = f->out.gross_weight_kg = f->out.zfw_kg = f->out.zfw_cg_pct = NAN;
     f->out.remaining_flight_time_s = NAN;
+    f->out.dest_efob_kg = f->out.dist_to_dest_nm = f->out.tod_dist_nm = f->out.dtg_active_nm = NAN;
     f->out.goaround_init_speed_kt = NAN;
     f->out.climb_pred_ref_ft = NAN;
     f->out.cruise_altitude_ft = -1.0;
@@ -1664,7 +1689,8 @@ void a380x_fms_reset(A380XFms *f)
     mfd_msg_reset(&f->msgs); /* [PORT] spec 02 §10.2: reset empties the queue */
     a380x_fms_clear_destination_prediction(f);
     f->speed_limit_exceeded = f->vspeed_disagree = 0;
-    f->prev_dest_efob_msg = f->prev_min_fuel_below = 0;
+    f->prev_dest_efob_msg = f->prev_min_fuel_below = f->prev_weight_disagree = 0;
+    f->zfw_init_displayed = f->init_msg_settable = 0;
     f->fcu_crz_armed = 0;
     f->prev_active_zfw = NAN;
     nav_request(f, A380X_FMS_NAV_DATA_STATUS);
@@ -2600,7 +2626,7 @@ void a380x_fms_field_fmt(const A380XFms *f, int plan, A380XFmsField fld, MfdFmt 
         fmt_set(o, MFD_FMT_SPEED_KT, 90, 340);
         break;
     case A380X_FMS_F_FLEX_TEMP: fmt_set(o, MFD_FMT_TEMPERATURE, 0, 99); break;
-    case A380X_FMS_F_THS_FOR: fmt_set(o, MFD_FMT_PERCENT, 0, 99.9); break;
+    case A380X_FMS_F_THS_FOR: fmt_set(o, MFD_FMT_PERCENT, 28, 44); break; /* A380 CG envelope, %MAC (FBW: 0..99.9) */
     case A380X_FMS_F_THR_RED:
     case A380X_FMS_F_ACC:
     case A380X_FMS_F_EO_ACC:
@@ -2656,6 +2682,7 @@ static int range_err(MfdFmsError *e, double lo, double hi, const char *unit)
 static int check_static_range(const A380XFms *f, int plan, A380XFmsField fld, double v, MfdFmsError *err)
 {
     MfdFmt fmt;
+    if (fld == A380X_FMS_F_THS_FOR && v == 0) return 1;   /* FBW ignores 0 without a message (do_entry) */
     a380x_fms_field_fmt(f, plan, fld, &fmt);
     switch (fmt.kind) {
     case MFD_FMT_COUNT:

@@ -38,7 +38,7 @@ static const char *adirs_raw_names[AR_COUNT]={
     "sim/flightmodel/position/theta", "sim/flightmodel/position/phi",
     "sim/flightmodel/position/psi", "sim/flightmodel/position/magnetic_variation",
     "sim/flightmodel/position/local_vy", "sim/flightmodel/misc/machno",
-    "sim/flightmodel/position/vpath", "sim/aircraft/view/acf_Vne", "sim/aircraft/view/acf_Mmo"
+    "sim/flightmodel/position/vpath", "sim/aircraft/view/acf_Vno", "sim/aircraft/view/acf_Mmo"
 };
 static XPLMDataRef adirs_raw[AR_COUNT];
 static double adirs_wrap(double value)
@@ -120,8 +120,9 @@ static void adirs_route(void)
         double vmo=XPLMGetDataf(adirs_raw[AR_VMO]), mmo=XPLMGetDataf(adirs_raw[AR_MMO]);
         s->knob=u->knob_ratio*2; s->ir_press=u->ir_press_ratio; s->adr_press=u->adr_press_ratio;
         s->heading=u->heading_deg;
-        s->overspeed=u->adr_valid && ((isfinite(vmo) && vmo>0 && s->ias>vmo) ||
-            (isfinite(mmo) && mmo>0 && s->mach>mmo));
+        /* FwsCore.ts 3959-3967: VMO + 8 / MMO + 0.006, so that flying at VMO is none */
+        s->overspeed=u->adr_valid && ((isfinite(vmo) && vmo>0 && s->ias>vmo+8) ||
+            (isfinite(mmo) && mmo>0 && s->mach>mmo+.006));
     }
     for(i=0;i<2;++i) {
         Side *side=&refs.side[i];

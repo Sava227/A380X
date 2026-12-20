@@ -8,6 +8,7 @@
  * button rows at 908..948), border-box widgets (InputField 37, Button 18 + 22 x lines).
  */
 #include "a380x_mfd_page_fpln_rev.h"
+#include "a380x_mfd_page_init.h"   /* CPNY WIND REQUEST button */
 #include "a380x_fms.h"
 
 #include <math.h>
@@ -2293,246 +2294,373 @@ static void llx_page(MfdPageContext *ctx)
 }
 
 /* ======================================================================================== */
-/* WIND (FCOM DSC-22-FMS-20-30 WIND page, FMS-10-40-60 wind revision; not in pinned FBW)       */
+/* WIND (FCOM DSC-22-FMS-20-30 WIND page, FMS-10-40-60 wind revision). FBW has the data model  */
+/* (fmgc flightplanning wind entries) and the links to the page, but no page: layout is ours.   */
 /* ======================================================================================== */
 
-/* "GND" or < 400 ft = ground; 1..3 digits / FLnnn = flight level; else feet. */
-static int wnd_parse_alt(const char *in, float *ft)
+enum { WND_HISTORY, WND_CLB, WND_CRZ, WND_DES };
+enum { WND_ALT = 1, WND_DIR = 2, WND_SPD = 4 };   /* changed parts of a row; a deleted part is NAN */
+#define WND_MAX_ALT_FT 43000.0f                   /* as the FMS CRZ FL field */
+
+typedef struct {
+    float ground_ft;         /* up to 400 ft above it an entry is GND (stored as 0) */
+    float trans_ft;          /* shown as FL from here on */
+    int   fl_only;           /* cruise levels: no GND */
+    int   alt_on, wind_on;   /* open for entry */
+    int   need;              /* amber boxes for a missing direction / speed */
+    int   propagated;        /* entered at another waypoint: small characters, not deleted here (FCOM) */
+} WndRow;
+
+/* "GND"; 1..3 digits / FLnnn = flight level; else feet. 1 = ok, 0 = format error, -1 = out of range. */
+static int wnd_parse_alt(const char *in, const WndRow *o, float *ft)
 {
-    char b[8];
-    size_t n = strlen(in), i;
-    if (!strcmp(in, "GND")) { *ft = 0.0f; return 1; }
-    if (n >= sizeof b || n == 0) return 0;
-    memcpy(b, in, n + 1);
-    if (n > 2 && b[0] == 'F' && b[1] == 'L') { memmove(b, b + 2, n - 1); n -= 2; if (n == 0 || n > 3) return 0; }
-    for (i = 0; i < n; ++i) if (b[i] < '0' || b[i] > '9') return 0;
-    *ft = (float)atof(b) * (n <= 3 || in[0] == 'F' ? 100.0f : 1.0f);
-    if (*ft < 400.0f) *ft = 0.0f;
-    return *ft <= 45000.0f;
+    size_t n, i;
+    int fl = in[0] == 'F' && in[1] == 'L';
+    if (!strcmp(in, "GND")) { *ft = 0.0f; return !o->fl_only; }
+    if (fl) in += 2;
+    n = strlen(in);
+    if (n == 0 || n > (fl ? 3u : 5u)) return 0;
+    for (i = 0; i < n; ++i) if (in[i] < '0' || in[i] > '9') return 0;
+    *ft = (float)atof(in) * (fl || n <= 3 ? 100.0f : 1.0f);
+    if (*ft > WND_MAX_ALT_FT || (o->fl_only && *ft < 1000.0f)) return -1;
+    if (!o->fl_only && *ft <= o->ground_ft + A380X_FPLN_WIND_GND_FT) *ft = 0.0f;
+    return 1;
 }
 
-static void wnd_fmt_alt(float ft, float ta_ft, char *out, size_t n)
+static void wnd_fmt_alt(float ft, const WndRow *o, char *out, size_t n)
 {
-    if (ft < 400.0f) snprintf(out, n, "GND");
-    else if (ft >= ta_ft) snprintf(out, n, "FL%03.0f", ft / 100.0f);
+    if (!o->fl_only && ft <= o->ground_ft + A380X_FPLN_WIND_GND_FT) snprintf(out, n, "GND");
+    else if (o->fl_only || ft >= o->trans_ft) snprintf(out, n, "FL%03.0f", ft / 100.0f);
     else snprintf(out, n, "%.0f", ft);
 }
 
-/* one [ALT][DIR][SPD] row; e is the draft entry when editing is allowed (else the shown values) */
-static int wnd_row(MfdPageContext *ctx, MfdId id, float y, A380XFplnWindEntry *e, float ta_ft, int enabled, int alt_enabled,
-                   int computed)
+/* One [ALT][DIR][SPD] row, ids id .. id + 2: returns the parts the crew changed (e updated). A field that is
+ * left as it was (clicked and left, ENT on the old value) changes nothing. */
+static int wnd_row(MfdPageContext *ctx, MfdId id, float y, const WndRow *o, A380XFplnWindEntry *e)
 {
     MfdFieldDesc fd;
     MfdFieldValue fv;
     MfdValue out;
     MfdFieldResult fr;
     char at[12];
-    int changed = 0;
+    int changed = 0, k, has = e->valid;
     float ft;
     mfd_field_desc_init(&fd, MFD_FMT_TXT_DROPDOWN);
     fd.fmt.max_digits = 5;
     fd.fmt.placeholder = "-----";
     fd.width = 130.0f;
-    fd.flags = alt_enabled ? 0u : MFD_FIELD_DISABLED;
+    fd.flags = o->alt_on ? 0u : MFD_FIELD_DISABLED;
     memset(&fv, 0, sizeof fv);
-    fv.has_value = e->valid;
-    if (e->valid) { wnd_fmt_alt(e->alt_ft, ta_ft, at, sizeof at); fv.text = at; }
+    fv.has_value = has;
+    if (has) { wnd_fmt_alt(e->alt_ft, o, at, sizeof at); fv.text = at; }
     fr = mfd_input_field(ctx->ui, id, 120.0f, y, &fd, &fv, &out);
     if (fr == MFD_FIELD_COMMITTED) {
-        if (wnd_parse_alt(out.str, &ft)) {
-            if (!e->valid) { e->dir_true = NAN; e->spd_kt = NAN; }
-            e->valid = 1; e->alt_ft = ft; changed = 1;
-        } else { MfdFmsError er; mfd_err_set_format(&er, "XXXXX OR FLXXX OR GND", ""); mfd_ui_error(ctx->ui, &er, 1); }
-    } else if (fr == MFD_FIELD_CLEARED) { memset(e, 0, sizeof *e); changed = 1; }
-    mfd_field_desc_init(&fd, MFD_FMT_WIND_DIR);
-    fd.flags = enabled && e->valid ? 0u : MFD_FIELD_DISABLED;
-    memset(&fv, 0, sizeof fv);
-    fv.has_value = e->valid && isfinite(e->dir_true);
-    fv.num = fv.has_value ? e->dir_true : 0.0;
-    fv.is_computed = computed;
-    if (mfd_input_field(ctx->ui, id + 1, 320.0f, y, &fd, &fv, &out) == MFD_FIELD_COMMITTED) { e->dir_true = (float)out.num; changed = 1; }
-    mfd_field_desc_init(&fd, MFD_FMT_WIND_SPEED);
-    fd.flags = enabled && e->valid ? 0u : MFD_FIELD_DISABLED;
-    memset(&fv, 0, sizeof fv);
-    fv.has_value = e->valid && isfinite(e->spd_kt);
-    fv.num = fv.has_value ? e->spd_kt : 0.0;
-    fv.is_computed = computed;
-    if (mfd_input_field(ctx->ui, id + 2, 470.0f, y, &fd, &fv, &out) == MFD_FIELD_COMMITTED) { e->spd_kt = (float)out.num; changed = 1; }
+        k = wnd_parse_alt(out.str, o, &ft);
+        if (k > 0) {
+            if (!has || fabsf(e->alt_ft - ft) >= 50.0f) {
+                if (!has) e->dir_true = e->spd_kt = NAN;
+                e->valid = 1; e->alt_ft = ft; changed |= WND_ALT;
+            }
+        } else {
+            MfdFmsError er;
+            if (k < 0) mfd_err_set_range(&er, o->fl_only ? "FL010" : "GND", "FL430", "");
+            else mfd_err_set_format(&er, o->fl_only ? "XXX OR FLXXX" : "XXXXX OR FLXXX OR GND", "");
+            mfd_ui_error(ctx->ui, &er, 1);
+        }
+    } else if (fr == MFD_FIELD_CLEARED && has) {
+        memset(e, 0, sizeof *e);
+        e->dir_true = e->spd_kt = NAN;
+        changed |= WND_ALT;
+    }
+    for (k = 0; k < 2; ++k) {   /* direction (true), speed */
+        float *v = k ? &e->spd_kt : &e->dir_true;
+        mfd_field_desc_init(&fd, k ? MFD_FMT_WIND_SPEED : MFD_FMT_WIND_DIR);
+        fd.flags = (o->wind_on && has ? 0u : MFD_FIELD_DISABLED) | (o->need ? MFD_FIELD_MANDATORY : 0u) |
+                   (o->propagated ? MFD_FIELD_NOT_CLEARABLE : 0u);
+        memset(&fv, 0, sizeof fv);
+        fv.has_value = has && isfinite(*v);
+        fv.num = fv.has_value ? (k ? round(*v) : fmod(round(*v), 360.0)) : 0.0;
+        fv.is_computed = o->propagated;
+        fr = mfd_input_field(ctx->ui, id + 1u + (MfdId)k, k ? 470.0f : 320.0f, y, &fd, &fv, &out);
+        if ((fr == MFD_FIELD_COMMITTED && (!fv.has_value || out.num != fv.num)) || (fr == MFD_FIELD_CLEARED && fv.has_value)) {
+            *v = fr == MFD_FIELD_COMMITTED ? (float)out.num : NAN;
+            changed |= k ? WND_SPD : WND_DIR;
+        }
+    }
     return changed;
 }
 
-/* cruise wind of a waypoint at level j from the draft (propagated down-path like the plan's) */
-static int wnd_crz_get(const A380XFlightPlans *fp, const A380XFplnPlan *p, int draft, int leg, int j, float *d, float *sp, int *here)
+/* An entry is still being validated (0.5 s after ENT or a click outside the field): a tab / waypoint change and
+ * INSERT WIND wait for it, or the entry would be lost or land in another row. */
+static int wnd_entry_pending(const MfdUi *ui)
 {
     int i;
-    *here = 0;
-    if (!draft) return a380x_fpln_crz_wind(p, leg, j, d, sp, here);
-    for (i = leg; i >= 0; --i) {
-        if (!a380x_fpln_cms_leg_ok(&p->pri, i)) continue;
-        if (fp->wind_draft.leg[i][j].entered) {
-            *d = fp->wind_draft.leg[i][j].dir_true; *sp = fp->wind_draft.leg[i][j].spd_kt; *here = i == leg;
-            return 1;
+    for (i = 0; i < MFD_UI_VALIDATING; ++i) if (ui->val[i].id) return 1;
+    return ui->blur_pending && ui->focus_id;
+}
+
+/* fms/<plan>/wind[/clb | /crz | /des | /history]: from a revision the tab and the waypoint, else the tab of the
+ * flight phase. */
+static void wnd_enter(const MfdPageContext *ctx, MfdWindState *st, const A380XFlightPlans *fp, int plan)
+{
+    const char *x = ctx->uri->extra;
+    A380XMfdFplnRevised rev = a380x_mfd_fpln_revised(ctx->side);
+    int phase = a380x_mfd_fpln_phase(ctx);
+    memset(st, 0, sizeof *st);
+    st->crz_leg = !strcmp(x, "crz") && rev.valid && !rev.altn && rev.plan == plan ? rev.leg : -1;
+    if (st->crz_leg >= 0 && plan == A380X_PLAN_ACTIVE && fp && a380x_fpln_has_tmpy(fp)) {   /* a waypoint of the TMPY: the same one in ACTIVE */
+        const A380XFplnRoute *t = &fp->plan[A380X_PLAN_TEMPORARY].pri, *a = &fp->plan[A380X_PLAN_ACTIVE].pri;
+        const char *id = st->crz_leg < t->count ? t->el[st->crz_leg].ident : "";
+        for (st->crz_leg = a->count - 1; st->crz_leg >= 0 && strcmp(a->el[st->crz_leg].ident, id); --st->crz_leg) {}
+    }
+    st->tab = !strcmp(x, "history") ? WND_HISTORY : !strcmp(x, "clb") ? WND_CLB : !strcmp(x, "crz") ? WND_CRZ
+            : !strcmp(x, "des") ? WND_DES : plan != A380X_PLAN_ACTIVE || phase < A380X_FMS_PHASE_CLIMB ? WND_CLB
+            : phase < A380X_FMS_PHASE_DESCENT ? WND_CRZ : WND_DES;
+}
+
+static void wnd_header(MfdUi *ui, float y, const char *alt)
+{
+    fprev_text_top(ui, 185.0f, y, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, alt);
+    fprev_text_top(ui, 445.0f, y, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "T.WIND");
+}
+
+/* HISTORY: the descent winds of the previous flight; INSERT HISTORY WIND -> climb winds. */
+static void wnd_history(MfdPageContext *ctx, MfdWindState *st, A380XFlightPlans *fp, float tt, int en)
+{
+    MfdUi *ui = ctx->ui;
+    WndRow o;
+    int i, any = 0;
+    double ta, tl;
+    memset(&o, 0, sizeof o);
+    a380x_mfd_fpln_trans(ctx, A380X_PLAN_ACTIVE, &ta, &tl);
+    o.trans_ft = isfinite(ta) && ta > 0.0 ? (float)ta : 18000.0f;
+    o.ground_ft = -A380X_FPLN_WIND_GND_FT;
+    fprev_text_top(ui, 150.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "ALT");
+    fprev_text_top(ui, 420.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "T.WIND");
+    for (i = 0; i < 4; ++i) {
+        const A380XFplnWindEntry *h = fp ? &fp->history_wind[i] : NULL;
+        static const char *const at[4] = {"CRZ FL", "FL250", "FL150", "FL050"};
+        char a[12], v[24];
+        float y = tt + 110.0f + 55.0f * (float)i;
+        if (h && h->valid) {
+            any = 1;
+            wnd_fmt_alt(h->alt_ft, &o, a, sizeof a);
+            snprintf(v, sizeof v, "%03.0f\xC2\xB0/%03.0f KT", fmod(round(h->dir_true), 360.0), h->spd_kt);
+        } else {
+            snprintf(a, sizeof a, "%s", at[i]);
+            snprintf(v, sizeof v, "---\xC2\xB0/--- KT");
+        }
+        fprev_text_c(ui, 150.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, a);
+        fprev_text_c(ui, 420.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, v);
+    }
+    if (a380x_mfd_fpln_star_button(ui, WND_ID(5), mfd_rect(470.0f, tt + 360.0f, 280.0f, 0.0f), "INSERT", "HISTORY WIND",
+                                   MFD_COL_AMBER, !en || !any)) {
+        a380x_fpln_insert_history_wind(fp);
+        st->tab = WND_CLB;
+    }
+}
+
+/* CLB / DES: 5 altitudes; DES also the alternate's trip wind at its cruise FL (FL220 below 200 NM, else FL310). */
+static void wnd_profile_tab(MfdPageContext *ctx, A380XFlightPlans *fp, const A380XFplnPlan *p, const A380XFplnWinds *w,
+                            int plan, int clb, float tt, int en)
+{
+    int phase = a380x_mfd_fpln_phase(ctx), i, k, c;
+    double ta, tl, tr;
+    WndRow o;
+    memset(&o, 0, sizeof o);
+    a380x_mfd_fpln_trans(ctx, plan, &ta, &tl);
+    tr = clb ? ta : tl;
+    o.trans_ft = isfinite(tr) && tr > 0.0 ? (float)tr : 18000.0f;
+    o.ground_ft = a380x_fpln_wind_ground_ft(p, !clb);
+    /* the climb winds until the take-off, the descent winds until the descent; a SEC F-PLN is not flown */
+    o.alt_on = o.wind_on = en && (plan != A380X_PLAN_ACTIVE || (clb ? phase == A380X_FMS_PHASE_PREFLIGHT : phase < A380X_FMS_PHASE_DESCENT));
+    wnd_header(ctx->ui, tt + 60.0f, clb ? "CLB WIND" : "DES WIND");
+    for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i) {
+        const A380XFplnWindEntry *rows = clb ? w->clb : w->des;
+        A380XFplnWindEntry e = rows[i];
+        o.need = e.valid;
+        c = wnd_row(ctx, WND_ID((clb ? 10 : 25) + i * 3), tt + 100.0f + 55.0f * (float)i, &o, &e);
+        if (!c) continue;
+        if ((c & WND_ALT) && e.valid) {   /* one wind per altitude */
+            for (k = 0; k < A380X_FPLN_WIND_LEVELS && (k == i || !rows[k].valid || fabsf(rows[k].alt_ft - e.alt_ft) >= 50.0f); ++k) {}
+            if (k < A380X_FPLN_WIND_LEVELS) { a380x_mfd_fpln_result(ctx, A380X_FPLN_E_NOT_ALLOWED); continue; }
+        }
+        a380x_fpln_wind_draft_begin(fp, plan);
+        if (clb) fp->wind_draft.w.clb[i] = e;
+        else fp->wind_draft.w.des[i] = e;
+    }
+    if (!clb) {
+        A380XFplnWindEntry a;
+        int n = p ? p->alt.count : 0;
+        memset(&a, 0, sizeof a);
+        a.valid = p && p->alt.dest_icao[0];
+        a.alt_ft = n > 1 && isfinite(p->alt.el[n - 1].cum_dist_nm) && p->alt.el[n - 1].cum_dist_nm >= 200.0f ? 31000.0f : 22000.0f;
+        a.dir_true = w->altn_valid ? w->altn_dir_true : NAN;
+        a.spd_kt = w->altn_valid ? w->altn_spd_kt : NAN;
+        o.alt_on = 0;
+        o.wind_on = en;
+        o.need = w->altn_valid;   /* not mandatory: boxes only for the missing half */
+        fprev_text_top(ctx->ui, 30.0f, tt + 400.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "ALTN");
+        if (wnd_row(ctx, WND_ID(40), tt + 430.0f, &o, &a)) {
+            a380x_fpln_wind_draft_begin(fp, plan);
+            fp->wind_draft.w.altn_valid = isfinite(a.dir_true) || isfinite(a.spd_kt);
+            fp->wind_draft.w.altn_dir_true = a.dir_true;
+            fp->wind_draft.w.altn_spd_kt = a.spd_kt;
         }
     }
-    return 0;
+}
+
+/* CRZ: the cruise waypoints from the active leg on; 4 levels + SAT, each shown propagated along the route. */
+static void wnd_crz_tab(MfdPageContext *ctx, MfdWindState *st, A380XFlightPlans *fp, const A380XFplnPlan *p,
+                        const A380XFplnWinds *w, int plan, int draft, float tt, int en)
+{
+    MfdUi *ui = ctx->ui;
+    const char *vals[A380X_FPLN_MAX_ELEMENTS];
+    int map[A380X_FPLN_MAX_ELEMENTS], n = 0, sel = -1, leg, i, k = -1;
+    MfdDropdownDesc dd;
+    char typed[8];
+    WndRow o;
+    for (i = p && p->active_leg_index > 0 ? p->active_leg_index : 0; p && i < p->pri.count; ++i)
+        if (a380x_fpln_cms_leg_ok(&p->pri, i)) { vals[n] = p->pri.el[i].ident; map[n++] = i; }
+    for (i = 0; i < n; ++i) if (map[i] == st->crz_leg) sel = i;
+    if (sel < 0 && n) { sel = 0; st->crz_leg = map[0]; }
+    leg = sel >= 0 ? map[sel] : -1;
+    fprev_text_c(ui, 120.0f, tt + 100.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "CRZ WIND AT");
+    memset(&dd, 0, sizeof dd);
+    dd.values = vals; dd.count = n; dd.selected = sel; dd.digits = 7; dd.disabled = n == 0;
+    if (mfd_dropdown(ui, WND_ID(50), mfd_rect(290.0f, tt + 80.0f, 190.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) && k >= 0 && k < n)
+        st->want_leg = map[k] + 1;
+    if (mfd_icon_button(ui, WND_ID(51), mfd_rect(500.0f, tt + 75.0f, 50.0f, 50.0f), MFD_ICON_SINGLE_DOWN, sel < 0 || sel + 1 >= n))
+        st->want_leg = map[sel + 1] + 1;
+    if (mfd_icon_button(ui, WND_ID(52), mfd_rect(560.0f, tt + 75.0f, 50.0f, 50.0f), MFD_ICON_SINGLE_UP, sel <= 0))
+        st->want_leg = map[sel - 1] + 1;
+    if (leg < 0) {
+        fprev_text_c(ui, 384.0f, tt + 200.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "NO CRUISE WAYPOINT");
+        return;
+    }
+    wnd_header(ui, tt + 133.0f, "CRZ FL");
+    memset(&o, 0, sizeof o);
+    o.fl_only = 1;
+    o.wind_on = en;
+    for (i = 0; i < A380X_FPLN_WIND_CRZ_LEVELS; ++i) {
+        A380XFplnWindEntry e;
+        float d = NAN, s = NAN;
+        int here = 0, has, c, j;
+        memset(&e, 0, sizeof e);
+        has = draft ? a380x_fpln_draft_crz_wind(fp, leg, i, &d, &s, &here) : a380x_fpln_crz_wind(p, leg, i, &d, &s, &here);
+        e.valid = w->crz_level_valid[i]; e.alt_ft = w->crz_level_ft[i]; e.dir_true = d; e.spd_kt = s;
+        /* the level is changed at the waypoint it was entered at, or at the first one left */
+        o.alt_on = en && (!e.valid || sel == 0 || !strcmp(w->crz_level_owner[i], p->pri.el[leg].ident));
+        o.need = e.valid;
+        o.propagated = has && !here;
+        c = wnd_row(ctx, WND_ID(60 + i * 3), tt + 160.0f + 55.0f * (float)i, &o, &e);
+        if (!c) continue;
+        if ((c & WND_ALT) && e.valid) {
+            for (j = 0; j < A380X_FPLN_WIND_CRZ_LEVELS && (j == i || !w->crz_level_valid[j] || fabsf(w->crz_level_ft[j] - e.alt_ft) >= 50.0f); ++j) {}
+            if (j < A380X_FPLN_WIND_CRZ_LEVELS) { a380x_mfd_fpln_result(ctx, A380X_FPLN_E_NOT_ALLOWED); continue; }
+        }
+        a380x_fpln_wind_draft_begin(fp, plan);
+        if (c & WND_ALT) a380x_fpln_draft_set_crz_level(fp, leg, i, e.valid ? e.alt_ft : NAN);
+        else if (((c & WND_DIR) && !isfinite(e.dir_true)) || ((c & WND_SPD) && !isfinite(e.spd_kt)))
+            a380x_fpln_draft_set_crz_wind(fp, leg, i, NAN, NAN);   /* deleted here: the propagated wind is back */
+        else a380x_fpln_draft_set_crz_wind(fp, leg, i, e.dir_true, e.spd_kt);
+    }
+    {   /* SAT at one level */
+        MfdFieldDesc fd;
+        MfdFieldValue fv;
+        MfdValue out;
+        MfdFieldResult fr;
+        int here = 0;
+        float sat = draft ? a380x_fpln_draft_crz_sat(fp, leg, &here) : a380x_fpln_crz_sat(p, leg, &here);
+        fprev_text_c(ui, 30.0f, tt + 420.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "SAT");
+        mfd_field_desc_init(&fd, MFD_FMT_FLIGHT_LEVEL);
+        fd.flags = en ? 0u : MFD_FIELD_DISABLED;
+        memset(&fv, 0, sizeof fv);
+        fv.has_value = w->sat_level_valid; fv.num = round(w->sat_level_ft / 100.0);
+        fr = mfd_input_field(ui, WND_ID(80), 120.0f, tt + 400.0f, &fd, &fv, &out);
+        if ((fr == MFD_FIELD_COMMITTED && (!fv.has_value || out.num != fv.num)) || (fr == MFD_FIELD_CLEARED && fv.has_value)) {
+            a380x_fpln_wind_draft_begin(fp, plan);
+            a380x_fpln_draft_set_sat_level(fp, fr == MFD_FIELD_COMMITTED ? (float)out.num * 100.0f : NAN);
+        }
+        mfd_field_desc_init(&fd, MFD_FMT_CRZ_TEMP);
+        fd.flags = (en && w->sat_level_valid ? 0u : MFD_FIELD_DISABLED) | (w->sat_level_valid ? MFD_FIELD_MANDATORY : 0u) |
+                   (isfinite(sat) && !here ? MFD_FIELD_NOT_CLEARABLE : 0u);
+        memset(&fv, 0, sizeof fv);
+        fv.has_value = isfinite(sat); fv.num = isfinite(sat) ? round(sat) : 0.0; fv.is_computed = isfinite(sat) && !here;
+        fr = mfd_input_field(ui, WND_ID(81), 320.0f, tt + 400.0f, &fd, &fv, &out);
+        if ((fr == MFD_FIELD_COMMITTED && (!fv.has_value || out.num != fv.num)) || (fr == MFD_FIELD_CLEARED && fv.has_value)) {
+            a380x_fpln_wind_draft_begin(fp, plan);
+            a380x_fpln_draft_set_crz_sat(fp, leg, fr == MFD_FIELD_COMMITTED ? (float)out.num : NAN);
+        }
+    }
 }
 
 static void wind_page(MfdPageContext *ctx)
 {
-    MfdWindState *st = MFD_PAGE_STATE(ctx, MfdWindState);
     static const char *const titles[4] = {"HISTORY", "CLB", "CRZ", "DES"};
+    static const A380XFplnWinds none;
+    MfdWindState *st = MFD_PAGE_STATE(ctx, MfdWindState);
     MfdUi *ui = ctx->ui;
     A380XFlightPlans *fp = a380x_mfd_fpln_store(ctx);
-    int plan = ctx->plan >= A380X_PLAN_SEC1 ? ctx->plan : A380X_PLAN_ACTIVE, k, i, draft, tmpy, phase;
+    int plan = ctx->plan >= A380X_PLAN_SEC1 ? ctx->plan : A380X_PLAN_ACTIVE, k, draft, other, tmpy, en;
     const A380XFplnPlan *p = fp ? a380x_fpln_plan(fp, plan) : NULL;
-    A380XFplnWinds w;
+    const A380XFplnWinds *w;
     MfdTabsDesc td;
     MfdRect content, clip;
-    float tt, ta = 18000.0f;
-    char lbl[32];
+    float tt;
 
-    if (ctx->entered) { memset(st, 0, sizeof *st); st->tab = 1; st->crz_leg = -1; }
-    if (!p) { fprev_footer_nav(ctx, fprev_footer(ctx, WND_ID(90), WND_ID(91), 0)); return; }
-    if (p->pri.db_trans_alt_ft > 0) ta = (float)p->pri.db_trans_alt_ft;
-    tmpy = plan == A380X_PLAN_ACTIVE && a380x_fpln_has_tmpy(fp);
-    phase = a380x_mfd_fpln_phase(ctx);
-    draft = fp->wind_draft.active && fp->wind_draft.plan == plan;
-    w = draft ? fp->wind_draft.w : p->winds;
+    if (ctx->entered) wnd_enter(ctx, st, fp, plan);
+    if (!wnd_entry_pending(ui)) {
+        if (st->want_tab) st->tab = st->want_tab - 1;
+        if (st->want_leg) st->crz_leg = st->want_leg - 1;
+        st->want_tab = st->want_leg = 0;
+    }
+    if (p) a380x_fpln_wind_draft_sync(fp);
+    tmpy = plan == A380X_PLAN_ACTIVE && fp && a380x_fpln_has_tmpy(fp);
+    draft = p && fp->wind_draft.active && fp->wind_draft.plan == plan;
+    other = p && fp->wind_draft.active && !draft;   /* one draft: INSERT or CANCEL it on the page of its plan first */
+    en = p && !tmpy && !other;
+    w = draft ? &fp->wind_draft.w : p ? &p->winds : &none;
+
     mfd_tabs_desc_init(&td);
-    td.content_h = 700.0f;
-    k = mfd_top_tabs(ui, WND_ID(1), mfd_rect(0.0f, R(15), 768.0f, 740.0f), titles, plan == A380X_PLAN_ACTIVE ? 4 : 4,
-                     st->tab, &td, &content, &clip);
-    if (k >= 0) st->tab = k;
+    td.content_h = 620.0f;
+    k = mfd_top_tabs(ui, WND_ID(1), mfd_rect(0.0f, R(15), 768.0f, 660.0f), titles, 4, st->tab, &td, &content, &clip);
+    if (k >= 0) st->want_tab = k + 1;
     tt = content.y;
     mfd_draw_clip_push(ctx->dl, clip);
-    if (tmpy) fprev_text_c(ui, 384.0f, tt + 30.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_AMBER, "WIND ENTRY NOT ALLOWED: TMPY F-PLN EXISTING");
+    if (tmpy || other) {
+        char t[64];
+        if (tmpy) snprintf(t, sizeof t, "WIND ENTRY NOT ALLOWED: TMPY F-PLN EXISTING");
+        else if (fp->wind_draft.plan == A380X_PLAN_ACTIVE) snprintf(t, sizeof t, "WIND ENTRY NOT ALLOWED: DRAFT WIND IN ACTIVE");
+        else snprintf(t, sizeof t, "WIND ENTRY NOT ALLOWED: DRAFT WIND IN SEC %d", fp->wind_draft.plan - A380X_PLAN_SEC1 + 1);
+        fprev_text_c(ui, 384.0f, tt + 30.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_AMBER, t);
+    }
     if (draft) fprev_text_c(ui, 680.0f, tt + 30.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_CYAN, "DRAFT WIND");
-    if (st->tab == 0) {
-        /* HISTORY: the descent winds of the previous flight; INSERT HISTORY WIND -> climb winds */
-        fprev_text_top(ui, 150.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "ALT");
-        fprev_text_top(ui, 420.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, "T.WIND");
-        for (i = 0; i < 4; ++i) {
-            const A380XFplnWindEntry *h = &fp->history_wind[i];
-            char a[12], v[24];
-            float y = tt + 110.0f + 55.0f * (float)i;
-            if (h->valid) { wnd_fmt_alt(h->alt_ft, ta, a, sizeof a); snprintf(v, sizeof v, "%03.0f\xC2\xB0/%03.0f KT", h->dir_true, h->spd_kt); }
-            else { snprintf(a, sizeof a, i == 0 ? "CRZ FL" : i == 1 ? "FL250" : i == 2 ? "FL150" : "FL050"); snprintf(v, sizeof v, "---\xC2\xB0/--- KT"); }
-            fprev_text_c(ui, 150.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, a);
-            fprev_text_c(ui, 420.0f, y, MFD_ANCHOR_CENTER, 24.0f, MFD_COL_GREEN, v);
-        }
-        if (a380x_mfd_fpln_star_button(ui, WND_ID(5), mfd_rect(470.0f, tt + 360.0f, 280.0f, 0.0f), "INSERT", "HISTORY WIND",
-                                       MFD_COL_AMBER, plan != A380X_PLAN_ACTIVE || phase != A380X_FMS_PHASE_PREFLIGHT || tmpy || draft ||
-                                       !fp->history_wind[0].valid)) {
-            A380XFplnPlan *ap = &fp->plan[A380X_PLAN_ACTIVE];
-            for (i = 0; i < 4; ++i) ap->winds.clb[i] = fp->history_wind[i];
-            ap->version++;
-            st->tab = 1;
-        }
-    } else if (st->tab == 1 || st->tab == 3) {
-        int clb = st->tab == 1;
-        int en = !tmpy && (clb ? phase == A380X_FMS_PHASE_PREFLIGHT : phase < A380X_FMS_PHASE_DESCENT);
-        A380XFplnWindEntry *rows = clb ? w.clb : w.des;
-        fprev_text_top(ui, 185.0f, tt + 60.0f, MFD_ANCHOR_CENTER, 20.0f, MFD_COL_WHITE, clb ? "CLB WIND" : "DES WIND");
-        for (i = 0; i < A380X_FPLN_WIND_LEVELS; ++i)
-            if (wnd_row(ctx, WND_ID(10 + i * 3), tt + 100.0f + 55.0f * (float)i, &rows[i], ta, en, en, 0)) {
-                a380x_fpln_wind_draft_begin(fp, plan);
-                if (clb) fp->wind_draft.w.clb[i] = rows[i]; else fp->wind_draft.w.des[i] = rows[i];
-            }
-        if (!clb) {   /* alternate trip wind at the alternate cruise FL (FL220 below 200 NM, else FL310) */
-            A380XFplnWindEntry a;
-            float fl = p->alt.count > 1 && isfinite(p->alt.el[p->alt.count - 1].cum_dist_nm) && p->alt.el[p->alt.count - 1].cum_dist_nm >= 200.0f ? 310.0f : 220.0f;
-            memset(&a, 0, sizeof a);
-            a.valid = 1; a.alt_ft = fl * 100.0f;
-            a.dir_true = w.altn_valid ? w.altn_dir_true : NAN; a.spd_kt = w.altn_valid ? w.altn_spd_kt : NAN;
-            fprev_text_top(ui, 30.0f, tt + 400.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "ALTN");
-            if (wnd_row(ctx, WND_ID(40), tt + 430.0f, &a, ta, !tmpy, 0, 0) && isfinite(a.dir_true) && isfinite(a.spd_kt)) {
-                a380x_fpln_wind_draft_begin(fp, plan);
-                fp->wind_draft.w.altn_valid = 1; fp->wind_draft.w.altn_dir_true = a.dir_true; fp->wind_draft.w.altn_spd_kt = a.spd_kt;
-            }
-        }
-    } else {
-        /* CRZ: cruise waypoints (en-route, from the active leg); 4 levels + SAT, propagated down-path */
-        const char *vals[FPREV_MAX_ITEMS];
-        int map[FPREV_MAX_ITEMS], n = 0, sel = -1, leg;
-        MfdDropdownDesc dd;
-        char typed[8];
-        for (i = p->active_leg_index < 0 ? 0 : p->active_leg_index; i < p->pri.count && n < FPREV_MAX_ITEMS; ++i)
-            if (a380x_fpln_cms_leg_ok(&p->pri, i)) { vals[n] = p->pri.el[i].ident; map[n++] = i; }
-        for (i = 0; i < n; ++i) if (map[i] == st->crz_leg) sel = i;
-        if (sel < 0 && n) { sel = 0; st->crz_leg = map[0]; }
-        leg = sel >= 0 ? map[sel] : -1;
-        fprev_text_c(ui, 120.0f, tt + 100.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "CRZ WIND AT");
-        memset(&dd, 0, sizeof dd);
-        dd.values = vals; dd.count = n; dd.selected = sel; dd.digits = 7;
-        k = -1;
-        if (mfd_dropdown(ui, WND_ID(50), mfd_rect(290.0f, tt + 80.0f, 190.0f, MFD_DROPDOWN_H), &dd, &k, typed, sizeof typed) && k >= 0 && k < n)
-            st->crz_leg = map[k];
-        if (mfd_icon_button(ui, WND_ID(51), mfd_rect(500.0f, tt + 75.0f, 50.0f, 50.0f), MFD_ICON_SINGLE_DOWN, sel < 0 || sel + 1 >= n))
-            st->crz_leg = map[sel + 1];
-        if (mfd_icon_button(ui, WND_ID(52), mfd_rect(560.0f, tt + 75.0f, 50.0f, 50.0f), MFD_ICON_SINGLE_UP, sel <= 0))
-            st->crz_leg = map[sel - 1];
-        if (leg >= 0) {
-            for (i = 0; i < 4; ++i) {
-                A380XFplnWindEntry e;
-                float d = NAN, sp = NAN;
-                int here = 0, has = wnd_crz_get(fp, p, draft, leg, i, &d, &sp, &here);
-                /* the level can be changed only at the waypoint it was entered at (or the first one left) */
-                int own = !w.crz_level_valid[i] || !strcmp(w.crz_level_owner[i], p->pri.el[leg].ident) ||
-                          (a380x_fpln_from_leg_index(p) >= 0 && leg == map[0]);
-                memset(&e, 0, sizeof e);
-                e.valid = w.crz_level_valid[i]; e.alt_ft = w.crz_level_ft[i];
-                e.dir_true = has ? d : NAN; e.spd_kt = has ? sp : NAN;
-                if (wnd_row(ctx, WND_ID(60 + i * 3), tt + 160.0f + 55.0f * (float)i, &e, 0.0f, !tmpy, !tmpy && own, has && !here)) {
-                    a380x_fpln_wind_draft_begin(fp, plan);
-                    fp->wind_draft.w.crz_level_valid[i] = e.valid;
-                    fp->wind_draft.w.crz_level_ft[i] = e.alt_ft;
-                    snprintf(fp->wind_draft.w.crz_level_owner[i], sizeof fp->wind_draft.w.crz_level_owner[i], "%s", p->pri.el[leg].ident);
-                    if (isfinite(e.dir_true) && isfinite(e.spd_kt) && (!has || e.dir_true != d || e.spd_kt != sp)) {
-                        fp->wind_draft.leg[leg][i].entered = 1;
-                        fp->wind_draft.leg[leg][i].dir_true = e.dir_true;
-                        fp->wind_draft.leg[leg][i].spd_kt = e.spd_kt;
-                    }
-                }
-            }
-            /* SAT */
-            {
-                MfdFieldDesc fd;
-                MfdFieldValue fv;
-                MfdValue out;
-                int here = 0;
-                float sat = draft ? NAN : a380x_fpln_crz_sat(p, leg, &here);
-                if (draft) for (i = leg; i >= 0; --i) if (a380x_fpln_cms_leg_ok(&p->pri, i) && fp->wind_draft.sat_e[i]) { sat = fp->wind_draft.sat_c[i]; here = i == leg; break; }
-                fprev_text_c(ui, 30.0f, tt + 420.0f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "SAT");
-                mfd_field_desc_init(&fd, MFD_FMT_FLIGHT_LEVEL);
-                fd.flags = tmpy ? MFD_FIELD_DISABLED : 0u;
-                memset(&fv, 0, sizeof fv);
-                fv.has_value = w.sat_level_valid; fv.num = w.sat_level_ft / 100.0;
-                if (mfd_input_field(ui, WND_ID(80), 120.0f, tt + 400.0f, &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
-                    a380x_fpln_wind_draft_begin(fp, plan);
-                    fp->wind_draft.w.sat_level_valid = 1; fp->wind_draft.w.sat_level_ft = (float)out.num * 100.0f;
-                }
-                mfd_field_desc_init(&fd, MFD_FMT_CRZ_TEMP);
-                fd.flags = tmpy || !w.sat_level_valid ? MFD_FIELD_DISABLED : 0u;
-                memset(&fv, 0, sizeof fv);
-                fv.has_value = isfinite(sat); fv.num = isfinite(sat) ? sat : 0.0; fv.is_computed = isfinite(sat) && !here;
-                if (mfd_input_field(ui, WND_ID(81), 320.0f, tt + 400.0f, &fd, &fv, &out) == MFD_FIELD_COMMITTED) {
-                    a380x_fpln_wind_draft_begin(fp, plan);
-                    fp->wind_draft.sat_e[leg] = 1; fp->wind_draft.sat_c[leg] = (float)out.num;
-                }
-            }
-        } else fprev_text_c(ui, 384.0f, tt + 200.0f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "NO CRUISE WAYPOINT");
-    }
+    if (st->tab == WND_HISTORY)
+        wnd_history(ctx, st, fp, tt, en && !draft && plan == A380X_PLAN_ACTIVE && a380x_mfd_fpln_phase(ctx) == A380X_FMS_PHASE_PREFLIGHT);
+    else if (st->tab == WND_CRZ) wnd_crz_tab(ctx, st, fp, p, w, plan, draft, tt, en);
+    else wnd_profile_tab(ctx, fp, p, w, plan, st->tab == WND_CLB, tt, en);
     mfd_draw_clip_pop(ctx->dl);
-    /* INSERT WIND / CANCEL WIND (draft) and CPNY WIND REQUEST (no company link in the port) */
-    if (fp->wind_draft.active && fp->wind_draft.plan == plan) {
-        if (a380x_mfd_fpln_star_button(ui, WND_ID(92), mfd_rect(20.0f, 840.0f, 220.0f, 0.0f), "CANCEL", "WIND", MFD_COL_AMBER, 0))
-            a380x_fpln_wind_draft_cancel(fp);
-        if (a380x_mfd_fpln_star_button(ui, WND_ID(93), mfd_rect(528.0f, 840.0f, 220.0f, 0.0f), "INSERT", "WIND", MFD_COL_AMBER, 0))
-            a380x_fpln_wind_draft_insert(fp);
+
+    /* CANCEL WIND / INSERT WIND (a draft exists), CPNY WIND REQUEST */
+    if (draft) {
+        if (a380x_mfd_fpln_star_button(ui, WND_ID(92), mfd_rect(20.0f, R(690), 220.0f, 0.0f), "CANCEL", "WIND", MFD_COL_AMBER, 0))
+            st->want_end = 1;
+        if (a380x_mfd_fpln_star_button(ui, WND_ID(93), mfd_rect(528.0f, R(690), 220.0f, 0.0f), "INSERT", "WIND", MFD_COL_AMBER, 0))
+            st->want_end = 2;
+    } else st->want_end = 0;
+    if (st->want_end && !wnd_entry_pending(ui)) {
+        int leg = -1, m = st->want_end == 1 ? 0 : a380x_fpln_draft_missing(fp, &leg);
+        if (st->want_end == 1) a380x_fpln_wind_draft_cancel(fp);
+        else if (!m) a380x_fpln_wind_draft_insert(fp);
+        else {   /* not complete: show the tab / waypoint with the amber boxes */
+            st->tab = m == 1 ? WND_CLB : m == 2 ? WND_CRZ : WND_DES;
+            if (leg >= 0) st->crz_leg = leg;
+        }
+        st->want_end = 0;
     }
-    snprintf(lbl, sizeof lbl, "CPNY WIND\nREQUEST");
-    mfd_button(ui, WND_ID(94), mfd_rect(578.0f, FPREV_BOTTOM_Y, 188.0f, MFD_BUTTON_H), lbl, MFD_BTN_DISABLED);
-    if (mfd_button(ui, WND_ID(90), mfd_rect(2.0f, FPREV_BOTTOM_Y, 111.0f, MFD_BUTTON_H), "RETURN", 0)) mfd_navigate_back(ctx);
+    a380x_mfd_cpny_wind_button(ctx, WND_ID(94), mfd_rect(274.0f, R(690), 220.0f, 62.0f), plan);
+    fprev_footer_nav(ctx, fprev_footer(ctx, WND_ID(90), WND_ID(91), tmpy));
 }
 
 /* ======================================================================================== */
@@ -3338,7 +3466,7 @@ void a380x_mfd_page_fpln_rev_register(void)
     mfd_register_page("fms/*/f-pln-hold", MFD_PAGE_ID_FPLN_HOLD, "F-PLN/HOLD", hold_page, f);
     mfd_register_page("fms/*/f-pln-offset", MFD_PAGE_ID_FPLN_OFFSET, "F-PLN/OFFSET", offset_page, f);
     mfd_register_page("fms/*/f-pln-ll-xing", MFD_PAGE_ID_FPLN_LL_XING, "F-PLN/LL XING-TIME MKR", llx_page, f);
-    mfd_register_page("fms/*/wind", MFD_PAGE_ID_WIND, "WIND", wind_page, MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
+    mfd_register_page("fms/*/wind", MFD_PAGE_ID_WIND, "WIND", wind_page, f);   /* extra: clb, crz, des, history */
     mfd_register_page("fms/active/f-pln-closest-airports", MFD_PAGE_ID_CLOSEST, "F-PLN/CLOSEST AIRPORTS", closest_page, f);
     mfd_register_page("fms/active/f-pln-alternate", MFD_PAGE_ID_ALTERNATE, "F-PLN/ALTERNATE", alternate_page, f);
     mfd_register_page("fms/active/f-pln-equi-time-point", MFD_PAGE_ID_ETP, "F-PLN/EQUI-TIME POINT", etp_page, f);

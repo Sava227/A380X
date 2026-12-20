@@ -111,7 +111,28 @@ static const char *const wd_keep[] = {
     "A32NX_FCU_", "A32NX_FM", "A32NX_FG_", "A32NX_SPEEDS_", "A32NX_PFD_", "A32NX_EFIS_", "A32NX_ADIRS_", "A32NX_RA_",
     "A32NX_ATT_HDG", "A32NX_AIR_DATA", "A32NX_AUTOPILOT_", "A32NX_PRIM_", "A32NX_FCDC_1_FG_", "A32NX_FCDC_2_FG_",
     "XMLVAR_", "A380X_EFIS_",
+    "A32NX_RADIO_RECEIVER_",    /* the LS deviation: the host's scale differs from the page's */
+    "A32NX_RAT_", "A32NX_ELEC_EMER_GEN_", "A32NX_ELEC_CONTACTOR_5XE",   /* the RAT is ours (docs/RAT.md) */
+    "A32NX_FWC_FLIGHT_PHASE",   /* registered by the modules, written by none (0 would win) */
+    "A32NX_FWC_1_DISCRETE_WORD_126", "A32NX_FWC_2_DISCRETE_WORD_126",   /* the same */
 };
+
+/* What belongs to a system that FlyByWire does not run here (config.json "owns"): its modules still compute these names,
+ * but from a law, spoilers or brakes that move nothing. NAME without "L:". */
+WD_MAYBE_UNUSED static int wasm_display_ours(const char *name)
+{
+    static const struct { uint32_t system; const char *prefix; } name_of[] = {
+        {A380X_WASM_OWNS_FLIGHT_CONTROLS, "A32NX_FCDC_1_DISCRETE_WORD_1"}, {A380X_WASM_OWNS_FLIGHT_CONTROLS, "A32NX_FCDC_2_DISCRETE_WORD_1"},
+        {A380X_WASM_OWNS_SPOILERS, "A32NX_SPOILERS_"}, {A380X_WASM_OWNS_SPOILERS, "A32NX_LEFT_SPOILER_"},
+        {A380X_WASM_OWNS_BRAKES, "A32NX_REPORTED_BRAKE_TEMPERATURE_"},
+        {A380X_WASM_OWNS_BRAKES, "A32NX_AUTOBRAKES_"}, {A380X_WASM_OWNS_BRAKES, "A32NX_ROW_ROP_"}, {A380X_WASM_OWNS_BRAKES, "A32NX_BTV_"},
+        {A380X_WASM_OWNS_BRAKES, "A32NX_OANS_BTV_"},
+    };
+    size_t i;
+    for (i = 0; i < sizeof(name_of) / sizeof(name_of[0]); ++i)
+        if (!wasm_owned(name_of[i].system) && strncmp(name, name_of[i].prefix, strlen(name_of[i].prefix)) == 0) return 1;
+    return 0;
+}
 
 /* FlyByWire's value for a published "L:NAME" (1), or 0: publish this plugin's. */
 WD_MAYBE_UNUSED static int wasm_display_value(const char *name, double *out)
@@ -122,6 +143,9 @@ WD_MAYBE_UNUSED static int wasm_display_value(const char *name, double *out)
     name += 2;
     for (i = 0; i < sizeof(wd_keep) / sizeof(wd_keep[0]); ++i)
         if (strncmp(name, wd_keep[i], strlen(wd_keep[i])) == 0) return 0;
+    if (wasm_display_ours(name)) return 0;
+    /* An A380XWasm built before 2026-12-20 does not learn of our failures: the HYD and ELEC pages then show the systems that have them. */
+    if ((strncmp(name, "A32NX_HYD_", 10) == 0 && a380x_failures_chapter(29)) || (strncmp(name, "A32NX_ELEC_", 11) == 0 && a380x_failures_chapter(24))) return 0;
     k = wd_find(name, strlen(name), 0);
     if (k < 0 || !isfinite(wd.var[k].value)) return 0;
     *out = wd.var[k].value;
@@ -148,6 +172,7 @@ WD_MAYBE_UNUSED static void wasm_display_emit_list(char *data, size_t *size, siz
     if (!wd.active) return;
     for (i = 0; i < count && !*failed; ++i) {
         int k = wd_find(names[i], strlen(names[i]), 0), n;
+        if (wasm_display_ours(names[i])) continue;
         if (k < 0 || !isfinite(wd.var[k].value)) continue;
         n = snprintf(data + *size, cap - *size, "\"L:%s\":%.17g,", names[i], wd.var[k].value);
         if (n < 0 || (size_t)n >= cap - *size) *failed = 1; else *size += (size_t)n;

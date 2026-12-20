@@ -178,7 +178,7 @@ static void test_flight_phase_after_landing(void)
     in.indicated_airspeed = 20.0;
     assert(a380x_flight_phase_update(&state, &in, 0.05) == 11);   /* taxi in */
     in.running_engines = 0; in.indicated_airspeed = 0.0;
-    tick(&state, &in, 3.1, 1);                        /* shutdown */
+    tick(&state, &in, 3.1, 12);                       /* shutdown */
     in.running_engines = 2;
     tick(&state, &in, 3.1, 2);                        /* next flight: taxi out */
     /* rejected take-off below 80 kt: back to taxi out */
@@ -198,6 +198,48 @@ static void test_flight_phase_after_landing(void)
     assert(a380x_flight_phase_update(&state, &in, 0.05) == 3);
     in.engines_at_takeoff_power = 0;
     assert(a380x_flight_phase_update(&state, &in, 0.05) == 2);
+}
+
+static void test_flight_phase_after_shutdown(void)
+{
+    /* Phase 12 only after a flight: five minutes from the last engine shutdown, then phase 1 (FBW FwsFlightPhases). */
+    A380XFlightPhaseState state;
+    A380XFlightPhaseInputs in = {1, 0, 0, 0.0, 0.0, 145.0};
+    a380x_flight_phase_init(&state);
+    tick(&state, &in, 900.0, 1);                      /* cold aircraft */
+    in.running_engines = 4;
+    tick(&state, &in, 60.0, 2);
+    in.running_engines = 0;
+    tick(&state, &in, 600.0, 1);                      /* engines run and shut down again, not flown */
+    in.on_ground = 0; in.running_engines = 4; in.radio_height_ft = 100.0; in.indicated_airspeed = 140.0;
+    tick(&state, &in, 5.0, 9);
+    in.on_ground = 1; in.radio_height_ft = 0.0;
+    tick(&state, &in, 2.0, 10);
+    in.indicated_airspeed = 15.0;
+    tick(&state, &in, 400.0, 11);                     /* taxi in */
+    in.running_engines = 1; in.indicated_airspeed = 0.0;
+    tick(&state, &in, 60.0, 11);                      /* one engine still runs */
+    in.running_engines = 0;
+    assert(a380x_flight_phase_update(&state, &in, 0.05) == 12);
+    tick(&state, &in, 299.0, 12);
+    tick(&state, &in, 1.5, 1);
+    tick(&state, &in, 900.0, 1);
+    /* Engines started and shut down again within the five minutes: the time runs on. */
+    in.running_engines = 4;
+    tick(&state, &in, 5.0, 2);
+    in.running_engines = 0;
+    tick(&state, &in, 100.0, 12);
+    in.running_engines = 4;
+    tick(&state, &in, 100.0, 2);
+    in.running_engines = 0;
+    tick(&state, &in, 99.0, 12);
+    tick(&state, &in, 1.5, 1);
+    /* A new flight of the simulator forgets the last one. */
+    a380x_flight_phase_init(&state);
+    tick(&state, &in, 600.0, 1);
+    /* All engines out in flight is never phase 12. */
+    in.on_ground = 0; in.radio_height_ft = 5000.0; in.indicated_airspeed = 250.0;
+    tick(&state, &in, 10.0, 8);
 }
 
 static void test_flight_phase_without_v1(void)
@@ -242,6 +284,7 @@ int main(void)
     test_flight_phases_and_hysteresis();
     test_flight_phase_without_v1();
     test_flight_phase_after_landing();
+    test_flight_phase_after_shutdown();
     test_message_text();
     assert_close(a380x_efb_tod_distance_nm(33000.0, 3000.0, 3.0), 94.2, 0.2);
     assert_close(a380x_efb_average_ground_speed(33000.0, 3000.0, 480.0),

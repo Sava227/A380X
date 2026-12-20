@@ -90,7 +90,6 @@ static struct {
     float drag_start[A380X_ELEC_COVER_COUNT];
     int drag_mouse_y[A380X_ELEC_COVER_COUNT];
     XPLMCommandRef gpu_request;
-    int own_request;
     /* Phase 2 network (a380x_elec_adapter.inc, external_logic): FAULT conditions and the
      * per-legend lamp supply computed by the A380 network. */
     int network_lamps;
@@ -292,23 +291,18 @@ static int elec_gpu_request(XPLMCommandRef command, XPLMCommandPhase phase, void
 {
     (void)command; (void)refcon;
     /* Observed in both phases: the network (external logic) uses the same connection flag. */
-    if (!plugin_enabled || phase != xplm_CommandBegin || elec_io.own_request) return 1;
+    if (!plugin_enabled || phase != xplm_CommandBegin) return 1;
     if (elec_io.ext_connected) elec_io.ext_connected = 0;
     else if (elec_raw_int(EL_ON_GROUND)) elec_io.ext_connected = 1;
     return 1;
 }
 
-/* flyPad / ground crew: connect or remove ground power; when X-Plane can provide a GPU its
- * truck is requested too (our own observer ignores that request). */
+/* flyPad / ground crew: connect or remove ground power. The carts are our own (A380XGround): X-Plane's truck
+ * is not requested. */
 static void elec_gpu_connect_toggle(void)
 {
     if (!elec_io.ext_connected && !elec_raw_int(EL_ON_GROUND)) return;
     elec_io.ext_connected = !elec_io.ext_connected;
-    if (elec_io.gpu_request && elec_raw[EL_GPU_CALLABLE] && elec_raw_int(EL_GPU_CALLABLE)) {
-        elec_io.own_request = 1;
-        XPLMCommandOnce(elec_io.gpu_request);
-        elec_io.own_request = 0;
-    }
 }
 
 static void elec_update(float dt)

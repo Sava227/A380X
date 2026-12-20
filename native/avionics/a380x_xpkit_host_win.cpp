@@ -261,7 +261,8 @@ struct View {
         web->AddWebResourceRequestedFilter(L"*",COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
         auto resource=callback<ICoreWebView2WebResourceRequestedEventHandler,ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs*>([](ICoreWebView2*,auto *args){
             ICoreWebView2WebResourceRequest *r=nullptr;LPWSTR uri=nullptr;args->get_Request(&r);if(r){r->get_Uri(&uri);r->Release();}
-            bool allowed=uri&&(std::wstring(uri).rfind(origin,0)==0||std::wstring(uri).rfind(L"data:",0)==0);CoTaskMemFree(uri);
+            const std::wstring address=uri?uri:L"";CoTaskMemFree(uri);   // data: and blob: are pictures the page holds itself (flyPad charts)
+            bool allowed=address.rfind(origin,0)==0||address.rfind(L"data:",0)==0||address.rfind(L"blob:",0)==0;
             if(!allowed){ICoreWebView2WebResourceResponse *response=nullptr;environment->CreateWebResourceResponse(nullptr,403,L"Offline aircraft renderer",L"",&response);if(response){args->put_Response(response);response->Release();}}
             return S_OK;
         });web->add_WebResourceRequested(resource.get(),&token);

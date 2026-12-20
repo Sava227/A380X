@@ -93,6 +93,55 @@ int main(void)
     approach(&in, 1500.0, 12.0, 15.0);
     expect("MDA approach", "1000,HUNDRED ABOVE,MINIMUM,400,300,200,100,90,80,70,60,50,40,30,20,RETARD");
 
+    /* FlyByWire's pins as text: its default (the Reset button of the page), every height, either wording of 2500. */
+    assert(aurals_ra_off("1032265") == (1u << AUR_RA_2000 | 1u << AUR_RA_500 | 1u << AUR_RA_300 | 1u << AUR_RA_200 |
+        1u << AUR_RA_100 | 1u << AUR_RA_90 | 1u << AUR_RA_80 | 1u << AUR_RA_70 | 1u << AUR_RA_60));
+    assert(aurals_ra_off("1048541") == 0 && aurals_ra_off("1048542") == 0);
+    assert(aurals_ra_off("1048540") == 1u << AUR_RA_2500 && aurals_ra_off("0") == (1u << AUR_RA_COUNT) - 1u);
+    for (int i = 0; i < AUR_RA_COUNT; ++i) {
+        static const int pin[AUR_RA_COUNT] = {0, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+        char text[16];
+        snprintf(text, sizeof(text), "%u", 1048541u & ~(1u << pin[i]));
+        assert(aurals_ra_off(text) == 1u << i);
+    }
+    /* Nothing saved, or no number: every height is called. */
+    assert(!aurals_ra_off("") && !aurals_ra_off("%") && !aurals_ra_off("NaN") && !aurals_ra_off("-1") &&
+           !aurals_ra_off(" 8") && !aurals_ra_off("8x"));
+
+    /* Heights switched off on the flyPad are passed silently, the others stay. */
+    reset(); in = base(); in.ra_off = aurals_ra_off("1032265");
+    approach(&in, 3000.0, 12.0, 12.0);
+    expect("FlyByWire's default call-outs", "2500,1000,400,50,40,30,20,RETARD");
+    reset(); in = base(); in.ra_off = aurals_ra_off("1032265"); in.ap_engaged = 1; in.dh_valid = 1; in.dh_ft = 200.0;
+    approach(&in, 3000.0, 12.0, 4.0);
+    expect("the same, autoland DH 200", "2500,1000,400,HUNDRED ABOVE,MINIMUM,50,40,30,20,10,RETARD");
+    /* All off: the minimums and RETARD do not depend on the pins. */
+    reset(); in = base(); in.ra_off = aurals_ra_off("0"); in.dh_valid = 1; in.dh_ft = 200.0;
+    approach(&in, 3000.0, 12.0, 12.0);
+    expect("no height, manual landing DH 200", "HUNDRED ABOVE,MINIMUM,RETARD");
+    reset(); in = base(); in.ra_off = aurals_ra_off("0"); in.ap_engaged = 1; in.mda_valid = 1; in.mda_ft = 900.0;
+    approach(&in, 1500.0, 12.0, 4.0);
+    expect("no height, autoland MDA", "HUNDRED ABOVE,MINIMUM,RETARD");
+    /* A silent height does not hold up the next one: at 40 ft/s "40" would still be spoken when 30 is passed. */
+    for (int off = 0; off < 2; ++off) {
+        reset(); in = base(); in.ra_off = off ? 1u << AUR_RA_40 | 1u << AUR_RA_50 : 0u;
+        for (double ra = 59.0; ra > 30.0; ra -= 40.0 * in.dt) { in.ra_ft = ra; step(&in); }
+        assert(!starts[AUR_RA_30] && starts[AUR_RA_50] == !off);
+        in.ra_ft = 29.9; step(&in);
+        assert(starts[AUR_RA_30] == off);
+    }
+    /* Nor does it replace one that is passed in the same step. */
+    reset(); in = base(); in.ra_off = 1u << AUR_RA_400; in.ra_ft = 560.0; step(&in); in.ra_ft = 390.0; step(&in);
+    for (int i = 0; i < 60; ++i) step(&in);
+    expect("500 and 400 in one step, 400 off", "500");
+    /* Switched on again below the height: called on the next approach, not at once. */
+    reset(); in = base(); in.ra_off = 1u << AUR_RA_1000; in.ra_ft = 1200.0; step(&in);
+    in.ra_ft = 990.0; step(&in); in.ra_off = 0; in.ra_ft = 980.0; step(&in); step(&in);
+    assert(!starts[AUR_RA_1000]);
+    in.ra_ft = 1200.0; step(&in); in.ra_ft = 990.0; step(&in);
+    assert(starts[AUR_RA_1000] == 1);
+    printf("%-34s no delay, no replacement, next approach\n", "a height that is off");
+
     /* Takeoff: climb to 3000 ft, no callouts; V1 pulse gives V1. */
     reset(); in = base(); in.on_ground = 1; in.ra_ft = 0.0;
     for (int i = 0; i < 30; ++i) step(&in);

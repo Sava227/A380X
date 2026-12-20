@@ -73,6 +73,15 @@ int main(void)
     CHECK(memo_right_has("APU AVAIL") && memo_right_has("PARK BRK ON") && memo_right_has("ELEC EXT PWR"),
           "right memos APU AVAIL / PARK BRK ON / ELEC EXT PWR (%d)", V.memo_right_count);
     CHECK(F.sfail == -1, "no SFAIL");
+    /* Tug attached and refuelling (the flyPad's Ground pages): green memos, gone when both end. */
+    I.nw_steering_disc = I.refuel_in_progress = I.refuel_panel_open = 1;
+    run(1.0);
+    CHECK(memo_right_has("\x1b<3mN/W STEER DISC") && memo_right_has("\x1b<3mREFUEL IN PROGRESS")
+          && memo_right_has("\x1b<3mREFUEL PNL DOOR OPEN"), "tug and refuelling memos (%d)", V.memo_right_count);
+    I.nw_steering_disc = I.refuel_in_progress = I.refuel_panel_open = 0;
+    run(1.0);
+    CHECK(V.memo_right_count == 3, "ground service memos gone (%d)", V.memo_right_count);
+    CHECK(!F.master_warning && !F.master_caution, "no master lights");
 
     /* ENG 1 FIRE on ground (260800009): level 3 -> MASTER WARN + CRC, presented, WD procedure. */
     I.eng_fire_detected[0] = 1;

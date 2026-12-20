@@ -100,6 +100,7 @@ typedef struct {
 static IsisState isis_states[ISIS_UNITS];  /* contiguous for isis_pair_swap / isis_pair_update */
 static IsisUnit isis_units[ISIS_UNITS];
 static IsisList isis_lists[ISIS_UNITS];
+static IsisOptions isis_options;
 static struct {
     XPLMDataRef raw[ISIS_RAW_COUNT];
     int initialized, font_texture;
@@ -288,6 +289,7 @@ static int isis_command(XPLMCommandRef command, XPLMCommandPhase phase, void *re
     }
     if (phase == xplm_CommandBegin) isis_button(&isis_states[unit], &u->inputs, (IsisButton)index, 1);
     else if (phase == xplm_CommandEnd) isis_button(&isis_states[unit], &u->inputs, (IsisButton)index, 0);
+    isis_options_save(&isis_options, isis_states);
     u->force = 1;
     return 1;
 }
@@ -353,6 +355,8 @@ static void isis_reset_pair(int powered)
     isis_reset(&isis_states[1], powered);
     isis_states[0].role = ISIS_ROLE_SFD;
     isis_states[1].role = ISIS_ROLE_SND;
+    isis_options_reset(&isis_options);
+    isis_options_read(&isis_options, isis_states);
 }
 
 /* XPluginStart, after mfda_devices_enable(): the devices must exist before the aircraft OBJs
@@ -430,6 +434,7 @@ static void isis_adapter_update(float dt)
     wall = now - isis.motion_clock;
     if (!(wall >= 0.0f) || wall > 0.5f) wall = 0.0f;  /* mechanical motion also runs while paused */
     isis.motion_clock = now;
+    if (isis_options_read(&isis_options, isis_states)) for (unit = 0; unit < ISIS_UNITS; ++unit) isis_units[unit].force = 1;
     for (unit = 0; unit < ISIS_UNITS; ++unit) isis_update(&isis_states[unit], &isis_units[unit].inputs, dt);
     isis_pair_update(isis_states);
     for (unit = 0; unit < ISIS_UNITS; ++unit) {

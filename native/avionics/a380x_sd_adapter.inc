@@ -56,6 +56,8 @@ static const char *const sda_page_names[]={"ENGINE","APU","BLEED","COND","CAB PR
 static struct {
     int initialized, page, powered, bound, draw_count, select_count, force;
     int manual, more, all, action_count, last_action, checklist, abnormal, cursor, checklist_group;
+    int picked, fail_page, sts_prev, sts_prev_manual;   /* FWS pages: a key was used, last SFAIL, page under STATUS */
+    float sts_timer;
     unsigned checklist_bits[10], cleared[16], cancelled[16];
     float all_elapsed;
     EwdData warnings;
@@ -178,9 +180,9 @@ static void sda_screen_draw(void *refcon)
 static int sda_command(XPLMCommandRef command,XPLMCommandPhase phase,void *refcon)
 {
     int action=(int)(intptr_t)refcon;(void)command;
-    if(!plugin_enabled || action<0 || action>=SDA_COMMANDS) return 0;
-    if(action==SDA_ALL && phase==xplm_CommandEnd) { sda.all=0;sda.force=1;return 0; }
-    if(phase!=xplm_CommandBegin) return 0;
+    if(!plugin_enabled || action<0 || action>=SDA_COMMANDS) return 1;
+    if(action==SDA_ALL && phase==xplm_CommandEnd) { sda.all=0;sda.force=1;return 1; }
+    if(phase!=xplm_CommandBegin) return 1;
     if(action==SD_ENGINE) {
         ecam_button_trigger(&sda.eng_motion);
         XPLMDebugString("A380X ECAM button ENG: click -> automatic .10s press / .15s return; ENGINE selected\n");
@@ -189,20 +191,25 @@ static int sda_command(XPLMCommandRef command,XPLMCommandPhase phase,void *refco
     snprintf(sda.feedback,sizeof(sda.feedback),"%s",sda_command_names[action]);
     if(action<SD_PAGES || action==SDA_NEXT) {
         int page=action==SDA_NEXT?(sda.page+1)%SD_PAGES:action;
-        if(page==SD_STS&&sda.page==SD_STS)sda.more=!sda.more;
+        sda.picked=1;
+        if(page==SD_STS&&sda.page==SD_STS&&fwsa_available()){sda.manual=0;sda.more=0;}
+        else if(page==SD_STS&&sda.page==SD_STS)sda.more=!sda.more;
         else {sda.manual=sda.manual&&sda.page==page?0:1;sda.page=page;sda.more=0;}
         sda.all=sda.checklist=sda.abnormal=0;++sda.select_count;
     } else if(action==SDA_BRIGHT_UP || action==SDA_BRIGHT_DOWN) {
         sda.brightness=fminf(1,fmaxf(0,roundf((sda.brightness+(action==SDA_BRIGHT_UP?.05f:-.05f))*20)/20));
     } else if(action==SDA_POPUP && sda.device) {
         mfda_av.set_popup_visible(sda.device,!mfda_av.is_popup_visible(sda.device));
-    } else if(action==SDA_ALL) {sda.all=1;sda.all_elapsed=0;sda.manual=1;sda.page=(sda.page+1)%SD_PAGES;sda.checklist=sda.abnormal=0;++sda.select_count;}
+    } else if(action==SDA_ALL) {sda.all=1;sda.all_elapsed=0;sda.manual=sda.picked=1;sda.page=(sda.page+1)%SD_PAGES;sda.checklist=sda.abnormal=0;++sda.select_count;}
     else if(action==SDA_MORE)sda.more=!sda.more;
     /* Native FWS (a380x_fws_adapter.inc) owns CLR / RCL / EMER CANC / C/L / ABN PROC / UP / DOWN / CHECK
      * and T.O CONFIG through its pass-through command taps: the SD keeps no checklist of its own. */
     else if(fwsa_available()&&(action==SDA_CLR||action==SDA_CLR2||action==SDA_EMERCANC||action==SDA_RCL||
             action==SDA_RCLLAST||action==SDA_CL||action==SDA_ABN||action==SDA_UP||action==SDA_DOWN||
-            action==SDA_CHECK_L||action==SDA_CHECK_R||action==SDA_TOCFG)) sda.checklist=sda.abnormal=0;
+            action==SDA_CHECK_L||action==SDA_CHECK_R||action==SDA_TOCFG)) {
+        sda.checklist=sda.abnormal=0;
+        if((action==SDA_CLR||action==SDA_CLR2)&&sda.page==SD_STS&&!fwsa_clr_pending()){sda.manual=0;sda.more=0;}
+    }
     else if(action==SDA_CLR||action==SDA_CLR2)sda_clear_warning(0);
     else if(action==SDA_EMERCANC)sda_clear_warning(1);
     else if(action==SDA_RCL||action==SDA_RCLLAST){memset(sda.cleared,0,sizeof(sda.cleared));memset(sda.cancelled,0,sizeof(sda.cancelled));}
@@ -221,7 +228,7 @@ static int sda_command(XPLMCommandRef command,XPLMCommandPhase phase,void *refco
     } else if(action==SDA_TOCFG)snprintf(sda.feedback,sizeof(sda.feedback),"T.O CONFIG: FULL FWS NOT AVAILABLE");
     else if(action==SDA_EWD_UP||action==SDA_EWD_DOWN)sda.ewd_brightness=fminf(1,fmaxf(0,sda.ewd_brightness+(action==SDA_EWD_UP?.05f:-.05f)));
     sda.force=1;
-    return 0;
+    return 1;
 }
 
 static void sda_shutdown(void)
@@ -240,7 +247,7 @@ static void sda_shutdown(void)
 static int sda_init(void)
 {
     char name[96];
-    memset(&sda,0,sizeof(sda));sda.brightness=sda.ewd_brightness=1;sda.force=1;sda.manual=1;
+    memset(&sda,0,sizeof(sda));sda.brightness=sda.ewd_brightness=1;sda.force=1;sda.manual=1;sda.fail_page=-1;
     for(int i=0;i<(int)ARRAY_LEN(sda.published);++i) {
         snprintf(name,sizeof(name),SDA_PREFIX "%s",sda_ref_names[i]);
         if(XPLMFindDataRef(name)) { sda_shutdown();return 0; }
@@ -289,6 +296,21 @@ static int sda_init(void)
     return 1;
 }
 
+/* FwsSystemDisplayLogic.ts: a new failure page drops the selected page; STATUS after the last CLR;
+ * an empty STATUS closes after 3 s; without a selected page the SD follows the FWS automatic page. */
+static void sda_fws_pages(float dt)
+{
+    int fail=fwsa_fail_page(), page=sda.page;
+    if(!sda.picked)sda.manual=0;                       /* automatic pages from the start, as on the aircraft */
+    if(fail!=sda.fail_page){sda.fail_page=fail;if(fail>=0){sda.manual=sda.all=sda.more=0;page=fail;}}
+    if(fwsa_status_requested()&&page!=SD_STS){page=SD_STS;sda.manual=1;sda.picked=1;sda.all=sda.more=0;}
+    if(page!=SD_STS){sda.sts_prev=page;sda.sts_prev_manual=sda.manual;sda.sts_timer=3;}
+    else if(sda.manual&&!fwsa_status_normal())sda.sts_timer=3;
+    else if(sda.manual&&(sda.sts_timer-=fmaxf(0,dt))<=0){page=sda.sts_prev;sda.manual=sda.sts_prev_manual;sda.more=0;}
+    if(!sda.manual&&!sda.all)page=fail>=0?fail:fwsa_auto_page();
+    if(page!=sda.page&&page>=0&&page<SD_PAGES){sda.page=page;sda.more=0;sda.checklist=sda.abnormal=0;sda.force=1;}
+}
+
 static void sda_update(float dt,int powered,const EwdData *engines)
 {
     if(!sda.initialized) return;
@@ -296,7 +318,8 @@ static void sda_update(float dt,int powered,const EwdData *engines)
     ecam_button_update(&sda.eng_motion,&sda_eng_config,dt);
     if(engines)sda.warnings=*engines;
     if(sda.all) {sda.all_elapsed+=fmaxf(0,dt);if(sda.all_elapsed>=1){sda.all_elapsed=fmodf(sda.all_elapsed,1);sda.page=(sda.page+1)%SD_PAGES;++sda.select_count;sda.force=1;}}
-    {   /* FBW automatic pages: ENGINE while ENG START is at CRANK / IGN START, APU from APU MASTER SW on until
+    if(fwsa_available()){sda_auto_page=-1;sda_fws_pages(dt);}
+    else {   /* FBW automatic pages: ENGINE while ENG START is at CRANK / IGN START, APU from APU MASTER SW on until
          * 10 s after APU AVAIL; then the page shown before comes back, unless another page was selected. */
         static XPLMDataRef selector, apu_switch, apu_n1;
         static int before=-1;
@@ -369,7 +392,7 @@ static void sda_update(float dt,int powered,const EwdData *engines)
         mfd_draw_text(&sda.list,MFD_FONT_ECAM,21,MFD_COL_CYAN,MFD_ANCHOR_LEFT,20,940,sda.abnormal?"ACTIVE ALERTS ONLY - FULL FWS NOT AVAILABLE":"MANUAL ACKNOWLEDGEMENT - UP / DOWN / CHECK");
     }
     mfd_draw_reset(&sda.overlay);
-    if(on && sda.feedback[0]) {
+    if(on && sda.feedback[0] && !fwsa_available()) {
         mfd_draw_text(&sda.list,MFD_FONT_ECAM,18,MFD_COL_CYAN,MFD_ANCHOR_LEFT,15,1000,sda.feedback);
         mfd_draw_text(&sda.overlay,MFD_FONT_ECAM,18,MFD_COL_CYAN,MFD_ANCHOR_LEFT,15,1000,sda.feedback);
     }
@@ -400,7 +423,7 @@ static void sda_disable(void)
 static void sda_plane_loaded(void)
 {
     ecam_button_reset(&sda.eng_motion);
-    sda.page=SD_ENGINE;sda.force=1;sda.manual=1;
+    sda.page=SD_ENGINE;sda.force=1;sda.manual=1;sda.picked=0;sda.fail_page=-1;
     sda.all=sda.checklist=sda.abnormal=0;sda.all_elapsed=0;
     memset(sda.cleared,0,sizeof(sda.cleared));
     memset(sda.cancelled,0,sizeof(sda.cancelled));

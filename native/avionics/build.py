@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys as _sys
+import tempfile
 
 
 HERE = Path(__file__).resolve().parent
@@ -37,7 +38,8 @@ FWS_SOURCES = [HERE / name for name in ("a380x_fws.c", "a380x_fws_signals.c", "a
 FWS_TESTS = {"lines": (HERE / "test_fws_lines.c", ["a380x_fws_lines.c"]),
              "ecl": (HERE / "test_fws_ecl.c", ["a380x_fws_lines.c", "a380x_fws_ecl.c"]),
              "signals": (HERE / "test_fws_signals.c", ["a380x_fws_signals.c"]),
-             "core": (HERE / "test_fws_core.c", ["a380x_fws.c", "a380x_fws_signals.c", "a380x_fws_ecl.c", "a380x_fws_lines.c"])}
+             "core": (HERE / "test_fws_core.c", ["a380x_fws.c", "a380x_fws_signals.c", "a380x_fws_ecl.c", "a380x_fws_lines.c"]),
+             "failures": (HERE / "test_fws_failures.c", ["a380x_fws.c", "a380x_fws_signals.c", "a380x_fws_ecl.c", "a380x_fws_lines.c"])}
 ELEC_NETWORK_TEST = HERE / "test_elec.c"
 ELEC_NETWORK_ADAPTER_TEST = HERE / "test_elec_adapter.c"
 # Overhead annunciator lamps (docs/OVERHEAD_LAMPS.md): XPLM-free logic a380x_ovhd_lamps.h, generated table
@@ -72,16 +74,25 @@ SPEEDBRAKE_ADAPTER_TEST = HERE / "test_speedbrake_adapter.c"
 SPEEDBRAKE_SOURCES = [HERE / "a380x_speedbrake.h", HERE / "a380x_speedbrake.inc"]
 FCTL_TEST = HERE / "test_fctl.c"
 FCTL_ADAPTER_TEST = HERE / "test_fctl_adapter.c"
-FCTL_SOURCES = [HERE / "a380x_fctl.h", HERE / "a380x_fctl.inc"]
+FCTL_SOURCES = [HERE / "a380x_fctl.h", HERE / "a380x_law.h", HERE / "a380x_fctl.inc", HERE / "a380x_flight_rec.inc",
+                HERE.parent / "afs" / "a380x_motion.h"]   # law, X-Plane side, flight recorder, the clock shared with A380XAFS
 DETENT_CLICK_GENERATOR = HERE.parent.parent / "tools/build_detent_click.py"
 EFB = HERE / "a380x_efb.c"
 EFB_HEADER = HERE / "a380x_efb.h"
-# Web EFB (docs/EFB_DEVELOPMENT.md): XPLM-free core a380x_efb_core.c, adapter a380x_efb_web.inc +
-# a380x_efb_device.inc (tested against a mock XPLM with the cockpit-device API), xp-kit transport
-# a380x_xpkit_efb.inc, page sources xp-kit-efb/ (checked with JavaScriptCore on native frames).
+FAILURES = HERE / "a380x_failures.c"             # every failure of the aircraft (docs/FAILURES.md), table a380x_failures_table.h
+FAILURES_TEST = HERE / "test_failures.c"
+# Tablets (docs/EFB_DEVELOPMENT.md): XPLM-free cores a380x_efb_core.c and a380x_efb_flypad.h, adapter a380x_efb_web.inc +
+# a380x_efb_flypad.inc + a380x_efb_device.inc (tested against a mock XPLM with the cockpit-device API), xp-kit transport
+# a380x_xpkit_efb.inc. The page is FlyByWire's A380X flyPad, xp-kit-flypad/ (built by build.mjs there); it runs here
+# against the adapter in the same WebKit as in the aircraft (tools/efb_session.m, tools/efb_page_check.script).
 EFB_CORE = HERE / "a380x_efb_core.c"
 EFB_CORE_TEST = HERE / "test_efb_core.c"
+EFB_FLYPAD_TEST = HERE / "test_efb_flypad.c"
 EFB_ANNOUNCE_TEST = HERE / "test_efb_announce.c"   # flyPad ANNOUNCEMENTS core a380x_efb_announce.h
+# The pilot's own charts (worker thread); macOS draws the PDF pages.
+EFB_CHARTS = HERE / "a380x_efb_charts.c"
+EFB_CHARTS_TEST = HERE / "test_efb_charts.c"
+EFB_CHARTS_MAC = [str(EFB_CHARTS), "-framework", "CoreGraphics", "-framework", "ImageIO", "-framework", "CoreFoundation"]
 # SimBrief (docs/SIMBRIEF.md): JSON reader + OFP model (XPLM-free), HTTPS fetch thread (libcurl / WinHTTP);
 # the company F-PLN uplink is a380x_simbrief_uplink.inc (unity build), the flyPad side a380x_efb_web.inc.
 SIMBRIEF_SOURCES = [HERE / name for name in ("a380x_json.c", "a380x_simbrief.c", "a380x_simbrief_net.c")]
@@ -91,10 +102,9 @@ SIMBRIEF_UPLINK_TEST = HERE / "test_simbrief_uplink.c"   # on the X-Plane naviga
 PERF_SOURCES = [HERE / "a380x_wb.c", HERE / "a380x_toperf.c"]   # weight & balance, T.O speeds (a380x_perf_adapter.inc)
 PERF_TEST = HERE / "test_toperf.c"
 EFB_ADAPTER_TEST = HERE / "test_efb_adapter.c"
-EFB_PAGE_SOURCES = [HERE / "xp-kit-efb" / name for name in ("efb.html", "efb.css", "efb.js")] + [
-    HERE / "xp-kit-efb/Fonts/efb" / name for name in ("Manrope-Regular.ttf", "Manrope-Medium.ttf", "Manrope-SemiBold.ttf",
-                                                      "Manrope-Bold.ttf", "JetBrainsMono-Regular.ttf", "OFL.txt")]
-EFB_PAGE_CHECK = HERE.parent.parent / "tools/efb_page_check.js"
+EFB_PAGE_SOURCES = [p for p in sorted((HERE / "xp-kit-flypad").rglob("*")) if p.is_file() and not p.name.startswith(".")]
+EFB_SESSION = HERE.parent.parent / "tools/efb_session.m"
+EFB_PAGE_CHECK = HERE.parent.parent / "tools/efb_page_check.script"
 JSC = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
 TEST = HERE / "test_avionics_core.c"
 GUIDANCE = HERE / "a380x_guidance.c"
@@ -143,6 +153,14 @@ PFD_PATCH_TEST = HERE.parent.parent / "tools/test_patch_xp_kit_pfd.py"
 # nav.pseudo with the plugin's serializer); the native NDs draw the same list (a380x_nd_pwp.inc).
 PWP_LAYER = HERE / "xp-kit-nd/fmgc-pwp-layer.js"
 PWP_LAYER_CHECK = HERE.parent.parent / "tools/pwp_layer_check.js"
+# Flight plan, option symbols and vertical display of the web ND (docs/ND_TERRAIN.md "Flight plan and options"):
+# test_xpkit_nd_data.c writes the plugin's states for a plan, a DIR TO and HDG, tools/fpln_layer_check.js runs the page's
+# layers on them with JavaScriptCore.
+ND_DATA_TEST = HERE / "test_xpkit_nd_data.c"
+FPLN_LAYER = HERE / "xp-kit-nd/fpln-layer.js"
+FPLN_LAYER_CHECK = HERE.parent.parent / "tools/fpln_layer_check.js"
+FPLN_CHECK_LAYERS = [HERE / "xp-kit-nd" / name for name in (
+    "terrain-layer.js", "fmgc-pwp-layer.js", "fmgc-offset-layer.js", "btv-layer.js", "vd-layer.js", "fpln-layer.js")]
 EWD_DATA_TEST = HERE / "test_ewd_data.c"
 EWD_RENDER_TEST = HERE / "test_ewd_render.c"
 EWD_FONT = HERE / "fonts/FBW-Display-EIS-A380.ttf"
@@ -180,6 +198,8 @@ MFD_CORE_SOURCES = [HERE / name for name in (
 MFD_PAGE_MODULES = ("data", "init", "fuel", "sec", "perf", "fpln", "fpln_rev", "position", "surv",
                     "atccom", "fcubkup")
 MFD_ADAPTER_TEST = HERE / "test_mfd_adapter.c"
+# What the flyPad reads from the FMS and the settings the FMS follows: a380x_fms_adapter.inc, mocked SDK.
+FMS_ADAPTER_TEST = HERE / "test_fms_adapter.c"
 SD_ADAPTER_TEST = HERE / "test_sd_adapter.c"
 # Live FBW SD page variables (docs/SD_PAGES.md): a380x_sd_data.inc, mocked-dataref test.
 SD_DATA_TEST = HERE / "test_sd_data.c"
@@ -194,12 +214,14 @@ MFD_TESTS = (("test_mfd_formats", "core"), ("test_fms_core", "core"), ("test_nav
 MFD_OPTIONAL_TESTS = (("test_mfd_pages_a", "render"), ("test_mfd_page_perf", "render"),
                       ("test_mfd_page_fpln", "render"), ("test_mfd_pages_h", "render"))
 EXTRA_INPUTS = [TERRAIN_TEST, TERRAIN_ADAPTER_TEST, TAWS_TEST, PFD_ANIMATION_CLOCK, TERRAIN_LAYER, PWP_LAYER, HERE / "xp-kit/bridge.js", HERE / "xp-kit-nd/native-bridge.js",
-    FMGC_FLIGHT_TEST, EFB_CORE, EFB_CORE_TEST, EFB_ANNOUNCE_TEST, EFB_ADAPTER_TEST, *SIMBRIEF_SOURCES, SIMBRIEF_TEST, SIMBRIEF_FIXTURE, SIMBRIEF_UPLINK_TEST, *PERF_SOURCES, PERF_TEST, HERE / "a380x_perf_adapter.inc", *EFB_PAGE_SOURCES, *FWS_SOURCES, *(test for test, _ in FWS_TESTS.values()), HERE / "test_xpkit_nd_input.c", HERE / "a380x_xpkit_host.m", HERE / "test_xpkit_host.c", HERE / "test_xpkit_zero_copy.c", XPKIT_SURFACE, ADIRS, ADIRS_TEST, ADIRS_ADAPTER_TEST, ADIRS_WINDOW_TEST, ELEC_TEST, ELEC_ADAPTER_TEST, *ELEC_NETWORK_SOURCES, ELEC_NETWORK_TEST, ELEC_NETWORK_ADAPTER_TEST, OVHD_TEST, OVHD_ADAPTER_TEST, LG_GRVTY_TEST, LG_GRVTY_ADAPTER_TEST, THRUST_TEST, THRUST_ADAPTER_TEST, DETENT_CLICK, FLAPS_TEST, FLAPS_ADAPTER_TEST, SPEEDBRAKE_TEST, SPEEDBRAKE_ADAPTER_TEST, *SPEEDBRAKE_SOURCES, FCTL_TEST, FCTL_ADAPTER_TEST, *FCTL_SOURCES, GUIDANCE, GUIDANCE_TEST, *AUTOLAND_SOURCES, AUTOLAND_TEST, AUTOLAND_SIM_TEST, AURALS, AURALS_TEST, BTV_TEST, XPKIT_SUPERVISOR, XPKIT_SUPERVISOR_TEST, FBW_SOUND_TEST, FBW_SOUND_ADAPTER_TEST, PFD_TEST, EFB_TEST, ADAPTER_TEST, CONTROL_LIFECYCLE_TEST, CLOCK_RENDER_TEST, EFIS_TEST, EFIS_ND_TEST, EFIS_AIRPORT_TEST,
+    FMGC_FLIGHT_TEST, EFB_CORE, EFB_CORE_TEST, EFB_FLYPAD_TEST, EFB_ANNOUNCE_TEST, EFB_CHARTS, EFB_CHARTS_TEST, EFB_ADAPTER_TEST, FAILURES, FAILURES_TEST, EFB_SESSION, EFB_PAGE_CHECK, *SIMBRIEF_SOURCES, SIMBRIEF_TEST, SIMBRIEF_FIXTURE, SIMBRIEF_UPLINK_TEST, *PERF_SOURCES, PERF_TEST, HERE / "a380x_perf_adapter.inc", *EFB_PAGE_SOURCES, *FWS_SOURCES, *(test for test, _ in FWS_TESTS.values()), HERE / "test_xpkit_nd_input.c", HERE / "a380x_xpkit_host.m", HERE / "test_xpkit_host.c", HERE / "test_xpkit_zero_copy.c", XPKIT_SURFACE, ADIRS, ADIRS_TEST, ADIRS_ADAPTER_TEST, ADIRS_WINDOW_TEST, ELEC_TEST, ELEC_ADAPTER_TEST, *ELEC_NETWORK_SOURCES, ELEC_NETWORK_TEST, ELEC_NETWORK_ADAPTER_TEST, OVHD_TEST, OVHD_ADAPTER_TEST, LG_GRVTY_TEST, LG_GRVTY_ADAPTER_TEST, THRUST_TEST, THRUST_ADAPTER_TEST, DETENT_CLICK, FLAPS_TEST, FLAPS_ADAPTER_TEST, SPEEDBRAKE_TEST, SPEEDBRAKE_ADAPTER_TEST, *SPEEDBRAKE_SOURCES, FCTL_TEST, FCTL_ADAPTER_TEST, *FCTL_SOURCES, GUIDANCE, GUIDANCE_TEST, *AUTOLAND_SOURCES, AUTOLAND_TEST, AUTOLAND_SIM_TEST, AURALS, AURALS_TEST, BTV_TEST, XPKIT_SUPERVISOR, XPKIT_SUPERVISOR_TEST, FBW_SOUND_TEST, FBW_SOUND_ADAPTER_TEST, PFD_TEST, EFB_TEST, ADAPTER_TEST, CONTROL_LIFECYCLE_TEST, CLOCK_RENDER_TEST, EFIS_TEST, EFIS_ND_TEST, EFIS_AIRPORT_TEST,
     EWD_DATA_TEST, EWD_RENDER_TEST, FCU_MOTION_TEST, FCU_LIGHT_TEST, ISIS_TEST, CONTROL_MOTION_TEST, ENG_FAN_TEST, WING_FLEX_TEST, ENG_WOBBLE_TEST, GL_BATCH_TEST, HYD_TEST,
     HERE.parent / "afs" / "a380x_afs_wire.h",   # A380XAFS wire format (a380x_afs_link.inc)
+    HERE.parent / "ground" / "a380x_ground_model.h",   # ground services: times, doors (a380x_efb_flypad.h)
     *CXX_SOURCES, *[p for p in HERE.glob("*.h") if not p.name.startswith("._")],
     *[p for p in HERE.glob("*.inc") if not p.name.startswith("._")],
-    *MFD_CORE_SOURCES, MFD_ADAPTER_TEST, SD_ADAPTER_TEST, SD_DATA_TEST,
+    *MFD_CORE_SOURCES, MFD_ADAPTER_TEST, FMS_ADAPTER_TEST, SD_ADAPTER_TEST, SD_DATA_TEST,
+    ND_DATA_TEST, FPLN_LAYER, FPLN_LAYER_CHECK, HERE / "xp-kit-nd/vd-layer.js",
     *[HERE / f"{name}.c" for name, _ in MFD_TESTS],
     *[p for p in MFD_TEST_DATA.rglob("*") if p.is_file() and not p.name.startswith("._")],
     *HERE.glob("sounds/*.pcm"),
@@ -444,7 +466,9 @@ def main() -> None:
     fctl_adapter_binary = output / "test_fctl_adapter"
     run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1",
          "-DXPLM301=1", "-DXPLM400=1", "-I", str(headers), str(FCTL_ADAPTER_TEST), "-lm", "-o", str(fctl_adapter_binary)])
-    fctl_adapter_result = run([str(fctl_adapter_binary)]).strip()
+    with tempfile.TemporaryDirectory() as recorder:   # the flight recorder writes <folder>/Output/A380X-XP12_flight_data.bin
+        (Path(recorder) / "Output").mkdir()
+        fctl_adapter_result = run([str(fctl_adapter_binary), recorder]).strip()
     fctl_contracts = run([str(fctl_adapter_binary), "--contracts"]).splitlines()
 
     def compile_laws(compiler, flags, suffix):
@@ -535,15 +559,28 @@ def main() -> None:
                      for path in sorted(isis_preview_dir.iterdir()) if not path.name.startswith("._")]
     efb_test_binary = output / "test_efb_render"
     run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-I", str(headers),
-         str(EFB_TEST), str(CORE), str(EFB_CORE), *map(str, SIMBRIEF_SOURCES), "-lcurl", "-lm", "-o", str(efb_test_binary)])
+         str(EFB_TEST), str(CORE), str(EFB_CORE), *map(str, SIMBRIEF_SOURCES), str(PERF_SOURCES[0]), *EFB_CHARTS_MAC, "-lcurl", "-lm",
+         "-o", str(efb_test_binary)])
     efb_result = run([str(efb_test_binary), str(output)]).strip()
+    # The failures: one table for the plugin, the page's list is written from it
+    run([_sys.executable, str(HERE.parent.parent / "tools/build_failures_list.py"), "--check"])
+    failures_binary = output / "test_failures"
+    run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1", "-I", str(headers),
+         str(FAILURES), str(FAILURES_TEST), "-lm", "-o", str(failures_binary)])
+    run([str(failures_binary)])
     # Web EFB: XPLM-free core, then the production adapter against a mock XPLM with cockpit devices.
     efb_core_binary = output / "test_efb_core"
     run([clang, *warnings, str(EFB_CORE_TEST), str(EFB_CORE), "-lm", "-o", str(efb_core_binary)])
     efb_core_result = run([str(efb_core_binary)]).strip()
+    efb_flypad_binary = output / "test_efb_flypad"
+    run([clang, *warnings, str(EFB_FLYPAD_TEST), "-lm", "-o", str(efb_flypad_binary)])
+    efb_flypad_result = run([str(efb_flypad_binary)]).strip()
     efb_announce_binary = output / "test_efb_announce"
     run([clang, *warnings, str(EFB_ANNOUNCE_TEST), "-o", str(efb_announce_binary)])
     efb_announce_result = run([str(efb_announce_binary)]).strip().splitlines()[-1]
+    efb_charts_binary = output / "test_efb_charts"
+    run([clang, *warnings, str(EFB_CHARTS_TEST), *EFB_CHARTS_MAC, "-o", str(efb_charts_binary)])
+    efb_charts_result = run([str(efb_charts_binary)]).strip().splitlines()[-1]
     simbrief_binary = output / "test_simbrief"
     run([clang, *warnings, str(SIMBRIEF_TEST), str(SIMBRIEF_SOURCES[0]), str(SIMBRIEF_SOURCES[1]), "-lm", "-o", str(simbrief_binary)])
     simbrief_result = run([str(simbrief_binary), str(SIMBRIEF_FIXTURE)]).strip()
@@ -555,27 +592,34 @@ def main() -> None:
     toperf_result = run([str(toperf_binary)]).strip()
     for source in (*PERF_SOURCES, PERF_TEST):
         run([mingw, *warnings, "-I", str(HERE), "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
-    for source in (EFB_CORE, EFB_CORE_TEST):   # gcc-only warnings must not first appear at the Windows link
+    for name, sources in (("test_to_trim", ["test_to_trim.c", "a380x_wb.c"]), ("test_to_report", ["test_to_report.c"])):
+        binary = output / name
+        run([clang, *warnings, "-I", str(HERE), *[str(HERE / s) for s in sources], "-lm", "-o", str(binary)])
+        run([str(binary)])
+        run([mingw, *warnings, "-I", str(HERE), "-c", str(HERE / sources[0]), "-o", str(output / f"{name}_win_check.o")])
+    for source in (EFB_CORE, EFB_CORE_TEST, EFB_FLYPAD_TEST, EFB_CHARTS):   # gcc-only warnings must not first appear at the Windows link
         run([mingw, *warnings, "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
     run([mingw, *warnings, "-Wno-deprecated-declarations", "-DIBM=1", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1",
          "-DXPLM400=1", "-DXPLM410=1", "-I", str(headers), "-c", str(EFB), "-o", str(output / "a380x_efb_win_check.o")])
     efb_adapter_binary = output / "test_efb_adapter"
-    run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-I", str(headers), str(EFB_ADAPTER_TEST),
-         str(CORE), str(EFB_CORE), *map(str, SIMBRIEF_SOURCES), "-lcurl", "-lm", "-o", str(efb_adapter_binary)])
-    efb_adapter_result = run([str(efb_adapter_binary)]).strip()
+    # A380X_NET_OFFLINE: the checks' web answers are files in their own folder, never the internet
+    run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-DA380X_NET_OFFLINE", "-I", str(headers), str(EFB_ADAPTER_TEST),
+         str(CORE), str(EFB_CORE), *map(str, SIMBRIEF_SOURCES), str(PERF_SOURCES[0]), *EFB_CHARTS_MAC, "-lcurl", "-lm", "-o", str(efb_adapter_binary)])
+    efb_checks = output / "efb-checks"
+    efb_checks.mkdir()
+    efb_adapter_result = run([str(efb_adapter_binary), str(efb_checks)]).strip().splitlines()[-1]
     efb_contracts = run([str(efb_adapter_binary), "--contracts"]).splitlines()
-    efb_views = ("home", "ofp", "ground/doors", "ground/services", "ground/push", "loading/payload", "loading/fuel",
-                 "loading/wb", "cabin", "flight/perf", "flight/nav", "flight/comms", "ops/checklists", "ops/presets",
-                 "failures", "aircraft", "announce/pilot", "announce/purser", "announce/ground", "settings/general",
-                 "settings/sounds")
-    efb_frames = {view: json.loads(run([str(efb_adapter_binary), "--frame", *view.split("/")])) for view in efb_views}
-    (output / "efb-frames.json").write_text(json.dumps(efb_frames))
-    efb_page_result = None
-    if JSC.exists():
-        efb_page_result = run([str(JSC), str(EFB_PAGE_CHECK), "--", str(HERE / "xp-kit-efb/efb.js"),
-                               str(output / "efb-frames.json")]).strip().splitlines()[-1]
-        if not efb_page_result.startswith("EFB PAGE OK"):
-            raise RuntimeError("EFB page check failed: " + efb_page_result)
+    # The page itself, on both tablets: every page opens, shows the aircraft's values and logs no error
+    _sys.path.insert(0, str(HERE.parent.parent / "tools"))
+    from package_xp_kit_cockpit import package_efb
+    efb_page = output / "efb-page"
+    package_efb(efb_page)
+    efb_session = output / "efb_session"
+    run([clang, "-fobjc-arc", "-Wall", "-framework", "Cocoa", "-framework", "WebKit", str(EFB_SESSION), "-o", str(efb_session)])
+    (efb_page / "prefs").mkdir()
+    run([str(efb_session), str(efb_page / "efb.html"), str(efb_adapter_binary), str(efb_page / "prefs"), str(EFB_PAGE_CHECK),
+         str(output / "efb-previews")])
+    efb_page_result = "every page opened on both tablets without an error"
     adapter_test_binary = output / "test_fcu_adapter"
     run([clang, *warnings, "-DAPL=1", "-DXPLM200=1", "-DXPLM300=1", "-I", str(headers), str(ADAPTER_TEST), str(GUIDANCE), str(HERE / "a380x_fms_speeds.c"), str(CORE),
          *mac_laws, "-lc++", "-lm", "-o", str(adapter_test_binary)])
@@ -718,6 +762,23 @@ def main() -> None:
          str(MFD_ADAPTER_TEST), *mfd_objects, "-lm", "-o", str(mfd_adapter_binary)])
     mfd_adapter_result = run([str(mfd_adapter_binary)]).strip()
     mfd_contracts = run([str(mfd_adapter_binary), "--contracts"]).splitlines()
+    fms_adapter_binary = output / "test_fms_adapter"
+    run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-DXPLM200=1", "-DXPLM210=1",
+         "-DXPLM300=1", "-DXPLM301=1", "-DXPLM400=1", "-DXPLM410=1", *mfd_page_flags, "-I", str(headers),
+         str(FMS_ADAPTER_TEST), str(EFB_CORE), str(SIMBRIEF_SOURCES[0]), *mfd_objects, "-lm", "-o", str(fms_adapter_binary)])
+    fms_adapter_result = run([str(fms_adapter_binary), str(output / "fms-adapter"), str(xplane_root)]).strip().splitlines()[-1]
+    nd_data_binary = output / "test_xpkit_nd_data"
+    run([clang, *warnings, "-Wno-unused-function", "-Wno-deprecated-declarations", "-DAPL=1", "-DXPLM200=1", "-DXPLM210=1",
+         "-DXPLM300=1", "-DXPLM301=1", "-DXPLM400=1", "-DXPLM410=1", *mfd_page_flags, "-I", str(headers),
+         str(ND_DATA_TEST), str(EFB_CORE), str(SIMBRIEF_SOURCES[0]), *mfd_objects, "-lm", "-o", str(nd_data_binary)])
+    nd_states = output / "nd-flight-plan"
+    nd_data_result = run([str(nd_data_binary), str(nd_states)]).strip().splitlines()[-1]
+    fpln_layer_results = []
+    for side in ("1", "2") if JSC.exists() else ():
+        fpln_layer_results.append(run([str(JSC), str(FPLN_LAYER_CHECK), "--", side, str(nd_states), str(HERE / "xp-kit/bridge.js"),
+                                       str(HERE / "xp-kit-nd/native-bridge.js"), *map(str, FPLN_CHECK_LAYERS)]).strip().splitlines()[-1])
+        if not fpln_layer_results[-1].startswith("FLIGHT PLAN LAYER OK"):
+            raise RuntimeError("ND flight plan layer check failed: " + fpln_layer_results[-1])
     sd_adapter_binary = output / "test_sd_adapter"
     run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-DXPLM200=1", "-DXPLM210=1",
          "-DXPLM300=1", "-DXPLM301=1", "-DXPLM400=1", "-DXPLM410=1", *mfd_page_flags, "-I", str(headers),
@@ -958,12 +1019,12 @@ def main() -> None:
               *mfd_page_flags, "-I", str(headers)]
     mac = output / "mac.xpl"
     run([clang, *common, *(["-DA380X_XPKIT=1"] if args.xpkit else []), "-DAPL=1", "-arch", "arm64", "-arch", "x86_64",
-         "-mmacosx-version-min=11.0", "-dynamiclib", str(PLUGIN), str(CORE), str(EFB), str(EFB_CORE), str(GUIDANCE), str(AURALS), str(ADIRS),
+         "-mmacosx-version-min=11.0", "-dynamiclib", str(PLUGIN), str(CORE), str(EFB), str(FAILURES), str(EFB_CORE), str(EFB_CHARTS), str(GUIDANCE), str(AURALS), str(ADIRS),
          *([str(XPKIT_SURFACE)] if args.xpkit else []),
          *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
          *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *mac_laws, "-lc++", "-lcurl",
          "-F", str(sdk / "Libraries/Mac"), "-framework", "XPLM",
-         "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "CoreFoundation",
+         "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "CoreFoundation", "-framework", "CoreGraphics", "-framework", "ImageIO",
          "-Wl,-install_name,A380XAvionics.xpl",
          "-o", str(mac)])
     run(["codesign", "--force", "--sign", "-", str(mac)])
@@ -1006,7 +1067,7 @@ def main() -> None:
         xpkit_manifest["architectures"] = run(["lipo", "-archs", str(host)]).split()
 
     windows = output / "win.xpl"
-    run([mingw, *common, *(["-DA380X_XPKIT=1"] if args.xpkit_windows else []), "-DIBM=1", "-shared", str(PLUGIN), str(CORE), str(EFB), str(EFB_CORE), str(GUIDANCE), str(AURALS), str(ADIRS),
+    run([mingw, *common, *(["-DA380X_XPKIT=1"] if args.xpkit_windows else []), "-DIBM=1", "-shared", str(PLUGIN), str(CORE), str(EFB), str(FAILURES), str(EFB_CORE), str(EFB_CHARTS), str(GUIDANCE), str(AURALS), str(ADIRS),
          *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
          *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *windows_laws, "-static", "-lstdc++", "-lwinpthread",
          str(import_library), "-lopengl32", "-lwinhttp", "-static-libgcc", "-lm",
@@ -1250,13 +1311,14 @@ def main() -> None:
                 "commands": list(EFB_DEVICE_COMMANDS), "datarefs": list(EFB_DEVICE_DATAREFS),
                 "device_texels": list(EFB_DEVICE_SIZE), "lighting_channels": list(EFB_CHANNELS),
                 "core_test_result": efb_core_result, "adapter_test_result": efb_adapter_result,
-                "announce_test_result": efb_announce_result,
+                "flypad_test_result": efb_flypad_result, "announce_test_result": efb_announce_result,
+                "charts_test_result": efb_charts_result,
                 "simbrief_test_result": simbrief_result,
-                "page_check_result": efb_page_result, "page_check_engine": str(JSC) if efb_page_result else None,
+                "page_check_result": efb_page_result, "page_check_engine": "macOS WebKit (tools/efb_session.m)",
                 "raw_inputs": [line[2:] for line in efb_contracts if line.startswith("R ")],
                 "geometry": "tools/efb_cockpit_devices.py (applied by tools/install_xp_kit_cockpit.py)",
-                "design": "docs/efb-design/EFB_MOCKUP.dc.html", "behaviour": "docs/EFB_DEVELOPMENT.md",
-                "phase": 1, "simulator_tested": False},
+                "design": "FlyByWire A380X flyPad (native/avionics/xp-kit-flypad)", "behaviour": "docs/EFB_DEVELOPMENT.md",
+                "simulator_tested": False},
         "fcu_adapter_test_result": adapter_result,
         "fcu_mechanical_test_results": fcu_mechanical_results,
         "control_lifecycle_test_result": control_lifecycle_result,
@@ -1329,6 +1391,12 @@ def main() -> None:
         "mfd_render_test_result": mfd_test_results["test_mfd_render"],
         "mfd_page_test_results": {name: mfd_test_results[name] for name, _ in mfd_optional_tests},
         "mfd_adapter_test_result": mfd_adapter_result,
+        "fms_adapter_test_result": fms_adapter_result,
+        "nd_flight_plan": {
+            "test_result": nd_data_result,
+            "web_layer": {"file": "xp-kit-nd/fpln-layer.js", "sha256": digest(FPLN_LAYER)},
+            "web_layer_check_results": fpln_layer_results,
+        },
         "mfd_render_previews": mfd_previews,
         "mfd_page_modules": mfd_pages,
         "mfd_missing_page_modules": missing_pages,
@@ -1368,7 +1436,10 @@ def main() -> None:
         ],
         "commands": commands,
     }
-    (output / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
+    text = json.dumps(report, indent=2) + "\n"
+    for folder, name in ((output, "<build>"), (HERE.parent.parent, "<source>"), (sdk, "<sdk>"), (Path.home(), "~")):
+        text = text.replace(json.dumps(str(folder))[1:-1], name)   # the report goes out with the aircraft
+    (output / "build-report.json").write_text(text)
     print(test_result)
     print(f"Staged A380X avionics plugin: {output}")
 

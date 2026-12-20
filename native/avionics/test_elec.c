@@ -31,9 +31,11 @@ static void reset(int spawn)
     in.on_ground = 1; in.sim_ready = 1; in.gear_compressed = 1;
 }
 static void all_bat(int on) { int i; for (i = 0; i < 4; ++i) c.bat_auto[i] = (unsigned char)on; }
+static int pitot_blocked;      /* the instruments show something else than the air that turns the RAT */
 static void run(double seconds)
 {
     int i, n = (int)ceil(seconds / 0.05);
+    if (!pitot_blocked) in.air_kt = in.ias_kt;
     in.dt = 0.05;
     for (i = 0; i < n; ++i) a380x_eln_step(&s, &c, &in);
 }
@@ -147,16 +149,132 @@ static void test_flight(void)
     reset(A380X_ELN_SPAWN_READY); engines(80.0);
     in.on_ground = 0; in.gear_compressed = 0; in.ias_kt = 250.0; in.adr_lsw_valid = 1; run(6.0);
     engines(0.0); run(0.2);
-    CHECK(s.emer_active_s > 0.0 && s.rat_should_deploy && s.rat_latched && !ON(AC1));
+    CHECK(s.emer_active_s > 0.0 && !s.rat_latched && !ON(AC1));                /* not yet: a short gap is no emergency */
+    run(0.6);
+    CHECK(s.rat_should_deploy && s.rat_latched && s.rat_stow > 0.0 && s.rat_stow < 1.0);
     CHECK(s.lamps.rat_fault && ON(DC_ESS) && ON(DC_ESS_INFLT));                /* gap: batteries */
     CHECK(K(6PC1) && K(6PB3) && s.emer_config && s.tefo);
     run(8.0);
     CHECK(s.rat_stow >= 1.0 && s.emer_gen_supplying && K(5XE) && ON(AC_ESS) && ORIGIN(AC_ESS) == SRC(EMER_GEN));
     CHECK(ON(AC_EMER) && (ORIGIN(DC_ESS) & SRC(TR_ESS)) && !s.lamps.rat_fault && ON(DC_ESS_INFLT));
+    in.fail.rat = 1; run(1.0); CHECK(!s.emer_gen_supplying && !ON(AC_ESS) && s.lamps.rat_fault);   /* RAT failed: batteries only */
+    in.fail.rat = 0; run(1.0); CHECK(s.emer_gen_supplying && ON(AC_ESS) && !s.lamps.rat_fault);
     CHECK(!ON(DC2) && a380x_eln_du_bus_powered(&s, A380X_ELN_DU_CAPT_PFD));
-    /* RAT MAN ON on the ground with gear compressed: GCU stays inactive */
-    reset(A380X_ELN_SPAWN_READY); c.rat_man_on = 1; run(3.0);
-    CHECK(s.rat_latched && !s.gcu_active && !s.emer_gen_supplying);
+}
+
+/* One picture at `fps` after the steps it spans, as the adapter does it. */
+static void show(double seconds, double fps)
+{
+    int i, n = (int)ceil(seconds * fps);
+    in.dt = 1.0 / fps;
+    if (!pitot_blocked) in.air_kt = in.ias_kt;
+    for (i = 0; i < n; ++i) { a380x_eln_step(&s, &c, &in); a380x_eln_rat_show(&s, in.air_kt, 1.0 / fps); }
+}
+static void cruise(double ias)     /* healthy flight, four generators */
+{
+    reset(A380X_ELN_SPAWN_READY); engines(80.0);
+    in.on_ground = 0; in.gear_compressed = 0; in.ias_kt = ias; in.adr_lsw_valid = 1; show(6.0, 60.0);
+}
+static void all_gens(int failed) { int i; for (i = 0; i < 4; ++i) in.fail.gen[i] = (unsigned char)failed; }
+static int rat_in(void) { return !s.rat_latched && !s.rat_stowing && s.rat_stow == 0.0 && s.rat_rotor_deg == 0.0 && s.rat_rpm == 0.0; }
+
+static void test_rat(void)
+{
+    double last, rpm[5], v;
+    int i, k;
+    /* -- never by itself on the ground -------------------------------------------------- */
+    reset(A380X_ELN_SPAWN_COLD_DARK); show(60.0, 30.0); CHECK(rat_in());                     /* cold and dark spawn */
+    reset(A380X_ELN_SPAWN_COLD_DARK); in.ias_kt = 160.0; show(30.0, 30.0); CHECK(rat_in());   /* ... in a hurricane */
+    reset(A380X_ELN_SPAWN_READY); engines(70.0); show(10.0, 30.0);                            /* engines off at the gate, then batteries */
+    engines(0.0); show(5.0, 30.0); CHECK(!ON(AC1) && rat_in());
+    all_bat(0); show(30.0, 30.0); CHECK(!ON(DC_ESS) && !ON(DC_ESS_INFLT) && rat_in());
+    cruise(250.0); in.on_ground = 1; in.ias_kt = 130.0; show(5.0, 30.0);                       /* flight, landing, shutdown */
+    in.ias_kt = 0.0; engines(0.0); show(5.0, 30.0); all_bat(0); show(30.0, 30.0);
+    CHECK(rat_in() && !ON(DC_ESS));
+    reset(A380X_ELN_SPAWN_READY); engines(80.0); in.ias_kt = 150.0; in.adr_lsw_valid = 1; show(6.0, 30.0);   /* take-off roll */
+    engines(0.0); show(10.0, 30.0); CHECK(!ON(AC1) && rat_in());
+    /* loading: X-Plane creates the aircraft in the air before it puts it on the ground; nothing has had power yet */
+    reset(A380X_ELN_SPAWN_COLD_DARK); in.on_ground = 0; show(20.0, 30.0); in.on_ground = 1; show(5.0, 30.0); CHECK(rat_in());
+    reset(A380X_ELN_SPAWN_READY); in.on_ground = 0; in.sim_ready = 0; a380x_eln_settle(&s, &c, &in); CHECK(rat_in());
+    in.sim_ready = 1; show(20.0, 30.0); CHECK(rat_in());
+    reset(A380X_ELN_SPAWN_READY); engines(80.0); in.on_ground = 0; in.sim_ready = 0; show(6.0, 30.0);          /* the first seconds after a load */
+    engines(0.0); show(4.0, 30.0); CHECK(rat_in());
+    /* a hop of the wheels is no flight */
+    reset(A380X_ELN_SPAWN_READY); engines(80.0); in.ias_kt = 140.0; show(6.0, 30.0); engines(0.0); show(1.0, 30.0);
+    in.on_ground = 0; show(2.0, 30.0); in.on_ground = 1; show(5.0, 30.0); CHECK(rat_in());
+
+    /* -- by itself in flight ------------------------------------------------------------ */
+    cruise(250.0); CHECK(rat_in());
+    all_gens(1); show(0.4, 60.0); CHECK(rat_in()); all_gens(0); show(6.0, 60.0); CHECK(ON(AC1) && rat_in());   /* a short gap */
+    all_gens(1); show(0.8, 60.0); CHECK(s.rat_latched && s.rat_stow > 0.0 && s.rat_rotor_deg == 0.0 && s.rat_pitch_deg == 0.0);  /* LMES: engines run, generators lost */
+    for (i = 0; i < 600 && !s.emer_gen_supplying; ++i) show(1.0 / 60.0, 60.0);
+    v = 0.8 + i / 60.0; CHECK(v > 2.0 && v < 6.5);                                              /* power 2..6 s after the loss */
+    show(3.0, 60.0);
+    CHECK(ON(AC_ESS) && ON(AC_EMER) && ON(DC_ESS) && ON(DC_ESS_INFLT) && ON(AC_EHA) && ON(DC_EHA));   /* the emergency network */
+    CHECK(!ON(AC1) && !ON(AC2) && !ON(AC3) && !ON(AC4) && !ON(DC1) && !ON(DC2) && !ON(AC_GND_SVC) && !ON(DC_GND_SVC));   /* and nothing else */
+    CHECK(s.galley_main_shed && s.galley_sec_shed && s.emer_config && !s.tefo);
+    CHECK(a380x_eln_du_bus_powered(&s, A380X_ELN_DU_CAPT_PFD) && a380x_eln_du_bus_powered(&s, A380X_ELN_DU_EWD) &&
+          !a380x_eln_du_bus_powered(&s, A380X_ELN_DU_FO_PFD) && !a380x_eln_du_bus_powered(&s, A380X_ELN_DU_SD));
+    all_gens(0); show(6.0, 60.0);                                                                /* power is back: the RAT stays out, unused */
+    CHECK(ON(AC1) && ORIGIN(AC_ESS) == SRC(GEN1) && s.rat_stow == 1.0 && !K(5XE) && !s.emer_config && s.rat_rpm > 2000.0);
+    cruise(250.0); in.apu_n = 100.0; engines(20.0); show(5.0, 60.0);                              /* TEFO with the APU running: out as well */
+    CHECK(s.rat_latched && ON(AC1) && s.tefo); engines(80.0); show(6.0, 60.0); CHECK(!s.tefo);
+    cruise(250.0); in.fail.bat[0] = in.fail.bat[1] = in.fail.bat[2] = in.fail.bat[3] = 1; all_gens(1); show(8.0, 60.0);   /* all batteries dead as well */
+    CHECK(s.rat_latched && ON(AC_ESS) && ON(DC_ESS));
+    cruise(250.0); all_bat(0); all_gens(1); show(8.0, 60.0); CHECK(ON(AC_ESS) && ON(DC_ESS));
+    /* FlyByWire's network: its word counts in both directions */
+    cruise(250.0); in.main_ac_other = 1; all_gens(1); show(5.0, 60.0); CHECK(rat_in());
+    cruise(250.0); in.main_ac_other = 2; show(8.0, 60.0); CHECK(!ON(AC1) && s.rat_latched && ORIGIN(AC_ESS) == SRC(EMER_GEN));
+
+    /* -- speed: slower air, slower turbine; power from 140 kt on ------------------------- */
+    {
+        static const double ias[5] = {340.0, 250.0, 140.0, 100.0, 60.0};
+        cruise(340.0); all_gens(1); show(8.0, 60.0);
+        for (k = 0; k < 5; ++k) { in.ias_kt = ias[k]; show(12.0, 60.0); rpm[k] = s.rat_rpm; CHECK(s.emer_gen_supplying == (ias[k] >= 140.0)); }
+        for (k = 1; k < 5; ++k) CHECK(rpm[k] < rpm[k - 1] - 100.0);
+        CHECK(!ON(AC_ESS) && ON(AC_EMER) && ORIGIN(AC_EMER) == SRC(STAT_INV) && ON(DC_ESS));     /* too slow: batteries and inverter */
+        in.ias_kt = 20.0; show(30.0, 60.0); CHECK(s.rat_rpm == 0.0);
+        last = s.rat_rotor_deg; show(2.0, 60.0); CHECK(s.rat_rotor_deg == last && s.rat_blur == 0.0);
+        in.ias_kt = 250.0; show(8.0, 60.0); CHECK(s.emer_gen_supplying && ON(AC_ESS) && s.rat_blur == 1.0 && s.rat_pitch_deg > 10.0);
+        pitot_blocked = 1; in.ias_kt = 0.0; show(10.0, 60.0); CHECK(s.emer_gen_supplying && ON(AC_ESS));   /* iced pitot tubes */
+        pitot_blocked = 0; in.ias_kt = 250.0;
+    }
+    in.fail.rat = 1; show(1.0, 60.0); CHECK(!s.emer_gen_supplying && s.rat_rpm > 2000.0);        /* the generator failed, the turbine turns */
+    /* shown rotation: always forward, never more than a third of the way to the next blade, growing with the speed */
+    for (k = 0; k < 3; ++k) {
+        static const double fps[3] = {20.0, 60.0, 144.0};
+        double before = 0.0;
+        cruise(250.0); all_gens(1); show(8.0, 60.0);
+        for (v = 30.0; v <= 340.0; v += 10.0) {
+            in.ias_kt = v; show(40.0, 20.0);
+            last = s.rat_rotor_deg; a380x_eln_rat_show(&s, v, 1.0 / fps[k]);
+            last = fmod(s.rat_rotor_deg - last + 360.0, 360.0);
+            CHECK(last > 0.0 && last < 60.0 && last >= before - 1e-9); before = last;
+        }
+    }
+    a380x_eln_rat_show(&s, 250.0, 0.0); last = s.rat_rotor_deg; a380x_eln_rat_show(&s, 250.0, 0.0); CHECK(s.rat_rotor_deg == last);   /* pause */
+
+    /* -- RAT MAN ON: a press, in flight and on the ground -------------------------------- */
+    cruise(250.0); c.rat_man_on = 1; show(0.1, 60.0); c.rat_man_on = 0; show(8.0, 60.0);
+    CHECK(s.rat_stow == 1.0 && s.rat_rpm > 2000.0 && ON(AC1) && !K(5XE) && !s.emer_config && ORIGIN(AC_ESS) == SRC(GEN1));
+    reset(A380X_ELN_SPAWN_COLD_DARK); show(5.0, 30.0); c.rat_man_on = 1; show(0.1, 30.0); c.rat_man_on = 0; show(5.0, 30.0);
+    CHECK(s.rat_stow == 1.0 && s.rat_rpm == 0.0 && !ON(DC_ESS) && !ON(AC_ESS));                  /* out, still, and the cockpit stays dark */
+
+    /* -- stowing: ground panel only ------------------------------------------------------ */
+    in.rat_stow = 1; show(1.0 / 30.0, 30.0); in.rat_stow = 0; show(0.5, 30.0); CHECK(s.rat_stowing && s.rat_stow < 1.0 && s.rat_stow > 0.5);
+    show(9.0, 30.0); CHECK(rat_in() && !a380x_eln_rat_out(&s));
+    show(30.0, 30.0); CHECK(rat_in());
+    cruise(250.0); all_gens(1); show(8.0, 60.0); in.rat_stow = 1; show(1.0, 60.0); in.rat_stow = 0; CHECK(s.rat_latched && s.rat_stow == 1.0);   /* not in flight */
+    in.on_ground = 1; in.ias_kt = 35.0; engines(0.0); show(20.0, 60.0); CHECK(s.rat_stow == 1.0 && s.rat_rpm > 100.0);                         /* landed, wind */
+    in.rat_stow = 1; show(0.1, 60.0); in.rat_stow = 0;
+    for (i = 0; i < 1200 && !rat_in(); ++i) {
+        show(1.0 / 60.0, 60.0);
+        CHECK(s.rat_stow >= A380X_ELN_RAT_RELEASE || (s.rat_rotor_deg == 0.0 && s.rat_pitch_deg == 0.0));   /* in line before it enters the bay */
+    }
+    CHECK(rat_in()); all_bat(0); show(5.0, 60.0); CHECK(!ON(DC_ESS));
+    c.rat_man_on = 1; show(0.1, 60.0); c.rat_man_on = 0; show(3.0, 60.0); in.rat_stow = 1; show(3.0, 60.0); in.rat_stow = 0;                   /* MAN ON while it goes in */
+    c.rat_man_on = 1; show(0.1, 60.0); c.rat_man_on = 0; show(3.0, 60.0); CHECK(s.rat_latched && s.rat_stow == 1.0);
+    a380x_eln_rat_reset(&s); CHECK(rat_in());
 }
 
 static void test_failures_and_feed(void)
@@ -238,6 +356,10 @@ static void test_timers(void)
         a380x_eln_du_step(&du, 1, 1.0f, 0, 0.1, 0.3, 15.0); CHECK(du.state == A380X_ELN_DU_BOOT);
         a380x_eln_du_step(&du, 0, 1.0f, 0, 0.1, 0.3, 15.0); CHECK(du.state == A380X_ELN_DU_OFF); /* power lost in boot */
         a380x_eln_du_step(&du, 1, 1.0f, 1, 0.1, 0.3, 15.0); CHECK(du.state == A380X_ELN_DU_OFF); /* failed */
+        /* 0 s: the boot screen, then the page at once */
+        a380x_eln_du_step(&du, 1, 1.0f, 0, 0.1, 0.3, 0.0); CHECK(du.state == A380X_ELN_DU_BOOT);
+        a380x_eln_du_step(&du, 1, 1.0f, 0, 0.2, 0.3, 0.0); CHECK(du.state == A380X_ELN_DU_BOOT);
+        a380x_eln_du_step(&du, 1, 1.0f, 0, 0.2, 0.3, 0.0); CHECK(du.state == A380X_ELN_DU_ON);
     }
     /* whole-aircraft DU picture: batteries -> EWD / CAPT MFD boot, CAPT PFD dark */
     reset(A380X_ELN_SPAWN_COLD_DARK); all_bat(1);
@@ -326,7 +448,7 @@ static void test_spawn(void)
 }
 
 /* ---------------------------------------------------------------- presets with a mock host */
-static int mock[A380X_PI_COUNT][4], mock_sets, mock_eng_timer[4];
+static int mock[A380X_PI_COUNT][A380X_PF_COUNT], mock_sets, mock_eng_timer[4], mock_fire_tests;
 static int mock_get(void *ctx, int item, int index)
 {
     (void)ctx;
@@ -337,12 +459,26 @@ static int mock_get(void *ctx, int item, int index)
     if (item == A380X_PI_RUDDER_TRIM_ZERO) return 1;
     if (item == A380X_PI_APU_AVAIL) return mock[A380X_PI_APU_AVAIL][0] && mock[A380X_PI_APU_MASTER][0];
     if (item == A380X_PI_APU_START) return mock[A380X_PI_APU_START][0] || mock[A380X_PI_APU_AVAIL][0];
+    if (item == A380X_PI_FIRE_TEST && index == A380X_PFT_PRESS) return mock[item][A380X_PFT_RELEASE] || mock[item][A380X_PFT_DONE];
     return mock[item][index];
 }
 static void mock_set(void *ctx, int item, int index, int value)
 {
     (void)ctx;
-    mock[item][index] = value; ++mock_sets;
+    ++mock_sets;
+    if (item == A380X_PI_FIRE_TEST && index != A380X_PFT_DONE) {   /* pressed, then released: done */
+        mock[item][A380X_PFT_RELEASE] = value;
+        if (value) ++mock_fire_tests; else mock[item][A380X_PFT_DONE] = 1;
+        return;
+    }
+    mock[item][index] = value;
+}
+static int mock_pumps(void)   /* how many of the 20 fuel pumps are on */
+{
+    int i, n = 0;
+    for (i = 0; i < 4; ++i) n += mock[A380X_PI_FUEL_PUMP][i] != 0;
+    for (i = 0; i < A380X_PF_COUNT; ++i) n += mock[A380X_PI_FUEL_PB][i] != 0;
+    return n;
 }
 static void test_presets(void)
 {
@@ -369,6 +505,8 @@ static void test_presets(void)
     CHECK(r.running && r.current && !strcmp(r.current, "Await APU Avail"));
     CHECK(mock[A380X_PI_EXT_PB][0] && mock[A380X_PI_EXT_PB][3] && mock[A380X_PI_ADIRS_MODE][2] == 1 && mock[A380X_PI_FUEL_PUMP][3]);
     CHECK(mock[A380X_PI_GPU][0] && mock[A380X_PI_APU_MASTER][0] && mock[A380X_PI_APU_START][0]);
+    CHECK(mock_pumps() == 20 && mock[A380X_PI_EMER_EXIT][0] == 1 && mock[A380X_PI_GND_CTL][0] == 1);
+    CHECK(mock_fire_tests == 1 && !mock[A380X_PI_FIRE_TEST][A380X_PFT_RELEASE] && mock[A380X_PI_FIRE_TEST][A380X_PFT_DONE]);
     mock[A380X_PI_APU_AVAIL][0] = 1;
     for (frames = 0; frames < 200 && r.running; ++frames) a380x_preset_update(&r, &host, 0.1);
     CHECK(!r.running && r.done && mock[A380X_PI_APU_BLEED][0] == 1 && r.steps_done == r.steps_total);
@@ -389,10 +527,14 @@ static void test_presets(void)
     CHECK(mock[A380X_PI_GPU][0] == 0 && mock[A380X_PI_EXT_PB][1] == 0 && mock[A380X_PI_BEACON][0] == 1);
     CHECK(mock[A380X_PI_APU_MASTER][0] == 0 && mock[A380X_PI_AUTOBRAKE_RTO][0] == 1);
     CHECK(mock[A380X_PI_ENG_MODE_SEL][0] == 1 && mock[A380X_PI_TO_CONFIG][0] == 0);  /* IGN START -> NORM, T.O CONFIG released */
+    CHECK(mock_pumps() == 20 && mock_fire_tests == 1);   /* no fire test when expedited */
+    mock[A380X_PI_FIRE_TEST][A380X_PFT_DONE] = 1;
     /* cold & dark from there: engines off, everything off in reverse */
     a380x_preset_start(&r, A380X_PRESET_COLD_DARK, 1);
     for (frames = 0; frames < 400 && r.running; ++frames) a380x_preset_update(&r, &host, 0.1);
     CHECK(!r.running && r.done && mock[A380X_PI_BAT][0] == 0 && mock[A380X_PI_ENG_MASTER][0] == 0 && mock[A380X_PI_BEACON][0] == 0);
+    CHECK(mock_pumps() == 0 && mock[A380X_PI_EMER_EXIT][0] == 0 && mock[A380X_PI_GND_CTL][0] == 0);
+    CHECK(mock[A380X_PI_FIRE_TEST][A380X_PFT_DONE] == 0);   /* tested again after the next power-up */
     /* cancel */
     a380x_preset_start(&r, A380X_PRESET_TURNAROUND, 0); a380x_preset_update(&r, &host, 0.0);
     a380x_preset_cancel(&r); CHECK(!a380x_preset_update(&r, &host, 1.0) && !r.done);
@@ -403,7 +545,7 @@ int main(void)
     test_everything_off();
     test_batteries_only();
     test_ground_sources();
-    test_flight();
+    test_flight(); test_rat();
     test_failures_and_feed();
     test_timers();
     test_battery();

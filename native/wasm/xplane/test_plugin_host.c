@@ -2,7 +2,7 @@
  * Loads the real A380XWasm.xpl (macOS) the way X-Plane does, with the XPLM functions it imports provided here,
  * a dataref store (an A380 airborne at 250 kt / 10,000 ft, engines running) and a stand-in for A380XAvionics'
  * flight law (a380x/xp12/fbw/enabled + the a380x/xp12/fbw/toggle command, which releases override_artstab when
- * switched off, as the C plugin does).
+ * switched off and runs again when FlyByWire's flight-control bit falls, as the C plugin does).
  * Checks: the plugin starts the four modules, FlyByWire takes the flight controls (C law off, override_artstab
  * owned), half right stick makes X-Plane's roll order (yoke + artstab) positive = right roll through the real
  * simvars.lua mapping, the L:var datarefs work, and on disable everything is handed back (C law on, override 0).
@@ -62,7 +62,7 @@ static int find_acc(const char *name) {
 typedef struct { char name[128]; cmd_f h; void *refcon; } Cmd;
 static Cmd cmds[16];
 static int ncmds;
-static int c_law_toggles;
+static int c_law_toggles, c_law_on = 1;      /* a380x/xp12/fbw/enabled says that the C laws exist: it stays 1 when they are off */
 
 static int lua_errors;
 void XPLMDebugString(const char *s) {
@@ -122,14 +122,27 @@ void XPLMCommandEnd(void *c) { (void)c; }
 void XPLMCommandOnce(void *c) {
     Cmd *k = c;
     if (!strcmp(k->name, "a380x/xp12/fbw/toggle")) {   /* the C law: toggled; releases its override when off */
-        Ref *en = ref("a380x/xp12/fbw/enabled");
-        en->v[0] = en->v[0] != 0 ? 0 : 1;
-        if (en->v[0] == 0) set("sim/operation/override/override_artstab", 0);
+        c_law_on = !c_law_on;
+        if (!c_law_on) set("sim/operation/override/override_artstab", 0);
         ++c_law_toggles;
     } else if (k->h) { k->h(c, 0, k->refcon); k->h(c, 2, k->refcon); }
 }
 
-static void frames(int n) { for (int f = 0; f < n; ++f) { now += 1.0 / 30; loop_cb(1.0f / 30, 1.0f / 30, f, loop_refcon); } }
+/* A380XAvionics: its laws run again when the flight-control bit falls (a380x_fctl.inc, wasm_gave) */
+static void avionics_frame(int plugin_enabled)
+{
+    static int owned;
+    int k = find_acc("a380x/wasm/owns"), now_owned = plugin_enabled && k >= 0 && (acc[k].gi(acc[k].ref) & 1);
+    if (owned && !now_owned) c_law_on = 1;
+    owned = now_owned;
+}
+static void frames(int n)
+{
+    for (int f = 0; f < n; ++f) {
+        avionics_frame(1);
+        now += 1.0 / 30; loop_cb(1.0f / 30, 1.0f / 30, f, loop_refcon);
+    }
+}
 
 int main(int argc, char **argv) {
     if (argc != 3) { fprintf(stderr, "usage: %s <A380XWasm.xpl> <aircraft folder>\n", argv[0]); return 2; }
@@ -193,7 +206,7 @@ int main(int argc, char **argv) {
     if (fc < 0 || run < 0 || lv < 0) { fprintf(stderr, "status datarefs missing\n"); return 8; }
     float roll0 = ref("sim/joystick/yoke_roll_ratio")->v[0] + ref("sim/joystick/artstab_roll_ratio")->v[0];
     printf("after 900 frames: %d gauges running, %d L:vars, FlyByWire flies %d, C law %s, override_artstab %.0f, roll order %+.3f\n",
-           acc[run].gi(acc[run].ref), acc[lv].gi(acc[lv].ref), acc[fc].gi(acc[fc].ref), ref("a380x/xp12/fbw/enabled")->v[0] ? "on" : "off",
+           acc[run].gi(acc[run].ref), acc[lv].gi(acc[lv].ref), acc[fc].gi(acc[fc].ref), c_law_on ? "on" : "off",
            ref("sim/operation/override/override_artstab")->v[0], roll0);
     set("sim/joystick/yoke_roll_ratio", 0.5f);   /* half right stick */
     frames(120);
@@ -215,7 +228,8 @@ int main(int argc, char **argv) {
     printf("takeover: a380x/wasm/owns 0x%04x; override_throttles %.0f, ENGN_thro_use[0] %.3f; fuel %.0f kg (loaded 147000); "
            "elevator_trim %+.3f; l_brake_add %.3f; %d Lua errors\n", owns, ovr_thr, thro, fuel, trim,
            ref("sim/flightmodel/controls/l_brake_add")->v[0], lua_errors);
-    int takeover = owns == 0x3fff && ovr_thr == 1 && thro >= 0 && thro <= 1 && fuel > 0.99f * 147000 && fuel <= 147000.5f
+    /* every system, or the installed set: engines, autopilot, spoilers, brakes and trim stay with A380XAFS / A380XAvionics / X-Plane */
+    int takeover = (owns == 0x3fff ? ovr_thr == 1 : owns == 0x19f3 && ovr_thr == 0) && thro >= 0 && thro <= 1 && fuel > 0.99f * 147000 && fuel <= 147000.5f
                    && trim >= -1 && trim <= 1 && lua_errors == 0;
     /* the link: an L:var by name, and the changed L:vars as text */
     {
@@ -269,27 +283,28 @@ int main(int argc, char **argv) {
             }
         }
         printf("thrust levers IDLE -> TOGA, N1 held at 60 %% (FlyByWire's N1 loop opens the throttle): ENGN_thro_use[0] %.3f -> %.3f\n", idle, cl);
-        takeover = takeover && cl > idle + 0.05f;
+        takeover = takeover && (owns != 0x3fff || cl > idle + 0.05f);
     }
-    int flying = acc[fc].gi(acc[fc].ref), c_off = ref("a380x/xp12/fbw/enabled")->v[0] == 0, owned = ref("sim/operation/override/override_artstab")->v[0] == 1;
+    int flying = acc[fc].gi(acc[fc].ref), c_off = !c_law_on, owned = ref("sim/operation/override/override_artstab")->v[0] == 1;
 
     /* the off switch: back to the C law */
     int t = -1;
     for (int i = 0; i < ncmds; ++i) if (!strcmp(cmds[i].name, "a380x/wasm/toggle_flight_controls")) t = i;
     if (t >= 0) XPLMCommandOnce(&cmds[t]);
     frames(2);
-    int handed_back = acc[fc].gi(acc[fc].ref) == 0 && ref("a380x/xp12/fbw/enabled")->v[0] == 1;
+    int handed_back = acc[fc].gi(acc[fc].ref) == 0 && c_law_on;
     if (t >= 0) XPLMCommandOnce(&cmds[t]);   /* and FlyByWire again */
     frames(30);
-    int retaken = acc[fc].gi(acc[fc].ref) == 1 && ref("a380x/xp12/fbw/enabled")->v[0] == 0;
+    int retaken = acc[fc].gi(acc[fc].ref) == 1 && !c_law_on;
 
     int l = find_acc("a380x/fbw/L/A32NX_IS_READY");
     double ready = l >= 0 ? acc[l].gd(acc[l].ref) : -1;
     disable();
+    avionics_frame(0);
     stop();
-    int restored = ref("a380x/xp12/fbw/enabled")->v[0] == 1 && ref("sim/operation/override/override_artstab")->v[0] == 0;
+    int restored = c_law_on && ref("sim/operation/override/override_artstab")->v[0] == 0;
     printf("A32NX_IS_READY %.0f; toggle: handed back %d, retaken %d; disabled: C law %s, override_artstab %.0f, %d of %d datarefs unregistered, flight loops %d/%d\n",
-           ready, handed_back, retaken, ref("a380x/xp12/fbw/enabled")->v[0] ? "on" : "off", ref("sim/operation/override/override_artstab")->v[0],
+           ready, handed_back, retaken, c_law_on ? "on" : "off", ref("sim/operation/override/override_artstab")->v[0],
            unregistered, nacc, loops_created, loops_destroyed);
     int ok = takeover && flying && c_off && owned && yoke + art > 0.1 && pitch > 0.1 && handed_back && retaken && restored && ready == 1 && unregistered == nacc;
     puts(ok ? "PLUGIN HOST TEST PASSED" : "PLUGIN HOST TEST FAILED");

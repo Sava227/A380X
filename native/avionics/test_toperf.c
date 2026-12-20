@@ -2,6 +2,7 @@
  * Weight and balance (a380x_wb.c) and the take-off speed calculator (a380x_toperf.c). */
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "a380x_toperf.h"
 #include "a380x_wb.h"
 
@@ -16,7 +17,7 @@ static A380XToIn base(double tow_kg, int conf)
 
 static void test_wb(void)
 {
-    A380XWbIn in = {277000.0, {0}, 104.0, {0}, {0}};
+    A380XWbIn in = {277000.0, {0}, 84.0, {0}, {0}};
     A380XWbOut o;
     static const double ratio[9] = {0.3, 0.078, 0.22, 0.22, 0.078, 0.023, 0.023, 0.058, 0};
     double zfwcg_empty, aft;
@@ -24,8 +25,9 @@ static void test_wb(void)
     a380x_wb_compute(&in, &o);
     CHECK(fabs(o.zfw_cg_pct - 36.23) < 0.01 && o.zfw_kg == 277000.0 && o.gw_kg == o.zfw_kg, "empty: FBW OEW at 36.2 %%MAC (%.2f)", o.zfw_cg_pct);
     zfwcg_empty = o.zfw_cg_pct;
-    in.pax[0] = 14; in.pax[1] = 76; in.pax[2] = 56; in.pax[3] = 338;
-    in.cargo_kg[0] = 10000; in.cargo_kg[1] = 6000; in.cargo_kg[2] = 500;
+    in.pax[0] = 56; in.pax[1] = 132; in.pax[2] = 124; in.pax[3] = 82; in.pax[4] = 14; in.pax[5] = 58; in.pax[6] = 18;
+    /* 484 bags of 20 kg over the FWD / AFT holds by their size, and 16 500 kg of freight */
+    in.cargo_kg[0] = 10000 + 9680.0 * 28577 / 48887; in.cargo_kg[1] = 6000 + 9680.0 * 20310 / 48887; in.cargo_kg[2] = 500;
     a380x_wb_compute(&in, &o);
     CHECK(fabs(o.zfw_kg - (277000.0 + 484 * 104.0 + 16500.0)) < 1e-6, "ZFW sums: %.0f", o.zfw_kg);
     CHECK(o.zfw_cg_pct > 23.0 && o.zfw_cg_pct < zfwcg_empty, "full cabin moves the ZFW CG forward, inside 23..48: %.2f", o.zfw_cg_pct);
@@ -36,7 +38,7 @@ static void test_wb(void)
     in.fuel_kg[7] += 10000.0;   /* trim tank (THS) */
     a380x_wb_compute(&in, &o);
     CHECK(o.gw_cg_pct > aft, "trim tank fuel moves the CG aft: %.2f > %.2f", o.gw_cg_pct, aft);
-    in.pax[0] = in.pax[1] = in.pax[2] = 0; in.pax[3] = 100;
+    memset(in.pax, 0, sizeof(in.pax)); in.pax[1] = 100;
     in.cargo_kg[0] = 0; in.cargo_kg[1] = 20000; in.cargo_kg[2] = 2500;
     a380x_wb_compute(&in, &o);
     CHECK(o.zfw_cg_pct > zfwcg_empty, "aft cargo moves the ZFW CG aft: %.2f", o.zfw_cg_pct);
@@ -101,8 +103,49 @@ static void test_flaps_choice(void)
     CHECK(o.ths_for_pct == 38.0 && fabs(o.ths_deg - a380x_wb_ths_deg(38.0)) < 1e-9, "THS FOR = T.O CG, THS from FBW's table");
 }
 
+/* FLEX table of the A380X FADEC (a380x_ewd_fadec_flex_n1) through X-Plane's engine, ISA sea level. */
+static double flex_ratio(void *ctx, int t)
+{
+    static const double T[] = {45, 50, 55, 60, 65, 70, 75, 80}, R[] = {.993, .950, .909, .849, .792, .737, .684, .632};
+    int k;
+    if (ctx) ++*(int *)ctx;
+    if (t <= 45) return t < 30 ? NAN : 1.0;
+    for (k = 1; k < 8; ++k) if (t <= T[k]) return R[k-1] + (R[k] - R[k-1]) * (t - T[k-1]) / (T[k] - T[k-1]);
+    return 0.5;
+}
+
+static void test_flex(void)
+{
+    A380XToIn in = base(400e3, 2);
+    A380XToOut full, o;
+    int f, g, calls = 0;
+    in.oat_c = 15; in.rwy_length_m = 4000;
+    a380x_toperf_compute(&in, &o);
+    f = a380x_toperf_flex(&in, &o, flex_ratio, &calls);
+    CHECK(f == 68 && calls > 0, "400 t on 4000 m: the 25 %% limit (0.759 at 68 C, 0.748 at 69 C) gives FLEX %d", f);
+    in.tow_kg = 480e3;
+    a380x_toperf_compute(&in, &full); o = full;
+    f = a380x_toperf_flex(&in, &o, flex_ratio, NULL);
+    CHECK(f == 67, "480 t on 4000 m: 3 %% second-segment gradient needs 0.765 of the thrust: FLEX %d", f);
+    CHECK(o.ok && o.required_m > full.required_m && o.required_m <= 4000 && o.vr == full.vr && o.v2 == full.v2 && o.conf == 2, "needs %.0f m (full thrust %.0f)", o.required_m, full.required_m);
+    CHECK(o.v1 >= full.v1 && o.v1 <= o.vr, "V1 for the reduced thrust: %d (full %d)", o.v1, full.v1);
+    in.rwy_length_m = full.required_m + 150; a380x_toperf_compute(&in, &o);
+    g = a380x_toperf_flex(&in, &o, flex_ratio, NULL);
+    CHECK(g > 0 && g < f && o.required_m <= in.rwy_length_m, "shorter runway: less FLEX (%d)", g);
+    in.rwy_length_m = full.required_m + 1; a380x_toperf_compute(&in, &full); o = full;
+    CHECK(a380x_toperf_flex(&in, &o, flex_ratio, NULL) == 0 && !memcmp(&o, &full, sizeof(o)), "runway-limited: TOGA, speeds unchanged");
+    in = base(575e3, 2); in.oat_c = 15; a380x_toperf_compute(&in, &o);
+    g = a380x_toperf_flex(&in, &o, flex_ratio, NULL);
+    CHECK(g > 45 && g < f, "575 t: the second segment limits FLEX (%d)", g);
+    in = base(480e3, 2); in.rwy_length_m = 900; a380x_toperf_compute(&in, &o);
+    CHECK(!o.ok && a380x_toperf_flex(&in, &o, flex_ratio, NULL) == 0, "runway too short: TOGA");
+    in = base(480e3, 2); in.oat_c = 70; a380x_toperf_compute(&in, &o);
+    CHECK(a380x_toperf_flex(&in, &o, flex_ratio, NULL) == 0, "FLEX must be above the OAT");
+}
+
 int main(void)
 {
+    test_flex();
     test_wb();
     test_ths();
     test_speeds();

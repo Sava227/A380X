@@ -33,7 +33,8 @@ describe the controls, imported files and remaining computer-network boundary.
   normalization and the remaining FWS/checklist boundary.
 - `a380x_lighting.inc`: four independent glareshield underside commands and
   readable levels; the two outer levels drive left/right panel spotlights.
-- `a380x_efb.c`: existing touch-enabled flyPad runtime.
+- `a380x_efb.c` with its `a380x_efb_*.inc` files and `xp-kit-flypad/`: both tablets. They show FlyByWire's own A380X
+  flyPad with the pages this aircraft adds; see the [flyPad notes](EFB_DEVELOPMENT.md).
 - `a380x_mfd*.c`, `a380x_mfd_page_*.c`: simulator-independent MFD core (display
   list, widgets, frame, pages); `a380x_mfd_render.inc` executes the display list
   with OpenGL.

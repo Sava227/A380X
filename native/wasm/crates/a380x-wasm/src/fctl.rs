@@ -12,6 +12,7 @@
 //!      as the C law does: sim/operation/override/override_artstab with artstab = order - pilot input, so
 //!      X-Plane's yoke + artstab = FlyByWire's order and the pilot's input path stays X-Plane's.
 //!      The elevator is rescaled to the ACF's up / down travel (FlyByWire: +1 = 30 deg up, -0.667 = 20 deg down).
+//! Only with "flight_controls" in config.json "owns", or after a380x/wasm/toggle_flight_controls.
 //! Hand-over: the A380XAvionics C law is switched off with its own command (a380x/xp12/fbw/toggle) when
 //! FlyByWire takes over and back on when it gives up (plugin stop, a380x/wasm/toggle_flight_controls). While
 //! the autopilot's servos fly, the corrections are zero (the AP has its own path), like the C law.
@@ -143,18 +144,19 @@ impl Bridge {
     }
 
     /// After the modules ran: FlyByWire's surface positions to X-Plane (or hand back).
-    pub fn outputs(&mut self, s: &mut Surfaces) {
+    /// `laws`: fbw.wasm runs. Its systems go on moving the surfaces to the last orders when it has stopped.
+    pub fn outputs(&mut self, s: &mut Surfaces, laws: bool) {
         let fresh = s.aileron.is_some() || s.elevator.is_some() || s.rudder.is_some();
         self.stale_frames = if fresh { 0 } else { self.stale_frames + 1 };
         // FlyByWire flies while wanted and its systems keep writing the surfaces (they stop if the module traps).
-        let fly = self.wanted && self.stale_frames < 30 && self.art.iter().all(Option::is_some) && self.override_art.is_some();
+        let fly = self.wanted && laws && self.stale_frames < 30 && self.art.iter().all(Option::is_some) && self.override_art.is_some();
         if fly && !self.active {
             self.set_c_law(false);
             self.turned_c_law_off = true;
             self.active = true;
             log("flight controls: FlyByWire's laws fly the aircraft (stick -> fbw.wasm -> systems.wasm -> surfaces)");
         } else if !fly && self.active {
-            self.give_back(if self.wanted { "FlyByWire's surfaces stopped coming" } else { "switched off" });
+            self.give_back(if !self.wanted { "switched off" } else if laws { "FlyByWire's surfaces stopped coming" } else { "fbw.wasm has stopped" });
         }
         if self.active && fresh {
             let pilot = self.yoke();

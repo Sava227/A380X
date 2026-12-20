@@ -85,7 +85,9 @@ Pages close after 15 s without input, as in FBW `index.tsx`.
 **MENU page** (SFD; not in FBW, same typography as the FBW BUGS page): SET SPD BUG 1/2 and SET
 ALT BUG open the BUGS page with that bug selected, DISPLAY METERS (FBW `ISIS_METRIC_ALTITUDE`),
 SET BARO UNIT (FBW `ISIS_BARO_UNIT_INHG`), DISPLAY NAV and DISPLAY FIX show **NOT AVAIL**
-(FBW has neither), EXIT.
+(FBW has neither), EXIT. DISPLAY METERS and SET BARO UNIT are the flyPad's options ISIS Metric Altitude
+and ISIS Baro Unit (Settings > Aircraft Options / Pin Programs), saved as `0` or `1`: a change here is saved
+there, a change there is shown here, and both units take over the saved values when the aircraft loads.
 
 **Mechanical feedback** (both units; `a380x_control_motion.h`): MODE, LS/D, +, − and MENU travel
 1.0 mm into the panel with their legends (`…/<key>_pressed`, ~80 ms eased in/out, held while the

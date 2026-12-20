@@ -124,7 +124,7 @@ Input-field interaction (summary; the full state machine is in the widget spec):
 | `ETA` (`getEtaFromUtcOrPresent(s, fromPresent)`, `shared/utils.ts:9-20`) | if `fromPresent`: time span `s` as `HH:MM`, otherwise UTC clock of `zulu_time + s` as `HH:MM`; null or NaN shows `--:--` |
 | `HHMM` (`DateTimeFormatters.milisecondsTohhmm`) | `HHMM` without a colon, from a UTC epoch in ms |
 
-Metric versus imperial: FBW reads EFB setting `CONFIG_USING_METRIC_UNIT` (`MfdFmsFuelLoad.tsx:59`, `MfdFmsDataAirport.tsx:41`). **[PORT]** Use a port setting `a380x/xp12/config/metric_units` (int, default **1** = kg and metres), shared with the EFB.
+Metric versus imperial: FBW reads EFB setting `CONFIG_USING_METRIC_UNIT` (`MfdFmsFuelLoad.tsx:59`, `MfdFmsDataAirport.tsx:41`). **[PORT]** The same setting of the flyPad: `a380x_efb_setting("CONFIG_USING_METRIC_UNIT", …)`, metric (kg and metres) unless the pilot has chosen otherwise.
 
 ### 0.7 FMS message plumbing used by input errors
 

@@ -1,4 +1,4 @@
-Fonts bundled with the A380 EFB tablet page (native/avionics/xp-kit-efb, packaged as xp-kit/Fonts/efb).
+Fonts bundled with the A380 EFB tablet page (native/avionics/xp-kit-flypad/Fonts/efb, packaged as xp-kit/Fonts/efb).
 Source: the FlyByWire A380X flyPad font folder (fbw-a380x html_ui/Fonts/fbw-a380x/EFB), unmodified.
 They stand in for Barlow and IBM Plex Mono of the approved EFB design, which are not available
 offline in this project (docs/EFB_DEVELOPMENT.md). Both fonts are licensed under the SIL Open Font

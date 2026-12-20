@@ -187,6 +187,9 @@ static struct { int rto_arm; } center_right;
 static int spawn_changes, align_now_calls;
 static int adirs_set_mode(int unit, int mode) { adirs.unit[unit].mode = mode; adirs.unit[unit].adr_valid = mode != 0; return 1; }
 static int adirs_align_now(void) { int i; ++align_now_calls; for (i = 0; i < 3; ++i) adirs.unit[i].aligned = 1; return 1; }
+#include "test_flypad_settings.h"
+/* no failures (a380x_failures.c in the plugin) */
+static int a380x_failed(int id) { (void)id; return 0; }
 #include "a380x_elec_panel.inc"
 #include "a380x_elec_adapter.inc"
 #include "a380x_ovhd_lamps.inc"
@@ -317,6 +320,21 @@ static void test_power_up(void)
     assert(lamp("apu_bleed_lower") == 1.0f);
 }
 
+/* The pushbuttons that the flyPad's aircraft-state presets switch (a380x_elec_adapter.inc) */
+static void test_preset_pushbuttons(void)
+{
+    int i;
+    for (i = 0; i < A380X_PF_COUNT; ++i) {
+        assert(XPLMFindDataRef(eln_fuel_pbs[i]) && geti(eln_fuel_pbs[i]) == 1);
+        eln_preset_set(NULL, A380X_PI_FUEL_PB, i, 0);
+        assert(geti(eln_fuel_pbs[i]) == 0 && eln_preset_get(NULL, A380X_PI_FUEL_PB, i) == 0);
+        eln_preset_set(NULL, A380X_PI_FUEL_PB, i, 1);
+        assert(geti(eln_fuel_pbs[i]) == 1 && eln_preset_get(NULL, A380X_PI_FUEL_PB, i) == 1);
+    }
+    eln_preset_set(NULL, A380X_PI_GND_CTL, 0, 1); assert(geti("a380x/xp12/ovhd/pb/rcdr_gnd_ctl") == 1);
+    eln_preset_set(NULL, A380X_PI_GND_CTL, 0, 0); assert(geti("a380x/xp12/ovhd/pb/rcdr_gnd_ctl") == 0);
+}
+
 static void test_simple_supply_and_lifecycle(void)
 {
     /* simplified supply: BAT 1 + BAT 2 only light every OFF legend, ELEC panel included */
@@ -337,7 +355,7 @@ static void test_simple_supply_and_lifecycle(void)
     seti("settings/lamp_supply", 0); frames(0.1f); assert(!eln.lamp_supply_simple);
     /* reload: ANN LT back to BRT, faults cleared, setting kept */
     seti("fail/pack1", 1); seti("ann_lt", 0);
-    elec_plane_loaded(); eln_plane_loaded(); ovhd_plane_loaded();
+    elec_plane_loaded(); eln_new_flight(); eln_plane_loaded(); ovhd_plane_loaded();
     assert(geti("ann_lt") == 1 && geti("fail/pack1") == 0 && geti("a380x/xp12/elec/ann_lt") == 1);
     /* disabled plugin: every lamp reads dark */
     click("bat1_toggle"); click("bat_ess_toggle"); frames(0.6f);
@@ -383,6 +401,7 @@ int main(int argc, char **argv)
     }
     (void)cds_overlay;
     test_power_up();
+    test_preset_pushbuttons();
     test_simple_supply_and_lifecycle();
     ovhd_shutdown();
     for (n = 0; n < ovhd_ref_count; ++n) assert(!ovhd_refs[n].handle);

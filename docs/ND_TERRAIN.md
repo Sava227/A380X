@@ -99,8 +99,8 @@ box and readout drawn by the production GL code into a software rasterizer.
    (`--xpkit-assets`) `reuse_verified_assets` inserts it with `tools/patch_xp_kit_nd.py` (known page hash,
    exact anchor, idempotent, refreshes an older layer) and records `nd_terrain_patch` and the new
    `nd.html` hash in the display manifest. The tool inserts an ordered list of layers (`LAYERS`): this one,
-   then the FMGC pseudo-waypoint layer `fmgc-pwp-layer.js` (AUTOPILOT_DEVELOPMENT.md); the record lists
-   each layer's hash.
+   then the FMGC pseudo-waypoint layer `fmgc-pwp-layer.js` (AUTOPILOT_DEVELOPMENT.md) and the others; `fpln-layer.js`
+   ("Flight plan and options" below) must stay the last one. The record lists each layer's hash.
 6. **Native NDs** (no web renderer: Windows without the WebView2 host, or a build without xp-kit): the
    same raster as one RGBA texture per ND (only changed rows re-uploaded), one quad under the map layers of
    `draw_nd` / `draw_nd_fbw`; the FBW TERR box on the 768 x 1024 layout, `TERR <max>/<min>` in the 180 x 234
@@ -245,8 +245,8 @@ Queenstown NZQN) give no nuisance alerts; the probe cost with the extra level (`
   (Honeywell: nearest runway). FlyByWire applies it to the destination only and in absolute feet.
 - The box is hidden when no land is in view (FlyByWire would show values derived from an empty
   histogram).
-- The web vertical display has no terrain profile (FlyByWire draws it from SimBridge); the native
-  FBW-layout ND keeps its own VD profile.
+- The vertical display shows X-Plane's scenery mesh as probed at 96 columns, not a database ("Vertical display" below);
+  the native FBW-layout ND keeps its own VD profile.
 - ROSE shows terrain ahead of the aircraft only, as FlyByWire's A380 clip path does.
 
 ## Provenance
@@ -260,22 +260,48 @@ periodic tiles it consists of, checked pixel for pixel). Behaviour references fr
 `fbw-common/src/wasm/terronnd`. Colour meanings: Honeywell 060-4241-000 Rev H. No Honeywell, Airbus or
 FlyByWire terrain data is included.
 
-## Vertical display (2026-11-29)
+## Flight plan and options (2026-12-20)
 
-The VD under the ND (ARC and ROSE NAV, not at the ZOOM range; FBW's own VerticalDisplay) now shows three things:
-- **F-PLN altitude:** the green vertical path. The aircraft's FMS sends FBW's `a32nx_fms_vertical_target_profile`
-  (`state.nav.vdProfile`): distance from the aircraft and predicted altitude for the aircraft position, every predicted
-  leg of the active plan and the FMGC pseudo waypoints (T/C, T/D, level-off...), out to 250 NM.
-- **FCU altitude:** FBW's cyan selected-altitude symbol (unchanged).
-- **Terrain profile.** `xpkit_vd_json` in `a380x_xpkit_terrain.inc` samples the terrain probed for the ND along the
-  ground track, out to the VD range (ARC: the ND range, 10–160 NM; ROSE: half of it). It takes 96 points, each the
-  highest elevation across a corridor of ±range/80 (0.25–1 NM).
-  - Source: that ND's TERRAIN level when TERR is shown there, else the TAWS level (always probed while TAWS
-    terrain is available, about 15 NM ahead).
-  - Drawing: `xp-kit-nd/vd-layer.js` fills the profile in brown behind FBW's VD canvas, in the VD's own vertical
-    range (`L:A32NX_VD_n_RANGE_LOWER/UPPER`).
-  - Colours of the top edge, against the aircraft altitude: red more than 2000 ft above, amber from 500 ft below,
-    green lower, cyan sea. No data is left open.
+What the web ND draws of the flight plan comes from the plugin's `state.nav` (`a380x_xpkit_nd_data.inc`) and is turned into
+FlyByWire's bus topics by `xp-kit-nd/fpln-layer.js`, the last layer of the page. It does the work of `EfisVectors.ts`,
+`EfisSymbols.ts` and `FlightManagementComputer.ts updateVerticalPath()`, and replaces the `symbols`, `vectorsActive` and
+`vectorsDashed` messages of `native-bridge.js` and the earlier layers. Plugin and page belong together: an older page on this
+plugin shows no option symbols, and this page on an older plugin (no `state.nav.fm`) has the old map and no path on the VD.
+
+- **Path:** the ACTIVE plan from the FROM waypoint on, solid green while NAV or LOC flies it, dashed in HDG / TRACK; RF and
+  AF legs as arcs, holds as racetracks; the missed approach cyan, and only once the F-PLN page reaches it.
+- **Temporary plan** (`state.nav.tmpy`): dashed yellow. A DIR TO that is not inserted yet starts at the aircraft. After
+  the insertion it is the plan: T-P to the waypoint, solid green.
+- **Symbols:** waypoints (the TO waypoint white), constraint circles (magenta met, amber missed, white in selected vertical
+  modes), both runways, pseudo waypoints.
+- **Option keys:** `controls[side].option` is FlyByWire's set of bits: CSTR 1, VORD 2, WPT 4, NDB 8, ARPT 16. WPT, VORD and
+  NDB are one selection. `state.nav.opt[side]` has the nearest facilities of the FMS navigation database around the map
+  (`a380x_nav_scan_*`, a search in slices of 40,000 records): up to 200 waypoints or 100 others, of which the page shows
+  106, as FlyByWire. CSTR adds the altitude and speed constraints to the waypoints, FL above the transition altitude / level.
+- **Checks:** `test_xpkit_nd_data.c` (the state on a real plan, a DIR TO and HDG) and `tools/fpln_layer_check.js` (the
+  layers on the states that test wrote, with JavaScriptCore).
+
+## Vertical display (2026-11-29, waypoints 2026-12-20)
+
+The VD under the ND (ARC and ROSE NAV, not at the ZOOM range; FBW's own VerticalDisplay) shows:
+- **Vertical path:** the managed path from the aircraft (`state.nav.vdProfile` -> `a32nx_fms_vertical_target_profile`) and,
+  while climbing or descending, the path in the present mode to the FCU altitude (`state.nav.vdActual` ->
+  `a32nx_fms_vertical_actual_profile`). FBW draws the second one solid and the first one dashed, also in CLB and DES. (An
+  earlier note of this project quotes FCOM DSC-31-20-40-20 otherwise: the whole FMS trajectory solid in a managed vertical
+  mode. For that, `tactical_path` returns without points in CLB and DES.) Both come from
+  `a380x_fmgc_predictions`: the climb model of the T/C, level below AT and AT OR BELOW climb constraints, the FMGC descent
+  profile from the T/D.
+- **Waypoints** (`state.nav.pred` -> `vdSymbols_L/R`): those ahead on the active plan at their predicted altitude, with their
+  altitude constraints, the destination runway, DECEL and the speed changes. `pred` is null for one frame after a change of
+  the plan: the page keeps the previous picture.
+- **Target altitude:** the FCU altitude (cyan), or the constraint that limits CLB / DES (magenta). The plugin sends
+  `L:A32NX_FMA_VERTICAL_MODE` and `L:A32NX_FG_ALTITUDE_CONSTRAINT` (`xpkit_nd_fma_numbers`) after the values of fbw.wasm,
+  whose own autopilot does not fly.
+- **Terrain:** `a380x_xpkit_vd.inc` probes the scenery in 96 columns out to the VD range (ARC: the ND range, 10-160 NM;
+  ROSE: half of it), along the flight plan while NAV or LOC flies it, else along the track, each column the highest of three
+  points across +-range/80 (0.25-1 NM). 4 columns per publication and side: a new profile about three times a second, and
+  only complete ones are sent. `xp-kit-nd/vd-layer.js` paints them behind FBW's VD canvas in the VD's own vertical range
+  (`L:A32NX_VD_n_RANGE_LOWER/UPPER`): brown terrain, the sea cyan from 0 ft down, no data left open.
 
 ## Weather radar (2026-11-29)
 

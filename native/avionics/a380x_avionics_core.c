@@ -183,7 +183,7 @@ int a380x_flight_phase_update(A380XFlightPhaseState *state,
                               const A380XFlightPhaseInputs *in,
                               double dt)
 {
-    int grounded, one_engine, above_80, above_v1;
+    int grounded, one_engine, above_80, above_v1, flight_ended;
     /* FBW FwsFlightPhases.ts: without a V1 (FMS value <= 0, or not a number)
      * the aircraft is never "above V1"; the phase stays in 4 until lift-off. */
     int has_v1 = isfinite(in->configured_v1) && in->configured_v1 > 0.0;
@@ -198,12 +198,16 @@ int a380x_flight_phase_update(A380XFlightPhaseState *state,
     above_v1 = memory_update(&state->above_v1,
                              has_v1 && in->indicated_airspeed > v1 + 3.0,
                              !has_v1 || in->indicated_airspeed < v1 - 3.0);
+    /* FBW phase112Memo: phase 12 for five minutes from the last engine shutdown after a taxi in, then phase 1. The time
+     * runs on through an engine start; an aircraft that has not flown stays in phase 1. */
+    state->shutdown_timer = fmax(0.0, state->shutdown_timer - dt);
+    flight_ended = !one_engine && grounded && state->taxied_in;
+    if (flight_ended && !state->flight_ended && state->shutdown_timer == 0.0) state->shutdown_timer = 300.0;
+    state->flight_ended = flight_ended;
     if (!one_engine && grounded) {
-        state->shutdown_timer += dt;
         state->after_landing = 0;   /* the next engine start is a new flight (phase 2) */
-        state->phase = state->shutdown_timer >= 300.0 ? 12 : 1;
+        state->phase = state->shutdown_timer > 0.0 ? 12 : 1;
     } else {
-        state->shutdown_timer = 0.0;
         /* FBW FwsFlightPhases: phase 11 (taxi in) only after phase 10 (a landing roll, or a rejected take-off above
          * 80 kt); take-off power on the ground starts a new take-off. Without it, taxi out reads as phase 11. */
         if (grounded && in->engines_at_takeoff_power) state->after_landing = 0;
@@ -217,6 +221,7 @@ int a380x_flight_phase_update(A380XFlightPhaseState *state,
         else if (grounded && above_80) { state->phase = 10; state->after_landing = 1; }
         else if (grounded && one_engine) state->phase = state->after_landing ? 11 : 2;
         else state->phase = 2;
+        if (state->phase == 11) state->taxied_in = 1;
     }
     return state->phase;
 }

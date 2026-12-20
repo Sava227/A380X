@@ -40,7 +40,7 @@ end), `<id>_on` (pushed in) and `<id>_off` (released). Momentary buttons have `<
 | APU GEN A, B | `apu_gen_a`, `apu_gen_b` | PUSH_OVHD_ELEC_APUGEN, _APUGEN2 | pb-sw | AUTO / OFF | FAULT | OFF | A or B → `APU_generator_on` |
 | GEN 1-4 | `gen1`..`gen4` | PUSH_OVHD_ELEC_GEN1..4 | pb-sw | AUTO / OFF | FAULT | OFF | `generator_on[n-1]` (held off while DRIVE n is DISC) |
 | DRIVE 1-4 (guarded) | `drive1`..`drive4` | PUSH_OVHD_ELEC_IDG1..4 | guarded momentary | `pb/driveN` read-only: 1 = disconnected (latched) | FAULT | DISC white | forces its generator off |
-| RAT MAN ON (guarded) | `rat_man_on` | PUSH_OVHD_EMERELECPWR_MANON | guarded momentary | 1 = deployment requested (latched, writable) | — | — | state only (phase 2 deploys the RAT) |
+| RAT MAN ON (guarded) | `rat_man_on` | PUSH_OVHD_EMERELECPWR_MANON | guarded momentary | 1 = pressed (one frame with the native network, writable) | — | — | lets the ram air turbine out (RAT.md) |
 | RAT & EMER GEN | `rat_fault` | PUSH_OVHD_EMERELECPWR_RAT | indicator, not pressable | — | FAULT amber | — | never lit in phase 1 (no source) |
 
 The FBW model names the third top-row button GALYCAB and the fourth PAX; the mapping above
@@ -67,9 +67,9 @@ total, all registered in the avionics provider manifest.
   (ground maintenance). The disconnected IDG keeps `generator_on[n-1]` at 0 even if a stock
   command turns it on.
 * EXT n: when external power is connected AVAIL (green) lights on all four; a press makes that
-  receptacle ON (blue) and the stock GPU supplies the aircraft; pressing again turns it off.
-  X-Plane exposes no "GPU cart connected" state, so connection comes from the flyPad /
-  ground-services request (`sim/ground_ops/toggle_gpu_request` is observed: first request
+  receptacle ON (blue) and the ground power supplies the aircraft; pressing again turns it off.
+  The connection comes from our own ground power units (GROUND_EQUIPMENT.md: AVAIL when they have
+  arrived, 23 s after the call), from `sim/ground_ops/toggle_gpu_request` (observed: first request
   connects, the next removes), from `gpu_connect_toggle`, from writing `ext/connected`, or
   from the stock GPU being switched on elsewhere (then EXT 1 shows ON). Ground power
   disconnects when airborne or above 2 m/s ground speed.
@@ -172,7 +172,7 @@ GPU is removed when airborne or rolling (> 1 m/s). flyPad presets use authority 
   contactor open with pb ON, AC ESS FEED FAULT = AC EMER unpowered) belongs in those inputs.
 * `pb/<id>` writes are authority writes (no guard, no animation) for presets / cold & dark;
   `<id>_on/_off` commands animate and respect the guards.
-* `pb/rat_man_on` is the latched RAT deployment request; `drive<n>_reset` is the ground
+* `pb/rat_man_on` is the RAT MAN ON press, taken by the electrical network (RAT.md; without the network it stays 1); `drive<n>_reset` is the ground
   maintenance reset.
 * Not on this panel's FBW model: EMER GEN TEST, GEN 1 LINE and the BAT selector/voltmeter.
 

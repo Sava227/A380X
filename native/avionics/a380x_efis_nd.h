@@ -2,6 +2,7 @@
 #ifndef A380X_EFIS_ND_H
 #define A380X_EFIS_ND_H
 #include <math.h>
+#include <string.h>
 #include "a380x_terrain.h"
 #define EFIS_ND_NAV_KINDS 4
 #define EFIS_ND_NAV_MAX 64
@@ -74,6 +75,22 @@ static inline int efis_nd_project(double origin_lat, double origin_lon,
     *x = (float)(distance*sin(bearing));
     *y = (float)(distance*cos(bearing));
     return isfinite(*x) && isfinite(*y);
+}
+
+/* The nearest airport of the scan that has an ICAO code (four letters; small strips and heliports have local names with
+ * digits). 1 = found, 0 = none within range_nm, -1 = the scan still runs and a nearer one may come. */
+static inline int efis_nd_nearest_icao(const EfisNdData *d, float range_nm, char icao[5])
+{
+    int i, k;
+    for (i = 0; i < d->nav_count[0] && d->nav[0][i].distance_nm <= range_nm; ++i) {
+        const char *id = d->nav[0][i].id;
+        for (k = 0; k < 4 && id[k] >= 'A' && id[k] <= 'Z'; ++k) {}
+        if (k < 4 || id[4]) continue;
+        if (i && d->nav_scanning) return -1;   /* only the first one is known to be the nearest from the start */
+        memcpy(icao, id, 5);
+        return 1;
+    }
+    return d->nav_scanning ? -1 : 0;
 }
 
 static inline int efis_nd_in_map(float x, float y, float radius, int arc)

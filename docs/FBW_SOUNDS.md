@@ -105,12 +105,16 @@ per frame, and at most 128 loops run.
 | Dataref | | |
 | --- | --- | --- |
 | `a380x/xp12/sound/fbw_enabled` | int, rw | 1 = FBW sounds on (default), 0 = all FBW sounds off |
-| `a380x/xp12/sound/interior_engine_volume` | float, rw | -50 ... 50, default 0 (FBW's EFB "interior engine volume") |
-| `a380x/xp12/sound/exterior_volume` | float, rw | -50 ... 50, default 0 (FBW's EFB "exterior volume") |
-| `a380x/xp12/sound/interior_wind_volume` | float, rw | -50 ... 50, default 0 (FBW's EFB "interior wind volume") |
+| `a380x/xp12/sound/interior_engine_volume` | float, rw | -50 ... 50, default 0 (flyPad "Engine Interior Volume", `SOUND_INTERIOR_ENGINE`) |
+| `a380x/xp12/sound/exterior_volume` | float, rw | -50 ... 50, default 0 (flyPad "Exterior Master Volume", `SOUND_EXTERIOR_MASTER`) |
+| `a380x/xp12/sound/interior_wind_volume` | float, rw | -50 ... 50, default -50 (flyPad "Wind Interior Volume", `SOUND_INTERIOR_WIND`) |
 | `sim/operation/sound/engine_volume_ratio` | float, rw | X-Plane's engine volume, 0 ... 1: scales the `Engine_*` events |
 | `a380x/xp12/sound/fbw_loaded`, `fbw_voices`, `fbw_clicks` | int, ro | pack loaded, loops playing, clicks played |
 | `a380x/xp12/sound/fbw_filters`, `fbw_lvars` | int, ro | voices with an FMOD filter; FlyByWire L:vars answered |
+
+The three volumes follow the flyPad's Settings > Audio page, which shows -50 ... 50 as 0 ... 100. A value counts
+once the pilot has saved it and is written when the aircraft loads and when it changes on the page. In between
+the datarefs can be set by others. Nothing saved keeps the defaults above, and the page shows the same.
 
 ## Building the pack
 
