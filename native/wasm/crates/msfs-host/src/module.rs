@@ -110,6 +110,7 @@ pub struct MsfsModule {
     budget_ticks: u64,
     init_ticks: u64,
     ticker_stop: Arc<AtomicBool>,
+    ticker: Option<std::thread::JoinHandle<()>>,
 }
 
 const EPOCH_TICK: Duration = Duration::from_millis(10);
@@ -117,6 +118,10 @@ const EPOCH_TICK: Duration = Duration::from_millis(10);
 impl Drop for MsfsModule {
     fn drop(&mut self) {
         self.ticker_stop.store(true, Ordering::Relaxed);
+        // The thread runs this library's code and holds an Engine: both must be gone before the plugin is unloaded.
+        if let Some(t) = self.ticker.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -127,6 +132,18 @@ pub fn engine() -> Result<Engine> {
     cfg.parallel_compilation(true);
     // MSFS modules are plain wasm32 + bulk-memory; nothing else is needed.
     Engine::new(&cfg)
+}
+
+/// Removes the exception handlers wasmtime registered for the whole process. On Windows they stay registered when
+/// the plugin's library is unloaded, and the next exception anywhere in X-Plane then calls code that is gone.
+///
+/// # Safety
+/// `engine` must be the last `Engine` of the process: every store, module and epoch thread is dropped (it panics
+/// otherwise), and this library runs no wasm afterwards.
+#[cfg(windows)]
+pub unsafe fn unload_handlers(engine: Engine) {
+    // SAFETY: the caller's contract is wasmtime's.
+    unsafe { engine.unload_process_handlers() }
 }
 
 /// Compile `wasm`, reusing a native artifact from `cache_dir` when it matches
@@ -235,7 +252,7 @@ impl MsfsModule {
         }
 
         let ticker_stop = Arc::new(AtomicBool::new(false));
-        {
+        let ticker = {
             let engine = engine.clone();
             let stop = ticker_stop.clone();
             std::thread::Builder::new().name("wasm-epoch".into()).spawn(move || {
@@ -243,10 +260,10 @@ impl MsfsModule {
                     std::thread::sleep(EPOCH_TICK);
                     engine.increment_epoch();
                 }
-            })?;
-        }
+            })?
+        };
 
-        let mut this = MsfsModule { store, instance, gauges: Vec::new(), time: 0.0, budget_ticks, init_ticks, ticker_stop };
+        let mut this = MsfsModule { store, instance, gauges: Vec::new(), time: 0.0, budget_ticks, init_ticks, ticker_stop, ticker: Some(ticker) };
         this.call0("__wasm_call_ctors")?;
         this.call0("module_init")?;
         Ok(this)

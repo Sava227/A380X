@@ -86,6 +86,8 @@ struct Plugin {
 
 thread_local! {
     static STATE: RefCell<Option<Plugin>> = const { RefCell::new(None) };
+    /// Outlives the modules, for XPluginStop.
+    static ENGINE: RefCell<Option<msfs_host::wasmtime::Engine>> = const { RefCell::new(None) };
 }
 
 fn copy_c(dst: *mut c_char, s: &str) {
@@ -119,7 +121,19 @@ pub extern "C" fn XPluginStart(name: *mut c_char, sig: *mut c_char, desc: *mut c
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn XPluginStop() {}
+pub extern "C" fn XPluginStop() {
+    guarded("XPluginStop", (), || {
+        let engine = ENGINE.with(|e| e.borrow_mut().take());
+        // X-Plane unloads this library next; wasmtime's exception handlers must not stay behind (docs/RELOAD_CRASH.md).
+        #[cfg(windows)]
+        if let Some(engine) = engine {
+            // SAFETY: XPluginDisable dropped the modules and joined their epoch threads; no wasm runs any more.
+            unsafe { msfs_host::unload_handlers(engine) };
+        }
+        #[cfg(not(windows))]
+        drop(engine);
+    })
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn XPluginEnable() -> c_int {
@@ -374,6 +388,7 @@ fn start() -> Result<Plugin, String> {
     }
 
     let engine = msfs_host::engine().map_err(|e| e.to_string())?;
+    ENGINE.with(|e| *e.borrow_mut() = Some(engine.clone()));
     let lvars = NamedVars::default();
     let world = World::default();
     let shared = shared::Shared::new(lvars.clone(), world.clone());

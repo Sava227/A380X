@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Aircraft-local Windows WebView2 renderer. Native C still owns all avionics,
  * commands, keyboard capture and flight-plan validation. No localhost server.
+ *
+ * Pictures: each display window has a Windows.Graphics.Capture session (GPU texture -> staging copy ->
+ * RGBA in the shared memory), polled from the main loop. CapturePreview PNG snapshots (about 5 pictures a
+ * second, the former only path) remain the fallback when that API is missing or delivers nothing.
+ * Port of the C# helper in windows_display_host/ (docs/SMOOTH_DISPLAYS_WINDOWS.md).
  */
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -9,6 +14,16 @@
 #include <shlobj.h>
 #include <wincodec.h>
 #include <WebView2.h>
+#include <timeapi.h>
+/* MinGW 14 defines IReference<BYTE> and IReference<boolean> as the same type (both unsigned char); skip the unused one. */
+#define ____FIReference_1_BYTE_INTERFACE_DEFINED__
+#include <d3d11.h>
+#include <dxgi.h>
+#include <roapi.h>
+#include <winstring.h>
+#include <windows.graphics.capture.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.h>
 #include "webview2_mingw_guids.h"
 #include <algorithm>
 #include <cmath>
@@ -92,6 +107,93 @@ struct Options final:ICoreWebView2EnvironmentOptions {
     HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL *out)override{if(!out)return E_POINTER;*out=FALSE;return S_OK;}
     HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(BOOL)override{return S_OK;}
 };
+/* ---- Windows.Graphics.Capture (ABI) ---- */
+namespace wgc=ABI::Windows::Graphics::Capture;
+namespace wdx=ABI::Windows::Graphics::DirectX;
+extern "C" HRESULT WINAPI CreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice *dxgi,IInspectable **out);
+struct IDirect3DDxgiInterfaceAccess:IUnknown{virtual HRESULT STDMETHODCALLTYPE GetInterface(REFIID iid,void **out)=0;};
+static const IID iid_dxgi_access={0xa9b3d012,0x3df2,0x4ee3,{0xb8,0xd1,0x86,0x95,0xf4,0x57,0xd3,0xc1}};
+static bool force_png;
+static ID3D11Device *d3d;static ID3D11DeviceContext *d3d_context;static wdx::Direct3D11::IDirect3DDevice *winrt_device;
+static wgc::IDirect3D11CaptureFramePoolStatics2 *pool_factory;static IGraphicsCaptureItemInterop *item_factory;
+template<class T>static HRESULT factory(const wchar_t *name,REFIID iid,T **out){
+    HSTRING text=nullptr;HRESULT hr=WindowsCreateString(name,(UINT32)wcslen(name),&text);
+    if(SUCCEEDED(hr))hr=RoGetActivationFactory(text,iid,(void**)out);
+    if(text)WindowsDeleteString(text);return hr;
+}
+/* One device for all displays (everything runs on this thread). False: PNG snapshots only. */
+static bool capture_setup(){
+    if(force_png)return false;if(pool_factory)return true;
+    wgc::IGraphicsCaptureSessionStatics *statics=nullptr;boolean supported=false;
+    if(FAILED(factory(L"Windows.Graphics.Capture.GraphicsCaptureSession",__uuidof(wgc::IGraphicsCaptureSessionStatics),&statics))||
+       FAILED(statics->IsSupported(&supported))||!supported){if(statics)statics->Release();return false;}
+    statics->Release();
+    D3D_FEATURE_LEVEL level;
+    if(!okay(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&d3d,&level,&d3d_context),"D3D11CreateDevice"))return false;
+    IDXGIDevice *dxgi=nullptr;IInspectable *inspectable=nullptr;
+    if(!okay(d3d->QueryInterface(__uuidof(IDXGIDevice),(void**)&dxgi),"DXGI device"))return false;
+    dxgi->SetGPUThreadPriority(7);   /* the copy is tiny, but behind a simulator that fills the GPU it would wait a frame */
+    HRESULT hr=CreateDirect3D11DeviceFromDXGIDevice(dxgi,&inspectable);dxgi->Release();
+    if(!okay(hr,"CreateDirect3D11DeviceFromDXGIDevice"))return false;
+    hr=inspectable->QueryInterface(__uuidof(wdx::Direct3D11::IDirect3DDevice),(void**)&winrt_device);inspectable->Release();
+    if(!okay(hr,"WinRT Direct3D device"))return false;
+    IActivationFactory *items=nullptr;
+    if(!okay(factory(L"Windows.Graphics.Capture.GraphicsCaptureItem",__uuidof(IActivationFactory),&items),"Capture item factory"))return false;
+    hr=items->QueryInterface(__uuidof(IGraphicsCaptureItemInterop),(void**)&item_factory);items->Release();
+    if(!okay(hr,"Capture item interop"))return false;
+    return okay(factory(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool",__uuidof(wgc::IDirect3D11CaptureFramePoolStatics2),&pool_factory),"Capture frame pool factory");
+}
+static void close_winrt(IUnknown *object){
+    if(!object)return;ABI::Windows::Foundation::IClosable *c=nullptr;
+    if(SUCCEEDED(object->QueryInterface(__uuidof(ABI::Windows::Foundation::IClosable),(void**)&c))){c->Close();c->Release();}
+    object->Release();
+}
+/* One display window's capture: the newest frame is copied to a staging texture, read back on a later poll. */
+struct Capture {
+    int width,height;wgc::IGraphicsCaptureItem *item=nullptr;wgc::IDirect3D11CaptureFramePool *pool=nullptr;
+    wgc::IGraphicsCaptureSession *session=nullptr;ID3D11Texture2D *staging=nullptr;bool pending=false;
+    Capture(int w,int h):width(w),height(h){}
+    ~Capture(){close_winrt(session);close_winrt(pool);if(item)item->Release();if(staging)staging->Release();}
+    bool start(HWND window){
+        if(!okay(item_factory->CreateForWindow(window,__uuidof(wgc::IGraphicsCaptureItem),(void**)&item),"Capture item for display window"))return false;
+        ABI::Windows::Graphics::SizeInt32 size{};item->get_Size(&size);
+        if(size.Width!=width||size.Height!=height){error("Display window is "+std::to_string(size.Width)+"x"+std::to_string(size.Height)+", not the display size");return false;}
+        D3D11_TEXTURE2D_DESC d{};d.Width=width;d.Height=height;d.MipLevels=1;d.ArraySize=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count=1;d.Usage=D3D11_USAGE_STAGING;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        if(!okay(d3d->CreateTexture2D(&d,nullptr,&staging),"Staging texture"))return false;
+        if(!okay(pool_factory->CreateFreeThreaded(winrt_device,wdx::DirectXPixelFormat_B8G8R8A8UIntNormalized,2,size,&pool),"Capture frame pool"))return false;
+        if(!okay(pool->CreateCaptureSession(item,&session),"Capture session"))return false;
+        wgc::IGraphicsCaptureSession2 *s2=nullptr;if(SUCCEEDED(session->QueryInterface(__uuidof(wgc::IGraphicsCaptureSession2),(void**)&s2))){s2->put_IsCursorCaptureEnabled(false);s2->Release();}
+        wgc::IGraphicsCaptureSession3 *s3=nullptr;if(SUCCEEDED(session->QueryInterface(__uuidof(wgc::IGraphicsCaptureSession3),(void**)&s3))){s3->put_IsBorderRequired(false);s3->Release();}
+        return okay(session->StartCapture(),"Start display capture session");
+    }
+    /* 1: rgba filled, 0: nothing new, -1: failed. */
+    int poll(unsigned char *rgba){
+        int got=0;
+        if(pending){
+            D3D11_MAPPED_SUBRESOURCE m{};HRESULT hr=d3d_context->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+            if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return 0;
+            if(!okay(hr,"Read display picture"))return -1;
+            /* BGRA rows (the GPU's order) -> RGBA, opaque */
+            const size_t pairs=size_t(width)/2;uint64_t *o=(uint64_t*)rgba;
+            for(int y=0;y<height;++y){const uint64_t *i=(const uint64_t*)((const unsigned char*)m.pData+size_t(y)*m.RowPitch);
+                for(size_t k=0;k<pairs;++k){uint64_t p=i[k];*o++=(p&0x0000ff000000ff00ull)|((p>>16)&0x000000ff000000ffull)|((p<<16)&0x00ff000000ff0000ull)|0xff000000ff000000ull;}}
+            d3d_context->Unmap(staging,0);pending=false;got=1;
+        }
+        wgc::IDirect3D11CaptureFrame *frame=nullptr,*next=nullptr;
+        while(SUCCEEDED(pool->TryGetNextFrame(&next))&&next){if(frame)close_winrt(frame);frame=next;next=nullptr;}   /* only the newest */
+        if(!frame)return got;
+        int result=got;ABI::Windows::Graphics::SizeInt32 size{};frame->get_ContentSize(&size);
+        wdx::Direct3D11::IDirect3DSurface *surface=nullptr;IDirect3DDxgiInterfaceAccess *access=nullptr;ID3D11Texture2D *texture=nullptr;
+        if(size.Width!=width||size.Height!=height){error("Display window changed its size");result=-1;}
+        else if(SUCCEEDED(frame->get_Surface(&surface))&&SUCCEEDED(surface->QueryInterface(iid_dxgi_access,(void**)&access))&&
+                SUCCEEDED(access->GetInterface(__uuidof(ID3D11Texture2D),(void**)&texture))){d3d_context->CopyResource(staging,texture);pending=true;}
+        else{error("Display capture frame has no texture");result=-1;}
+        if(texture)texture->Release();if(access)access->Release();if(surface)surface->Release();close_winrt(frame);
+        return result;
+    }
+};
+
 struct View;
 struct AirportResult{View *view;int request;XpJson data;std::string problem;};
 static void airport(View *view,int request,const std::string &icao);
@@ -99,8 +201,43 @@ struct View {
     int side;HWND window=nullptr;ICoreWebView2Controller *controller=nullptr;ICoreWebView2 *web=nullptr;
     bool loaded=false,busy=false,last_valid=false;uint32_t last_sequence=0;
     std::vector<unsigned char> bitmap;
+    /* direct capture; png: the CapturePreview fallback for good */
+    std::unique_ptr<Capture> grab;bool png=false,applied=false;uint32_t shown_state=0;int applied_count=0,frames=0;
+    double capture_since=0,last_frame=0,last_check=0,last_idle=0;
+    void alive(){shared->frame_time[side]=seconds();}
+    bool has_frame(){return shared->frame_seq[side].load()!=0;}
+    /* The number changes only when the picture is complete and is never odd: the Windows plugin keeps the copy it took. */
+    void publish(const unsigned char *rgba,double began){
+        auto seq=shared->frame_seq[side].load()&~1u;
+        memcpy(xpkit_view_pixels(shared,side),rgba,xpkit_view_bytes(side));
+        shared->surface_front[side].store(XPKIT_SURFACE_PIXELS,std::memory_order_release);shared->frame_time[side]=seconds();
+        shared->frame_seq[side].store(seq+2,std::memory_order_release);last_frame=seconds();
+        if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.snapshot_count.fetch_add(1);p.snapshot_ns.fetch_add(uint64_t((seconds()-began)*1e9));}
+    }
+    void use_png(){grab.reset();png=true;}
+    void start_capture(){
+        capture_since=seconds();applied_count=0;frames=0;
+        if(!capture_setup()){use_png();return;}
+        grab=std::make_unique<Capture>(xpkit_view_width(side),xpkit_view_height(side));
+        if(!grab->start(window)){error("Display "+std::to_string(side)+": direct capture unavailable, PNG snapshots in use");use_png();}
+    }
+    /* After the page took new values: direct capture sends a picture only when the page changes. */
+    void after_apply(){
+        ++applied_count;applied=true;if(has_frame())alive();
+        double now=seconds();
+        if(!grab){start_capture();return;}
+        if(frames==0&&now-capture_since>3.0&&applied_count>20){error("Display "+std::to_string(side)+": direct capture delivers no picture, PNG snapshots in use");use_png();return;}
+        /* No picture for a while: nothing changed, or Windows stopped sending. A snapshot keeps it current; restart the session. */
+        if(frames>0&&now-last_frame>(side<4?2.0:5.0)&&now-last_check>(side<4?10.0:60.0)){last_check=now;grab.reset();busy=true;capture(last_sequence,last_valid,now);}
+    }
+    void poll_capture(){
+        if(!grab)return;
+        double began=seconds();int r=grab->poll(bitmap.data());
+        if(r<0){error("Display "+std::to_string(side)+": direct capture failed, PNG snapshots in use");use_png();return;}
+        if(r>0){++frames;publish(bitmap.data(),began);}
+    }
     explicit View(int i):side(i),bitmap(xpkit_view_bytes(i)){}
-    ~View(){if(controller){controller->Close();controller->Release();}if(web)web->Release();if(window)DestroyWindow(window);}
+    ~View(){grab.reset();if(controller){controller->Close();controller->Release();}if(web)web->Release();if(window)DestroyWindow(window);}
     HRESULT script(const std::string &source,ICoreWebView2ExecuteScriptCompletedHandler *done=nullptr){return web->ExecuteScript(wide(source).c_str(),done);}
     void message(ICoreWebView2WebMessageReceivedEventArgs *args) {
         LPWSTR source=nullptr,text=nullptr;args->get_Source(&source);
@@ -163,14 +300,9 @@ struct View {
             if(SUCCEEDED(hr))hr=c->Initialize(s,GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom);
             if(SUCCEEDED(hr))hr=c->CopyPixels(nullptr,width*4,(UINT)bytes,bitmap.data());
             if(okay(hr,"Decode display pixels")){
-                // Protocol v9: Windows frames are always in the pixel arrays (no zero-copy surfaces);
-                // an odd sequence left by a helper that died while publishing is closed first.
-                auto seq=shared->frame_seq[side].load();if(seq&1)++seq;shared->frame_seq[side].store(seq+1,std::memory_order_release);
-                memcpy(xpkit_view_pixels(shared,side),bitmap.data(),bytes);
-                shared->surface_front[side].store(XPKIT_SURFACE_PIXELS,std::memory_order_release);shared->frame_time[side]=seconds();
-                shared->frame_seq[side].store(seq+2,std::memory_order_release);
+                // Protocol v9: Windows frames are always in the pixel arrays (no zero-copy surfaces).
+                (void)bytes;publish(bitmap.data(),began);
                 last_sequence=page_sequence;last_valid=valid;
-                if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.snapshot_count.fetch_add(1);p.snapshot_ns.fetch_add(uint64_t((seconds()-began)*1e9));}
             }
             busy=false;return S_OK;
         });
@@ -184,6 +316,7 @@ struct View {
         std::atomic_thread_fence(std::memory_order_acquire);if(shared->state_seq.load()!=before)return;
         bool valid=seconds()-sent<1.5;uint32_t page_sequence=0;
         if(side>=XPKIT_EFB_VIEW0){tick_efb(valid);return;}
+        if(side<4&&!png&&applied&&before==shown_state&&valid==last_valid){if(has_frame())alive();return;}
         if(side>=4){page_sequence=side<6?shared->mfd[side-4].sequence.load():shared->sd.sequence.load();
             if(!page_sequence||(page_sequence&1))return;
             if(page_sequence==last_sequence&&valid==last_valid&&shared->frame_seq[side].load()){
@@ -207,9 +340,11 @@ struct View {
             source="window.__a380Sd.apply("+payload.dump()+");true";
         }
         busy=true;double began=seconds();
-        auto done=callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([this,page_sequence,valid,began](HRESULT hr,LPCWSTR result){
+        auto done=callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([this,page_sequence,valid,began,before](HRESULT hr,LPCWSTR result){
             if(!okay(hr,"Apply native display state")){busy=false;return S_OK;}
-            if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.apply_count.fetch_add(1);p.apply_ns.fetch_add(uint64_t((seconds()-began)*1e9));
+            if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.apply_count.fetch_add(1);p.apply_ns.fetch_add(uint64_t((seconds()-began)*1e9));}
+            if(!png){busy=false;shown_state=before;last_sequence=page_sequence;last_valid=valid;after_apply();return S_OK;}
+            if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];
                 if(result&&wcscmp(result,L"false")==0&&valid==last_valid&&shared->frame_seq[side].load()){
                     shared->frame_time[side]=seconds();p.skipped_count.fetch_add(1);busy=false;return S_OK;
                 }
@@ -222,18 +357,22 @@ struct View {
     // a visual change; otherwise renew the texture heartbeat (as the MFD/SD views do).
     void tick_efb(bool valid) {
         auto &efb=shared->efb[side-XPKIT_EFB_VIEW0];
-        uint32_t sequence=efb.sequence.load(std::memory_order_acquire);std::string source;uint32_t applied=0;
+        uint32_t sequence=efb.sequence.load(std::memory_order_acquire);std::string source;uint32_t applied_seq=0;
         if(sequence&&!(sequence&1)&&(sequence!=last_sequence||valid!=last_valid)&&efb.size>0&&efb.size<XPKIT_EFB_CAP){
             std::string json(efb.json,efb.size);std::atomic_thread_fence(std::memory_order_acquire);
             if(efb.sequence.load()!=sequence)return;
-            source="window.__a380Efb.apply("+XpJson::parse(json).dump()+","+(valid?"true":"false")+")";applied=sequence;
-        }else source="window.__a380Efb.idle()";
+            source="window.__a380Efb.apply("+XpJson::parse(json).dump()+","+(valid?"true":"false")+")";applied_seq=sequence;
+        }else{
+            double now=seconds();if(!png&&now-last_idle<.05)return;   /* the 2 ms loop: idle at most 20 a second */
+            last_idle=now;source="window.__a380Efb.idle()";
+        }
         busy=true;
-        auto done=callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([this,applied,valid](HRESULT hr,LPCWSTR result){
+        auto done=callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([this,applied_seq,valid](HRESULT hr,LPCWSTR result){
             if(!okay(hr,"Apply native EFB frame")){busy=false;return S_OK;}
-            if(applied){last_sequence=applied;last_valid=valid;}
+            if(applied_seq){last_sequence=applied_seq;last_valid=valid;}
+            if(!png){busy=false;after_apply();return S_OK;}
             if(!(result&&wcscmp(result,L"true")==0)&&shared->frame_seq[side].load()){shared->frame_time[side]=seconds();busy=false;return S_OK;}
-            capture(applied?applied:last_sequence,last_valid,seconds());return S_OK;
+            capture(applied_seq?applied_seq:last_sequence,last_valid,seconds());return S_OK;
         });
         if(!okay(script(source,done.get()),"Execute EFB update"))busy=false;
     }
@@ -312,11 +451,6 @@ static void airport(View *view,int request,const std::string &icao) {
     });
 }
 static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM w,LPARAM l) {
-    if(msg==WM_TIMER){
-        if(WaitForSingleObject(parent_process,0)!=WAIT_TIMEOUT||shared->state_seq.load()==UINT32_MAX){PostQuitMessage(0);return 0;}
-        for(auto &view:views)try{view->tick();}catch(const std::exception &e){error(e.what());view->busy=false;}
-        return 0;
-    }
     if(msg==WM_APP+1){std::unique_ptr<AirportResult> r((AirportResult*)l);
         if(r->view->web)r->view->script("window.__a380Nd.airportResult("+std::to_string(r->request)+","+(r->problem.empty()?std::string("null"):XpJson(r->problem).dump())+","+r->data.dump()+");true");return 0;
     }
@@ -354,9 +488,21 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     });
     Com<ICoreWebView2EnvironmentOptions> options(new Options());
     if(!okay(create(nullptr,cache.c_str(),options.get(),ready.get()),"Locate WebView2 Evergreen Runtime"))return 9;
-    SetTimer(message_window,1,15,nullptr);/* ~64 Hz: at 50 ms the PFD/ND moved in steps (<20 frames/s) */MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    force_png=_wgetenv(L"A380X_XPKIT_PNG_CAPTURE")!=nullptr;
+    timeBeginPeriod(1);
+    /* Wake for the browser's messages at once and every 2 ms for a new simulator state and new pictures. */
+    MSG msg{};bool quit=false;
+    while(!quit){
+        MsgWaitForMultipleObjectsEx(0,nullptr,2,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        for(int i=0;i<64&&PeekMessageW(&msg,nullptr,0,0,PM_REMOVE);++i){if(msg.message==WM_QUIT){quit=true;break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
+        if(quit)break;
+        if(WaitForSingleObject(parent_process,0)!=WAIT_TIMEOUT||shared->state_seq.load()==UINT32_MAX)break;
+        for(auto &view:views)try{view->tick();view->poll_capture();}catch(const std::exception &e){error(e.what());view->busy=false;}
+    }
     closing=true;for(auto &worker:workers)if(worker.joinable())worker.join();
     for(int i=0;i<XPKIT_VIEWS;++i)shared->ready[i].store(0);
-    views.clear();if(environment)environment->Release();imaging->Release();CoUninitialize();
-    UnmapViewOfFile(shared);CloseHandle(mapping);CloseHandle(parent_process);FreeLibrary(loader);return (int)msg.wParam;
+    views.clear();   /* the captures go before their device */
+    if(pool_factory)pool_factory->Release();if(item_factory)item_factory->Release();if(winrt_device)winrt_device->Release();if(d3d_context)d3d_context->Release();if(d3d)d3d->Release();
+    if(environment)environment->Release();imaging->Release();CoUninitialize();
+    UnmapViewOfFile(shared);CloseHandle(mapping);CloseHandle(parent_process);FreeLibrary(loader);timeEndPeriod(1);return quit?(int)msg.wParam:0;
 }

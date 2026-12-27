@@ -39,7 +39,7 @@ def build(sdk,json_header,output,mingw='/opt/homebrew/bin/x86_64-w64-mingw32-gcc
     command=[cxx,'-std=c++17','-O2','-Wall','-Wextra','-Wno-unknown-pragmas','-Wno-misleading-indentation',
         '-Wno-cast-function-type','-D_WIN32_WINNT=0x0A00',*include,'-I',header.parent,'-I',output,
         NATIVE/'a380x_xpkit_host_win.cpp',draw,'-static','-static-libgcc','-static-libstdc++','-municode','-mwindows',
-        '-luser32','-lshell32','-lole32','-loleaut32','-lwindowscodecs','-luuid','-lshlwapi','-lwinpthread','-o',exe]
+        '-luser32','-lshell32','-lole32','-loleaut32','-lwindowscodecs','-luuid','-lshlwapi','-ld3d11','-ldxgi','-lruntimeobject','-lwinmm','-lwinpthread','-o',exe]
     try:run(command)
     except subprocess.CalledProcessError as error:raise RuntimeError(error.stderr) from error
     # Compare emitted Windows C/C++ layout bytes, without pretending to run PE on macOS.
