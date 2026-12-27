@@ -18,15 +18,17 @@
 4. `xpkit_acquire()` on Windows always uses the picture it copied. Before, it was dropped when the helper finished the
    next one during the copy, which could hold a display up. macOS keeps the check.
 
-## Build and packaging: needs a step by hand
+## Build and packaging
 
-- Run `windows_display_host/build.ps1` on Windows 10/11. It uses the C# compiler that is part of Windows, no SDK.
-- Put the resulting `A380XDisplayHost.exe` into `plugins/A380XAvionics/win_x64/`. **`tools/build_windows_display_host.py`
-  still builds the old C++ helper**, and a package made with it has the choppy displays again.
-- `version.txt` is built into the helper. It must hold the version of the plugins it ships with, otherwise the plugin
-  reports files from different versions.
-- Point 4 is only meant for the new helper.
-- The files under `output/` are not rebuilt by this change.
+- The shipped helper is `a380x_xpkit_host_win.cpp` again, now with the same Windows.Graphics.Capture path (one capture
+  session per display window, polled every 2 ms from the main loop, BGRA -> RGBA, `frame_seq` never odd). It is
+  cross-built from macOS by `tools/build_windows_display_host.py` as part of `native/avionics/build.py --xpkit-windows`,
+  so there is no Windows-only step. PNG snapshots remain the fallback (API missing, no picture within 3 s, a failed
+  frame, or `A380X_XPKIT_PNG_CAPTURE` set); a display that sends no picture for 2 s (PFD/ND) or 5 s gets one PNG
+  snapshot and a fresh capture session at most every 10 s / 60 s.
+- `windows_display_host/A380XDisplayHost.cs` (the C# version these numbers were measured with) is kept as the reference.
+  `build.ps1` still builds it on Windows if the C++ port misbehaves.
+- MinGW 14's WinRT headers define `IReference<BYTE>` and `IReference<boolean>` twice; the helper skips the unused one.
 
 ## Measured
 
@@ -39,7 +41,7 @@
 
 These were measured without X-Plane. In X-Plane (EDDF, rolling up to 106 kt, 35-38 fps) the PFD and ND got 35-39 pictures
 a second, the SD 17-19. Those tests used the binaries of build 0.2.0-alpha.20261224 with the plugin changes patched in.
-**The plugin source here has not been compiled yet.**
+The plugin source has since been compiled; the C++ capture port has not been run on Windows yet.
 
 Open: the captain's ND was blank on one flight with an earlier version of the helper. It could not be reproduced and the
 cause is not known. If it happens again, the `State` lines in `display-host.log` show which part failed.
