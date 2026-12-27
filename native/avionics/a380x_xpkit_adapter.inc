@@ -917,7 +917,10 @@ static void xpkit_acquire(int view) {
     if(view<4 && (xpkit_grant[view]!=xpkit_frame_no || xpkit_grant_used[view])) return;
     memcpy(xpkit_staging,xpkit_view_pixels(xpkit_shared,view),xpkit_view_bytes(view));
     atomic_thread_fence(memory_order_acquire);
+#if APL
     if(atomic_load_explicit(&xpkit_shared->frame_seq[view],memory_order_acquire)!=seq) return;
+#endif  /* Windows: use the copy. The helper finishes up to 60 frames a second, so dropping it could starve a
+         * display; a copy taken across two frames is replaced in the next simulator frame. */
     if(!xpkit_texture[view]) {
         int texture; XPLMGenerateTextureNumbers(&texture,1); xpkit_texture[view]=(GLuint)texture;
         XPLMBindTexture2d(texture,0);

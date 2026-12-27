@@ -34,7 +34,8 @@ static double xpkit_sd_read_time,xpkit_sd_find_time;
 static int xpkit_sd_action=-1;
 static void xpkit_sd_publish(void) {
     double now=xpkit_now();
-    if(now-xpkit_sd_read_time<.25 && xpkit_sd_action==sda.action_count)return;
+    /* The 45 ms cycle that calls this sets the rate (about 20 a second); .25 made the lower ECAM jump. */
+    if(now-xpkit_sd_read_time<.0128 && xpkit_sd_action==sda.action_count)return;
     xpkit_sd_read_time=now;xpkit_sd_action=sda.action_count;
     if(now-xpkit_sd_find_time>=1) {
         for(int i=0;i<ARRAY_LEN(xpkit_sd_inputs);++i)xpkit_sd_inputs[i].ref=XPLMFindDataRef(xpkit_sd_inputs[i].name);

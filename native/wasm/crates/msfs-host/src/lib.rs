@@ -23,6 +23,8 @@ pub mod wasi;
 pub mod world;
 
 pub use module::{GaugeHandle, GaugeSpec, LoadOptions, MsfsModule, NetPolicy, compile, engine, panel_service};
+#[cfg(windows)]
+pub use module::unload_handlers;
 pub use raster::{Image, Rasterizer, ThreadedRaster};
 pub use render::{Composite, NullRender, Paint, Path as NvgPath, RenderBackend, Scissor};
 pub use state::{Clocked, HostState, NamedVars, NullSim, SimBackend, Stats};
