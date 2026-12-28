@@ -277,6 +277,8 @@ def compile_clip(source: Source, control: Control, clip_name: str, dataref: str,
         pairs = sorted(zip((key_value[t] for t in stage["times"]), stage["poses"]))
         stage["values"] = [v for v, _p in pairs]
         stage["poses"] = [p for _v, p in pairs]
+        if kind == "toggle":
+            stage["hold"] = (lo, hi)
     return dict(control=control, index=index, pivot=pivot, stages=stages)
 
 
@@ -323,18 +325,31 @@ def apply_stage(stage, t, point):
     return tuple(a + b for a, b in zip(stage["pivot"], rotated))
 
 
+def held_keys(stage) -> list[tuple]:
+    """The stage's (value, pose) keys, held out to both ends of a toggle's travel. X-Plane extrapolates past the
+    first and last key, so a step that starts part-way (a table unfolds from 0.667) ran backwards when stowed."""
+    keys = list(zip(stage["values"], stage["poses"]))
+    if stage.get("hold") and len(keys) > 1:
+        lo, hi = stage["hold"]
+        if keys[0][0] > lo + 1e-6:
+            keys.insert(0, (lo, keys[0][1]))
+        if keys[-1][0] < hi - 1e-6:
+            keys.append((hi, keys[-1][1]))
+    return keys
+
+
 def stage_lines(motion) -> list[str]:
     lines = []
     for stage in (motion["stages"] if isinstance(motion, dict) else motion):
         ref = stage["dataref"]
         if stage["kind"] == "translation":
             lines.append(f"ANIM_trans_begin\t{ref}")
-            lines += [f"ANIM_trans_key\t{obj8_fmt(v)}\t{_vec(p)}" for v, p in zip(stage["values"], stage["poses"])]
+            lines += [f"ANIM_trans_key\t{obj8_fmt(v)}\t{_vec(p)}" for v, p in held_keys(stage)]
             lines.append("ANIM_trans_end")
         else:
             pivot, inverse = _vec(stage["pivot"]), _vec(-v for v in stage["pivot"])
             lines += [f"ANIM_trans\t{pivot}\t{pivot}", f"ANIM_rotate_begin\t{_vec(stage['axis'])}\t{ref}"]
-            lines += [f"ANIM_rotate_key\t{obj8_fmt(v)}\t{obj8_fmt(p)}" for v, p in zip(stage["values"], stage["poses"])]
+            lines += [f"ANIM_rotate_key\t{obj8_fmt(v)}\t{obj8_fmt(p)}" for v, p in held_keys(stage)]
             lines += ["ANIM_rotate_end", f"ANIM_trans\t{inverse}\t{inverse}"]
     return lines
 

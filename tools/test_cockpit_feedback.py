@@ -122,6 +122,23 @@ class Motion(unittest.TestCase):
                 self.assertTrue(body[0] < bar[0] and bar[1] < body[1], face)              # on the key
                 self.assertEqual(bar[0] > arrow[1], key not in ('VOR', 'ADF', 'WX', 'TERR', 'TRAF'), face)
 
+    def test_part_way_steps_hold_still_at_both_ends(self):
+        stage = dict(kind='rotation', dataref='a380x/xp12/cockpit/captain_table', axis=(1.0, 0.0, 0.0),
+                     pivot=(0.0, 0.0, 0.0), values=[0.5, 0.75], poses=[0.0, 90.0])
+        keys = lambda s: [l.split('\t')[1:] for l in cf.stage_lines([s]) if l.startswith('ANIM_rotate_key')]
+        self.assertEqual(keys(stage), [['0.5', '0'], ['0.75', '90']])
+        self.assertEqual(keys(dict(stage, hold=(0.0, 1.0))), [['0', '0'], ['0.5', '0'], ['0.75', '90'], ['1', '90']])
+        self.assertEqual(keys(dict(stage, values=[0.0, 1.0], hold=(0.0, 1.0))), [['0', '0'], ['1', '90']])
+
+    def test_tables_hold_still_at_both_ends(self):
+        for side in ('captain', 'first_officer'):
+            for part in ('table', 'meal_table', 'keyboard'):
+                motion = cf.compile_motion(self.source, self.by_id[f'{part}_{side}'])
+                for node_stages in motion['nodes'].values():
+                    for stage in (s for s in node_stages if len(s['values']) > 1):    # one key is constant
+                        values = [v for v, _p in cf.held_keys(stage)]
+                        self.assertEqual((values[0], values[-1]), (0.0, 1.0), (part, side))
+
     def test_foreign_quad_follows_key_once(self):
         stage = dict(kind='translation', dataref='a380x/xp12/glareshield/master_warning_left_pressed',
                      values=[0.0, 1.0], poses=[(0, 0, 0), (0, -0.001, 0)], times=[0, 1])
