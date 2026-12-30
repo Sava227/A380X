@@ -43,6 +43,10 @@ static int xpkit_nd_input_on(XpKitNd *d) { return xpkit_nd_on(d)&&xpkit_health[d
 static int xpkit_nd_frame_pending(XpKitNd *d,unsigned sequence,int live,int powered) {
     /* The legacy atlas can upload this texture before the dedicated surface
      * draws it. Track presentation separately from that shared GL upload. */
+#if IBM
+    /* The host hands this frame's picture over after this check: draw every frame while live. */
+    if(live) return 1;
+#endif
     return (live && sequence!=d->presented_frame) || live!=d->draw_live || powered!=d->draw_powered;
 }
 static void xpkit_nd_renderer_lost(void) {

@@ -65,6 +65,9 @@ XPKIT_VERSION};
     run([clang,'-std=c11','-c',NATIVE/'a380x_mfd_draw.c','-o',native_draw])
     run([clang+'++','-std=c++17',*include,NATIVE/'test_windows_display_wire.cpp',native_draw,'-o',test])
     test_result=run([test]).strip()
+    pace=output/'test_xpkit_pace'
+    run([clang+'++','-std=c++17','-O2','-Wall','-Wextra','-Werror',*include,NATIVE/'test_xpkit_pace.cpp','-o',pace])
+    pace_result=run([pace]).strip().splitlines()[-1]
     inspection=run([objdump,'-p',exe]);dependencies=[line.split(':',1)[1].strip() for line in inspection.splitlines() if 'DLL Name:' in line]
     if 'pei-x86-64' not in run([objdump,'-f',exe]):raise ValueError('Display host is not PE x86-64')
     if any(any(name in dep.lower() for name in ('libgcc','libstdc','libwinpthread','python')) for dep in dependencies):
@@ -77,8 +80,8 @@ XPKIT_VERSION};
     manifest={'format':1,'platform':'Windows x86-64','views':9,'transport':'local Windows shared memory',
         'renderer':'Microsoft Edge WebView2 Evergreen','webview2_sdk':'1.0.3537.50','nlohmann_json':'3.12.0',
         'helper_sha256':sha(exe),'loader_sha256':sha(output/loader.name),'dependencies':dependencies,
-        'ipc_c_cpp_abi_equal':True,'wire_test_result':test_result,'windows_runtime_tested':False,
-        'source_sha256':{p.name:sha(p) for p in (NATIVE/'a380x_xpkit_host_win.cpp',NATIVE/'a380x_xpkit_wire.hpp',header,json_header)}}
+        'ipc_c_cpp_abi_equal':True,'wire_test_result':test_result,'pace_test_result':pace_result,'windows_runtime_tested':False,
+        'source_sha256':{p.name:sha(p) for p in (NATIVE/'a380x_xpkit_host_win.cpp',NATIVE/'a380x_xpkit_wire.hpp',NATIVE/'a380x_xpkit_pace.hpp',header,json_header)}}
     (output/'windows-display-build.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return manifest
 

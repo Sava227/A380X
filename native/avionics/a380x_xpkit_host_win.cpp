@@ -35,6 +35,7 @@
 #include <vector>
 #include <fstream>
 #include "a380x_xpkit_wire.hpp"
+#include "a380x_xpkit_pace.hpp"
 
 static A380XXpKitShared *shared;
 static ICoreWebView2Environment *environment;
@@ -204,15 +205,27 @@ struct View {
     /* direct capture; png: the CapturePreview fallback for good */
     std::unique_ptr<Capture> grab;bool png=false,applied=false;uint32_t shown_state=0;int applied_count=0,frames=0;
     double capture_since=0,last_frame=0,last_check=0,last_idle=0;
+    /* PFD/ND: captured pictures wait here; pacer hands one over at each new simulator frame. */
+    XpkitPace pace;std::thread pacer;std::mutex handing;
     void alive(){shared->frame_time[side]=seconds();}
     bool has_frame(){return shared->frame_seq[side].load()!=0;}
     /* The number changes only when the picture is complete and is never odd: the Windows plugin keeps the copy it took. */
     void publish(const unsigned char *rgba,double began){
+        std::lock_guard<std::mutex> lock(handing);
         auto seq=shared->frame_seq[side].load()&~1u;
         memcpy(xpkit_view_pixels(shared,side),rgba,xpkit_view_bytes(side));
         shared->surface_front[side].store(XPKIT_SURFACE_PIXELS,std::memory_order_release);shared->frame_time[side]=seconds();
-        shared->frame_seq[side].store(seq+2,std::memory_order_release);last_frame=seconds();
+        shared->frame_seq[side].store(seq+2,std::memory_order_release);
         if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.snapshot_count.fetch_add(1);p.snapshot_ns.fetch_add(uint64_t((seconds()-began)*1e9));}
+    }
+    void run_pacer(){
+        SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
+        while(!closing){
+            Sleep(1);unsigned state=shared->state_seq.load(std::memory_order_acquire);if(state==UINT32_MAX)return;
+            if(!pace.due(state,seconds()))continue;
+            auto ready=pace.take();if(!ready.pixels)continue;
+            publish(ready.pixels.get(),ready.began);pace.give_back(std::move(ready.pixels));
+        }
     }
     void use_png(){grab.reset();png=true;}
     void start_capture(){
@@ -232,12 +245,16 @@ struct View {
     }
     void poll_capture(){
         if(!grab)return;
-        double began=seconds();int r=grab->poll(bitmap.data());
+        double began=seconds();XpkitPace::Picture picture;if(side<4)picture=pace.buffer();
+        int r=grab->poll(side<4?picture.get():bitmap.data());
         if(r<0){error("Display "+std::to_string(side)+": direct capture failed, PNG snapshots in use");use_png();return;}
-        if(r>0){++frames;publish(bitmap.data(),began);}
+        if(r>0){++frames;last_frame=seconds();if(side<4){pace.add(std::move(picture),began);return;}publish(bitmap.data(),began);}
+        if(picture)pace.give_back(std::move(picture));
     }
-    explicit View(int i):side(i),bitmap(xpkit_view_bytes(i)){}
-    ~View(){grab.reset();if(controller){controller->Close();controller->Release();}if(web)web->Release();if(window)DestroyWindow(window);}
+    explicit View(int i):side(i),bitmap(xpkit_view_bytes(i)),pace(xpkit_view_bytes(i)){
+        if(side<4){pacer=std::thread([this]{run_pacer();});}
+    }
+    ~View(){if(pacer.joinable())pacer.join();grab.reset();if(controller){controller->Close();controller->Release();}if(web)web->Release();if(window)DestroyWindow(window);}
     HRESULT script(const std::string &source,ICoreWebView2ExecuteScriptCompletedHandler *done=nullptr){return web->ExecuteScript(wide(source).c_str(),done);}
     void message(ICoreWebView2WebMessageReceivedEventArgs *args) {
         LPWSTR source=nullptr,text=nullptr;args->get_Source(&source);
@@ -301,7 +318,7 @@ struct View {
             if(SUCCEEDED(hr))hr=c->CopyPixels(nullptr,width*4,(UINT)bytes,bitmap.data());
             if(okay(hr,"Decode display pixels")){
                 // Protocol v9: Windows frames are always in the pixel arrays (no zero-copy surfaces).
-                (void)bytes;publish(bitmap.data(),began);
+                (void)bytes;publish(bitmap.data(),began);last_frame=seconds();
                 last_sequence=page_sequence;last_valid=valid;
             }
             busy=false;return S_OK;

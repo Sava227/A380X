@@ -134,7 +134,11 @@ static void xpkit_pfd_poll(void) {
         if (!d->device || !mfda_av.loaded) continue;
         /* A new (or not yet presented) web frame, a live/power/renderer transition, or the
          * continuously animating native PFD. A held or dark, unchanged device costs nothing. */
-        if ((web && powered == 8 && !(seq & 1) && seq != d->presented_frame) || live != d->draw_live ||
+        int fresh = !(seq & 1) && seq != d->presented_frame;
+#if IBM
+        if (live) fresh = 1;   /* the host hands this frame's picture over after this check: draw every frame (as the ND) */
+#endif
+        if ((web && powered == 8 && fresh) || live != d->draw_live ||
             powered != d->draw_powered || web != d->draw_web || (!web && powered == 8))
             mfda_av.needs_drawing(d->device);
         d->draw_live = live;
