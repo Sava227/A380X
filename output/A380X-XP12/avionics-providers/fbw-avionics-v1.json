@@ -2081,7 +2081,7 @@
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "bae95af1df5d63d9e134767ffd96b9d620fdbca75f4eaa82fc07825c60658ae2"
+      "sha256": "3676163936f0d222cda15e2fce0ca6b10c38276c20fcc0b569b8fd4ac3298912"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -2253,7 +2253,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "e83fdb9a436d6897c529cdb4256e4aead7d100c4a464a6d21a3056ba72b8d6ff"
+      "sha256": "1ba4c66a0516b6a72aa7500d96fcd584a81d5ea03777b2fd74c9c59e7f9947ed"
     }
   ],
   "runtime_tested": false,

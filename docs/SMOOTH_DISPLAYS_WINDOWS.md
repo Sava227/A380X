@@ -43,7 +43,7 @@ The cost is about one simulator frame of extra delay (46 to 84 ms at 27 fps). Th
 helper and the 0.2.0-alpha.20261224 plugin with the same change patched in. The PFD's rate and more than 60 fps were not
 measured. `test_xpkit_pace.cpp` checks the queue at 25-50 fps.
 
-The C++ helper was run on Windows outside X-Plane, on a test bench that publishes states as the plugin does (11 s each).
+The C++ helper was also run outside X-Plane, on a test bench that publishes states as the plugin does (11 s each).
 Share of simulator frames with exactly one new captain's ND picture:
 
 | Helper | 37 fps | 27 fps |
@@ -53,8 +53,23 @@ Share of simulator frames with exactly one new captain's ND picture:
 | C# now | 99 % | not run |
 
 No picture was lost any more. The rest is updates the C++ helper skips: one thread serves all nine displays, and the
-first officer's ND, served last, got 29-32 a second at 37 fps. Not tested in X-Plane: the C++ helper, and a plugin built
-from this source.
+first officer's ND, served last, got 29-32 a second at 37 fps.
+
+The packaged Windows pair (plugin built from this source, C++ helper) in X-Plane, against the pair packaged before it.
+Same roll at EDDF 25L, 24 to 150 kt, 22 s:
+
+| | Before | Now |
+|---|---|---|
+| Simulator frames a second | 39.0 | 38.5 |
+| ND pictures shown a second | 31.6 | 38.0 |
+| Frames in which the map moved exactly one step | 38 % | 98 % |
+| Longest standstill | 3 frames | none |
+| Position to cockpit delay, median | 60 ms | 59 ms |
+
+A second roll after a pause gave 99 %. Not tested: more than 60 fps, a full flight.
+
+`A380XAvionics.xpl` and `A380XDisplayHost.exe` for Windows were rebuilt on Windows, not by the macOS build; see
+`windows_rebuild` in `build-report.json`. The next full macOS build replaces them and that entry.
 
 ## Build and packaging
 
@@ -79,7 +94,7 @@ from this source.
 
 These were measured without X-Plane. In X-Plane (EDDF, rolling up to 106 kt, 35-38 fps) the PFD and ND got 35-39 pictures
 a second, the SD 17-19. Those tests used the binaries of build 0.2.0-alpha.20261224 with the plugin changes patched in.
-The plugin source has since been compiled; the C++ capture port has since run on Windows, outside X-Plane (see above).
+The plugin source has since been compiled; the C++ capture port has since run in X-Plane (see above).
 
 Open: the captain's ND was blank on one flight with an earlier version of the helper. It could not be reproduced and the
 cause is not known. If it happens again, the `State` lines in `display-host.log` show which part failed.
