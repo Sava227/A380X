@@ -235,7 +235,7 @@ def main():
     out = args.aircraft / OBJ
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(build(fbw_positions(Gltf(args.fbw)), chains), encoding="latin-1")
-    acf = next(args.aircraft.glob("*.acf"))
+    acf = args.aircraft / "A380X-XP12.acf"          # A380X-XP12_NoCabin.acf is made from it (make_no_cabin_acf.py)
     text = acf.read_text(encoding="latin-1")
     new = declare_lights(add_to_acf(text))
     if new != text:

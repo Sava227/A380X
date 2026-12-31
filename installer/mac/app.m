@@ -41,7 +41,10 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
 @property(strong) NSWindow *window;
 @property(strong) NSTabView *tabs;
 /* Aircraft */
-@property(strong) NSPopUpButton *folders;
+@property(strong) NSPopUpButton *folders, *textures;
+@property(strong) NSTextField *texturesNote, *installNote;
+@property(copy) NSString *texturesFolder;
+@property BOOL texturesPicked;          /* the user chose for this folder; else the pop-up shows what is installed */
 @property(strong) NSButton *choose, *showFolder, *install, *update, *repair, *reinstall, *uninstall, *cancel;
 @property(strong) NSTextField *installedValue, *latestValue, *badge, *locationValue, *status, *detail;
 @property(strong) NSProgressIndicator *bar, *spinner;
@@ -119,7 +122,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     [self label:@"FlightCore Simulations" in:content frame:NSMakeRect(mark ? 91 : 25, 608, 400, 18) size:13 bold:NO].textColor =
         NSColor.secondaryLabelColor;
     {
-        NSTextField *v = [self label:@"Installer 2.1" in:content frame:NSMakeRect(660, 636, 196, 18) size:11 bold:NO];
+        NSTextField *v = [self label:@"Installer " A3I_VERSION A3I_STAGE in:content frame:NSMakeRect(660, 636, 196, 18) size:11 bold:NO];
         v.alignment = NSTextAlignmentRight; v.textColor = NSColor.tertiaryLabelColor;
     }
     self.tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(14, 10, 852, 594)];
@@ -146,7 +149,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     NSView *b;
     NSScrollView *scroll;
     NSString *titles[5] = {@"Install", @"Update", @"Repair", @"Reinstall", @"Uninstall"};
-    NSString *captions[5] = {@"Download the A380X (about 2.5 GB)", @"Download only what changed",
+    NSString *captions[5] = {@"", @"Download only what changed",
                              @"Check every file, fix broken ones", @"Download everything again", @"Remove the A380X files"};
     SEL actions[5] = {@selector(doInstall:), @selector(doUpdate:), @selector(doRepair:), @selector(doReinstall:), @selector(doUninstall:)};
     NSButton *made[5];
@@ -157,14 +160,24 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     [v addSubview:self.folders];
     self.choose = [self button:@"Choose…" in:v frame:NSMakeRect(W - 150, H - 68, 136, 32) action:@selector(chooseFolder:)];
 
-    box = [self box:@"Status" in:v frame:NSMakeRect(10, H - 212, W - 20, 138)];
+    H -= 30;                               /* the Textures row: everything below moves down, the log gets shorter */
+    box = [self box:@"Status" in:v frame:NSMakeRect(10, H - 212, W - 20, 168)];
     b = box.contentView;
-    [self label:@"Installed" in:b frame:NSMakeRect(12, 80, 130, 18) size:12 bold:YES];
-    self.installedValue = [self label:@"" in:b frame:NSMakeRect(150, 80, W - 200, 18) size:12 bold:NO];
-    [self label:@"Latest on GitHub" in:b frame:NSMakeRect(12, 54, 130, 18) size:12 bold:YES];
-    self.latestValue = [self label:@"" in:b frame:NSMakeRect(150, 54, 220, 18) size:12 bold:NO];
-    self.badge = [self label:@"" in:b frame:NSMakeRect(370, 54, 360, 18) size:12 bold:YES];
-    self.spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(W - 60, 54, 18, 18)];
+    [self label:@"Installed" in:b frame:NSMakeRect(12, 110, 130, 18) size:12 bold:YES];
+    self.installedValue = [self label:@"" in:b frame:NSMakeRect(150, 110, W - 200, 18) size:12 bold:NO];
+    [self label:@"Latest on GitHub" in:b frame:NSMakeRect(12, 84, 130, 18) size:12 bold:YES];
+    self.latestValue = [self label:@"" in:b frame:NSMakeRect(150, 84, 220, 18) size:12 bold:NO];
+    self.badge = [self label:@"" in:b frame:NSMakeRect(370, 84, 360, 18) size:12 bold:YES];
+    [self label:@"Textures" in:b frame:NSMakeRect(12, 54, 130, 18) size:12 bold:YES];
+    self.textures = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(147, 49, 340, 26) pullsDown:NO];
+    [self.textures addItemsWithTitles:@[@"Full size", @"2K: for 8 GB of video memory or less"]];
+    self.textures.font = [NSFont systemFontOfSize:12];
+    self.textures.target = self; self.textures.action = @selector(texturesChanged:);
+    self.textures.toolTip = @"2K: colour textures at most 2048 pixels. The cockpit lettering looks the same from the seat.";
+    [b addSubview:self.textures];
+    self.texturesNote = [self label:@"" in:b frame:NSMakeRect(496, 54, W - 540, 18) size:12 bold:NO];
+    self.texturesNote.textColor = NSColor.systemOrangeColor;
+    self.spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(W - 60, 84, 18, 18)];
     self.spinner.style = NSProgressIndicatorStyleSpinning; self.spinner.displayedWhenStopped = NO;
     self.spinner.controlSize = NSControlSizeSmall;
     [b addSubview:self.spinner];
@@ -179,6 +192,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
         made[i].font = [NSFont systemFontOfSize:14];
         caption = [self note:captions[i] in:v frame:NSMakeRect(x + 4, H - 292, bw - 16, 28)];
         caption.alignment = NSTextAlignmentCenter;
+        if (i == 0) self.installNote = caption;
         x += bw;
     }
     self.install = made[0]; self.update = made[1]; self.repair = made[2]; self.reinstall = made[3]; self.uninstall = made[4];
@@ -255,7 +269,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
         [v addSubview:logo];
     }
     [self label:@"FlightCore Simulations" in:v frame:NSMakeRect(128, H - 58, 500, 28) size:20 bold:YES];
-    [self note:@"A380X for X-Plane 12 · Installer 2.1 · downloads from github.com/Sava227/A380X"
+    [self note:@"A380X for X-Plane 12 · Installer " A3I_VERSION A3I_STAGE " · downloads from github.com/Sava227/A380X"
             in:v frame:NSMakeRect(129, H - 82, 600, 18)];
     [self button:@"GitHub Page" in:v frame:NSMakeRect(126, H - 120, 140, 32) action:@selector(openGitHub:)];
     [self button:@"Report a Problem" in:v frame:NSMakeRect(272, H - 120, 160, 32) action:@selector(openIssues:)];
@@ -267,23 +281,32 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     text.font = [NSFont systemFontOfSize:13];
     {
         NSArray *sections = @[
-            @"Install", (@"Downloads the A380X from GitHub into X-Plane 12/Aircraft/A380X-XP12 (about 2.5 GB). Every file is checked "
-                @"against GitHub's checksum."),
+            @"Install", (@"Downloads the A380X from GitHub into X-Plane 12/Aircraft/A380X-XP12 (" A3I_SIZE_FULL ", with 2K textures " A3I_SIZE_2K "). "
+                @"Every file is checked against GitHub's checksum."),
             @"Update", (@"Brings an installed A380X to the latest version without installing it again: only the files that changed on "
-                @"GitHub are downloaded, and your liveries and X-Plane preferences for the aircraft stay. It also works on an "
-                @"A380X-XP12 folder installed by hand: the first update compares every file with GitHub (this reads the whole "
-                @"folder once) and then downloads only the ones that differ."),
-            @"Repair", (@"Checks the checksum of every installed file and downloads the ones that are missing or damaged. Use it if the "
-                @"aircraft behaves oddly after a crash or an interrupted download."),
-            @"Reinstall", (@"Installs again: downloads every file (about 2.5 GB) and replaces what is there. Your X-Plane preferences for "
-                @"the aircraft and your own liveries are kept."),
+                @"GitHub are downloaded. Your liveries, X-Plane's preferences for the aircraft and the settings you edited "
+                @"(fcu-calibration.ini, plugins/A380XDoors/door_timing.ini) stay. It also works on an A380X-XP12 folder installed "
+                @"by hand: the first update compares every file with GitHub (this reads the whole folder once) and then downloads "
+                @"only the ones that differ. If your A380X is newer than the one on GitHub, the installer asks before it changes anything."),
+            @"Repair", (@"Checks the checksum of every installed file and downloads the ones that are missing or damaged. Settings you "
+                @"edited stay. Use it if the aircraft behaves oddly after a crash or an interrupted download."),
+            @"Reinstall", (@"Installs again: downloads every file and replaces what is there, also the settings you edited. X-Plane's "
+                @"preferences for the aircraft and your own liveries are kept."),
             @"Uninstall", (@"Removes every file this installer installed. Your own liveries stay; the folder is removed when nothing else is in it."),
+            @"Textures", (@"Full size is for graphics cards with more than 8 GB of video memory. With 8 GB or less (Macs with Apple "
+                @"silicon: 8 GB of memory) choose 2K: it needs about 0.7 GB less video memory and a smaller download. The cockpit "
+                @"lettering looks the same from the seat; only very close views and small notes on the fuselage are softer. Choose it "
+                @"and press Update; you can change back at any time. With 2K leave X-Plane's texture quality in the middle or higher. "
+                @"Liveries you added yourself keep their size."),
             @"Liveries", (@"Tick the liveries to install and press Apply Changes. Add Livery… copies a livery folder (with objects or "
                 @"textures inside) into the aircraft; Move to Trash removes one of your own liveries (it can be restored from the Trash)."),
             @"Good to know", (@"• Quit X-Plane before installing, updating or removing anything.\n"
                 @"• If Aircraft/A380X-XP12 is a link to another folder, the installer does not write into it.\n"
                 @"• GitHub limits how often one network can ask for the file list (60 times an hour). The installer needs it once per "
                 @"new version and remembers it; if the limit is reached it tells you when to try again.\n"
+                @"• Large files that are in no release of the A380X on GitHub have a monthly download limit for all players together. When "
+                @"it is used up, the installer says so and keeps what it has: get the complete zip from the forum post, or press Update "
+                @"again later.\n"
                 @"• You can stop a download with Cancel and continue later with Update: what was already downloaded is kept.\n"
                 @"• macOS may say the app is not from an identified developer: right-click it, choose Open, then Open.")];
         NSMutableAttributedString *all = [NSMutableAttributedString new];
@@ -366,6 +389,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
 {
     NSString *path = [self selectedFolder];
     if (worker_running) return;
+    if (![path isEqualToString:self.texturesFolder ?: @""]) { self.texturesPicked = NO; self.texturesFolder = path; }
     if (!path) { [self applyInfo:NULL]; return; }
     self.checking = YES;
     [self.spinner startAnimation:nil];
@@ -418,16 +442,20 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
         self.badge.stringValue = @"GitHub cannot be reached"; self.badge.textColor = NSColor.systemRedColor;
     } else {
         self.latestValue.stringValue = [NSString stringWithFormat:@"Version %.7s", info->latest];
-        if (info->state == A3I_TARGET_OURS && !strcmp(info->installed, info->latest) && info->installed_complete) {
+        if (info->newer) {
+            self.badge.stringValue = @"Older than yours"; self.badge.textColor = NSColor.systemOrangeColor;
+        } else if (info->state == A3I_TARGET_OURS && !strcmp(info->installed, info->latest) && info->installed_complete) {
             self.badge.stringValue = @"✓ Up to date"; self.badge.textColor = NSColor.systemGreenColor;
         } else if (info->state == A3I_TARGET_OURS) {
-            self.badge.stringValue = @"Update available"; self.badge.textColor = NSColor.systemOrangeColor;
+            self.badge.stringValue = strcmp(info->installed, info->latest) ? @"Update available" : @"Not finished";
+            self.badge.textColor = NSColor.systemOrangeColor;
         } else {
             self.badge.stringValue = @"";
         }
         if (info->message[0]) self.badge.toolTip = str(info->message);
     }
     self.locationValue.stringValue = target ?: @"";
+    if (!self.texturesPicked) [self.textures selectItemAtIndex:info->textures == A3I_TEXTURES_2K];
     for (i = 0; i < info->livery_count; ++i) {
         A3iLivery *l = &info->liveries[i];
         LiveryRow *row = [LiveryRow new];
@@ -447,12 +475,15 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     else if (!self.timer) {
         BOOL current = info->online && !strcmp(info->installed, info->latest) && info->installed_complete;
         self.status.textColor = NSColor.labelColor;
-        switch (info->state) {
+        if (info->newer) self.status.stringValue = [NSString stringWithFormat:@"Your A380X (%s) is newer than the one on GitHub (%s): there is nothing to update.",
+                                                    info->installed_version, info->latest_version];
+        else switch (info->state) {
         case A3I_TARGET_OURS:
             self.status.stringValue = current ? @"The A380X is installed and up to date." :
+                !info->installed_complete ? @"The last run was not finished: press Update to go on." :
                 info->online ? @"A new version is available: press Update." : @"Installed. Connect to the internet to look for updates.";
             break;
-        case A3I_TARGET_NEW: self.status.stringValue = @"Ready to install: press Install to download the A380X (about 2.5 GB)."; break;
+        case A3I_TARGET_NEW: self.status.stringValue = @"Ready to install: choose the textures, then press Install."; break;
         case A3I_TARGET_FOREIGN: self.status.stringValue = @"An A380X-XP12 folder is there already: press Update to bring it to the latest version (only what changed is downloaded)."; break;
         case A3I_TARGET_LINK: self.status.stringValue = @"Aircraft/A380X-XP12 is a link: the installer will not write into it."; break;
         default: self.status.stringValue = @"Choose your X-Plane 12 folder."; break;
@@ -486,6 +517,10 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     self.choose.enabled = !worker_running;
     self.cancel.enabled = worker_running;
     self.showFolder.enabled = [self selectedFolder] != nil;
+    self.textures.enabled = !worker_running && usable;
+    self.texturesNote.stringValue = !busy && ours && (self.textures.indexOfSelectedItem == 1) != (info->textures == A3I_TEXTURES_2K) ?
+        @"Press Update to change the textures" : @"";
+    self.installNote.stringValue = [NSString stringWithFormat:@"Download the A380X (%@)", [self downloadSize]];
     self.apply.enabled = !busy && ours && pending > 0;
     self.apply.title = pending ? [NSString stringWithFormat:@"Apply Changes (%d)", pending] : @"Apply Changes";
     self.addLivery.enabled = !worker_running && usable && state != A3I_TARGET_NEW;
@@ -496,6 +531,21 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
 }
 
 /* ---- actions --------------------------------------------------------------------------------------- */
+/* The run has found a newer A380X here than on GitHub and changed nothing. Return keeps it. */
+- (void)askOlder:(NSString *)found
+{
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Replace your A380X with an older version?";
+    alert.informativeText = [found stringByAppendingString:@" Keep yours unless you want to go back. Going back brings every file to "
+                             @"the version on GitHub. Your own liveries and X-Plane's preferences for the aircraft stay."];
+    [alert addButtonWithTitle:@"Keep Mine"].keyEquivalent = @"\r";
+    [alert addButtonWithTitle:@"Replace with the Older One"].hasDestructiveAction = YES;
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+        if (r != NSAlertSecondButtonReturn) { [self refreshInfo]; return; }
+        run_options.allow_older = 1;                                   /* the same run again, with the liveries and textures chosen for it */
+        [self start];
+    }];
+}
 - (void)alert:(NSString *)title text:(NSString *)text
 {
     NSAlert *alert = [NSAlert new];
@@ -513,6 +563,7 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
         if (r == NSAlertFirstButtonReturn) then();
     }];
 }
+- (NSString *)downloadSize { return self.textures.indexOfSelectedItem == 1 ? @A3I_SIZE_2K : @A3I_SIZE_FULL; }
 - (void)doInstall:(id)sender { (void)sender; [self run:A3I_MODE_UPDATE]; }
 - (void)doUpdate:(id)sender
 {
@@ -520,8 +571,8 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     if (self.info && self.info->state == A3I_TARGET_FOREIGN) {
         [self confirm:@"Update this A380X-XP12 folder?"
                  text:@"It was not installed by this installer. Update compares every file with GitHub (this reads the whole folder "
-                      @"once) and downloads only the ones that are missing or different. Your liveries, X-Plane preferences and "
-                      @"other extra files stay."
+                      @"once) and downloads only the ones that are missing or different. Your liveries, X-Plane's preferences, "
+                      @"settings you edited and other extra files stay."
                button:@"Update" destructive:NO then:^{ [self run:A3I_MODE_UPDATE]; }];
         return;
     }
@@ -532,8 +583,9 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
 {
     (void)sender;
     [self confirm:@"Install the A380X again?"
-             text:@"Every file is downloaded again (about 2.5 GB) and replaces the installed one. Your liveries and X-Plane "
-                  @"preferences for the aircraft are kept."
+             text:[NSString stringWithFormat:@"Every file is downloaded again (%@) and replaces the installed one, also "
+                  @"fcu-calibration.ini and door_timing.ini if you edited them. Your liveries and X-Plane's preferences for the "
+                  @"aircraft are kept.", [self downloadSize]]
            button:@"Reinstall" destructive:NO then:^{ [self run:A3I_MODE_REINSTALL]; }];
 }
 - (void)doUninstall:(id)sender
@@ -543,22 +595,28 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
              text:@"All A380X files this installer installed are deleted. Your own liveries stay. You can install it again at any time."
            button:@"Uninstall" destructive:YES then:^{ [self run:A3I_MODE_UNINSTALL]; }];
 }
+- (void)texturesChanged:(id)sender { (void)sender; self.texturesPicked = YES; [self updateButtons]; }
 - (void)applyLiveries:(id)sender { (void)sender; [self run:A3I_MODE_UPDATE]; }
 - (void)run:(int)mode
 {
     NSString *path = [self selectedFolder];
-    pthread_t thread;
     int n = 0;
     if (!path || worker_running) return;
-    if (a3i_xplane_running()) { [self alert:@"Quit X-Plane first" text:@"X-Plane is running. Quit it, then try again."]; return; }
     memset(&run_options, 0, sizeof(run_options));
     run_options.mode = mode;
+    run_options.textures = self.textures.indexOfSelectedItem == 1 ? A3I_TEXTURES_2K : A3I_TEXTURES_FULL;
     run_options.set_exclusions = 1;
     for (LiveryRow *r in self.rows)
         if (r.github && !r.wanted && n < A3I_MAX_EXCLUDED) snprintf(run_options.excluded[n++], 256, "%s", r.name.UTF8String);
     run_options.excluded_count = n;
     if (self.testOnly.length) run_options.only = strdup(self.testOnly.UTF8String);
     snprintf(run_dir, sizeof(run_dir), "%s", path.fileSystemRepresentation);
+    [self start];
+}
+- (void)start
+{
+    pthread_t thread;
+    if (a3i_xplane_running()) { [self alert:@"Quit X-Plane first" text:@"X-Plane is running. Quit it, then try again."]; return; }
     memset(&progress, 0, sizeof(progress));
     progress.phase = A3I_LISTING;
     self.shownLog = 0;
@@ -642,9 +700,11 @@ static NSString *bytes_text(long long b) { char t[32]; a3i_format_bytes(b, t, si
     [self show:&s];
     if (worker_running) return;
     [self.timer invalidate]; self.timer = nil;
-    if (s.phase == A3I_FAILED || s.phase == A3I_CANCELLED) [self appendLog:str(s.message)];
+    if (s.phase != A3I_DONE) [self appendLog:str(s.message)];
+    else self.texturesPicked = NO;         /* done: show what is installed; after a failure the choice stays */
     self.keepResult = YES;
     [self updateButtons];
+    if (s.phase == A3I_OLDER && !self.testFolder) { [self askOlder:str(s.message)]; return; }
     [self refreshInfo];
     if (self.testFolder) {
         printf("TEST RESULT %d %s\n", s.phase, s.message);

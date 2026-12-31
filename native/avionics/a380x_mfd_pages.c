@@ -48,6 +48,9 @@ void a380x_mfd_page_surv_register(void);
 #if defined(A380X_MFD_HAVE_PAGE_ATCCOM)
 void a380x_mfd_page_atccom_register(void);
 #endif
+#if defined(A380X_MFD_HAVE_PAGE_CPDLC)
+void a380x_mfd_page_cpdlc_register(void);
+#endif
 #if defined(A380X_MFD_HAVE_PAGE_FCUBKUP)
 void a380x_mfd_page_fcubkup_register(void);
 #endif
@@ -88,6 +91,9 @@ void a380x_mfd_pages_register(void)
 #if defined(A380X_MFD_HAVE_PAGE_ATCCOM)
     a380x_mfd_page_atccom_register();
 #endif
+#if defined(A380X_MFD_HAVE_PAGE_CPDLC)
+    a380x_mfd_page_cpdlc_register();   /* after atccom: its live pages replace the empty ones */
+#endif
 #if defined(A380X_MFD_HAVE_PAGE_FCUBKUP)
     a380x_mfd_page_fcubkup_register();
 #endif
@@ -124,6 +130,9 @@ int a380x_mfd_pages_linked(char *names, size_t n)
 #endif
 #if defined(A380X_MFD_HAVE_PAGE_ATCCOM)
         "atccom",
+#endif
+#if defined(A380X_MFD_HAVE_PAGE_CPDLC)
+        "cpdlc",
 #endif
 #if defined(A380X_MFD_HAVE_PAGE_FCUBKUP)
         "fcubkup",

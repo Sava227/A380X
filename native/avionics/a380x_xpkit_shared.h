@@ -26,8 +26,10 @@
  *     surface_front = XPKIT_SURFACE_PIXELS. The Windows host never uses surfaces.
  * v10: v9 plus nd_btv[2], appended: each ND page's OANS brake-to-vacate selection (runway, exit, BTV STOP
  *     DISTANCE), written by the helper from the page's a380x-nd-btv message, read by the plugin (seqlock).
+ * v11: v10 with twice the room in a tablet's JSON frame: saved settings (up to 26 KB), saved flights and the logbook travel together
+ *     until the page has confirmed them.
  * Both helpers and tools/xp_kit_transport.py must agree on this layout. */
-#define XPKIT_VERSION 10u
+#define XPKIT_VERSION 11u
 #define XPKIT_VIEWS 9
 #define XPKIT_SD_CAP 65536
 /* v6: PFDs are captured at their full 768x1024 logical size (were 384x512).
@@ -47,7 +49,7 @@
 #define XPKIT_EFB_W 1440
 #define XPKIT_EFB_H 1000
 #define XPKIT_EFB_BYTES (XPKIT_EFB_W * XPKIT_EFB_H * 4)
-#define XPKIT_EFB_CAP 49152
+#define XPKIT_EFB_CAP 98304
 #define XPKIT_EFB_ACTIONS 32
 #define XPKIT_EFB_ACTION_LEN 128
 #define XPKIT_SURFACES 3

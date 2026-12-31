@@ -1,0 +1,13 @@
+# A pilot who presses every command once, then anything at any moment: on the ground, then in the air; the seed is given with
+# --seed. The flight begins cold and dark, or with running engines (--running runway).
+runway EDDM 26L
+wait 20
+press_all
+random 25 seed all
+runway EDDM 26L
+place 12 6000 250
+new_flight
+wait 2
+random 45 seed all
+expect fault:crash 0 0
+expect fault:hang 0 0

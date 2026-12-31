@@ -336,8 +336,9 @@ min (0 for DME holds), 6 leg distance NM (0 for timed holds), 7 turn `L`/`R`, 8 
 The files carry magnetic data only indirectly (VOR station declination, LOC magnetic course, CIFP courses). FBW
 legs carry a procedure-design `magVar`. **[PORT]** order of preference:
 
-1. Host callback `magvar(lat, lon)` → `XPLMGetMagneticVariation(lat, lon)` (XPLM300; the same model as X-Plane's
-   instruments; east positive).
+1. Host callback `magvar(lat, lon)` → `a380x_magvar_at()` (`a380x_magvar.h`): `XPLMGetMagneticVariation(lat, lon)` (XPLM300;
+   the same model as X-Plane's instruments), made east positive. X-Plane's texts do not say which side it counts as positive,
+   so the header reads it once at San Francisco, 13° E in X-Plane's own headings.
 2. Per airport: mean of (true − magnetic) of the airport's localizers (EGLL: 1.71°E from the four ILS).
 3. Inverse-distance mean of the four nearest VOR station declinations, cached on a 1° grid. VOR declinations can
    be decades old (several degrees off), hence last.

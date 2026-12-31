@@ -21,6 +21,9 @@ EFB_FONTS = ('AirbusRMP.ttf', 'Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'JetBra
 # The page's files in the aircraft -> where they come from below EFB_SOURCE. Never reused from an installed package.
 EFB_FILES = {'efb.html': 'dist/efb.html', 'flypad-licenses.txt': 'dist/licenses.txt', 'flypad-notice.txt': 'NOTICE.txt',
              **{'Fonts/efb/' + name: 'Fonts/efb/' + name for name in EFB_FONTS}}
+# What draws the airport map of the NDs out of the scenery: the first one on the Mac, the others on Windows and for the buildings
+AIRPORT_READERS = (ROOT / 'native/avionics/xp-kit-nd/airport-reader.js', ROOT / 'native/avionics/xp-kit-nd/airport_worker.py',
+                   ROOT / 'tools/nd_airport_preview.py')
 # The page has no network: the plugin asks the few services the pilot uses.
 EFB_POLICY = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; "
               "style-src 'unsafe-inline'; img-src data: blob:; font-src 'self' file:; connect-src 'none'\">")
@@ -128,11 +131,10 @@ def reuse_verified_assets(source, destination):
         manifest['asset_hashes']=dict(manifest['asset_hashes'])
         manifest['asset_hashes']['nd.html']=manifest['nd_html_sha256']=nd_patch['output_sha256']
         manifest['nd_terrain_patch']=nd_patch
-    # OANS scenery reader (docs/ND_TERRAIN.md "OANS map"): always the repository's, as package_nd copies it.
+    # OANS scenery readers (docs/AIRPORT_MAP_READER.md): always the repository's, as package_nd copies them.
     manifest['asset_hashes']=dict(manifest['asset_hashes'])
-    for name,path in (('airport_worker.py',ROOT/'native/avionics/xp-kit-nd/airport_worker.py'),
-                      ('nd_airport_preview.py',ROOT/'tools/nd_airport_preview.py')):
-        data=path.read_bytes();(destination/name).write_bytes(data)
+    for path in AIRPORT_READERS:
+        name=path.name;data=path.read_bytes();(destination/name).write_bytes(data)
         manifest['asset_hashes'][name]=hashlib.sha256(data).hexdigest()
     # PFD CSS animations (FBW blinking warnings: PULL UP, TERRAIN ...) on the native frame clock
     # (docs/ND_TERRAIN.md "Terrain alerts"): the repository's clock after the bridge of the verified page.
@@ -217,6 +219,8 @@ def package_nd(destination):
              (source/'oans-map-layer.js').read_text(),   # OANS map look / zoom / drag (docs/ND_TERRAIN.md)
              (source/'oans-xwb-layer.js').read_text(),   # XWB OANS map + panel over the ZOOM range
              (source/'chrono-layer.js').read_text(),   # glareshield CHRONO -> ND chrono
+             (source/'traffic-layer.js').read_text(),   # TCAS (docs/ND_TERRAIN.md)
+             (source/'messages-layer.js').read_text(),   # title and RWY AHEAD
              (source/'fpln-layer.js').read_text(),runtime]   # flight plan, constraints, options, VD waypoints (docs/ND_TERRAIN.md)
     scripts.extend((build/'runtime/msfs'/name).read_text() for name in ('coherent.js','simvar.js','environment.js','instrument.js'))
     html='<!doctype html><html><head><meta charset="utf-8"><title>A380X cockpit ND/OANS</title>'
@@ -228,8 +232,7 @@ def package_nd(destination):
     (destination/'nd.html').write_text(html)
     for directory in ('Images','Fonts'):
         shutil.copytree(build/directory,destination/directory,dirs_exist_ok=True)
-    shutil.copy2(source/'airport_worker.py',destination/'airport_worker.py')
-    shutil.copy2(ROOT/'tools/nd_airport_preview.py',destination/'nd_airport_preview.py')
+    for path in AIRPORT_READERS: shutil.copy2(path,destination/path.name)
     shutil.copy2(build/'manifest.json',destination/'nd-source-manifest.json')
 
 
@@ -306,7 +309,7 @@ if __name__ == '__main__':
     if args.refresh_report:
         report=json.loads(args.refresh_report.read_text())
         hashes={row['name']:row['sha256'] for row in report['sources']}
-        for name in ('a380x_avionics.c','a380x_mfd_adapter.inc','a380x_xpkit_shared.h','a380x_xpkit_adapter.inc','a380x_xpkit_nd_input.inc','a380x_xpkit_nd_data.inc','a380x_xpkit_mfd.inc','a380x_xpkit_host.m'):
+        for name in ('a380x_avionics.c','a380x_mfd_adapter.inc','a380x_xpkit_shared.h','a380x_xpkit_adapter.inc','a380x_xpkit_nd_input.inc','a380x_xpkit_nd_data.inc','a380x_xpkit_mfd.inc','a380x_xpkit_host.m','a380x_xpkit_airport.inc','a380x_airport_block.h'):
             if hashlib.sha256((ROOT/'native/avionics'/name).read_bytes()).hexdigest()!=hashes.get(name):
                 parser.error('Native source changed; a full rebuild is required: '+name)
         previous=report['xp_kit_native_pfd']

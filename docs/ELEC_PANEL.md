@@ -135,21 +135,14 @@ eye point, rotated with the aircraft; unplaced if the camera is not near the pan
 command begin, release on command end (two variants each, alternating), guard open when it
 leaves the closed detent, guard close when it seats.
 
-| File | Wwise event ID | Random container | Media ID | Role |
-| --- | --- | --- | --- | --- |
-| elec_pb_press_a/b.pcm | 3703968208 | 248233517 | 136777599 / 632899204 | press (cap travel + latch) |
-| elec_pb_release_a/b.pcm | 1674450798 | 492115419 | 578881204 / 1000562486 | release |
-| elec_guard_open.pcm / elec_guard_close.pcm | 2073564337 | 897668303 | 897566525 / 976977767 | guard snap |
+| File | Role |
+| --- | --- |
+| elec_pb_press_a/b.pcm | press (cap travel + latch) |
+| elec_pb_release_a/b.pcm | release |
+| elec_guard_open.pcm / elec_guard_close.pcm | guard |
 
-All from `FBW_A320_NEO_1.PC.PCK` of the FlyByWire A380X package (hashes and levels in
-`native/avionics/sounds/elec_sounds_provenance.json`). The optimized banks carry no event names
-and the FNV IDs of the names referenced by the FBW cockpit (`pb1on`, `pb1off`, `mpb1on`,
-`firepbguard`, ...) do not occur in them, so these were selected from the event graph and the
-acoustic profile (double-transient ~90 ms pushbutton pairs; single-impact ~0.2 s snap for the
-guard). The samples are decoded only (no synthesis, edit or normalisation). Licence: taken from
-the GPL-3.0 FlyByWire repository, which has no separate sound-asset licence; confirm
-redistribution rights for the audio with FlyByWire before public distribution (as the README
-already notes for FBW sounds).
+They are computed by `tools/build_own_sounds.py` (docs/OWN_SOUNDS.md): no recording is in them, so everybody may pass them on.
+Until 2026-12-31 these files were clips of FlyByWire's sound pack, which has no licence of its own.
 
 ## Phase 2 hooks (now used by a380x_elec_adapter.inc)
 

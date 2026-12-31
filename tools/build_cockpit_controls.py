@@ -186,6 +186,8 @@ FCU_LEGACY_SCREEN_QUADS = (
 
 # Dataref that hides each panel-atlas display copy while its cockpit device is shown.
 ATLAS_SCREEN_HIDE = {'pfd': 'a380x/xp12/xpkit/pfd_devices_active', 'nd': 'a380x/xp12/xpkit/nd_devices_active'}
+# A click on the E/WD opens its window, as on the PFD (tools/ewd_click_area.py puts it into an existing object).
+EWD_MANIPULATOR = 'ATTR_manip_command\thand\ta380x/xp12/ewd/popup\tECAM E/WD - open or close its window'
 
 def fcu_engagement_bar(positions: list[tuple[float, float, float]], level: float = 0.75) -> tuple[
     tuple[float, float, float], float, float
@@ -330,6 +332,7 @@ class Control:
     pull_label: str | None = None
     command_cursor: str = 'hand'
     switch_axis: str | None = None
+    switch_range: tuple[float, float, float] | list[float] | None = None   # min, max, step of a lever on a dataref
     rest_rotation: tuple[float, float, float, float] | list[float] | None = None
     visible_dataref: str | None = None
     visible_value: float | None = None
@@ -476,6 +479,7 @@ def load_controls(path: Path) -> list[Control]:
         has_knob = control.command_up is not None and control.command_down is not None
         has_drag = control.dataref is not None and control.axis is not None
         has_toggle = control.dataref is not None and control.toggle_values is not None
+        has_range = control.dataref is not None and control.switch_range is not None
         if (control.command_up is None) != (control.command_down is None):
             raise ValueError(f'Knob must define both command_up and command_down: {control.node}')
         if (control.command_push is None) != (control.command_pull is None):
@@ -503,8 +507,8 @@ def load_controls(path: Path) -> list[Control]:
             if abs(sum(float(v) ** 2 for v in control.rest_rotation) - 1.0) > 0.01:
                 raise ValueError(f'Cockpit rest rotation must be a unit quaternion: {control.node}')
         if control.dataref is not None:
-            if not control.dataref.startswith('sim/') or has_drag == has_toggle:
-                raise ValueError(f'Dataref control must define exactly one drag axis or toggle pair: {control.node}')
+            if not control.dataref.startswith('sim/') or has_drag + has_toggle + has_range != 1:
+                raise ValueError(f'Dataref control must define exactly one drag axis, toggle pair or switch range: {control.node}')
             if has_drag:
                 if len(control.axis) != 3:
                     raise ValueError(f'Invalid cockpit drag control: {control.node}')
@@ -513,6 +517,12 @@ def load_controls(path: Path) -> list[Control]:
                     raise ValueError(f'Cockpit drag control contains a non-finite value: {control.node}')
                 if math.sqrt(sum(float(value) ** 2 for value in control.axis)) < 1e-9:
                     raise ValueError(f'Cockpit drag control has a zero-length axis: {control.node}')
+            elif has_range:
+                low, high, step = (float(value) for value in control.switch_range) if len(control.switch_range) == 3 else (0, 0, 0)
+                if not (all(map(math.isfinite, (low, high, step))) and low < high and step > 0):
+                    raise ValueError(f'Invalid cockpit switch range: {control.node}')
+                if control.cursor != 'up_down':
+                    raise ValueError(f'Invalid cockpit switch cursor: {control.node}')
             else:
                 if len(control.toggle_values) != 2 or not all(
                     math.isfinite(float(value)) for value in control.toggle_values
@@ -1207,6 +1217,12 @@ def build_obj(
                 f'ATTR_manip_toggle\t{control.cursor}\t{obj8_fmt(low)}\t{obj8_fmt(high)}\t'
                 f'{control.dataref}\t{control.label}'
             )
+        elif control.switch_range is not None:
+            low, high, step = (obj8_fmt(float(value)) for value in control.switch_range)
+            lines.append(
+                f'ATTR_manip_axis_switch_up_down\t{control.cursor}\t{low}\t{high}\t{step}\t0\t'
+                f'{control.dataref}\t{control.label}'
+            )
         else:
             axis = '\t'.join(f'{obj8_fmt(float(value))}' for value in control.axis or ())
             lines.append(
@@ -1247,6 +1263,8 @@ def build_obj(
             hide = ATLAS_SCREEN_HIDE.get(name.split(':')[0])
             if hide:
                 lines.extend(['ANIM_begin', f'ANIM_hide\t0.5\t1.5\t{hide}', f'TRIS\t{start}\t{count}', 'ANIM_end'])
+            elif name.startswith('ewd:'):
+                lines.extend([EWD_MANIPULATOR, f'TRIS\t{start}\t{count}', 'ATTR_manip_none'])
             else:
                 lines.append(f'TRIS\t{start}\t{count}')
         lines.extend(['ATTR_no_cockpit', 'ATTR_poly_os\t0'])
@@ -1328,6 +1346,7 @@ def build_obj(
                     else 'command_switch_up_down' if control.switch_axis == 'up_down'
                     else 'command_knob' if control.command_up is not None
                     else 'toggle' if control.toggle_values is not None
+                    else 'axis_switch_up_down' if control.switch_range is not None
                     else 'drag_axis'
                 ),
                 'command': control.command,
@@ -1335,6 +1354,7 @@ def build_obj(
                 'command_down': control.command_down,
                 'dataref': control.dataref,
                 'toggle_values': control.toggle_values,
+                'switch_range': control.switch_range,
                 'label': control.label,
                 'triangles': triangles,
             }

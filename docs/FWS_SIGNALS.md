@@ -104,7 +104,8 @@ Every field defaults to a healthy value (`fws_inputs_defaults`). A `*_valid = 0`
 "not simulated": the module uses the healthy value and never raises an alert from it. Native symbols
 refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_elec_adapter.inc`,
 `elec` = ELEC panel, `adirs`, `guidance`, `center_right`, FMS outputs `A380XFmsOutputs` of `a380x_fms.h`).
-`[none]` = no producer in the port today (leave the default).
+`[none]` = no producer, with the reason; `tools/test_fws_inputs.py` checks that every other field is filled
+by `a380x_fws_adapter.inc`.
 
 ### Electrical (native network)
 
@@ -128,25 +129,26 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | Field | Source | Default |
 | --- | --- | --- |
 | `eng_valid` | 1 once the engine datarefs are bound | 0 (engines OFF) |
-| `n1_pct[4]` | `sim/cockpit2/engine/indicators/N1_percent` | 0 |
+| `n1_pct[4]` | `a380x/xp12/engine/n1_percent` ([ENGINE_BEHAVIOUR.md](ENGINE_BEHAVIOUR.md)), without it `sim/cockpit2/engine/indicators/N1_percent` | 0 |
 | `n3_pct[4]` (HP spool, FBW `L:A32NX_ENGINE_N3`) | `sim/cockpit2/engine/indicators/N2_percent` | 0 |
-| `egt_c[4]` | `sim/flightmodel2/engines/EGT_deg_cel` | 0 |
+| `egt_c[4]` | `a380x/xp12/engine/egt_c`, without it `sim/flightmodel2/engines/EGT_deg_cel` | 0 |
 | `n1_idle_pct` | FADEC idle N1 (`a380x_ewd_fadec_limits()`, `[C] a380x/xp12/engine/thrust_limit_idle_n1`) | 19 |
-| `eng_state[4]` (FBW `L:A32NX_ENGINE_STATE`: 0 OFF, 1 ON, 2 STARTING, 3 SHUTTING) | derive: ON = `engine_is_burning_fuel && !starter_is_running` (`EwdEngine.running`); STARTING = starter running, or master ON and not yet running; SHUTTING = master OFF and N2 > 5 %; else OFF | 0 |
+| `eng_state[4]` (FBW `L:A32NX_ENGINE_STATE`: 0 OFF, 1 ON, 2 STARTING, 3 SHUTTING) | derive: ON = `engine_is_burning_fuel` and no start in progress (`a380x/xp12/eng_start/starting`, without it `starter_is_running`; `EwdEngine.running`); STARTING = start in progress, or master ON and not yet running; SHUTTING = master OFF and N2 > 5 %; else OFF | 0 |
 | `eng_master_on[4]` | `sim/cockpit2/engine/actuators/mixture_ratio[i] > 0.5` (ENG MASTER switches) | 0 |
 | `eng_limits_valid`, `egt_red_c`, `n1_red_pct`, `n3_red_pct` | `sim/aircraft/limits/red_hi_EGT`, `red_hi_N1`, `red_hi_N2` | 0 |
 | `oil_press_low[4]` | `sim/cockpit2/annunciators/oil_pressure_low` | 0 |
 | `eng_start_fault[4]` | adapter: state STARTING and any of `rel_hunsta<i>`, `rel_hotsta<i>`, `rel_startr<i>`, `rel_clonoz<i>` failed | 0 |
 | `eng_anti_ice_on[4]`, `wing_anti_ice_on` | `sim/cockpit2/ice/ice_inlet_heat_on_per_engine`, `ice_surface_hot_bleed_air_on` | 0 |
 | `eng_bleed_pb_auto[4]` | `sim/cockpit2/bleedair/actuators/engine_bleed_sov` | 1 |
-| `eng_mode_selector` (0 CRANK, 1 NORM, 2 IGN/START) | `sim/cockpit2/engine/actuators/eng_mode_selector` (-1 -> 0, 0 -> 1, 1 -> 2) | 1 |
+| `eng_mode_selector` (0 CRANK, 1 NORM, 2 IGN/START) | `a380x/xp12/eng_start/selector`, the ENG START selector of the cockpit (X-Plane's own `eng_mode_selector` never moves with it) | 1 |
 | `tla_valid`, `tla_deg[4]` (FBW TLA: IDLE 0, CL 25, MCT/FLX 35, TOGA 45, reverse < 0) | `guidance_inputs.throttle_lever_ratio[]` with the detent ratios of `config/fcu-calibration.ini`, piecewise linear between detents; reverse when `reverse_selected[]` | 0 (idle) |
 | `flex_temp_set` | FMS `to_flex_temp_c != 0` | 0 |
 | `thrust_limit_flex` | FMS `to_power_setting == FLEX` while on ground before T.O (`L:A32NX_AUTOTHRUST_THRUST_LIMIT_TYPE == 3`) | 0 |
 | `eng_fire_detected[4]` | `sim/cockpit2/annunciators/engine_fires` (failures `rel_engfir0-3`) | 0 |
 | `apu_fire_detected` | `sim/operation/failures/rel_apu_fire == 6` | 0 |
-| `eng_fire_pb_released[4]`, `apu_fire_pb_released` | `[C] a380x/xp12/engine/fire_pushbutton` (no producer yet) | 0 |
-| `eng_agent_discharged[4][2]`, `apu_agent_discharged`, `fire_test_pb`, `evac_command` | [none] (`sim/cockpit2/engine/actuators/fire_extinguisher_on[i]` could map agent 1) | 0 |
+| `eng_fire_pb_released[4]`, `apu_fire_pb_released` | `[C] a380x/xp12/engine/fire_pushbutton`, `a380x/xp12/fire/apu_pb` | 0 |
+| `eng_agent_discharged[4][2]`, `apu_agent_discharged`, `fire_test_pb` | the agent pushbuttons (they stay in only when the bottle was armed and used, [SWITCH_EFFECTS.md](SWITCH_EFFECTS.md)), the FIRE TEST key held | 0 |
+| `evac_command` | EVAC COMMAND pushbutton | 0 |
 
 ### APU, bleed, air conditioning, pressurization
 
@@ -154,12 +156,13 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | --- | --- | --- |
 | `apu_master_on` | `eln.st.apu_master` (`sim/cockpit2/electrical/APU_starter_switch >= 1`) | 0 |
 | `apu_avail` | `eln.st.apu_avail` (`a380x/xp12/apu/avail`) | 0 |
-| `apu_bleed_pb_on`, `apu_bleed_valve_open` | `sim/cockpit2/bleedair/actuators/apu_bleed` (both) | 0 |
+| `apu_bleed_pb_on` | `sim/cockpit2/bleedair/actuators/apu_bleed` | 0 |
+| `apu_bleed_valve_open` | the APU bleed valve of the BLEED page (`a380x_switch_effects.inc`) | 0 |
 | `apu_n_valid`, `apu_n_pct` | `sim/cockpit2/electrical/APU_N1_percent` | 0 |
 | `pack_pb_on[2]` | `sim/cockpit2/bleedair/actuators/pack_left / pack_right` | 1 |
-| `ram_air_on`, `cabin_air_extract_on`, `pack_flow_lo`, `man_cab_alt_mode` | [none] | 0 |
-| `cabin_alt_valid`, `cabin_alt_ft`, `cabin_diff_psi` | `sim/cockpit2/pressurization/indicators/cabin_altitude_ft`, `pressure_diffential_psi` | 0 |
-| `pax_oxy_masks_deployed` | [none] | 0 |
+| `ram_air_on`, `cabin_air_extract_on`, `pack_flow_lo`, `man_cab_alt_mode` | their pushbuttons, AIR FLOW at LO | 0 |
+| `cabin_alt_valid`, `cabin_alt_ft`, `cabin_diff_psi` | the cabin of the CAB PRESS page: FlyByWire's when its systems run, ours in MAN and with CABIN AIR EXTRACT, else `sim/cockpit2/pressurization/indicators/cabin_altitude_ft`, `pressure_diffential_psi` | 0 |
+| `pax_oxy_masks_deployed` | the PASSENGER OXYGEN pushbutton (`ovhd_in.pb[]`) | 0 |
 
 ### Air data, ADIRS, radio altimeters
 
@@ -168,16 +171,16 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | `adr_cas_valid[3]`, `adr_cas_kt[3]` | `a380x/xp12/adirs/adr{n}_valid`, `adr{n}_ias_knots` | 0 |
 | `adr_mach_valid/_mach[3]`, `adr_alt_valid/_alt_ft[3]` | `adr{n}_mach`, `adr{n}_altitude_ft` (pressure altitude) | 0 |
 | `adr_fault[3]` | `adirs.unit[n].adr_fault_lit`, or ADR invalid while its IR mode is not OFF and the ADR pb is ON | 0 |
-| `adr_overspeed[3]` | `a380x/xp12/adirs/adr{n}_overspeed` (ADR discrete word 1 bit 9) | 0 |
+| `adr_overspeed[3]` | `a380x/xp12/adirs/adr{n}_overspeed` (ADR discrete word 1 bit 9) for 1 s: a gust does not ask for LOAD ANALYSIS | 0 |
 | `adr_pb_on[3]`, `ir_pb_on[3]` | `!adirs.unit[n].adr_off`, `!adirs.unit[n].ir_off` | 1 |
 | `ir_fault[3]` | `adirs.unit[n].ir_fault_lit`, or attitude invalid while not aligning and mode not OFF | 0 |
 | `ir_in_align[3]`, `ir_mode[3]` | `adirs.unit[n].aligning`, `adirs.unit[n].mode` (0 OFF, 1 NAV, 2 ATT) | 0, 1 |
 | `ir_align_remaining_s` | max `adirs.unit[n].alignment_remaining` of aligning units | 0 |
-| `air_data_knob`, `att_hdg_knob` (0 CAPT ON 3, 1 NORM, 2 F/O ON 3) | [none] (switching knobs not simulated) | 1 |
+| `air_data_knob`, `att_hdg_knob` (0 CAPT ON 3, 1 NORM, 2 F/O ON 3) | the AIR DATA and ATT HDG selectors: `adirs.adr_source[]`, `adirs.ir_source[]` (a side at 2 uses ADR / IR 3) | 1 |
 | `ir_gs_valid[3]`, `ir_gs_kt[3]` | `sim/flightmodel/position/groundspeed` x 1.94384 when the IR nav is valid | 0 |
 | `ra_ft[3]`, `ra_ssm[3]` | RA 1 / RA 3: `sim/cockpit2/gauges/indicators/radio_altimeter_height_ft_pilot`, RA 2: `_copilot`; FW when `rel_pil_radalt` / `rel_cop_radalt` failed or unpowered; NCD above 8192 ft (ALA-52B range) | 0 / normal |
 | `indicated_alt_ft` | `sim/cockpit2/gauges/indicators/altitude_ft_pilot` | 0 |
-| `true_north_ref` | [none] | 0 |
+| `true_north_ref` | `guidance.true_heading`, the TRUE / MAG pushbutton of the FCU | 0 |
 | `stall_warning_raw` | `sim/cockpit2/annunciators/stall_warning` | 0 |
 | `normal_law` | 1 (no law output in the native FBW laws) | 1 |
 
@@ -191,11 +194,11 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | `lg_grvty_switch_pos` (`L:A32NX_LG_GRVTY_SWITCH_POS` 0 RESET, 1 OFF, 2 DOWN) | `lgg.panel.switch_pos` (a380x_lg_grvty.inc) | 1 |
 | `gear_valid`, `nose_downlocked`, `main_left_downlocked`, `main_right_downlocked`, `all_gear_uplocked` | `sim/flightmodel2/gear/deploy_ratio[0]` (nose), `[1],[3]` left wing/body, `[2],[4]` right; >= 0.99 downlocked, all <= 0.01 uplocked | 0 / healthy |
 | `gear_extended_ratio`, `nose_gear_ratio` | mean deploy ratio, `deploy_ratio[0]` | 1 |
-| `park_brake_set` | `sim/cockpit2/controls/parking_brake_ratio >= 0.99` | 0 |
+| `park_brake_set` | `sim/flightmodel/controls/parkbrake > 0.1`: key B and most joystick buttons set it only partly. Not while `sim/flight_controls/brakes_regular` or `brakes_max` is held down and 1 s after: these are no parking brake, and X-Plane may move the same value. The tablets and the engine display use the same 0.1 | 0 |
 | `antiskid_on`, `autobrake_active` | `center_right.antiskid_on`, `center_right.autobrake_active` | 1, 0 |
 | `autobrake_mode` (FBW 0 DISARM, 1 BTV, 2 LO, 3 L2, 4 L3, 5 HI, 6 RTO) | `center_right.autobrake_selected` / `rto_arm` | 0 |
 | `brakes_valid`, `autobrake_fault`, `norm_brake_fault`, `antiskid_fault` | `!center_right.autobrake_available`, `!normal_brakes_available`, `!antiskid_available` | 0 |
-| `brakes_hot` | [none] | 0 |
+| `brakes_hot` | the hottest of the wing and body gears above 300 C, until 290 C: the temperature of the WHEEL page (`a380x_brake_temperature.h`) | 0 |
 | `nw_steering_disc` (FBW `A32NX_HYD_NW_STRG_DISC_ECAM_MEMO`) | `a380x/xp12/pushback/nw_strg_disc`: the flyPad's pushback tug is attached | 0 |
 | `flaps_handle_index` (0, 1 = 1+F, 2, 3, 4 = FULL) | FLAPS module CSU handle index ([FLAPS_LEVER.md](FLAPS_LEVER.md)); without it `round(sim/cockpit2/controls/flap_handle_request_ratio * 4)` | 0 |
 | `flap_slat_valid`, `flap_angle_deg`, `slat_angle_deg` | FLAPS module FBW surface angles (from its FPPU drives); without it `sim/flightmodel2/controls/flap1_deploy_ratio * 33`, `slat1_deploy_ratio * 23` (converted internally to the A380 FPPU angles of `a380_systems/src/hydraulic/mod.rs:1735`) | 0 |
@@ -215,46 +218,49 @@ refer to the unity build of `a380x_avionics.c` (`eln` = network owner in `a380x_
 | `ap_instinctive_disc_count` | number of `a380x/xp12/fcu/ap_disconnect` presses since the previous update | 0 |
 | `athr_instinctive_disc` | `a380x/xp12/fcu/athr_disconnect` pressed since the previous update | 0 |
 | `athr_status` (0 off, 1 armed, 2 active), `athr_mode_active` | `guidance.athr_active ? 2 : guidance.athr_armed ? 1 : 0`, `guidance.thrust_mode != NONE` | 0 |
-| `afs_a3` (A/THR LIMITED, ENGINE THRUST LOCKED) | `A380XA3Message` (`a380x/xp12/avionics/fma_a3`, currently always 0) | 0 |
+| `afs_a3` (A/THR LIMITED, ENGINE THRUST LOCKED) | `A380XA3Message` (`a380x/xp12/avionics/fma_a3`) | 0 |
 | `afs_a1a2` | `guidance.thrust_mode` (pass-through A.FLOOR / TOGA LK) | 0 |
-| `fcu_alt_ft`, `fg_alt_constraint_ft`, `alt_constraint_is_target` | `guidance.selected_altitude_ft`, FMS `fg_altitude_constraint_ft`, managed altitude with an ALT CST target | 0 |
+| `fcu_alt_ft`, `fg_alt_constraint_ft`, `alt_constraint_is_target` | `guidance.selected_altitude_ft`, FMS `fg_altitude_constraint_ft`, `guidance.alt_constraint` or the modes CLB / DES (the managed climb or descent levels off at the constraint) | 0 |
 | `gs_captured` | `guidance.vertical_mode` in GS / F-GS / GS* / F-GS* | 0 |
-| `tcas_ra_active` | [none] | 0 |
+| `tcas_ra_active` | an RA on the ND and PFD (`a380x_tcas.inc`) | 0 |
 | `fms_valid`, `v1_kt` | FMS `valid`, `v1_knots` | 0 |
 | `fms_to_speeds_not_inserted`, `fms_to_speeds_too_low`, `fms_v_disagree` | FMS `to_speeds_not_inserted`, `to_speeds_too_low`, `vspeeds_disagree` (FM discrete word 3) | 0 |
 | `fms_to_flaps` | FMS `to_flaps` (1..3, -1 none) | -1 |
 | `fms_to_pitch_trim_valid`, `fms_to_pitch_trim_cg` | FMS `to_ths_for_pct` (valid when not NaN) | 0 |
-| `gw_cg_valid`, `gw_cg_pct` | [none] (FQMS gross weight CG) | 0 |
+| `gw_cg_valid`, `gw_cg_pct` | the weight and balance of the flyPad and FMS (`perf_gw_cg`) | 0 |
 | `fms_landing_conf3`, `fms_dest_efob_below_min` | FMS `landing_conf3`, `dest_efob_below_min` | 0 |
 | `fms_zfw_zfwcg_set` | FMS `!isnan(zfw_kg) && !isnan(zfw_cg_pct)` | 1 |
-| `landing_elev_valid/_ft`, `departure_elev_valid/_ft` | FMS `landing_elevation_valid/_ft`; departure [none] | 0 |
+| `landing_elev_valid/_ft`, `departure_elev_valid/_ft` | FMS `landing_elevation_valid/_ft`; departure (`fwsa_departure_ft`): the origin of the active flight plan in the navigation data, without one the cabin altitude when the aircraft was last on the ground | 0 |
 
 ### Fuel, hydraulics, cabin, surveillance, buttons
 
 | Field | Source | Default |
 | --- | --- | --- |
-| `fuel_valid`, `feed_tank_kg[4]` | `sim/flightmodel/weight/m_fuel[1..4]` (acf tanks "No.1..4 main tank") | 0 |
+| `fuel_valid`, `feed_tank_kg[4]` | the four feed tanks of the FUEL page (`a380x/xp12/fuel/tank_kg`; from `sim/flightmodel/weight/m_fuel`) | 0 |
 | `fuel_on_board_kg` | `sim/flightmodel/weight/m_fuel_total` | 0 |
 | `feed_pump_main_on[4]` | `sim/cockpit2/engine/actuators/fuel_pump_on[i]` (FEED TK n MAIN pb) | 1 |
-| `feed_pump_stby_valid`, `feed_pump_stby_on[4]` | [none] (STBY pumps are TEST-only lamps; invalid = follows the MAIN pump) | 0, 1 |
+| `feed_pump_stby_valid`, `feed_pump_stby_on[4]` | FEED TK n STBY pushbutton (invalid = follows the MAIN pump) | 0, 1 |
 | `feed_pump_main_fault[4]`, `feed_pump_stby_fault[4]` | `a380x/xp12/ovhd/fail/feed<n>_main`, `feed<n>_stby` (or `rel_fuepmp<i>`) | 0 |
-| `crossfeed_open[4]` | `sim/cockpit2/annunciators/crossfeed_on` for all four (single stock crossfeed) | 0 |
+| `crossfeed_open[4]` | each crossfeed valve of the FUEL page | 0 |
+| `jettison_in_progress`, `outer_tank_transfer`, `forward_transfer` | the JETTISON pushbuttons, OUTR TK XFR and TRIM TK XFR in MAN while fuel moves (memos 280000006, 280000007, 280000004: FBW has the texts without a condition) | 0 |
 | `refuel_panel_open`, `refuel_in_progress`, `defuel_in_progress` | `a380x_efb_refuelling()` of the flyPad's fuel page: 1 refuelling, -1 defuelling; the panel is open in both cases | 0 |
-| `hyd_valid`, `hyd_green_psi`, `hyd_yellow_psi` | `sim/cockpit2/hydraulics/indicators/hydraulic_pressure_1 / _2` (psi; pressurised switch 3700 / 2900 psi hysteresis inside) | 0 |
-| `eng_pump_pb_auto[4][2]` | [none] (ENG PMP pbs are TEST-only lamps) | 1 |
-| `eng_pump_section_low[4][2]` | adapter: `!(engine running && pump pb AUTO && system failure rel_hydpmp/rel_hydpmp2 not active)` | 0 |
-| `eng_pump_disc[4]`, `elec_pump_active[4]` | [none] | 0 |
-| `green_rsv_level_low`, `yellow_rsv_level_low` | `sim/cockpit2/hydraulics/indicators/hydraulic_fluid_ratio_1 / _2 < 0.3` (port threshold) | 0 |
-| `seat_belts_on`, `no_mobile_on`, `strobe_off`, `beacon_on` | `sim/cockpit2/switches/fasten_seat_belts`, `no_smoking`, `!strobe_lights_on`, `beacon_on` | 0 |
+| `hyd_valid`, `hyd_green_psi`, `hyd_yellow_psi` | the A380 hydraulic model ([HYDRAULICS.md](HYDRAULICS.md)); without it `sim/cockpit2/hydraulics/indicators/hydraulic_pressure_1 / _2` (psi; pressurised switch 3700 / 2900 psi hysteresis inside) | 0 |
+| `eng_pump_pb_auto[4][2]` | ENG n PMP A / B pushbuttons | 1 |
+| `eng_pump_section_low[4][2]` | the section pressure switches of the model | 0 |
+| `eng_pump_disc[4]`, `elec_pump_active[4]` | DISC pushbutton used; electric pump run by hand | 0 |
+| `green_rsv_level_low`, `yellow_rsv_level_low` | the model's reservoirs | 0 |
+| `seat_belts_on`, `no_mobile_on` | `sim/cockpit2/switches/fasten_seat_belts`: ON, or AUTO with the signs lit (OVERHEAD_SWITCHES.md); `no_smoking` at ON | 0 |
+| `strobe_off`, `beacon_on` | `!sim/cockpit2/switches/strobe_lights_on`, `beacon_on` | 0 |
 | `crew_oxy_off` | `!sim/cockpit2/oxygen/actuators/o2_valve_on` | 0 |
 | `emer_exit_light_off` | `a380x/xp12/cockpit/emer_exit_lt == 0` (0 OFF, 1 ARM, 2 ON) | 0 |
 | `main_door_open[10]` (M1L, M1R, M2L ... M5R = FBW INTERACTIVE POINT 0..9) | `sim/flightmodel2/misc/door_open_ratio[0..9] > 0.01` | 0 |
 | `cargo_fwd_locked`, `cargo_aft_locked` | `door_open_ratio[17] / [18] <= 0.01` | 1 |
 | `xpdr_stby`, `xpdr_alt_reporting` | `sim/cockpit2/radios/actuators/transponder_mode == 1`; mode in {3, 5, 6, 7} (on ground: the MFD XPDR alt reporting request, default 1) | 0, 1 |
-| `tcas_mode` (0 STBY, 1 TA, 2 TA/RA) | MFD SURV TCAS mode, else transponder mode 6 -> 1, 7 -> 2, otherwise 0 | 2 |
+| `tcas_mode` (0 STBY, 1 TA, 2 TA/RA) | transponder mode up to 3 or ALT RPTG OFF -> 0 (as TCAS STBY on the ND), 6 -> 1, else the TCAS level of MFD SURV (`tcas_ecam_mode`) | 2 |
 | `tcas_fault` | `rel_xpndr` | 0 |
-| `vhf3_voice` | [none] (VHF 3 in DATA) | 0 |
-| `ice_valid`, `ice_ratio`, `tat_c`, `in_cloud` | `sim/flightmodel/failures/frm_ice`, TAT (`sim/cockpit2/temperature/outside_air_LE_temp_degc`), [none] | 0 |
+| `gpws_off`, `taws_flap_off`, `taws_gs_off` | the MFD's SURV page: GPWS, FLAP MODE, G/S MODE at OFF (`survh_state[]`, FBW `L:A32NX_GPWS_SYS_OFF`, `_FLAPS_OFF`, `_GS_OFF`) | 0 |
+| `vhf3_voice` | [none]: the radio panels have no data mode of VHF 3 to leave | 0 |
+| `ice_valid`, `ice_ratio`, `tat_c`, `in_cloud` | `sim/flightmodel/failures/frm_ice`, TAT (`sim/cockpit2/temperature/outside_air_LE_temp_degc`); `in_cloud` [none]: X-Plane does not tell it, ICE NOT DETECTED follows the ice itself | 0 |
 | `to_config_pb`, `rcl_pb` | ECP T.O CONFIG / RCL held (commands `a380x/xp12/ecam/sd/to_config`, `recall`) | 0 |
 | `master_warning_pb`, `master_caution_pb` | glareshield MASTER WARN / CAUT (either side) held | 0 |
 | `sd_fail_page` | previous cycle `L:A32NX_ECAM_SFAIL` of the life cycle (-1 none) | -1 |
@@ -270,7 +276,7 @@ FBW logic (ELEC, FUEL pumps, L/G, BRAKES, ENG); they are flagged `port_extension
 
 Implemented alerts whose input has no producer in the port today stay inactive until one exists:
 A/THR LIMITED and ENGINE THRUST LOCKED (`afs_a3`), PITCH TRIM FMS DISAGREE (`gw_cg_pct`),
-BRAKES HOT (`brakes_hot`), fire push-button / agent dependent items.
+fire push-button / agent dependent items.
 
 ### Implemented FBW alerts (level, item count)
 
@@ -307,6 +313,7 @@ BRAKES HOT (`brakes_hot`), fire push-button / agent dependent items.
 | 271800003 | PITCH TRIM NOT IN TO RANGE | 3 | 0 |
 | 271800004 | RUDDER TRIM NOT IN TO RANGE | 3 | 0 |
 | 271800005 | SPD BRK NOT RETRACTED | 3 | 0 |
+| 271800009 | DIRECT LAW (all PRIMs gone, or the law itself went to DIRECT) | 2 | 4 |
 | 271800017 | GND SPLRs NOT ARMED | 2 | 0 |
 | 271800032 | PITCH TRIM FMS DISAGREE | 2 | 0 |
 | 271800065 | SPEED BRAKES STILL EXTENDED | 2 | 0 |
@@ -431,7 +438,8 @@ caution `[3,4,5,6,7,9,10]`, level 1 `[3..11]`, engine `[5,6]`, brakes `[4,5,6,7]
 - L/G GEAR NOT LOCKED DOWN (red) / NOT LOCKED UP: lever down / up and the gear not down-locked /
   up-locked for 30 s, airborne phases 6-9. Items L/G LEVER UP / DOWN sensed; NOT LOCKED DOWN also senses
   its L/G GRVTY .... DOWN item (`lg_grvty_switch_pos == 2`, port extension: FBW has no 320800039 logic).
-- BRAKES AUTO BRK FAULT, NORM BRK FAULT, A-SKID FAULT ON ALL L/G: `center_right` availability flags.
+- BRAKES AUTO BRK FAULT, NORM BRK FAULT, A-SKID FAULT ON ALL L/G: `center_right` availability flags. The first
+  two not in phases 1 and 12: with the engines off the brakes have no pressure, which is no fault.
 - ENG n EGT OVER LIMIT, N1/N2 OVER LIMIT (red-line limits, engine running), OIL PRESS LO (stock
   annunciator, engine running), START FAULT (adapter start-fault flag).
 
@@ -513,6 +521,9 @@ caution `[3,4,5,6,7,9,10]`, level 1 `[3..11]`, engine `[5,6]`, brakes `[4,5,6,7]
 | 701800120 | ENG 4 START FAULT | 2 | 0 |
 
 ### FBW alerts not implemented (missing input)
+
+This list is older than the failures of [FAILURES.md](FAILURES.md). The 93 alerts that `a380x_fws_failures.inc` brings (packs, fans, cargo,
+PRIM, SEC, FCDC, detection loops and others) exist now, although their rows are still here.
 
 | Id | Title | Missing input |
 | --- | --- | --- |
@@ -621,7 +632,6 @@ caution `[3,4,5,6,7,9,10]`, level 1 `[3..11]`, engine `[5,6]`, brakes `[4,5,6,7]
 | 260800027 | MLG BAY FIRE LOOP A FAULT | MLG bay fire detection not simulated |
 | 260800028 | MLG BAY FIRE LOOP B FAULT | MLG bay fire detection not simulated |
 | 271800008 | ALTN LAW | Flight control law (FCDC word 1) not published by the native FBW laws |
-| 271800009 | DIRECT LAW | Flight control law (FCDC word 1) not published by the native FBW laws |
 | 271800013 | FCDC 1 FAULT | FCDC / PRIM / SEC / rudder actuators not simulated |
 | 271800014 | FCDC 2 FAULT | FCDC / PRIM / SEC / rudder actuators not simulated |
 | 271800015 | FCDC 1+2 FAULT | FCDC / PRIM / SEC / rudder actuators not simulated |
@@ -691,14 +701,14 @@ CROSSFEED OPEN 280000001/13, DEFUEL / REFUEL / REFUEL PNL 280000003/9/10/11, G/Y
 290000001-4, ENG A-ICE 300000001, WING A-ICE 300000002, ICE NOT DETECTED 300000003, T.O / LDG INHIBIT
 314000001/2, AUTO BRK OFF 320000001, PARK BRK ON 320000002, N/W STEER DISC 322000001/2, STROBE LT OFF
 333000001, SEAT BELTS 335000001, NO MOBILE 335000003, TRUE NORTH REF 340000001, IR IN ALIGN
-340003001-8 / 340003101-6, ADIRS SWTG 340068001, TCAS STBY 343000001, ALT RPTG OFF 343000002, XPDR STBY
+340003001-8 / 340003101-6, ADIRS SWTG 340068001, GPWS OFF / TAWS FLAP MODE OFF / TAWS G/S MODE OFF
+341000001-3, TCAS STBY 343000001, ALT RPTG OFF 343000002, XPDR STBY
 343000003, OXY PAX SYS ON 350000002, IGNITION 709000001, APU AVAIL 000017001, APU BLEED 000018001,
 T.O memo 000001001-13, LDG memo 000002001-11.
 
 Omitted (no input in the port): SWITCHG PNL 000029001 (ND XFR knob), CAPT/F-O ON RMP 3 and RMP OFF
-230000001-3 / 9-12 (RMPs), FMS SWTG 221000001 (knob), GPWS OFF / TAWS FLAP MODE OFF / TAWS G/S MODE OFF
-341000001-3 (TAWS panel), COMPANY MSG 460000001 (datalink). Several covered memos have inputs without a
-producer today (refuel, elec pumps, N/W steer disc, oxygen masks, true north, VHF 3) and stay off.
+230000001-3 / 9-12 (RMPs), FMS SWTG 221000001 (knob), COMPANY MSG 460000001 (datalink). VHF3 VOICE is
+covered but has no producer and stays off.
 
 ## STS lists
 
@@ -749,7 +759,10 @@ colour. Dictionary entries the port can derive:
   `aural_cavalry_charge` (AP disconnection, attenuated first charge in FBW), `aural_cchord_once` /
   `aural_cchord_cont` (altitude alert), `aural_v1` (V1 callout pulse in phase 4). Per-alert overrides are
   in `FwsAlertEval.aural` (CRC for fires / T.O config warnings while the condition holds, cavalry charge for
-  AP OFF, single chime for A/THR OFF, none for AUTO BRK OFF).
+  AP OFF, single chime for A/THR OFF, none for AUTO BRK OFF: the cockpit aurals say or chime it from
+  `autobrake_off_memo`).
+- The single chime (`Fws.single_chime_timer` > 0 for 2 s) comes with every new amber caution, together with its
+  text: later, when the flight phase inhibits the caution. The cockpit aurals play it (`docs/COCKPIT_AURALS.md`).
 - `stall_warning`, `land_asap`, `lg_lever_red_arrow`, `checklist_reset_50min`
   (`shutDownFor50MinutesCheckListReset`), `autothrust_involuntary_pfd_memo`.
 - `afs_alpha_floor`, `afs_toga_lk`, `afs_thr_lk`: pass-through of the guidance FMA (`thrust_mode` A.FLOOR /
@@ -789,4 +802,4 @@ Port adaptations: flight phases use the inputs of the current cycle (FBW reads s
 uses the FWS CAS / Mach limits plus the ADR overspeed discretes (no ADR 3 VMAX word); GND SPLRs NOT ARMED
 uses the main gear down-lock for LGCIU bit 29; HI ALT AIRPORT uses 0 for the manual cabin altitude target;
 the SFCC conf index is derived from the surface angles; outflow valves, ram air, cabin air extract,
-FCDC / PRIM / SEC, TAWS and RMP signals are absent (healthy / false).
+FCDC / PRIM / SEC and RMP signals and the faults of the TAWS are absent (healthy / false).

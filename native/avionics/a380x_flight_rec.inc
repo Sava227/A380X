@@ -2,7 +2,7 @@
  * Flight recorder of the flight-control law and the autopilot, for tuning after a real flight.
  *
  * Output/A380X-XP12_flight_data.bin and ..._flight_data.previous.bin: a text line with the names of the columns,
- * then one row of 32-bit floats for every frame (at most 40 a second) while the aircraft moves. A file is closed at
+ * then one row of 32-bit floats for every frame (at most 40 a second; 5 while taxiing). A file is closed at
  * 12 MB and becomes the previous one, so the two never take more than 24 MB. No position is stored.
  * Read it with tools/read_flight_data.py. Dataref a380x/xp12/fbw/recorder = 0 switches it off.
  *
@@ -15,7 +15,8 @@
     C(ias) C(tas) C(gs) C(mach) C(vs) C(ra) C(theta) C(phi) C(alpha) C(beta) C(p) C(q) C(r) C(nz) \
     C(stick_p) C(stick_r) C(pedals) C(order_p) C(order_r) C(order_y) C(elevator) C(aileron_l) C(aileron_r) C(rudder) \
     C(trim) C(mass) C(flaps) C(gear_m) C(nz_cmd) C(q_cmd) C(phi_cmd) C(beta_cmd) \
-    C(afs_nz) C(afs_bank) C(afs_beta) C(afs_pedals) C(afs_b1) C(afs_c1) C(afs_land) C(ils_dev_lat) C(ils_dev_vert)
+    C(afs_nz) C(afs_bank) C(afs_beta) C(afs_pedals) C(afs_b1) C(afs_c1) C(afs_land) C(ils_dev_lat) C(ils_dev_vert) \
+    C(sum_p) C(sum_r) C(sum_y) C(way) C(nose_order) C(nose_wheel)
 
 #define FREC_ENUM(n) FREC_##n,
 enum { FREC_COLUMNS(FREC_ENUM) FREC_COUNT };

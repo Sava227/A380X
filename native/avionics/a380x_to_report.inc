@@ -29,7 +29,8 @@ static void to_report_update(double wall_dt, int takeoff_power)
         snprintf(line, sizeof(line), "A380X T.O report: %.0f t, FLAPS %d, %s (TLA %.0f, N1 %.0f %%), %.0f C QNH %.0f: 100 kt after %.0f s / %.0f m, "
                  "lift-off after %.0f s / %.0f m at GS %.0f IAS %.0f, mean %.2f m/s2, thrust %.0f kN, CG %.1f %% (X-Plane %.1f %%), "
                  "simulator at %.0f %% of real time\n",
-                 tor.raw[TOR_MASS] ? XPLMGetDataf(tor.raw[TOR_MASS]) / 1000.0 : 0.0, flp.core.lever.detent, power, thr.core.tla[0], thr.in.n1[0],
+                 tor.raw[TOR_MASS] ? XPLMGetDataf(tor.raw[TOR_MASS]) / 1000.0 : 0.0, flp.core.lever.detent, power, thr.core.tla[0],
+                 life.valid ? (double)life.value[LIFE_OUT_N1][0] : thr.in.n1[0],      /* the N1 the crew reads on the E/WD */
                  perf.raw[PERFR_OAT] ? XPLMGetDataf(perf.raw[PERFR_OAT]) : 0.0, perf.raw[PERFR_QNH] ? XPLMGetDataf(perf.raw[PERFR_QNH]) / 100.0 : 0.0,
                  r->s100, r->m100, r->sim_s, r->dist_m, r->liftoff_ms / 0.514444, in.ias_kt, r->liftoff_ms / r->sim_s,
                  r->thrust_ns / r->sim_s / 1000.0, perf.valid ? perf.wb.gw_cg_pct : 0.0,

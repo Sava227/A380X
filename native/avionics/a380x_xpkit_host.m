@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <time.h>
+#include "../a380x_version.h"
 #include "a380x_xpkit_shared.h"
 
 static A380XXpKitShared *shared;
@@ -35,9 +36,34 @@ static void maintain_display_activity(void) {
         [[NSProcessInfo processInfo] endActivity:displayActivity];displayActivity=nil;
     }
 }
+#include "a380x_xpkit_airport.inc"
+/* display-host.log beside this program, as on Windows: every start with the version, and the errors of this start. */
+static char ownLog[2400], lastError[sizeof(((A380XXpKitShared *)0)->error)];
+static int errorsLogged;
+static void own_log(const char *line, const char *mode) {
+    FILE *f = ownLog[0] ? fopen(ownLog, mode) : NULL;   /* a folder nobody may write to is no reason to stop */
+    if (f) { fprintf(f, "%s\n", line); fclose(f); }
+}
+static void own_log_start(const char *assets) {
+    const char *cut = strrchr(assets, '/');
+    char line[200], when[32] = "";
+    time_t now = time(NULL);
+    struct stat st;
+    if (!cut || snprintf(ownLog, sizeof(ownLog), "%.*s/display-host.log", (int)(cut - assets), assets) >= (int)sizeof(ownLog)) { ownLog[0] = 0; return; }
+    strftime(when, sizeof(when), "%Y-%m-%d %H:%M", localtime(&now));
+    snprintf(line, sizeof(line), "%s (A380XDisplayHost), started %s", a380x_version_text, when);
+    own_log(line, stat(ownLog, &st) == 0 && st.st_size > 65536 ? "w" : "a");   /* never larger than a few weeks of starts */
+}
 static void report_error(NSString *text) {
+    char line[sizeof(shared->error) + 32];
     snprintf(shared->error, sizeof(shared->error), "%s", text.UTF8String ?: "WebKit error");
     atomic_fetch_add_explicit(&shared->errors, 1, memory_order_release);
+    @synchronized (NSApp) {
+        if (!strcmp(lastError, shared->error) || ++errorsLogged > 200) return;
+        snprintf(lastError, sizeof(lastError), "%s", shared->error);
+        snprintf(line, sizeof(line), "A380X Mac display: %s", lastError);
+        own_log(line, "a");
+    }
 }
 static uint64_t fnv1a(const void *bytes, size_t length) {
     const unsigned char *p = bytes; uint64_t hash = 1469598103934665603ULL;
@@ -73,6 +99,12 @@ static void keep_pages_active(WKWebViewConfiguration *configuration) {
         preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
         if (page_active_switches >= 0) fprintf(stderr, "A380XDisplayHost: inactiveSchedulingPolicy None\n");
     }
+}
+/* PFD and ND: only the snapshot of the page is used, and WebKit paints that in software. The second painting, for this
+ * helper's own window that nobody sees, is left to the graphics processor by default and takes it away from the simulator:
+ * without it the helper needs about half as much of the graphics processor. The pictures stay the same (docs/DISPLAY_PERFORMANCE.md). */
+static void paint_in_software(WKWebViewConfiguration *configuration) {
+    set_webkit_bool(configuration.preferences, @"_setAcceleratedDrawingEnabled:", NO);
 }
 static void keep_view_active(WKWebView *view) {
     set_webkit_bool(view, @"_setWindowOcclusionDetectionEnabled:", NO);
@@ -173,6 +205,7 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
 @property(nonatomic) BOOL lastInputValid;
 @property(nonatomic) BOOL exactScale;           /* WebKit paints at the view's capture scale */
 @property(nonatomic) uint64_t lastStateHash;    /* PFD/ND: state already applied and captured */
+@property(nonatomic) double lastApplied;        /* when the page got its last state */
 @property(nonatomic) CGContextRef scaleContext; /* fallback resampler, drawing into shared memory */
 @property(nonatomic) uint32_t lastSurfaceMode;  /* v9 surface_mode seen by the last tick */
 @property(nonatomic) BOOL forceCapture;         /* capture the next tick even if the page is unchanged */
@@ -343,33 +376,8 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
         NSArray *values=data[@"values"];
         if([values isKindOfClass:[NSArray class]] && values.count==8)
             for(int n=0;n<8;++n)atomic_store(&shared->nd_status[self.side-2][n],[values[n] unsignedIntValue]);
-    } else if ([data[@"type"] isEqual:@"a380x-airport"] && self.side>=2 && self.side<4) {
-        NSString *icao=data[@"icao"];NSNumber *request=data[@"id"];
-        NSCharacterSet *invalid=[[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"] invertedSet];
-        if(![icao isKindOfClass:[NSString class]]||icao.length<2||icao.length>16||[icao rangeOfCharacterFromSet:invalid].location!=NSNotFound||![request isKindOfClass:[NSNumber class]])return;
-        dispatch_async(airportQueue, ^{
-            NSString *result=airportResults[icao];NSString *problem=nil;
-            if(!result) {
-                NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/python3"];
-                task.arguments=@[[assetsDirectory stringByAppendingPathComponent:@"airport_worker.py"],simulatorDirectory,icao];
-                NSPipe *out=[NSPipe pipe],*err=[NSPipe pipe];task.standardOutput=out;task.standardError=err;
-                NSError *launch=nil;
-                if([task launchAndReturnError:&launch]) {
-                    NSData *bytes=[out.fileHandleForReading readDataToEndOfFile];
-                    NSData *errorBytes=[err.fileHandleForReading readDataToEndOfFile];[task waitUntilExit];
-                    if(task.terminationStatus==0&&bytes.length<16*1024*1024&&[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]) {
-                        result=[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
-                        if(airportResults.count>=4)[airportResults removeObjectForKey:airportResults.allKeys.firstObject];
-                        airportResults[icao]=result;
-                    } else problem=[[NSString alloc] initWithData:errorBytes encoding:NSUTF8StringEncoding]?:@"Airport scenery unavailable";
-                } else problem=launch.localizedDescription;
-            }
-            NSData *quoted=[NSJSONSerialization dataWithJSONObject:@[problem?:[NSNull null]] options:0 error:nil];
-            NSString *errorJson=[[NSString alloc] initWithData:quoted encoding:NSUTF8StringEncoding];
-            NSString *script=[NSString stringWithFormat:@"window.__a380Nd.airportResult(%@,(%@)[0],%@);true",request,errorJson,result?:@"null"];
-            dispatch_async(dispatch_get_main_queue(), ^{[self.view evaluateJavaScript:script completionHandler:nil];});
-        });
-    }
+    } else if (([data[@"type"] isEqual:@"a380x-airport"] || [data[@"type"] isEqual:@"a380x-airport-buildings"]) && self.side>=2 && self.side<4)
+        airport_message(self.view, data);
 }
 - (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     (void)webView; (void)navigation; report_error(error.localizedDescription);
@@ -386,6 +394,12 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
     if (self.side >= 4) return;
     uint32_t now = atomic_load_explicit(&shared->state_seq, memory_order_acquire);
     if (now && !(now & 1) && now != used) dispatch_async(dispatch_get_main_queue(), ^{ [self tick]; });
+}
+/* The long texts of the plugin go to the page as an argument. As part of the script (evaluateJavaScript) WebKit hands every
+ * script above 16 384 letters over in a piece of shared memory that stays this helper's until the page's garbage collector
+ * frees the script: at 24 000 letters and 60 pictures a second the helper grew by more than two gigabytes an hour. */
+- (void)call:(NSString *)body text:(NSString *)json then:(void (^)(id, NSError *))done {
+    [self.view callAsyncJavaScript:body arguments:@{@"json":json} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:done];
 }
 - (void)tick {
     if (getppid() == 1) { [NSApp terminate:nil]; return; }
@@ -407,7 +421,9 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
     /* PFD/ND: the plugin republishes every frame; identical content (paused sim, a timer firing between
      * two publications) keeps the completed texture with a heartbeat instead of a repaint. */
     uint64_t stateHash=self.side<4&&inputValid?fnv1a(data.bytes,data.length):0;
+    /* The ND's page is asked twice a second in any case: an airport map may have finished loading in the pause. */
     if(self.side<4 && !self.forceCapture && stateHash==self.lastStateHash && inputValid==self.lastInputValid &&
+       (self.side<2 || monotonic_seconds()-self.lastApplied<.5) &&
        atomic_load_explicit(&shared->frame_seq[self.side],memory_order_acquire)) {
         shared->frame_time[self.side]=monotonic_seconds();
         return;
@@ -432,10 +448,10 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
     if (!json) return;
     self.busy = YES;
     BOOL nd=self.side>=2 && self.side<4;
-    double applyStarted=monotonic_seconds();
-    NSString *script = self.side>=4?[NSString stringWithFormat:@"window.__a380xTrial.apply({ok:%@});true",inputValid?@"true":@"false"]:
-        [NSString stringWithFormat:@"window.__a380xTrial.apply(%@); window.__a380NativeFrame(); true", json];
-    if(nd) script=[script stringByAppendingString:@";window.__a380Nd?.needsSnapshot?.()!==false"];
+    double applyStarted=self.lastApplied=monotonic_seconds();
+    NSString *script = self.side>=4?[NSString stringWithFormat:@"window.__a380xTrial.apply({ok:%@});",inputValid?@"true":@"false"]:
+        @"window.__a380xTrial.apply(JSON.parse(json));window.__a380NativeFrame();";
+    NSString *answer=nd?@"return window.__a380Nd?.needsSnapshot?.()!==false":@"return true";
     uint32_t mfdSequence=0;
     if(self.side>=4 && self.side<6) {
         A380XXpKitMfd *source=&shared->mfd[self.side-4];
@@ -447,7 +463,7 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
                 NSDictionary *frame=mfd_frame(copy.bytes);
                 NSData *encoded=frame?[NSJSONSerialization dataWithJSONObject:frame options:0 error:nil]:nil;
                 if(encoded) {
-                    script=[script stringByAppendingFormat:@";window.__a380Mfd.apply(%@);true",[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]];
+                    script=[script stringByAppendingString:@"window.__a380Mfd.apply(JSON.parse(json));"];json=[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding];
                     mfdSequence=seq;
                 } else report_error(@"Invalid native MFD display list");
             }
@@ -462,12 +478,12 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
             if(atomic_load_explicit(&source->sequence,memory_order_acquire)==seq) {
                 NSString *encoded=inputValid?[[NSString alloc] initWithData:copy encoding:NSUTF8StringEncoding]:@"{\"powered\":false,\"page\":0,\"vars\":{}}";
                 if(encoded&&[NSJSONSerialization JSONObjectWithData:copy options:0 error:nil]) {
-                    script=[NSString stringWithFormat:@"window.__a380Sd.apply(%@);true",encoded];mfdSequence=seq;
+                    script=@"window.__a380Sd.apply(JSON.parse(json));";json=encoded;mfdSequence=seq;
                 } else report_error(@"Invalid native ECAM payload");
             }
         }
     }
-    [self.view evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
+    [self call:[script stringByAppendingString:answer] text:json then:^(id result, NSError *error) {
         if (error) { report_error(error.localizedDescription); self.busy = NO; return; }
         if(nd) {
             A380XXpKitNdProfile *profile=&shared->nd_profile[self.side-2];
@@ -513,18 +529,18 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
 - (void)tickEfb:(BOOL)inputValid {
     A380XXpKitEfb *source=&shared->efb[self.side-XPKIT_EFB_VIEW0];
     uint32_t seq=atomic_load_explicit(&source->sequence,memory_order_acquire);
-    NSString *script=nil;uint32_t applied=0;
+    NSString *script=nil,*json=@"";uint32_t applied=0;
     if(seq&&!(seq&1)&&(seq!=self.lastMfdSequence||inputValid!=self.lastInputValid)&&source->size>0&&source->size<XPKIT_EFB_CAP) {
         NSData *copy=[NSData dataWithBytes:source->json length:source->size];
         atomic_thread_fence(memory_order_acquire);
         if(atomic_load_explicit(&source->sequence,memory_order_acquire)!=seq)return;
         NSString *encoded=[[NSString alloc] initWithData:copy encoding:NSUTF8StringEncoding];
         if(!encoded||![NSJSONSerialization JSONObjectWithData:copy options:0 error:nil]) {report_error(@"Invalid native EFB frame");return;}
-        script=[NSString stringWithFormat:@"window.__a380Efb.apply(%@,%@)",encoded,inputValid?@"true":@"false"];
+        script=inputValid?@"return window.__a380Efb.apply(JSON.parse(json),true)":@"return window.__a380Efb.apply(JSON.parse(json),false)";json=encoded;
         applied=seq;
-    } else script=@"window.__a380Efb.idle()";
+    } else script=@"return window.__a380Efb.idle()";
     self.busy=YES;
-    [self.view evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
+    [self call:script text:json then:^(id result, NSError *error) {
         if(error){report_error(error.localizedDescription);self.busy=NO;return;}
         if(applied){self.lastMfdSequence=applied;self.lastInputValid=inputValid;}
         BOOL changed=[result isKindOfClass:[NSNumber class]]&&[result boolValue];
@@ -538,7 +554,10 @@ static NSDictionary *mfd_frame(const A380XXpKitMfd *frame) {
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc != 4) { fprintf(stderr, "usage: A380XDisplayHost shared-file assets-directory X-Plane-directory\n"); return 2; }
+        if (argc == 5 && !strcmp(argv[1], "--airport")) return airport_reader(argv[2], argv[3], argv[4]);
+        if (argc != 4) { fprintf(stderr, "usage: A380XDisplayHost shared-file assets-directory X-Plane-directory\n"
+                                                "       A380XDisplayHost --airport assets-directory X-Plane-directory ICAO\n"); return 2; }
+        own_log_start(argv[2]);
         /* "fd:N": the plugin's memory-only shared memory object, inherited as descriptor N (its size is rounded up
          * to whole pages); otherwise a shared file of exactly the region's size (tests, tools, older plugins). */
         int fd = -1, inherited = 0;
@@ -550,7 +569,7 @@ int main(int argc, const char **argv) {
         } else fd = open(argv[1], O_RDWR | O_NOFOLLOW);
         if (fd < 0 || fstat(fd, &st) ||
             (inherited ? st.st_size < (off_t)sizeof(A380XXpKitShared) : st.st_size != (off_t)sizeof(A380XXpKitShared))) return 3;
-        if (inherited) fcntl(fd, F_SETFD, FD_CLOEXEC);   /* not for the airport reader's python3 */
+        if (inherited) fcntl(fd, F_SETFD, FD_CLOEXEC);   /* not for the airport's readers */
         shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         close(fd);
         if (shared == MAP_FAILED || shared->magic != XPKIT_MAGIC || shared->version != XPKIT_VERSION) return 4;
@@ -559,8 +578,7 @@ int main(int argc, const char **argv) {
         NSMutableArray *views = [NSMutableArray new];
         NSString *root = [NSString stringWithUTF8String:argv[2]];
         assetsDirectory=root;simulatorDirectory=[NSString stringWithUTF8String:argv[3]];
-        airportQueue=dispatch_queue_create("org.a380x.scenery-reader",DISPATCH_QUEUE_SERIAL);
-        airportResults=[NSMutableDictionary new];
+        airport_start();
         for (NSInteger side = 0; side < XPKIT_VIEWS; side++) {
             A380XLibraryView *owner = [A380XLibraryView new];
             owner.side = side;
@@ -568,6 +586,7 @@ int main(int argc, const char **argv) {
             configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
             [configuration.userContentController addScriptMessageHandler:owner name:@"a380"];
             keep_pages_active(configuration);
+            if(side<4)paint_in_software(configuration);
             int width=xpkit_view_css_width((int)side),height=xpkit_view_css_height((int)side);   /* CSS size */
             owner.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height) configuration:configuration];
             owner.view.navigationDelegate = owner;

@@ -35,6 +35,8 @@ typedef struct {
     unsigned char aural_crc_active, aural_single_chime;
     FwsEclKeyList aural_crc_keys;
     double single_chime_timer;               /* singleChimeMtrig (NXLogicTriggeredMonostableNode(2)) */
+    unsigned single_chimes;                  /* how often these 2 s have begun: each time is one chime (a380x_aurals.inc) */
+    float chime_wait[FWS_SIG_MAX_ALERTS];    /* s until this alert may chime again */
     unsigned char single_chime_previous, single_chime_memory;
     unsigned char master_warning, master_caution;
     signed char sfail;                       /* L:A32NX_ECAM_SFAIL, -1 none */

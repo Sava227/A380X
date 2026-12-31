@@ -73,7 +73,7 @@ def add_to_acf(acf: str) -> str:
     lines = acf.split("\n")
     at = next(i for i, l in enumerate(lines) if l.startswith("P _obja/count "))
     n = int(lines[at].split()[2])
-    keys = [("_obj_flags", "13"), ("_v10_att_body", "-1"), ("_v10_att_file_stl", ACF_FILE), ("_v10_att_gear", "-1"),
+    keys = [("_obj_flags", "9"), ("_v10_att_body", "-1"), ("_v10_att_file_stl", ACF_FILE), ("_v10_att_gear", "-1"),
             ("_v10_att_phi_ref", "0.000000000"), ("_v10_att_psi_ref", "180.000000000"),
             ("_v10_att_the_ref", "0.000000000"), ("_v10_att_wing", "-1"), ("_v10_att_x_acf_prt_ref", "0.000000000"),
             ("_v10_att_y_acf_prt_ref", "0.000000000"), ("_v10_att_z_acf_prt_ref", "115.108001709"),
@@ -92,7 +92,7 @@ def main():
     out.write_text(build(), encoding="latin-1")
     print("wrote", out)
     if not args.obj_only:
-        acf = next(args.aircraft.glob("*.acf"))
+        acf = args.aircraft / "A380X-XP12.acf"      # A380X-XP12_NoCabin.acf is made from it (make_no_cabin_acf.py)
         text = acf.read_text(encoding="latin-1")
         new = add_to_acf(text)
         if new != text:

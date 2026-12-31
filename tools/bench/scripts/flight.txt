@@ -1,0 +1,162 @@
+# A complete flight: cold and dark, taxi, FLEX take-off, climb with the autopilot, circuit, ILS autoland, reverse, shutdown.
+include ready.txt
+set sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot 30.06
+set sim/cockpit2/gauges/actuators/barometer_setting_in_hg_copilot 30.06
+picture 01_ready_panel panel
+picture 01_ready_screens screens
+
+say Taxi to the runway
+set sim/flightmodel/controls/parkbrake 0
+press a380x/xp12/efis/captain/taxi_toggle
+wait 2
+levers 9
+taxi 250 0 12
+levers 9
+taxi 330 12 12
+picture 02_taxi_screens screens
+levers 9
+taxi 460 0 12
+hands runway
+levers 0
+set sim/flightmodel/controls/parkbrake 1
+wait 8
+expect gs 0 0.5 stopped
+press a380x/xp12/efis/captain/taxi_toggle
+
+say Flaps, lights and the take-off check
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+press a380x/xp12/elec/lights/strobe_up|sim/lights/strobe_lights_on
+turn a380x/xp12/fcu/selected_altitude a380x/xp12/fcu/altitude_up a380x/xp12/fcu/altitude_down 4000 40
+wait 25
+press a380x/xp12/ecp/to_config|a380x/xp12/ecam/sd/to_config
+wait 4
+picture 03_config_panel panel
+picture 03_config_screens screens
+
+say Take-off, and the autopilot takes over
+set sim/flightmodel/controls/parkbrake 0
+levers 12 1
+wait 5
+levers 35 2
+until ias 80 200 within 60 it accelerates
+expect across -8 8 on the centre line
+until ias 146 200 within 60 rotation speed
+expect across -8 8 on the centre line
+expect a380x/xp12/center_right/autobrake_available 1 1 pressure for the brakes at take-off speed
+picture 04_rotate_screens screens
+hands fly 12 0
+until ra 40 400 within 30 it lifts off
+press sim/flight_controls/landing_gear_up
+until ra 400 2000 within 40 it climbs with the gear up
+press a380x/xp12/fcu/ap1_toggle
+wait 1
+hands off
+wait 10
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is on
+levers 25 2
+picture 05_climb_panel panel
+picture 05_climb_screens screens
+press a380x/xp12/fcu/speed_pull
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 240
+until ias 185 400 within 120 it accelerates in the climb
+set sim/cockpit2/controls/flap_handle_request_ratio 0.25
+until ias 212 400 within 120 it accelerates with flaps 1
+set sim/cockpit2/controls/flap_handle_request_ratio 0
+until alt 3700 4300 within 200 it reaches 4000 ft
+
+say Climb and circuit with the autopilot
+draw_every 4
+turn a380x/xp12/fcu/selected_heading a380x/xp12/fcu/heading_up a380x/xp12/fcu/heading_down 173
+press a380x/xp12/fcu/heading_pull
+wait 45
+expect alt 3750 4250 height in the turn, flaps just retracted
+turn a380x/xp12/fcu/selected_heading a380x/xp12/fcu/heading_up a380x/xp12/fcu/heading_down 83
+wait 25
+expect alt 3850 4150 level in the turn
+wait 60
+expect alt 3850 4150 level at 4000 ft
+expect ias 200 330 a sensible speed
+expect bank -3 3 the wings are level
+picture 06_downwind_screens screens
+until along -60000 -19500 within 900 it flies downwind
+
+say Slowing down, first flaps
+press a380x/xp12/fcu/speed_pull
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 210
+turn a380x/xp12/fcu/selected_heading a380x/xp12/fcu/heading_up a380x/xp12/fcu/heading_down 353
+wait 40
+until ias 190 235 within 150 it slows down to 210 kt
+set sim/cockpit2/controls/flap_handle_request_ratio 0.25
+set sim/cockpit2/radios/actuators/nav1_frequency_hz 10830
+set sim/cockpit2/radios/actuators/nav2_frequency_hz 10830
+set sim/cockpit2/radios/actuators/nav1_course_deg_mag_pilot 260
+set sim/cockpit2/radios/actuators/nav2_course_deg_mag_copilot 260
+until across -5200 5200 within 900 it flies towards the localizer
+
+say The localizer is caught
+turn a380x/xp12/fcu/selected_heading a380x/xp12/fcu/heading_up a380x/xp12/fcu/heading_down 300
+press a380x/xp12/efis/captain/ls_toggle
+press a380x/xp12/efis/first_officer/ls_toggle
+press a380x/xp12/fcu/approach_toggle
+wait 5
+press a380x/xp12/fcu/ap2_toggle
+wait 60
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 170
+until across -120 120 within 240 it turns onto the localizer
+expect sim/cockpit2/radios/indicators/nav1_hdef_dots_pilot -1 1 on the localizer
+picture 07_localizer_screens screens
+until sim/cockpit2/radios/indicators/nav1_vdef_dots_pilot -0.6 3 within 400 it meets the glide slope
+
+say Automatic landing
+press sim/flight_controls/landing_gear_down
+press a380x/xp12/speedbrake/arm
+wait 15
+set sim/cockpit2/controls/flap_handle_request_ratio 0.75
+wait 12
+set sim/cockpit2/controls/flap_handle_request_ratio 1
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 145
+expect a380x/xp12/center_right/autobrake_available 1 1 pressure for the brakes on final
+press a380x/xp12/center_right/autobrake_up 3
+until ra 950 1050 within 400 it comes down the glide slope
+draw_every 1
+expect ias 130 175 stable at 1000 ft
+expect vs -1200 -400 a normal rate of descent
+expect bank -5 5 the wings are level
+expect sim/cockpit2/radios/indicators/nav1_vdef_dots_pilot -0.5 0.5 on the glide slope
+picture 08_final_panel panel
+picture 08_final_screens screens
+until ra 0 25 within 200 it reaches the runway
+levers 0 1
+until ground 1 1 within 20 it lands
+set a380x/xp12/thrust/reverse_2_input 1
+set a380x/xp12/thrust/reverse_3_input 1
+wait 4
+expect td_fpm -600 0 the rate of descent at touchdown in ft/min
+expect td_across -12 12 touchdown near the middle
+picture 09_rollout_screens screens
+until ias 0 75 within 60 brakes and reversers slow it down
+set a380x/xp12/thrust/reverse_2_input 0
+set a380x/xp12/thrust/reverse_3_input 0
+until gs 0 15 within 90 the autobrake works
+expect across -12 12 still on the runway
+
+say Off the runway, engines off
+press a380x/xp12/fcu/ap_disconnect 2
+press a380x/xp12/speedbrake/retract
+set sim/cockpit2/controls/flap_handle_request_ratio 0
+wait 5
+hands runway
+wait 10
+set sim/flightmodel/controls/parkbrake 1
+wait 20
+set sim/cockpit2/engine/actuators/mixture_ratio[0] 0
+set sim/cockpit2/engine/actuators/mixture_ratio[1] 0
+set sim/cockpit2/engine/actuators/mixture_ratio[2] 0
+set sim/cockpit2/engine/actuators/mixture_ratio[3] 0
+wait 40
+expect n1_1 0 8 engines stopped
+picture 10_parked_panel panel
+picture 10_parked_screens screens
+expect crashes 0 0 it never crashed
+expect helpers 1 9 the program behind the displays still runs

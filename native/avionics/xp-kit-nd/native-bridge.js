@@ -31,6 +31,7 @@
     originalApply(state);
     const nav=state.nav||{}, controls=nav.controls?.[side]||{};
     const values=state.values||{}, ad=(name)=>values['a380x/xp12/adirs/'+name];
+    const north=vars.get('L:A32NX_PUSH_TRUE_REF')?nav.magVar??0:0; // TRUE on the FCU: the page's rose is true then
     for(const [s,pot] of [['captain_nd',89],['first_officer_nd',91]]) {
       const level=values['a380x/xp12/du/'+s];
       set('LIGHT POTENTIOMETER:'+pot,state.ok&&Number.isFinite(level)?Math.max(0,Math.min(1,level)):0);
@@ -39,8 +40,8 @@
       const ir=`L:A32NX_ADIRS_IR_${unit}_`,adr=`L:A32NX_ADIRS_ADR_${unit}_`;
       const valid=state.ok&&ad(`ir${unit}_nav_valid`)===1&&nav.positionValid;
       for(const [out,value] of Object.entries({LATITUDE:ad(`ir${unit}_latitude_deg`),LONGITUDE:ad(`ir${unit}_longitude_deg`),
-        TRUE_HEADING:ad(`ir${unit}_heading_deg`)+nav.magVar,TRUE_TRACK:ad(`ir${unit}_track_deg`)+nav.magVar,
-        WIND_DIRECTION_BNR:(nav.windDir-nav.magVar+360)%360,WIND_SPEED_BNR:nav.windSpeed})) word(ir+out,value,valid);
+        TRUE_HEADING:(ad(`ir${unit}_heading_deg`)+nav.magVar+360)%360,TRUE_TRACK:(ad(`ir${unit}_track_deg`)+nav.magVar+360)%360,
+        WIND_DIRECTION_BNR:nav.windDir,WIND_SPEED_BNR:nav.windSpeed})) word(ir+out,value,valid); // true: the page turns the arrow by TRUE_HEADING
       word(adr+'TRUE_AIRSPEED',nav.tas,state.ok&&ad(`adr${unit}_valid`)===1);
       word(adr+'STATIC_AIR_TEMPERATURE',ad(`adr${unit}_sat_c`),state.ok&&ad(`adr${unit}_valid`)===1);
       word(adr+'TOTAL_AIR_TEMPERATURE',ad(`adr${unit}_tat_c`),state.ok&&ad(`adr${unit}_valid`)===1);
@@ -52,13 +53,14 @@
     set(`L:A32NX_EFIS_${letter}_NAVAID_1_MODE`,controls.vor1?2:0);
     set(`L:A32NX_EFIS_${letter}_NAVAID_2_MODE`,controls.vor2?2:0);
     set(`L:A380X_EFIS_${letter}_LS_BUTTON_IS_ON`,+!!controls.ls);
-    set('AUTOPILOT HEADING LOCK DIR:1',nav.selectedHeading??0);
+    set('AUTOPILOT HEADING LOCK DIR:1',nav.selectedHeading??0);set('L:A32NX_FCU_HEADING_SELECTED',nav.selectedHeading??0);
+    set('L:A320_FCU_SHOW_SELECTED_HEADING',+!!nav.headingShown);
     set('AUTOPILOT ALTITUDE LOCK VAR:3',nav.selectedAltitude??0);
     set('L:A380X_WXR_OFF',1);
     set('L:A32NX_TCAS_MODE',0); // TCAS encounter classification has not been ported.
     set('PLANE LATITUDE',nav.lat??0);set('PLANE LONGITUDE',nav.lon??0);
     set('E:ABSOLUTE TIME',62135596800+(nav.zulu??0));
-    set('L:A32NX_FM_LS_COURSE',nav.radios?.[side]?.course??0);
+    set('L:A32NX_FM_LS_COURSE',vars.get('NAV HAS NAV:'+(3+side))?vars.get('NAV OBS:'+(3+side)):-1); // no ILS: no mark
     const selected=nav.to;
     const to=selected&&nav.positionValid?geometry(nav,selected):null;
     set(`L:A32NX_EFIS_${letter}_TO_WPT_IDENT_0`,packed(to?selected.ident:''));
@@ -74,7 +76,7 @@
       host.setString('NAV IDENT:'+i,radio.valid?radio.ident:'');
       set('NAV ACTIVE FREQUENCY:'+i,radio.frequency??0);
       set('NAV HAS NAV:'+i,+!!radio.valid);set('NAV HAS DME:'+i,+!!radio.dmeValid);
-      set('NAV DME:'+i,radio.distance??0);set('NAV OBS:'+i,radio.course??0);
+      set('NAV DME:'+i,radio.distance??0);set('NAV OBS:'+i,((radio.course??0)+north+360)%360);
       set('NAV RELATIVE BEARING TO STATION:'+i,(radio.bearing-(ad(`ir${side+1}_heading_deg`)??0)+360)%360);
       set('NAV RADIAL ERROR:'+i,(radio.deviation??0)*5);
     }

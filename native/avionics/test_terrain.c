@@ -13,10 +13,11 @@
 
 static int near(double a, double b, double tolerance) { return fabs(a - b) <= tolerance; }
 
-static double wall_clock(void)
+/* This program's own computing time: another busy program on the computer must not look like a slow frame. */
+static double cpu_clock(void)
 {
     struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return (double)t.tv_sec + t.tv_nsec * 1e-9;
 }
 
@@ -37,12 +38,12 @@ static int mock_probe(void *ctx, double lat, double lon, float *elev, int *wet)
     MockCtx *m = ctx;
     ++m->probes;
     m->now += m->cost_s;
-    if (m->real_cost_s > 0) { double until = wall_clock() + m->real_cost_s; while (wall_clock() < until) {} }
+    if (m->real_cost_s > 0) { double until = cpu_clock() + m->real_cost_s; while (cpu_clock() < until) {} }
     if (lat > 46.5) return 0;
     *elev = world_elevation(lat, lon, wet);
     return 1;
 }
-static double mock_clock(void *ctx) { MockCtx *m = ctx; return m->real_cost_s > 0 ? wall_clock() : m->now; }
+static double mock_clock(void *ctx) { MockCtx *m = ctx; return m->real_cost_s > 0 ? cpu_clock() : m->now; }
 
 static void test_patterns(void)
 {
@@ -273,13 +274,13 @@ static void test_scheduler(void)
         terr_level_init(L, 40, ac.lat, ac.lon, 0);
         m.real_cost_s = 1e-12;
         {
-            double t0 = wall_clock();
+            double t0 = cpu_clock();
             int total = 0;
             for (frame = 0; frame < 4; ++frame) {
                 terr_probe_levels(levels, 1, &ac, 0, 1.0, 4000, mock_probe, mock_clock, &m, &st);
                 total += st.nodes;
             }
-            own = (wall_clock() - t0) / (total > 0 ? total : 1);
+            own = (cpu_clock() - t0) / (total > 0 ? total : 1);
         }
         printf("terrain budget: real 5 us probe -> worst frame %.0f us of a 400 us budget; "
                "scheduler + store + synthetic terrain %.2f us per node\n", worst * 1e6, own * 1e6);
@@ -391,9 +392,9 @@ static void test_build_cost(void)
     terr_level_init(L, 40, ac.lat, ac.lon, 0);
     fill_level(L, ac.lat, ac.lon);
     terr_display_reset(d);
-    t0 = wall_clock();
+    t0 = cpu_clock();
     for (k = 0; k < 20; ++k) { terr_display_reset(d); terr_display_update(d, 1, 3, 40, &ac, L, k * 2.0, 100000); }
-    build = (wall_clock() - t0) / 20;
+    build = (cpu_clock() - t0) / 20;
     printf("terrain display: whole ARC frame (lattice, %d cells, classes, box) %.0f us; built over frames of 2048 cells\n",
            d->geo.rows * d->geo.cols, build * 1e6);
     assert(build < 5e-3);

@@ -83,7 +83,7 @@ nothing published (the page reads 0): 105 of those L:vars FlyByWire's v2024.1 mo
 - the slip index (`ACCELERATION BODY X` in g on the ground, `INCIDENCE BETA` in flight), `INCIDENCE ALPHA`, the THS
   (`ELEVATOR TRIM POSITION`, radians), true heading / track, marker beacons, LS frequency / DME, aircraft position,
   V1 / VR, DH / MDA, the transition altitude, the DES speed margins;
-- FlyByWire's values of the 100 PFD L:vars it computes (FCDC / PRIM law words, FMA, A/THR messages, SFCC, BTV, TCAS ...)
+- FlyByWire's values of the 100 PFD L:vars it computes (FCDC / PRIM law words, FMA, A/THR messages, SFCC, BTV ...)
   in every publication while it owns the displays.
 Checked on the installed page in a browser (the native host's frame clock driven by hand): the arrow and the cross
 appear with the new inputs and not without; no console errors.
@@ -94,11 +94,11 @@ Second round (same day, user report: the values only newer FlyByWire computes st
   L/DEV requests; it shows while the EFIS LS pushbutton is on (`FCU_EFIS_L/R_DISCRETE_WORD_2` bit 14, 1-based as in
   FlyByWire's `bitValue`);
 - `L:A32NX_FCU_EFIS_L/R_BARO` (inHg), the FD yaw bar (`YAW_FD_COMMAND`), the short-term managed speed, the transition
-  level, FM healthy, the EGPWS words (PULL UP bit 12, TERRAIN bit 13), OANS word 1 (no RWY AHEAD model), CPIOMs;
+  level, FM healthy, the EGPWS words (PULL UP bit 12, TERRAIN bit 13), OANS word 1 (RWY AHEAD: bit 11), CPIOMs;
 - the lower area's FWS lines (`L:A32NX_PFD_MEMO_LINE_1-3`, `LIMITATIONS_LINE_1-8`, FlyByWire codes from the native
   FWS) and what the page needs to show them instead of MEMO NOT AVAIL / LIMITATIONS NOT AVAIL:
   `L:A32NX_FWS1/2_IS_HEALTHY` (the native FWS, as the SD) and `L:A32NX_AFDX_3_1/13_11/4_2/14_12_REACHABLE`
   (FlyByWire's, else 1).
 Checked in a browser on the built page: ISFO 109.55 4.2 NM, the ILS scales and OM, QNH 29.92, PULL UP, APPR1.
-Not provided: OANS RWY AHEAD, and the FCDC FG words 2/3, GAMMA A/T, RWY HDG MEMO, V STALL 1G and the preselected
+Not provided: the FCDC FG words 2/3, GAMMA A/T, RWY HDG MEMO, V STALL 1G and the preselected
 speed (no data in v2024.1 or no consumer on this page).

@@ -243,7 +243,7 @@ static void fwss_eval_failed(const FwsSignals *s, int index, FwsAlertEval *e)
         CK(1, 1, 1, 0);
         break;
     }
-    case 221800006u: e->items_checked[0] = 1; break;
+    case 221800006u: e->items_checked[0] = 1; e->items_checked[4] = in->taws_flap_off; break;
     case 230800018u: e->items_to_show[3] = e->items_to_show[4] = 0; break;
     case 240800044u: case 240800045u: case 240800046u: case 240800047u:
         e->items_checked[0] = in->drive_disc[id - 240800044u];
@@ -264,7 +264,9 @@ static void fwss_eval_failed(const FwsSignals *s, int index, FwsAlertEval *e)
         break;
     }
     case 271800009u:
-        ACTIVE(all_prim && !p112);
+        /* FlyByWire: FCDC word 1 bit 15. Ours: all PRIMs gone, or the law itself went to DIRECT (X-Plane does not follow its orders, or
+         * another add-on holds the controls). The PFD shows the law; without this line the pilot was never told in words. */
+        ACTIVE((all_prim || !in->normal_law) && !p112);
         SH(1, 1, 1, fwss_fcc_bad(in, 3) && fwss_fcc_bad(in, 4) && fwss_fcc_bad(in, 5));
         CK(0, 0, 0, 0);
         break;

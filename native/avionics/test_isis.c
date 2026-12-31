@@ -314,6 +314,14 @@ static void test_display_list(void)
     in.altitude_ft = 10001;
     isis_build(&list, &s, &in);
     CHECK(isis_list_hash(&list) != a);
+    a = isis_list_hash(&list);
+    for (int v = 0; v < list.vertex_count; v += 97) for (int f = 0; f < 8; ++f) {      /* one value of one corner is enough */
+        float *value = (float *)&list.vertex[v] + f, was = *value;
+        *value = nextafterf(was, 2.0f * was + 1.0f);
+        CHECK(isis_list_hash(&list) != a);
+        *value = was;
+    }
+    CHECK(isis_list_hash(&list) == a);
     s.du = ISIS_DU_OFF;
     isis_build(&list, &s, &in);
     CHECK(list.vertex_count == 0);

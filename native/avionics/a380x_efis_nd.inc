@@ -4,20 +4,26 @@
  * terrain or airport-layout geometry is generated when source data is absent. TERRAIN on ND has its
  * own cache and sweep (a380x_terrain_adapter.inc); nd_data.terrain[] holds its rasters.
  */
+#include "a380x_magvar.h"
 #include "a380x_efis_nd.h"
 static EfisNdData nd_data;
 static struct {
     XPLMDataRef latitude,longitude,true_heading,elevation;
     XPLMDataRef traffic_bearing,traffic_distance,traffic_altitude,traffic_count;
     XPLMDataRef nav_type;
-    XPLMDataRef tas,wind_dir,wind_speed,zulu,magvar;
+    XPLMDataRef tas,wind_dir,wind_speed,zulu;
     XPLMDataRef vor_id[2],vor_frequency[2],vor_bearing[2],vor_dme[2],vor_has_dme[2];
     XPLMDataRef vor_deviation[2],vor_course[2];
     XPLMNavRef cursor;
     XPLMProbeRef probe;
     double scan_lat,scan_lon;
+    double was_lat,was_lon;                  /* the frame before */
+    int was,moved;
     float nav_age,slow_timer;
     int initialized;
+    /* A repeated scan fills this one; the ND keeps the finished list until then. */
+    int again,again_count[EFIS_ND_NAV_KINDS];
+    EfisNdNavPoint again_nav[EFIS_ND_NAV_KINDS][EFIS_ND_NAV_MAX];
 } nd_source;
 
 static void efis_nd_cache_nav(XPLMNavRef ref)
@@ -26,7 +32,7 @@ static void efis_nd_cache_nav(XPLMNavRef ref)
     float lat=0.0f,lon=0.0f,dx,dy;
     int kind=-1,count,at;
     char id[256]={0};
-    EfisNdNavPoint point;
+    EfisNdNavPoint point,*list;
     if (ref==XPLM_NAV_NOT_FOUND) return;
     XPLMGetNavAidInfo(ref,&type,&lat,&lon,NULL,NULL,NULL,id,NULL,NULL);
     if (type==xplm_Nav_Airport) kind=0;
@@ -37,21 +43,29 @@ static void efis_nd_cache_nav(XPLMNavRef ref)
                                   lat,lon,0.0f,&dx,&dy)) return;
     point.distance_nm=hypotf(dx,dy);
     if (point.distance_nm>700.0f) return;
+    if (kind==0) {
+        /* Not the helipads and seaplane bases (X-Plane has them as airports, "[H]" and "[S]" before the name): around Sao Paulo
+         * 64 of them lie within 2 to 5 nm and push the airports off the list, and at Los Angeles or San Francisco one is
+         * nearer to a runway than the reference point of the airport it belongs to. */
+        char name[256]={0};
+        XPLMGetNavAidInfo(ref,NULL,NULL,NULL,NULL,NULL,NULL,NULL,name,NULL);
+        if (name[0]=='[' && strchr("HhSs",name[1]) && name[1]) return;
+    }
     point.lat=lat; point.lon=lon;
     snprintf(point.id,sizeof(point.id),"%.15s",id);
-    count=nd_data.nav_count[kind];
+    list=nd_source.again?nd_source.again_nav[kind]:nd_data.nav[kind];
+    count=nd_source.again?nd_source.again_count[kind]:nd_data.nav_count[kind];
     for (at=0;at<count;++at) {
-        if (fabs(nd_data.nav[kind][at].lat-lat)<0.00001 &&
-            fabs(nd_data.nav[kind][at].lon-lon)<0.00001 &&
-            strcmp(nd_data.nav[kind][at].id,point.id)==0) return;
-        if (point.distance_nm<nd_data.nav[kind][at].distance_nm) break;
+        if (fabs(list[at].lat-lat)<0.00001 &&
+            fabs(list[at].lon-lon)<0.00001 &&
+            strcmp(list[at].id,point.id)==0) return;
+        if (point.distance_nm<list[at].distance_nm) break;
     }
     if (at==EFIS_ND_NAV_MAX) return;
     if (count<EFIS_ND_NAV_MAX) ++count;
-    memmove(&nd_data.nav[kind][at+1],&nd_data.nav[kind][at],
-            (size_t)(count-at-1)*sizeof(point));
-    nd_data.nav[kind][at]=point;
-    nd_data.nav_count[kind]=count;
+    memmove(&list[at+1],&list[at],(size_t)(count-at-1)*sizeof(point));
+    list[at]=point;
+    if (nd_source.again) nd_source.again_count[kind]=count; else nd_data.nav_count[kind]=count;
 }
 
 static void efis_nd_begin_scan(void)
@@ -60,13 +74,28 @@ static void efis_nd_begin_scan(void)
     float lat=(float)nd_data.lat,lon=(float)nd_data.lon;
     int i;
     nd_source.scan_lat=nd_data.lat; nd_source.scan_lon=nd_data.lon;
-    memset(nd_data.nav_count,0,sizeof(nd_data.nav_count));
-    /* Seed one real nearby item per layer immediately, then fill gradually. */
-    for (i=0;i<4;++i)
-        efis_nd_cache_nav(XPLMFindNavAid(NULL,NULL,&lat,&lon,NULL,types[i]));
+    nd_source.again=nd_source.initialized;
+    memset(nd_source.again_count,0,sizeof(nd_source.again_count));
+    if (!nd_source.again) {
+        memset(nd_data.nav_count,0,sizeof(nd_data.nav_count));
+        /* The first scan of a flight: seed one real nearby item per layer immediately, then fill gradually. Not in the
+         * scans during the flight, the four searches stop the simulator for about 30 ms. */
+        for (i=0;i<4;++i)
+            efis_nd_cache_nav(XPLMFindNavAid(NULL,NULL,&lat,&lon,NULL,types[i]));
+        /* A helipad was the nearest: all the airports at once (they are grouped in the database). The pressure unit, the terrain
+         * warning on final and brake-to-vacate want the right one from the start. */
+        if (!nd_data.nav_count[0]) {
+            const XPLMNavRef last=XPLMFindLastNavAidOfType(xplm_Nav_Airport);
+            XPLMNavRef ref=XPLMFindFirstNavAidOfType(xplm_Nav_Airport);
+            while (ref!=XPLM_NAV_NOT_FOUND) {
+                efis_nd_cache_nav(ref);
+                ref=ref==last?XPLM_NAV_NOT_FOUND:XPLMGetNextNavAid(ref);
+            }
+        }
+    }
     nd_source.cursor=XPLMGetFirstNavAid();
     nd_source.nav_age=0.0f;
-    nd_data.nav_scanning=nd_source.cursor!=XPLM_NAV_NOT_FOUND;
+    nd_data.nav_scanning=!nd_source.again && nd_source.cursor!=XPLM_NAV_NOT_FOUND;
 }
 
 /* For the pressure unit of the EFIS panels (a380x_efis.inc) */
@@ -156,7 +185,7 @@ static void efis_nd_update_vd_terrain(int side)
     int n;
     if ((efis[side].mode != 2 && efis[side].mode != 3) || efis[side].zoom || !nd_data.position_valid ||
         !nd_source.probe || !isfinite(range) || range <= 0.0f) return;
-    axis = ground_speed_knots > 40.0f && isfinite(ground_track_degrees) ? ground_track_degrees : nd_data.true_heading;
+    axis = ground_speed_knots > 40.0f ? a380x_track_here(0) : nd_data.true_heading;   /* ground_track_degrees is magnetic */
     if (!isfinite(axis)) return;
     if (vd->range_nm != range || fabsf(remainderf(axis - vd->axis_true, 360.0f)) > 5.0f) {
         memset(vd, 0, sizeof(*vd));
@@ -205,7 +234,6 @@ static void efis_nd_init(void)
     ND_REF(wind_dir,"sim/weather/aircraft/wind_now_direction_degt");
     ND_REF(wind_speed,"sim/weather/aircraft/wind_now_speed_msc");
     ND_REF(zulu,"sim/time/zulu_time_sec");
-    ND_REF(magvar,"sim/flightmodel/position/magnetic_variation");
 #undef ND_REF
     for (i=0;i<2;++i) {
 #define VOR_REF(field,section,stem) do { \
@@ -235,7 +263,7 @@ static void efis_nd_shutdown(void)
 static void efis_nd_update(float dt)
 {
     int i;
-    float dx=0,dy=0;
+    float dx=0,dy=0,jx=0,jy=0;
     dt=isfinite(dt)?fminf(1.0f,fmaxf(0.0f,dt)):0.0f;
     nd_data.lat=nd_source.latitude?XPLMGetDatad(nd_source.latitude):NAN;
     nd_data.lon=nd_source.longitude?XPLMGetDatad(nd_source.longitude):NAN;
@@ -245,14 +273,21 @@ static void efis_nd_update(float dt)
     nd_data.wind_dir_true=nd_source.wind_dir?XPLMGetDataf(nd_source.wind_dir):NAN;
     nd_data.wind_speed_kt=nd_source.wind_speed?XPLMGetDataf(nd_source.wind_speed)*1.94384449f:NAN;
     nd_data.zulu_seconds=nd_source.zulu?XPLMGetDataf(nd_source.zulu):NAN;
-    nd_data.magnetic_variation=nd_source.magvar?XPLMGetDataf(nd_source.magvar):NAN;
+    nd_data.magnetic_variation=a380x_magvar_here();
     nd_data.position_valid=isfinite(nd_data.lat)&&isfinite(nd_data.lon)&&fabs(nd_data.lat)<=90.0&&
         isfinite(nd_data.true_heading)&&isfinite(nd_data.altitude_ft);
     if (!nd_data.position_valid) return;
     nd_source.nav_age+=dt; nd_source.slow_timer+=dt;
     efis_nd_project(nd_source.scan_lat,nd_source.scan_lon,nd_data.lat,nd_data.lon,0,&dx,&dy);
-    if (!nd_source.initialized || (!nd_data.nav_scanning && nd_source.nav_age>20.0f && hypotf(dx,dy)>5.0f)) {
-        efis_nd_begin_scan(); nd_source.initialized=1;
+    /* Put somewhere else without a message of X-Plane's (a saved situation, the map): as at the start of a flight. No flight covers
+     * 3 nm in one frame: 16 times 520 kt at 10 frames a second are a quarter of a mile. Not more than once a second, the search of
+     * the nearest ones takes some 30 ms and somebody may be dragging the replay's slider. */
+    if (nd_source.was) efis_nd_project(nd_source.was_lat,nd_source.was_lon,nd_data.lat,nd_data.lon,0,&jx,&jy);
+    nd_source.was_lat=nd_data.lat; nd_source.was_lon=nd_data.lon; nd_source.was=1;
+    if (hypotf(jx,jy)>3.0f || hypotf(dx,dy)>100.0f) nd_source.moved=1;
+    if (nd_source.moved && nd_source.nav_age>1.0f) efis_nd_rescan();
+    if (!nd_source.initialized || (nd_source.cursor==XPLM_NAV_NOT_FOUND && nd_source.nav_age>20.0f && hypotf(dx,dy)>5.0f)) {
+        efis_nd_begin_scan(); nd_source.initialized=1; nd_source.moved=0;
     }
     /* Bound navigation API work to 512 navaids per frame, never a full global
      * navdb scan in one callback. Keep the nearest 64 of each display type. */
@@ -260,7 +295,12 @@ static void efis_nd_update(float dt)
         efis_nd_cache_nav(nd_source.cursor);
         nd_source.cursor=XPLMGetNextNavAid(nd_source.cursor);
     }
-    nd_data.nav_scanning=nd_source.cursor!=XPLM_NAV_NOT_FOUND;
+    if (nd_source.again && nd_source.cursor==XPLM_NAV_NOT_FOUND) {
+        memcpy(nd_data.nav,nd_source.again_nav,sizeof(nd_data.nav));
+        memcpy(nd_data.nav_count,nd_source.again_count,sizeof(nd_data.nav_count));
+        nd_source.again=0;
+    }
+    nd_data.nav_scanning=!nd_source.again && nd_source.cursor!=XPLM_NAV_NOT_FOUND;
     if (nd_source.slow_timer>=0.5f) {
         nd_source.slow_timer=0.0f;
         efis_nd_read_route(); efis_nd_read_radios();

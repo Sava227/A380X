@@ -4,23 +4,16 @@
 #ifndef A380X_PREFS_FILE_H
 #define A380X_PREFS_FILE_H
 #include <stdio.h>
-#if defined(_WIN32)
-#include <windows.h>
-#endif
 
-static FILE *a380x_prefs_begin(const char *path, char *part, size_t size)   /* part: the name it is written under */
+static inline FILE *a380x_prefs_begin(const char *path, char *part, size_t size)   /* part: the name it is written under */
 {
     return snprintf(part, size, "%s.tmp", path) < (int)size ? fopen(part, "w") : NULL;
 }
-static int a380x_prefs_end(FILE *f, const char *path, const char *part)     /* 1: the new file is in its place */
+static inline int a380x_prefs_end(FILE *f, const char *path, const char *part)     /* 1: the new file is in its place */
 {
     int ok = !ferror(f);
     if (fclose(f) != 0) ok = 0;
-#if defined(_WIN32)
-    if (ok) ok = MoveFileExA(part, path, MOVEFILE_REPLACE_EXISTING) != 0;   /* rename does not replace a file there */
-#else
-    if (ok) ok = rename(part, path) == 0;
-#endif
+    if (ok) ok = rename(part, path) == 0;   /* replaces the old file, on Windows too (a380x_portable.h) */
     if (!ok) remove(part);
     return ok;
 }

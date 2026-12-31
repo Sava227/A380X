@@ -46,8 +46,9 @@ use xplm_sys::util::{self, log};
 use xplm_sys::*;
 
 /// Longest a module may run in one frame before it counts as hung and is ended for good. The time the host needs for its
-/// files counts too: with 250 ms one slow write of its flight recorder, while X-Plane loaded scenery, ended FlyByWire's
-/// module four to seven minutes into the flights of 2026-12-18 and 2026-12-19.
+/// files counts too, and so does any moment in which the computer is busy with something else: with 250 ms (in truth 60, see
+/// LAST_TICK in msfs-host) one slow write of its flight recorder, while X-Plane loaded scenery, ended FlyByWire's module
+/// four to seven minutes into the flights of 2026-12-18 and 2026-12-19.
 const CALL_BUDGET: Duration = Duration::from_secs(5);
 
 struct Loaded {

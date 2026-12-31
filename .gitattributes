@@ -5,3 +5,4 @@ output/A380X-XP12/objects/** filter=lfs diff=lfs merge=lfs -text
 output/A380X-XP12/textures/** filter=lfs diff=lfs merge=lfs -text
 output/A380X-XP12/liveries/** filter=lfs diff=lfs merge=lfs -text
 output/A380X-XP12/plugins/** filter=lfs diff=lfs merge=lfs -text
+output/A380X-XP12-2K/** filter=lfs diff=lfs merge=lfs -text

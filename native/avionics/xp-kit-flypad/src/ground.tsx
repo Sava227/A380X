@@ -117,16 +117,17 @@ const serviceButtons = (f: Frame): Button[] => {
   const available = standing && !f.fp?.push?.attached;
   const stages: number[] = f?.fp?.svc ?? [];
   const service = (i: number): Button => (available ? STAGES[stages[i]] ?? Button.Inactive : Button.Disabled);
-  /* a door that a service works at belongs to the service */
-  const door = (n: number, ...users: number[]): Button => {
+  /* a door that a service works at belongs to the service. One whose jet bridge is only "called" (5) may need the pilot */
+  const bridge = (i: number): boolean => [2, 3, 4].includes(f?.jet?.door?.[i] ?? 0);
+  const door = (n: number, ...users: (number | boolean)[]): Button => {
     const ratio = f?.doors?.ratio?.[n] ?? 0;
-    if (!available || users.some((i) => stages[i])) return Button.Disabled;
+    if (!available || users.some((i) => (typeof i === 'number' ? stages[i] : i))) return Button.Disabled;
     return ratio <= DOOR_CLOSED ? Button.Inactive : ratio > DOOR_OPEN ? Button.Active : Button.Called;
   };
   /* also with the tug attached: forgotten chocks have to go before the pushback */
   const inPlace = f?.ground?.chocks ?? null;
   const chocks = inPlace === null ? Button.Hidden : !f.ac.onGround ? Button.Disabled : inPlace ? Button.Active : standing ? Button.Inactive : Button.Disabled;
-  return [door(0, 0, 1), door(2, 1), door(10), door(9, 3), door(17, 2), service(0), service(1), service(4), service(5), service(2), service(3), chocks,
+  return [door(0, bridge(0), 1), door(2, bridge(1), 1), door(10, bridge(2)), door(9, 3), door(17, 2), service(0), service(1), service(4), service(5), service(2), service(3), chocks,
     service(6), service(7), service(8)];
 };
 /** The button states of the Services page. FlyByWire keeps them in the page and lets timers guess what the vehicles do;

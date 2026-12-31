@@ -654,6 +654,27 @@ static void test_ap_off(void)
     CHECK(!act(220800001u), "still voluntary at 1 s");
     step(1.5);
     CHECK(act(220800001u), "escalates after 1.9 s without acknowledgement");
+    /* a new flight takes the autopilot and the autothrust off: the adapter says "two presses" at that moment (fwsa_new_flight) */
+    for (n = 0; n < 4; ++n) {
+        cruise();
+        I.ap_engaged = 1;
+        I.athr_status = 2;
+        step(2.0);
+        I.ap_instinctive_disc_count = 2;
+        I.athr_instinctive_disc = 1;
+        step(DT);
+        I.ap_instinctive_disc_count = 0;
+        I.athr_instinctive_disc = 0;
+        step(n * DT);                      /* the autopilot's own plugin may be some frames later */
+        I.ap_engaged = 0;
+        I.athr_status = 0;
+        step(0.5);
+        fws_signals_outputs(&S, &o);
+        CHECK(!act(220800001u) && !o.master_warning_from_ap_off && !o.aural_cavalry_charge, "new flight, %d frames later: quiet after half a second", n);
+        step(5.0);
+        fws_signals_outputs(&S, &o);
+        CHECK(!act(220800001u) && !act(220800004u) && !o.master_warning_from_ap_off && !o.aural_cavalry_charge, "new flight, %d frames later: stays quiet", n);
+    }
 }
 
 static void test_elec(void)
@@ -776,6 +797,20 @@ static void test_fuel(void)
     I.feed_pump_stby_fault[0] = 1;
     step(1.0);
     CHECK(conf(281800027u) && !conf(281800031u), "MAIN + STBY PMPs FAULT suppresses MAIN PMP FAULT");
+
+    printf("[FUEL transfers of the pilot]\n");
+    cruise();
+    CHECK(!memo_right_has(280000004u) && !memo_right_has(280000006u) && !memo_right_has(280000007u), "no transfer, no memo");
+    I.forward_transfer = I.jettison_in_progress = I.outer_tank_transfer = 1;
+    step(DT);
+    CHECK(memo_right_has(280000004u) && memo_right_has(280000006u) && memo_right_has(280000007u), "FWD XFR, JETTISON and OUTR TK XFR IN PROGRESS");
+    tla(0.0f);
+    cas(150.0f);
+    alt(700.0f);
+    ra(700.0f);
+    step(5.0);
+    CHECK(phase() == 9 && !memo_right_has(280000004u) && !memo_right_has(280000007u), "transfers hidden on the approach (phase %d)", phase());
+    CHECK(memo_right_has(280000006u), "JETTISON IN PROGRESS is never hidden");
 }
 
 static void test_gear(void)
@@ -1022,6 +1057,14 @@ static void test_memos_misc(void)
     I.eng_anti_ice_on[0] = 1;
     step(1.0);
     CHECK(memo_right_has(340003005u), "IR IN ALIGN 5 MN");
+    /* BRAKES HOT (320800018) at the gate, from the brakes' temperature */
+    CHECK(!conf(320800018u), "no BRAKES HOT with cold brakes");
+    I.brakes_hot = 1;
+    step(2.0);
+    CHECK(conf(320800018u), "BRAKES HOT on the ground");
+    I.brakes_hot = 0;
+    step(2.0);
+    CHECK(!conf(320800018u), "BRAKES HOT ends with the heat");
     I.ir_align_remaining_s = 100.0f;
     step(DT);
     CHECK(memo_right_has(340003103u), "IR IN ALIGN 2 MN (adirsMessage2)");
@@ -1043,10 +1086,159 @@ static void test_memos_misc(void)
     I.tcas_mode = 0;
     step(4.0);
     CHECK(memo_right_has(343000001u) && conf(341800019u), "TCAS STBY memo + alert in phase 8");
+    /* BRAKES HOT in the first 15 min of phase 8 (keep the gear down to cool them), not later (FwsCore:3563) */
+    I.brakes_hot = 1;
+    step(2.0);
+    CHECK(conf(320800018u), "BRAKES HOT early in phase 8");
+    step(905.0);
+    CHECK(!conf(320800018u), "BRAKES HOT inhibited late in phase 8");
+    I.brakes_hot = 0;
     /* STROBE LT OFF only in phase 8 */
     I.strobe_off = 1;
     step(DT);
     CHECK(memo_right_has(333000001u), "STROBE LT OFF");
+}
+
+/* The altitude alert: at the level where the aircraft levels off, which is the constraint of the flight plan while the
+ * managed climb or descent goes to it */
+static int cchords, cchord_long;
+static void fly_to(float ft)
+{
+    FwsSignalOutputs o;
+    cchords = cchord_long = 0;
+    while (I.indicated_alt_ft != ft) {
+        I.indicated_alt_ft = fabsf(I.indicated_alt_ft - ft) <= 5.0f ? ft : I.indicated_alt_ft + (I.indicated_alt_ft < ft ? 5.0f : -5.0f);
+        step(DT);
+        fws_signals_outputs(&S, &o);
+        cchords += o.aural_cchord_once;
+        cchord_long += o.aural_cchord_cont;
+    }
+}
+static void test_altitude_alert(void)
+{
+    int ap;
+    printf("[altitude alert]\n");
+    for (ap = 0; ap < 2; ap++) {
+        cruise();
+        I.ap_engaged = (unsigned char)ap;
+        I.indicated_alt_ft = 5000.0f;
+        I.fcu_alt_ft = 15000.0f;
+        I.fg_alt_constraint_ft = 10000.0f;
+        I.alt_constraint_is_target = 1;
+        step(1.0);
+        fly_to(9200.0f);
+        CHECK(cchords == 0 && cchord_long == 0, "far below the constraint");
+        fly_to(10000.0f);
+        CHECK(cchords == !ap && cchord_long == 0, "750 ft before the constraint, once and without A/P only (%d)", cchords);
+        step(20.0);
+        /* the waypoint is passed: the next level-off is the FCU altitude; no alert for the way to it */
+        I.fg_alt_constraint_ft = 0.0f;
+        fly_to(14000.0f);
+        CHECK(cchords == 0 && cchord_long == 0, "after the constraint");
+        fly_to(15000.0f);
+        CHECK(cchords == !ap && cchord_long == 0, "FCU altitude");
+        /* open climb: the constraint does not count */
+        I.fcu_alt_ft = 25000.0f;
+        I.fg_alt_constraint_ft = 20000.0f;
+        I.alt_constraint_is_target = 0;
+        step(1.0);
+        fly_to(22000.0f);
+        CHECK(cchords == 0 && cchord_long == 0, "through a constraint in open climb");
+    }
+    /* away from the constraint that was reached: continuous, not during a resolution advisory */
+    cruise();
+    I.indicated_alt_ft = 9900.0f;
+    I.fcu_alt_ft = 15000.0f;
+    I.fg_alt_constraint_ft = 10000.0f;
+    I.alt_constraint_is_target = 1;
+    step(1.0);
+    fly_to(10000.0f);
+    fly_to(10300.0f);
+    CHECK(cchord_long > 0, "300 ft away from the constraint");
+    fly_to(10000.0f);
+    step(1.0);
+    I.tcas_ra_active = 1;
+    fly_to(10800.0f);
+    CHECK(cchords == 0 && cchord_long == 0, "a resolution advisory leaves the altitude");
+    I.tcas_ra_active = 0;
+    fly_to(10000.0f);
+    CHECK(cchord_long == 0, "back to the altitude after it");
+}
+
+/* EXCESS CAB ALT after a departure from a high airport, LOAD ANALYSIS REQUIRED, TRUE NORTH REF */
+static void test_new_inputs(void)
+{
+    printf("[departure elevation, overspeed, true north]\n");
+    cruise();
+    I.cabin_alt_valid = 1;
+    I.cabin_alt_ft = 13500.0f;
+    step(5.0);
+    CHECK(conf(213800001u), "EXCESS CAB ALT without a known departure");
+    I.departure_elev_valid = 1;
+    I.departure_elev_ft = 500.0f;
+    step(5.0);
+    CHECK(conf(213800001u), "EXCESS CAB ALT from a low airport");
+    I.departure_elev_ft = 13325.0f;
+    step(5.0);
+    CHECK(!act(213800001u), "the cabin starts at the airport's elevation");
+    I.cabin_alt_ft = 14400.0f;
+    step(5.0);
+    CHECK(conf(213800001u), "1000 ft above it");
+    /* the overspeed is remembered to the gate and shown in phase 12 only */
+    cruise();
+    CHECK(!act(271800070u) && !act(271800069u), "no overspeed");
+    I.adr_overspeed[0] = 1;
+    step(1.0);
+    I.adr_overspeed[0] = 0;
+    step(60.0);
+    CHECK(act(271800070u), "LOAD ANALYSIS REQUIRED remembered");
+    CHECK((fws_signals_alert_desc(idx(271800070u))->phase_inhib | FWS_PHASE_BIT(12)) == 0x1FFEu, "phase 12 only: %#x",
+          fws_signals_alert_desc(idx(271800070u))->phase_inhib);
+    CHECK(!memo_right_has(340000001u), "magnetic north");
+    I.true_north_ref = 1;
+    step(DT);
+    CHECK(memo_right_has(340000001u), "TRUE NORTH REF");
+}
+
+/* GPWS, FLAP MODE and G/S MODE of the MFD's SURV page: the memos, and the lines of the procedures that ask for them */
+static void test_surv_switches(void)
+{
+    FwsAlertEval e;
+    int k;
+    printf("[SURV switches]\n");
+    reset_sim();
+    I.gpws_off = I.taws_flap_off = I.taws_gs_off = 1;
+    step(1.0);
+    CHECK(phase() == 1 && !memo_right_has(341000001u) && !memo_right_has(341000002u) && !memo_right_has(341000003u), "no memo in phase 1");
+    cruise();
+    CHECK(!memo_right_has(341000001u) && !memo_right_has(341000002u) && !memo_right_has(341000003u), "all switches ON");
+    for (k = 0; k < 3; k++) {
+        I.gpws_off = k == 0; I.taws_flap_off = k == 1; I.taws_gs_off = k == 2;
+        step(DT);
+        CHECK(memo_right_has(341000001u) == (k == 0) && memo_right_has(341000002u) == (k == 1) && memo_right_has(341000003u) == (k == 2), "memo %d", k);
+    }
+    /* F/CTL FLAPS SYS 1+2 FAULT, HYD G+Y SYS PRESS LO, AUTO FLT FMS 1+2 FAULT */
+    I.taws_gs_off = 0;
+    I.flap_sys_fault[0] = I.flap_sys_fault[1] = 1;
+    step(1.0);
+    eval(272800008u, &e);
+    CHECK(act(272800008u) && !e.items_checked[4] && !e.items_checked[5], "flaps: TAWS FLAP MODE and GPWS still to do");
+    eval(290800039u, &e);
+    CHECK(!e.items_checked[1], "hydraulics: TAWS FLAP MODE still to do");
+    eval(221800006u, &e);
+    CHECK(!e.items_checked[4], "FMS: TAWS FLAP MODE still to do");
+    I.taws_flap_off = 1;
+    step(DT);
+    eval(272800008u, &e);
+    CHECK(e.items_checked[4] && !e.items_checked[5], "flaps: TAWS FLAP MODE done");
+    eval(290800039u, &e);
+    CHECK(e.items_checked[1], "hydraulics: TAWS FLAP MODE done");
+    eval(221800006u, &e);
+    CHECK(e.items_checked[4], "FMS: TAWS FLAP MODE done");
+    I.gpws_off = 1;
+    step(DT);
+    eval(272800008u, &e);
+    CHECK(e.items_checked[5], "flaps: GPWS done");
 }
 
 /* Pushback tug and refuelling, from the flyPad (a380x_fws_adapter.inc) */
@@ -1170,6 +1362,9 @@ int main(void)
     test_ir_not_aligned();
     test_cab_press_eng();
     test_memos_misc();
+    test_altitude_alert();
+    test_new_inputs();
+    test_surv_switches();
     test_memos_ground_services();
     printf("%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

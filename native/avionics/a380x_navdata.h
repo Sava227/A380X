@@ -16,7 +16,7 @@
  * Simulator independent C11: no XPLM, no OpenGL, stdio only. Anything the files lack (airport name,
  * airport reference point when earth_aptmeta.dat has none, magnetic variation) comes through the
  * A380XNavdataHost callback table, which the X-Plane adapter implements with XPLMFindNavAid /
- * XPLMGetNavAidInfo / XPLMGetMagneticVariation and tests implement with a fake.
+ * XPLMGetNavAidInfo / a380x_magvar.h and tests implement with a fake.
  *
  * Memory: global files are loaded once (first lookup, or a380x_nav_load_global), ~18 MB heap for a
  * full world database (~26 MB peak RSS while loading); CIFP is cached per airport in an LRU (default 8).

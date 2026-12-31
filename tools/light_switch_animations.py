@@ -18,6 +18,7 @@ MARKER = "# light switch animations: tools/light_switch_animations.py"
 LAND = "sim/cockpit2/switches/landing_lights_on"
 NOSE = "sim/cockpit2/switches/taxi_light_on"
 NOSE_SWITCH = "a380x/xp12/elec/lights/nose_switch"
+CLICK_AREAS = "# A380X LEVER CLICK V1 land"   # tools/sign_switches.py turned them with the levers, the right way round
 
 
 def keys_after(lines: list[str], i: int) -> list[int]:
@@ -32,7 +33,7 @@ def keys_after(lines: list[str], i: int) -> list[int]:
 
 def patch(text: str) -> tuple[str, int]:
     """(new text, switches patched)."""
-    if MARKER in text:
+    if MARKER in text or CLICK_AREAS in text:
         return text, 0
     lines = text.split("\n")
     n = 0

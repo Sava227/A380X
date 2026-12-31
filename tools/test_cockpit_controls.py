@@ -447,6 +447,24 @@ class CockpitControlTests(unittest.TestCase):
             )
             self.assertEqual(report['controls'][0]['manipulator'], 'toggle')
 
+    def test_named_mesh_becomes_a_three_position_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.make_gltf(Path(directory))
+            sign = {'node': 'PUSH_TEST', 'command': None, 'label': 'SEAT BELTS - OFF / AUTO / ON', 'cursor': 'up_down',
+                    'dataref': 'sim/cockpit2/switches/fasten_seat_belts', 'switch_range': [0, 2, 1]}
+            encoded, report = build_obj(source, [Control(**sign)], set(), {sign['dataref']})
+            self.assertIn('ATTR_manip_axis_switch_up_down\tup_down\t0\t2\t1\t0\t'
+                          'sim/cockpit2/switches/fasten_seat_belts\tSEAT BELTS - OFF / AUTO / ON\n', encoded)
+            self.assertEqual(report['controls'][0]['manipulator'], 'axis_switch_up_down')
+            config = Path(directory) / 'controls.json'
+            config.write_text(json.dumps([sign]))
+            self.assertEqual(load_controls(config), [Control(**sign)])
+            for wrong in ({'switch_range': [0, 2]}, {'switch_range': [2, 0, 1]}, {'switch_range': [0, 2, 0]},
+                          {'switch_range': [0, float('nan'), 1]}, {'cursor': 'hand'}, {'toggle_values': [0, 1]}):
+                config.write_text(json.dumps([{**sign, **wrong}]))
+                with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                    load_controls(config)
+
     def test_incomplete_command_knob_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / 'controls.json'
@@ -540,7 +558,7 @@ class CockpitControlTests(unittest.TestCase):
                 'node': 'PUSH_TEST', 'command': None, 'label': 'TEST',
                 'dataref': 'sim/test/value',
             }]))
-            with self.assertRaisesRegex(ValueError, 'exactly one drag axis or toggle pair'):
+            with self.assertRaisesRegex(ValueError, 'exactly one drag axis, toggle pair or switch range'):
                 load_controls(config)
 
     def test_duplicate_configuration_is_rejected(self):
@@ -920,9 +938,16 @@ class CockpitControlTests(unittest.TestCase):
                 f'{control.node} must have one unambiguous visible-state animation mapping',
             )
             expected_prefix = ('a380x/xp12/adirs/' if '_ADIRS_' in control.node else
-                               'a380x/xp12/elec/pb/' if '_OVHD_ELEC_' in control.node else 'sim/')
+                               'a380x/xp12/elec/pb/' if '_OVHD_ELEC_' in control.node else
+                               'a380x/xp12/elec/lights/' if control.node.endswith('_STROBE') else
+                               'a380x/xp12/ovhd/pb/' if control.node.endswith('_PROBESWINDOW') else 'sim/')
             self.assertTrue(matches[0]['dataref'].startswith(expected_prefix))
             self.assertLess(matches[0]['value_min'], matches[0]['value_max'])
+            # a lever with three positions: the click steps through what the drawn lever shows
+            if control.node.endswith(('_STROBE', '_SEATBELT', '_NOSMOKING')):
+                self.assertEqual((matches[0]['value_min'], matches[0]['value_max'], matches[0]['clamp']), (0, 2, True))
+                self.assertEqual(control.cursor, 'up_down')
+                self.assertEqual(control.dataref or matches[0]['dataref'], matches[0]['dataref'])
 
     def test_shipped_efis_and_engine_controls_have_native_animation_feedback(self):
         project = Path(__file__).resolve().parents[1]

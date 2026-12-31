@@ -1,12 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Status bar and Quick Controls: no SimBridge and no link to FlyByWire's troubleshooting of MSFS; "Align ADIRS" is the aircraft's own quick alignment, which says why when it
+ * Status bar and Quick Controls: no SimBridge; "Align ADIRS" is the aircraft's own quick alignment, which says why when it
  * cannot align. The cabin lighting row goes with its setting (patches/settings.mjs). */
 const BAR = 'fbw-common/src/systems/instruments/src/EFB/StatusBar';
 
 export default {
   patches: {
     [`${BAR}/StatusBar.tsx`]: [
-      ['  const hasTroubleshootingIssue = fileHashMismatches.length > 0 || troubleshootingLog.length > 0;\n', '  const hasTroubleshootingIssue = false;\n'],
       ['  const [simBridgeConnected, setSimBridgeConnected] = useState(false);\n\n  useInterval(() => {\n'
         + '    setSimBridgeConnected(ClientState.getInstance().isConnected());\n  }, 1_000);\n\n', ''],
       ['    setSimBridgeConnected(ClientState.getInstance().isConnected());\n\n    const interval', '    const interval'],

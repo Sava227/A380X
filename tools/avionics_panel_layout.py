@@ -41,6 +41,14 @@ CLOCK_SCREEN_SURFACES = (
 # One shared flyPad render target is mapped onto both authored tablet faces.
 EFB_PANEL_RECT = (152, 516, 872, 1016)
 
+# X-Plane's camera instrument for the taxi camera (tools/etacs_camera.py, docs/TAXI_CAMERA.md), a square in the band that no
+# cockpit surface shows; the retired flyPad target above is drawn only without the tablets' own devices, over the finished
+# picture. The avionics plugin copies the picture from here: the same numbers as in native/avionics/a380x_etacs.h.
+ETACS_CAMERA_RECT = (192, 552, 832, 1192)
+# What the aircraft file calls POS: the middle of the picture, as in the aircraft that ship such a camera. Should the
+# simulator show the picture 320 pixels too far up and right, POS is the lower left corner: ETACS_CAMERA_RECT[:2].
+ETACS_CAMERA_POS = (512, 872)
+
 # The source SCREEN_AUTOPILOT quad sits behind the FCU face. Its bounding box
 # includes the opaque EFIS divider bars, so copying that full face would paint
 # across the bezels. These inner opening bounds come from Plane.049 in the

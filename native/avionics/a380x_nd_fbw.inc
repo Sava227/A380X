@@ -151,6 +151,10 @@ static void ndf_compass_ring(float cx, float cy, float radius, float major_r, fl
 {
     int h;
     float a;
+    if (pfd_guidance.true_heading) {        /* on the FCU: the ring has true numbers, the marks on it keep their angle to the nose */
+        heading_mag += (float)pfd_guidance.heading_reference_offset_deg;
+        ndf_text(388.0f, 36.0f, "TRUE", ND_FONT_SMALLEST, CYAN, 1);
+    }
     ndf_line_width(width);
     set_color(WHITE);
     glBegin(GL_LINE_STRIP);
@@ -195,16 +199,16 @@ static void ndf_aircraft_and_bugs(const Side *side, float heading_mag)
     /* Lubber line (pages/arc/LubberLine.tsx). */
     ndf_line(384.0f, 108.0f, 384.0f, 148.0f, 5.0f, YELLOW);
     if (!side->heading_valid) return;
-    /* Track diamond (shared/TrackBug.tsx), green, from the ground track converted to magnetic. */
+    /* Track diamond (shared/TrackBug.tsx), green; the ground track is magnetic, as the rose. */
     {   /* FBW IR track: the heading below 50 kt ground speed (adirs.rs), so the diamond sits at the lubber line. */
         static const float diamond[] = {384, 128, 378, 138, 384, 148, 390, 138};
         float rel = 0.0f;
-        if (ground_speed_knots >= 50.0f && isfinite(ground_track_degrees) && isfinite(nd_data.true_heading))
-            rel = ndf_wrap180(ground_track_degrees - (nd_data.true_heading - heading_mag) - heading_mag);
+        if (ground_speed_knots >= 50.0f && isfinite(ground_track_degrees))
+            rel = ndf_wrap180(ground_track_degrees - heading_mag);
         if (fabsf(rel) <= 50.0f) ndf_rotated_polyline(ND_FBW_CX, ND_FBW_CY, diamond, 4, 1, rel, 3.0f, GREEN);
     }
-    /* Selected heading bug (pages/arc/SelectedHeadingBug.tsx), cyan, while HDG is selected. */
-    if (!pfd_guidance.heading_managed && isfinite(pfd_guidance.selected_heading_deg)) {
+    /* Selected heading bug (pages/arc/SelectedHeadingBug.tsx), cyan, while the FCU window shows a number. */
+    if (isfinite(pfd_guidance.selected_heading_deg)) {
         static const float bug[] = {382, 126, 370, 99, 398, 99, 386, 126};
         float rel = ndf_wrap180((float)pfd_guidance.selected_heading_deg - heading_mag);
         if (fabsf(rel) <= 50.0f) ndf_rotated_polyline(ND_FBW_CX, ND_FBW_CY, bug, 4, 0, rel, 3.0f, CYAN);
@@ -224,10 +228,9 @@ static void ndf_header_left(const Side *side)
     if (air_valid) snprintf(value, sizeof(value), "%.0f", nd_data.tas_knots);
     else snprintf(value, sizeof(value), "---");
     ndf_text(203.0f, 25.0f, value, ND_FONT_INTERMEDIATE, GREEN, 2);
-    /* Wind: magnetic "from" direction / speed; dashes below 100 kt TAS as on FBW. */
+    /* Wind: true "from" direction / speed, as on FBW; dashes below 100 kt TAS. */
     if (air_valid && nd_data.tas_knots >= 100.0f && isfinite(nd_data.wind_dir_true) && isfinite(nd_data.wind_speed_kt)) {
-        float dir = fmodf(nd_data.wind_dir_true - (isfinite(nd_data.magnetic_variation) ? nd_data.magnetic_variation : 0.0f) + 360.0f, 360.0f);
-        snprintf(value, sizeof(value), "%03.0f", dir);
+        snprintf(value, sizeof(value), "%03.0f", fmodf(nd_data.wind_dir_true + 360.0f, 360.0f));
         ndf_text(48.0f, 58.0f, value, ND_FONT_SMALL, GREEN, 2);
         snprintf(value, sizeof(value), "%.0f", nd_data.wind_speed_kt);
         ndf_text(73.0f, 58.0f, value, ND_FONT_SMALL, GREEN, 0);
@@ -238,7 +241,7 @@ static void ndf_header_left(const Side *side)
     ndf_text(54.0f, 57.0f, "/", ND_FONT_SMALLEST, WHITE, 0);
 }
 
-/* ND.tsx ToWaypointIndicator (Layer 690,25): TO waypoint ident, magnetic bearing, distance, ETA. */
+/* ND.tsx ToWaypointIndicator (Layer 690,25): TO waypoint ident, bearing (magnetic; true with TRUE on the FCU), distance, ETA. */
 static void ndf_header_to_waypoint(const Side *side)
 {
     const A380XFplnPlan *p;
@@ -253,7 +256,7 @@ static void ndf_header_to_waypoint(const Side *side)
     if (!efis_nd_project(nd_data.lat, nd_data.lon, to->term_lat, to->term_lon, 0.0f, &east, &north)) return;
     dist = hypotf(east, north);
     bearing_true = atan2f(east, north) * 180.0f / (float)M_PI;
-    mag_offset = side->heading_valid && isfinite(nd_data.true_heading) ? nd_data.true_heading - side->heading_value : 0.0f;
+    mag_offset = side->heading_valid && isfinite(nd_data.true_heading) && !pfd_guidance.true_heading ? nd_data.true_heading - side->heading_value : 0.0f;
     bearing_mag = fmodf(bearing_true - mag_offset + 720.0f, 360.0f);
     ndf_text(677.0f, 25.0f, to->ident[0] ? to->ident : "PPOS", ND_FONT_INTERMEDIATE, WHITE, 2);
     snprintf(value, sizeof(value), "%03.0f", bearing_mag);
@@ -482,11 +485,11 @@ static void ndf_rose_underlay(const Side *side, float heading_mag, float range_n
     if (!side->heading_valid) return;
     {   /* FBW IR track: the heading below 50 kt ground speed (adirs.rs). */
         float rel = 0.0f;
-        if (ground_speed_knots >= 50.0f && isfinite(ground_track_degrees) && isfinite(nd_data.true_heading))
-            rel = ndf_wrap180(ground_track_degrees - (nd_data.true_heading - heading_mag) - heading_mag);
+        if (ground_speed_knots >= 50.0f && isfinite(ground_track_degrees))
+            rel = ndf_wrap180(ground_track_degrees - heading_mag);
         ndf_rotated_polyline(ND_FBW_CX, ND_FBW_ROSE_CY, diamond, 4, 1, rel, 3.0f, GREEN);
     }
-    if (!pfd_guidance.heading_managed && isfinite(pfd_guidance.selected_heading_deg))
+    if (isfinite(pfd_guidance.selected_heading_deg))
         ndf_rotated_polyline(ND_FBW_CX, ND_FBW_ROSE_CY, bug, 4, 0,
                              ndf_wrap180((float)pfd_guidance.selected_heading_deg - heading_mag), 3.0f, CYAN);
 }

@@ -12,7 +12,8 @@
  * Engines. The FBW FADEC N1 command of each lever (rating, FLEX, low-speed rules) is applied to
  * X-Plane through sim/operation/override/override_throttles + ENGN_thro_use while A/THR is not
  * driving the engines; the FCU adapter (fcu_thrust_link) treats this lease as its own, takes over
- * when A/THR becomes active, and uses the same FADEC schedule as the A/THR thrust ceiling.
+ * when A/THR becomes active, and uses the same FADEC schedule as the A/THR thrust ceiling. What the
+ * engines get follows the command at the pace of a real engine (../afs/a380x_spool.h).
  *
  * Instinctive disconnect. The two red buttons (athr_disconnect_left/right) animate and hold
  * a380x/xp12/fcu/athr_disconnect (FCU disconnect, FWS A/THR OFF); that command is tapped for the
@@ -23,11 +24,13 @@
 #include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
 #include "a380x_afs_stub.h"    /* A380XAFS link: no-ops when built without the plugin (adapter tests) */
 #include "a380x_thrust.h"
+#include "../afs/a380x_spool.h"    /* the fuel metering of a FADEC, shared with A380XAFS */
 #ifndef A380X_HAVE_XPAP   /* built without the FCU adapter (unit tests): no X-Plane AP bridge */
 __attribute__((unused)) static int xpap_athr_driving(void) { return 0; }
 #endif
 #include "a380x_ewd_fadec.h"
 #include "a380x_cockpit_lever.inc"
+#include "a380x_throttle_cal.inc"   /* the pilot's own calibration of the hardware levers, set on the flyPad */
 
 #define THR_NAME(suffix) "a380x/xp12/thrust/" suffix
 
@@ -78,6 +81,21 @@ static const char *const thr_key_names[THR_KEY_COUNT] = {
     "sim/engines/throttle_down_4",
 };
 
+/* Idle and full thrust in one step (TOGA_power: the button on a Boeing quadrant). X-Plane's handle jumps then, as it does
+ * when X-Plane's own axis writes it: with a calibration, where such a jump does not count, the levers are moved here. */
+#define THR_END_COUNT 3
+static const char *const thr_end_names[THR_END_COUNT] = {"sim/engines/throttle_idle", "sim/engines/throttle_full", "sim/engines/TOGA_power"};
+
+/* X-Plane's reverse buttons, handled here for the inner engines: X-Plane's own set the reverse of engines 1 and 4 too.
+ * 0..4 toggle (both, of number 1..4), 5..9 hold; which engine a number is: tcal_button_engine */
+#define THR_REV_COUNT 10
+static const char *const thr_rev_names[THR_REV_COUNT] = {
+    "sim/engines/thrust_reverse_toggle", "sim/engines/thrust_reverse_toggle_1", "sim/engines/thrust_reverse_toggle_2",
+    "sim/engines/thrust_reverse_toggle_3", "sim/engines/thrust_reverse_toggle_4",
+    "sim/engines/thrust_reverse_hold", "sim/engines/thrust_reverse_hold_1", "sim/engines/thrust_reverse_hold_2",
+    "sim/engines/thrust_reverse_hold_3", "sim/engines/thrust_reverse_hold_4",
+};
+
 /* Manipulator inputs (writable, CockpitLeverInput) first, then fadec_mode (writable int), the
  * integer state, then the real-valued outputs. Order = tools/avionics_provider.py THRUST_DATAREFS. */
 enum { THR_IN_LEVER_1, THR_IN_LEVER_2, THR_IN_LEVER_3, THR_IN_LEVER_4, THR_IN_REVERSE_2, THR_IN_REVERSE_3,
@@ -122,6 +140,8 @@ static struct {
     A380XThrustInputs in;
     CockpitLeverInput input[THR_IN_COUNT];
     XPLMDataRef raw[THR_RAW_COUNT];
+    XPLMDataRef nz;                          /* optional: the engines tremble a little more in rough air */
+    A380XSpool spool;
     XPLMDataRef fms[4];
     XPLMDataRef ref[THR_R_COUNT];
     XPLMCommandRef command[THR_C_COUNT];
@@ -130,7 +150,7 @@ static struct {
     double engine_command[A380X_THRUST_ENGINES];
     int lease, ready, replay;
     XPLMCommandRef key[THR_KEY_COUNT];
-    XPLMCommandRef rev_toggle;          /* sim/engines/thrust_reverse_toggle, handled here */
+    XPLMCommandRef rev[THR_REV_COUNT], end[THR_END_COUNT];
     int key_held, key_grace;
     double key_hold[A380X_THRUST_ENGINES];   /* detent ratio a held key command stopped at, < 0 none */
     float bind_timer;
@@ -346,6 +366,9 @@ static void thrust_levers_update(float wall_dt)
         thr.core.cal = c;
     } else thr.core.cal = a380x_thrust_default_calibration();
     a380x_thrust_tick(&thr.core, wall_dt);
+    tcal.engines = thr.in.engine_running[0] || thr.in.engine_running[1] || thr.in.engine_running[2] || thr.in.engine_running[3];
+    tcal_update(wall_dt);
+    if (thr.replay) memset(tcal.hands.seen, 0, sizeof(tcal.hands.seen));   /* after a replay the pilot's levers lead at once */
     if (!thr.replay && thr.raw[THR_RAW_RATIO] && thr.raw[THR_RAW_PROP_MODE]
         && XPLMGetDatavf(thr.raw[THR_RAW_RATIO], ratio, 0, 4) == 4
         && XPLMGetDatavi(thr.raw[THR_RAW_PROP_MODE], mode, 0, 4) == 4) {
@@ -360,7 +383,7 @@ static void thrust_levers_update(float wall_dt)
                 if (fabs(adopted - read[i].ratio) > 1e-5) { read[i].ratio = adopted; snapped[i] = 1; }
             }
         }
-        a380x_thrust_sync_external(&thr.core, read);
+        tcal_frame(&tcal.used, &tcal.hands, &thr.core, tcal.lever, read, keys);
         for (i = 0; i < A380X_THRUST_ENGINES; ++i) if (snapped[i]) thr.core.dirty[i] = 1;  /* X-Plane back to the detent */
     }
     thr_read_inputs();
@@ -386,13 +409,13 @@ static void thr_release_lease(void)
     fcu_thrust_link.lease = 0;
 }
 
-/* After the FCU / guidance: the FADEC N1 command to X-Plane's engines while A/THR is not active. */
-static void thrust_engines_update(float wall_dt)
+/* The FADEC N1 command to X-Plane's engines. 0: somebody else has them. */
+static int thr_engines_write(float wall_dt)
 {
-    float use[A380X_THRUST_ENGINES];
-    double speed = 1.0, sim_dt = 0.0;
+    float use[A380X_THRUST_ENGINES] = {0};
+    double speed = 1.0, sim_dt = 0.0, nz, given[A380X_THRUST_ENGINES];
     int i;
-    if (!thr.ready || !plugin_enabled) return;
+    if (!thr.ready || !plugin_enabled) return 0;
     if (afsl_athr_driving()) {
         /* A380XAFS's A/THR writes the engine throttles (its own override_throttles lease, which keeps this plugin's
          * lease value and restores it): nothing written here, the lease is kept for the hand-back. engine_command_N
@@ -400,29 +423,28 @@ static void thrust_engines_update(float wall_dt)
         for (i = 0; i < A380X_THRUST_ENGINES; ++i)
             thr.engine_command[i] = (thr.in.limits.valid && thr.in.engine_running[i])
                 ? a380x_thrust_athr_ceiling(&thr.core, i, &thr.in.limits) : a380x_thrust_xp_lever(&thr.core, i).ratio;
-        (void)wall_dt;
-        return;
+        return 0;
     }
     if (wasm_owned(A380X_WASM_OWNS_ENGINES)) {
         /* FlyByWire's FADEC and A/THR command the engines (A380XWasm writes ENGN_thro_use): hand them over. */
         thr_release_lease();
         for (i = 0; i < A380X_THRUST_ENGINES; ++i) thr.engine_command[i] = a380x_thrust_xp_lever(&thr.core, i).ratio;
-        return;
+        return 0;
     }
-    if (fcu.own_throttle) { thr.lease = 0; fcu_thrust_link.lease = 0; return; }   /* A/THR drives */
+    if (fcu.own_throttle) { thr.lease = 0; fcu_thrust_link.lease = 0; return 0; }   /* A/THR drives */
     if (xpap_athr_driving()) {   /* X-Plane's A/THR drives the engines (A330 style): hand them back */
         thr_release_lease();
         for (i = 0; i < A380X_THRUST_ENGINES; ++i) thr.engine_command[i] = a380x_thrust_xp_lever(&thr.core, i).ratio;
-        return;
+        return 0;
     }
     if (thr.replay || thr.core.fadec_mode == A380X_FADEC_RAW || !thr.in.limits.valid || !thr.raw[THR_RAW_OVERRIDE]
         || !thr.raw[THR_RAW_THRO_USE]) {
         thr_release_lease();
         for (i = 0; i < A380X_THRUST_ENGINES; ++i) thr.engine_command[i] = a380x_thrust_xp_lever(&thr.core, i).ratio;
-        return;
+        return 0;
     }
     if (!thr.lease) {
-        if (XPLMGetDatai(thr.raw[THR_RAW_OVERRIDE])) return;   /* another controller owns the throttles */
+        if (XPLMGetDatai(thr.raw[THR_RAW_OVERRIDE])) return 0;   /* another controller owns the throttles */
         XPLMSetDatai(thr.raw[THR_RAW_OVERRIDE], 1);
         thr.lease = 1;
     } else if (!XPLMGetDatai(thr.raw[THR_RAW_OVERRIDE])) {
@@ -431,16 +453,26 @@ static void thrust_engines_update(float wall_dt)
     fcu_thrust_link.lease = 1;
     if (!isfinite(wall_dt) || wall_dt < 0.0f || wall_dt > 5.0f) wall_dt = 0.0f;
     if (!thr_raw_float(THR_RAW_SPEED, 0.0, 100.0, &speed)) speed = 1.0;
-    if (thr_raw_int(THR_RAW_PAUSED)) return;
+    if (thr_raw_int(THR_RAW_PAUSED)) return 1;
     sim_dt = (double)wall_dt * speed;
-    for (i = 0; i < A380X_THRUST_ENGINES; ++i) {
+    XPLMGetDatavf(thr.raw[THR_RAW_THRO_USE], use, 0, A380X_THRUST_ENGINES);
+    for (i = 0; i < A380X_THRUST_ENGINES; ++i)
         /* A stopped engine sees the raw handle, so X-Plane's start and shutdown are unchanged. */
         thr.engine_command[i] = thr.in.engine_running[i]
             ? a380x_thrust_engine_command(&thr.core, i, &thr.in, sim_dt)
             : a380x_thrust_xp_lever(&thr.core, i).ratio;
-        use[i] = (float)thr.engine_command[i];
-    }
+    nz = thr.nz ? XPLMGetDataf(thr.nz) : 1.0;
+    a380x_spool_step(&thr.spool, thr.engine_command, use, thr.in.n1, thr.in.engine_running, nz, sim_dt, given);
+    for (i = 0; i < A380X_THRUST_ENGINES; ++i) use[i] = (float)given[i];
     XPLMSetDatavf(thr.raw[THR_RAW_THRO_USE], use, 0, A380X_THRUST_ENGINES);
+    return 1;
+}
+
+/* After the FCU / guidance, while A/THR is not active. The next step after somebody else had the engines starts from what
+ * they get then. */
+static void thrust_engines_update(float wall_dt)
+{
+    if (!thr_engines_write(wall_dt)) a380x_spool_release(&thr.spool, thr_raw_int(THR_RAW_PAUSED) ? 0.0 : wall_dt);
 }
 
 /* Engines at take-off power for the legacy flight phase: FLX/MCT detent or beyond (FBW
@@ -536,11 +568,20 @@ static void thrust_release_controls(void)
 {
     int k;
     if (!thr.ready) return;
+    thr.key_held = thr.key_grace = 0;                      /* a disabled plugin does not hear the release of a key */
+    memset(tcal.hands.down, 0, sizeof(tcal.hands.down));   /* ... or of a reverse button: stowed now */
+    for (k = 1; k <= 2; ++k) if (tcal.hands.full[k] && !thr.replay) {
+        tcal.hands.full[k] = 0;
+        a380x_thrust_axis(&thr.core, k, 0.0);
+        thr.core.dirty[k] = 1;
+        thr_write_levers();
+    }
     for (k = 0; k < 2; ++k) {
         thr.core.disc_pressed[k] = 0;
         if (thr.disc_forwarded[k]) { thr.disc_forwarded[k] = 0; XPLMCommandEnd(thr.fcu_disconnect); }
     }
     thr_release_lease();
+    a380x_spool_release(&thr.spool, 0.0);                  /* nothing old comes out when the plugin is back */
 }
 
 /* XPLM_MSG_PLANE_LOADED: levers re-read from X-Plane next frame, FADEC and A/THR disable reset
@@ -554,24 +595,52 @@ static void thrust_plane_loaded(void)
     a380x_thrust_init(&thr.core, &thr.core.cal);
     thr.core.fadec_mode = mode;
     thr.disc_held = 0;
+    tcal_plane_loaded();
     memset(thr.engine_command, 0, sizeof(thr.engine_command));
+    a380x_spool_new_flight(&thr.spool);
     thr_publish_link();
 }
 
-/* sim/engines/thrust_reverse_toggle: one press deploys the inner reversers at IDLE REV, the next stows
- * them (X-Plane's own toggle flips per engine and cannot know that engines 1 and 4 have no reverser). */
-static int thr_reverse_toggle(XPLMCommandRef c, XPLMCommandPhase phase, void *refcon)
+/* The reverse buttons: toggle deploys at IDLE REV and stows with the next press; hold is MAX REV as long as it is pressed. */
+static int thr_reverse_button(XPLMCommandRef c, XPLMCommandPhase phase, void *refcon)
 {
-    (void)c; (void)refcon;
+    const int k = (int)(intptr_t)refcon;
+    (void)c;
     if (!thr.ready || !plugin_enabled) return 1;
-    if (phase == xplm_CommandBegin) a380x_thrust_toggle_reverse(&thr.core);
+    if (k >= 5 && phase != xplm_CommandContinue) tcal_press_hold(&tcal.hands, k - 5, phase == xplm_CommandBegin);
+    if (k < 5 && phase == xplm_CommandBegin && !thr.replay) tcal_press_toggle(&tcal.used, &tcal.hands, &thr.core, k);
+    return 0;
+}
+
+/* A new flight with the same aircraft: the engines have their thrust at once. X-Plane stows its reversers, so what the
+ * toggle put out goes in as well. Else a calibrated lever would go on with it, and the next take-off would be full reverse. */
+static void thrust_new_flight(void)
+{
+    int i;
+    a380x_spool_new_flight(&thr.spool);
+    if (!thr.ready || !tcal.used.on) return;
+    for (i = 1; i <= 2; ++i) if (tcal.hands.out[i]) { a380x_thrust_axis(&thr.core, i, 0.0); thr.core.dirty[i] = 1; }
+}
+
+static int thr_end_command(XPLMCommandRef c, XPLMCommandPhase phase, void *refcon)
+{
+    (void)c;
+    if (!thr.ready || !plugin_enabled || !tcal.used.on) return 1;   /* X-Plane's own */
+    if (phase == xplm_CommandBegin && !thr.replay) thr_levers_to_detent(refcon ? THR_C_LEVERS_TOGA : THR_C_LEVERS_IDLE);
     return 0;
 }
 
 static void thrust_shutdown(void)
 {
     int i;
-    if (thr.rev_toggle) { XPLMUnregisterCommandHandler(thr.rev_toggle, thr_reverse_toggle, 1, NULL); thr.rev_toggle = NULL; }
+    for (i = 0; i < THR_END_COUNT; ++i) if (thr.end[i]) {
+        XPLMUnregisterCommandHandler(thr.end[i], thr_end_command, 1, (void *)(intptr_t)i);
+        thr.end[i] = NULL;
+    }
+    for (i = 0; i < THR_REV_COUNT; ++i) if (thr.rev[i]) {
+        XPLMUnregisterCommandHandler(thr.rev[i], thr_reverse_button, 1, (void *)(intptr_t)i);
+        thr.rev[i] = NULL;
+    }
     thrust_release_controls();
     thr.ready = 0;
     if (thr.disc_tapped && thr.fcu_disconnect) XPLMUnregisterCommandHandler(thr.fcu_disconnect, thr_disconnect_tap, 1, NULL);
@@ -600,6 +669,7 @@ static int thrust_init(void)
     a380x_thrust_init(&thr.core, NULL);
     for (i = 0; i < THR_RAW_COUNT; ++i)
         if (!(thr.raw[i] = XPLMFindDataRef(thr_raw_names[i]))) return 0;
+    thr.nz = XPLMFindDataRef("sim/flightmodel/forces/g_nrml");
     for (i = 0; i < THR_IN_COUNT; ++i) if (XPLMFindDataRef(thr_input_names[i])) return 0;
     for (i = 0; i < THR_R_COUNT; ++i) if (XPLMFindDataRef(thr_ref_names[i])) return 0;
     for (i = 0; i < THR_IN_COUNT; ++i) {
@@ -631,8 +701,12 @@ static int thrust_init(void)
     for (i = 0; i < A380X_THRUST_ENGINES; ++i) thr.key_hold[i] = -1.0;
     for (i = 0; i < THR_KEY_COUNT; ++i)
         if ((thr.key[i] = XPLMFindCommand(thr_key_names[i]))) XPLMRegisterCommandHandler(thr.key[i], thr_key_tap, 1, NULL);
-    if ((thr.rev_toggle = XPLMFindCommand("sim/engines/thrust_reverse_toggle")))
-        XPLMRegisterCommandHandler(thr.rev_toggle, thr_reverse_toggle, 1, NULL);
+    for (i = 0; i < THR_REV_COUNT; ++i)
+        if ((thr.rev[i] = XPLMFindCommand(thr_rev_names[i])))
+            XPLMRegisterCommandHandler(thr.rev[i], thr_reverse_button, 1, (void *)(intptr_t)i);
+    for (i = 0; i < THR_END_COUNT; ++i)
+        if ((thr.end[i] = XPLMFindCommand(thr_end_names[i]))) XPLMRegisterCommandHandler(thr.end[i], thr_end_command, 1, (void *)(intptr_t)i);
+    tcal_init();
     thr.fcu_disconnect = XPLMFindCommand(THR_FCU_DISCONNECT);
     if (thr.fcu_disconnect) {
         XPLMRegisterCommandHandler(thr.fcu_disconnect, thr_disconnect_tap, 1, NULL);

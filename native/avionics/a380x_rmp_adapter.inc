@@ -11,8 +11,8 @@
  *
  * Radios: VHF 1 / VHF 2 are X-Plane COM 1 / COM 2 (active and standby, 8.33 kHz datarefs, kHz), followed both
  * ways so ATC tuning or another tool is shown. VHF 3 has no X-Plane radio (DATA by default). The transponder
- * code is X-Plane's; IDENT runs sim/transponder/transponder_ident. RMP 1 (captain) also drives X-Plane's
- * transmit selector (COM 1 / COM 2) and COM 1 / COM 2 reception and volume.
+ * code is X-Plane's; IDENT runs sim/transponder/transponder_ident. RMP 1 (captain) and X-Plane's transmit
+ * selector (COM 1 / COM 2), COM 1 / COM 2 reception and volume also follow each other.
  * Power: RMP 1 / 2 on DC ESS, RMP 3 on DC 1 (FBW RmpStateController).
  * Unity-build include of a380x_avionics.c after the MFD adapter (renderer, device API).
  */
@@ -61,10 +61,16 @@ static struct {
     int rx[A380X_RMP_COUNT][RMP_KNOB_COUNT];
     XPLMAvionicsID device[A380X_RMP_COUNT];
     int bound[A380X_RMP_COUNT];
+    uint64_t shown[A380X_RMP_COUNT];      /* hash of the picture asked for last */
+    float shown_at[A380X_RMP_COUNT];
     XPLMDataRef xp[RX_COUNT];
     XPLMCommandRef ident;
-    int last_khz[4], last_xpdr, last_tx, last_rx[2];
-    float last_vol[2];
+    int last_khz[4], last_xpdr;
+    /* transmitter, reception 1 / 2, volume 1 / 2: ours and X-Plane's when they last agreed, X-Plane's now and since when, and the
+     * updates in which a volume is only the answer to what we wrote (it may be stored rounded) */
+    struct { int known, answer; double ours, theirs, now; float since; } shared[5];
+    int lit;            /* RMP 1 has power; since when that is so: */
+    float lit_since;
     RmpRef refs[A380X_RMP_COUNT * (3 * RMP_KNOB_COUNT + 6 + 3)];
     int ref_count;
     RmpCommand commands[A380X_RMP_COUNT * (RMP_KEY_COUNT + 3 * RMP_KNOB_COUNT + 2)];
@@ -77,6 +83,64 @@ static MfdDrawList rmpa_list;
 
 static int rmpa_geti(int i, int fallback) { return rmpa.xp[i] ? XPLMGetDatai(rmpa.xp[i]) : fallback; }
 static void rmpa_seti(int i, int v) { if (rmpa.xp[i]) XPLMSetDatai(rmpa.xp[i], v); }
+
+/* One value of the captain's audio panel and X-Plane's: 1 = theirs is news and taken over, -1 = ours goes out, 0 nothing.
+ * "Off" counts when it lasts: the power may be going, and our panel learns that a moment later. */
+static int rmpa_share(int k, double ours, double theirs, int listen, int drive)
+{
+#define SH rmpa.shared[k]
+    int news;
+    if (!SH.known) { SH.known = 1; SH.ours = SH.theirs = theirs; }
+    if (fabs(theirs - SH.now) > 0.004) { SH.now = theirs; SH.since = rmpa.now; }
+    news = fabs(theirs - SH.theirs) > 0.004;
+    if (SH.answer) { --SH.answer; if (news && listen) { SH.theirs = theirs; news = 0; } }
+    if (news && listen && theirs <= 0.0 && rmpa.now - SH.since < 0.3f) return 0;
+    if (news) SH.ours = SH.theirs = theirs;
+    if (news && listen) return 1;
+    if (!drive || fabs(ours - SH.ours) <= 0.004) return 0;
+    SH.ours = SH.theirs = ours; SH.answer = k > 2 ? 2 : 0;
+    return -1;
+#undef SH
+}
+
+#define RMPA_POWER_S 1.0f        /* from the power coming or going, */
+#define RMPA_NEW_FLIGHT_S 2.0f   /* and from the start of a flight that much longer, X-Plane's switches are nobody's wish */
+static void rmpa_new_flight(void) { rmpa.lit_since = XPLMGetElapsedTime() + RMPA_NEW_FLIGHT_S; }
+
+/* Captain's RMP <-> X-Plane's audio panel. What a pilot client or a hardware panel sets there is the pilot's wish and shown on
+ * the RMP; what X-Plane may do itself when the power comes or goes, or a flight starts, is not. A dark panel sends nothing. */
+static void rmpa_sync_audio(void)
+{
+    static const int refs[5] = {RX_AUDIO_SEL, RX_RX1, RX_RX2, RX_VOL1, RX_VOL2};
+    A380XRmp *u = &rmpa.unit[0];
+    int on = u->state == A380X_RMP_ON, k;
+    if (on != rmpa.lit) { rmpa.lit = on; rmpa.lit_since = fmaxf(rmpa.lit_since, rmpa.now); }
+    for (k = 0; k < 5; ++k) {
+        int v = (k - 1) % 2, settled = rmpa.now - rmpa.lit_since >= RMPA_POWER_S, act;
+        double ours, theirs;
+        if (!rmpa.xp[refs[k]]) continue;
+        theirs = k > 2 ? (double)XPLMGetDataf(rmpa.xp[refs[k]]) : (double)XPLMGetDatai(rmpa.xp[refs[k]]);
+        if (!isfinite(theirs)) continue;
+        if (k > 2) {
+            theirs = fmin(1.0, fmax(0.0, theirs));
+            if (!rmpa.shared[k].known && theirs > 0.0) rmpa.volume[0][v] = (float)theirs;   /* a new aircraft keeps the pilot's volumes */
+            ours = rmpa.volume[0][v];
+        } else if (k) {
+            theirs = theirs != 0.0;
+            if (k == 2 && !rmpa.shared[k].known) rmpa.rx[0][v] = u->rx[v] = theirs > 0.5;   /* and whether he listens to COM 2 */
+            ours = rmpa.rx[0][v];
+        } else ours = u->tx == 1 ? 6.0 : u->tx == 2 ? 7.0 : theirs;   /* VHF 3 and none: X-Plane has no such transmitter */
+        act = rmpa_share(k, ours, theirs, settled && (k || on), on);
+        if (act < 0) {
+            if (k > 2) XPLMSetDataf(rmpa.xp[refs[k]], (float)ours); else XPLMSetDatai(rmpa.xp[refs[k]], (int)ours);
+        } else if (act > 0 && k > 2) rmpa.volume[0][v] = (float)theirs;
+        else if (act > 0 && k) rmpa.rx[0][v] = u->rx[v] = theirs > 0.5;
+        else if (act > 0 && (theirs == 6.0 || theirs == 7.0)) {
+            u->tx = (int)theirs - 5;
+            if (efis_flypad.sync) a380x_rmp_sync_tx(rmpa.unit, A380X_RMP_COUNT, u->tx);
+        } else if (act > 0) rmpa.shared[k].ours = ours;                /* a radio we do not have: left alone */
+    }
+}
 
 /* VHF 1 / 2 <-> COM 1 / 2 (active, standby): an outside change is adopted, an RMP change is written. */
 static void rmpa_sync_radios(void)
@@ -98,20 +162,7 @@ static void rmpa_sync_radios(void)
         if (r->xpdr_code != xp) { rmpa_seti(RX_XPDR, r->xpdr_code); rmpa.last_xpdr = r->xpdr_code; }
     }
     r->xpdr_auto = rmpa.xp[RX_SURV_AUTO] ? XPLMGetDatai(rmpa.xp[RX_SURV_AUTO]) != 0 : rmpa_geti(RX_XPDR_MODE, 2) >= 2;
-    /* captain RMP: X-Plane's transmit selector and COM 1 / 2 reception */
-    {
-        A380XRmp *u = &rmpa.unit[0];
-        if (u->tx != rmpa.last_tx && (u->tx == 1 || u->tx == 2)) rmpa_seti(RX_AUDIO_SEL, u->tx == 1 ? 6 : 7);
-        rmpa.last_tx = u->tx;
-        for (int v = 0; v < 2; ++v) {
-            int rx = rmpa.rx[0][v];
-            float vol = rmpa.volume[0][v];
-            if (rx != rmpa.last_rx[v]) { rmpa_seti(v ? RX_RX2 : RX_RX1, rx); rmpa.last_rx[v] = rx; }
-            if (vol != rmpa.last_vol[v] && rmpa.xp[v ? RX_VOL2 : RX_VOL1]) {
-                XPLMSetDataf(rmpa.xp[v ? RX_VOL2 : RX_VOL1], vol); rmpa.last_vol[v] = vol;
-            }
-        }
-    }
+    rmpa_sync_audio();
 }
 
 /* ---------------------------------------------------------------- screen */
@@ -178,28 +229,35 @@ static void rmpa_draw_sqwk(const A380XRmp *u, const A380XRmpRadios *r)
     rmpa_text(MFD_COL_CYAN, MFD_ANCHOR_LEFT, 34, 62, 370, r->ident_left > 0 ? " IDENT" : "*IDENT");
 }
 
+/* The picture of one panel into rmpa_list; 0: the screen is dark. */
+static int rmpa_build(int n)
+{
+    const A380XRmp *u = &rmpa.unit[n];
+    char line[64];
+    mfd_draw_reset(&rmpa_list);
+    if (!plugin_enabled || !rmpa.initialized || u->state != A380X_RMP_ON) return 0;
+    if (u->page == A380X_RMP_PAGE_SQWK) rmpa_draw_sqwk(u, &rmpa.radios);
+    else rmpa_draw_vhf(u, &rmpa.radios);
+    mfd_draw_line(&rmpa_list, 12, 410, RMP_W - 12, 410, 3, MFD_COL_WHITE);
+    if (u->message[0]) rmpa_text(MFD_COL_WHITE, MFD_ANCHOR_LEFT, 32, 20, 452, u->message);
+    else if (u->page == A380X_RMP_PAGE_VHF) {
+        snprintf(line, sizeof(line), "SQUAWK: %04d", rmpa.radios.xpdr_code);
+        rmpa_text(MFD_COL_WHITE, MFD_ANCHOR_LEFT, 32, 20, 452, line);
+    }
+    return 1;
+}
+
 static void rmpa_draw(void *refcon)
 {
     int n = (int)(intptr_t)refcon;
-    const A380XRmp *u = &rmpa.unit[n];
     GLboolean cull = glIsEnabled(GL_CULL_FACE);
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
     glDisable(GL_CULL_FACE);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (plugin_enabled && rmpa.initialized && u->state == A380X_RMP_ON) {
-        char line[64];
+    if (rmpa_build(n)) {
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        mfd_draw_reset(&rmpa_list);
-        if (u->page == A380X_RMP_PAGE_SQWK) rmpa_draw_sqwk(u, &rmpa.radios);
-        else rmpa_draw_vhf(u, &rmpa.radios);
-        mfd_draw_line(&rmpa_list, 12, 410, RMP_W - 12, 410, 3, MFD_COL_WHITE);
-        if (u->message[0]) rmpa_text(MFD_COL_WHITE, MFD_ANCHOR_LEFT, 32, 20, 452, u->message);
-        else if (u->page == A380X_RMP_PAGE_VHF) {
-            snprintf(line, sizeof(line), "SQUAWK: %04d", rmpa.radios.xpdr_code);
-            rmpa_text(MFD_COL_WHITE, MFD_ANCHOR_LEFT, 32, 20, 452, line);
-        }
         /* the 768 x 1024 canvas transform: y = oy + (1024 - y) * s; the device is 466 high */
         mfd_gl_draw(&rmpa_list, 0, (float)RMP_H - (float)MFD_H, 1, 0);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -345,8 +403,9 @@ static void rmpa_reset(void)
         for (int k = 0; k < RMP_KNOB_COUNT; ++k) { rmpa.rx[n][k] = k < 3 ? rmpa.unit[n].rx[k] : 0; rmpa.volume[n][k] = 0.6f; }
     }
     for (int k = 0; k < 4; ++k) rmpa.last_khz[k] = -1;   /* adopt X-Plane's COM frequencies */
-    rmpa.last_xpdr = -1; rmpa.last_tx = -1; rmpa.last_rx[0] = rmpa.last_rx[1] = -1;
-    rmpa.last_vol[0] = rmpa.last_vol[1] = -1;
+    rmpa.last_xpdr = -1;
+    memset(rmpa.shared, 0, sizeof(rmpa.shared));
+    rmpa_new_flight();
     if (rmpa.initialized) rmpa_sync_radios();
 }
 
@@ -371,8 +430,7 @@ static int rmpa_init(void)
     }
     for (int n = 0; n < A380X_RMP_COUNT; ++n) {
         for (int k = 0; k < RMP_KEY_COUNT; ++k) {
-            snprintf(name, sizeof(name), "RMP %d %s key", n + 1, rmp_key_names[k]);
-            if (!rmpa_add_command(n, 0, k, rmp_key_names[k], name)) { rmpa_shutdown(); return 0; }
+            if (!rmpa_add_command(n, 0, k, rmp_key_names[k], rmp_key_names[k])) { rmpa_shutdown(); return 0; }   /* text: a380x_commands.h */
         }
         for (int k = 0; k < RMP_KNOB_COUNT; ++k) {
             static const char *const acts[3] = {"push", "up", "down"};
@@ -383,21 +441,22 @@ static int rmpa_init(void)
                 if (!rmpa_add_command(n, 1 + a, k, suffix, name)) { rmpa_shutdown(); return 0; }
             }
         }
-        if (!rmpa_add_command(n, 4, 0, "brightness_up", "RMP OFF / BRT brighter") ||
-            !rmpa_add_command(n, 5, 0, "brightness_down", "RMP OFF / BRT dimmer")) { rmpa_shutdown(); return 0; }
+        if (!rmpa_add_command(n, 4, 0, "brightness_up", "brightness_up") ||
+            !rmpa_add_command(n, 5, 0, "brightness_down", "brightness_down")) { rmpa_shutdown(); return 0; }
         if (mfda_av.loaded) {
             XPLMCreateAvionics_t p;
             memset(&p, 0, sizeof(p));
             p.structSize = (int)sizeof(p);
             p.screenWidth = p.bezelWidth = RMP_W;
             p.screenHeight = p.bezelHeight = RMP_H;
-            p.drawOnDemand = 0;
+            p.drawOnDemand = 1;   /* rmpa_redraw */
             p.drawCallback = rmpa_draw;
             p.brightnessCallback = rmpa_brightness;
             p.deviceID = (char *)rmp_device_ids[n];
             p.deviceName = (char *)rmp_device_names[n];
             p.refcon = (void *)(intptr_t)n;
             rmpa.device[n] = mfda_av.create(&p);
+            rmpa.shown_at[n] = -100.0f;
         }
     }
     rmpa.now = XPLMGetElapsedTime();
@@ -406,6 +465,19 @@ static int rmpa_init(void)
              rmpa.ref_count, mfda_av.loaded ? "created" : "unavailable");
     XPLMDebugString(name);
     return 1;
+}
+
+/* A screen is drawn again when its picture changes, and once a second in any case (a screen X-Plane has emptied). */
+static void rmpa_redraw(void)
+{
+    for (int n = 0; n < A380X_RMP_COUNT; ++n) {
+        uint64_t h;
+        if (!rmpa.device[n] || !mfda_av.loaded) continue;
+        h = mfda_list_hash(&rmpa_list, rmpa_build(n));
+        if (h == rmpa.shown[n] && rmpa.now >= rmpa.shown_at[n] && rmpa.now - rmpa.shown_at[n] < 1.0f) continue;
+        rmpa.shown[n] = h; rmpa.shown_at[n] = rmpa.now;
+        mfda_av.needs_drawing(rmpa.device[n]);
+    }
 }
 
 static void rmpa_update(void)
@@ -422,4 +494,5 @@ static void rmpa_update(void)
     }
     a380x_rmp_radios_tick(&rmpa.radios, rmpa.unit, A380X_RMP_COUNT, dt);
     rmpa_sync_radios();
+    rmpa_redraw();
 }

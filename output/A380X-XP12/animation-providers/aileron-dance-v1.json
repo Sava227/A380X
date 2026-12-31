@@ -165,11 +165,11 @@
     "files": [
       {
         "path": "plugins/A380XAileronDatarefs/mac_x64/A380XAileronDatarefs.xpl",
-        "sha256": "132f27e03f43e4f7abf58faa9ebab418319a039bf9ac34c4966248e31f985dba"
+        "sha256": "806fa81590f9f268188e5da0d3e7460535160c25da3e50f44926bacc920211fd"
       },
       {
         "path": "plugins/A380XAileronDatarefs/win_x64/A380XAileronDatarefs.xpl",
-        "sha256": "803e156ab00958cb24b775a7ca43bc13278d9c4b84b2fd6534937ee7feb87611"
+        "sha256": "7d7449a89d357bdb2de33aaff03aed92c358a25e5e8d3f1d8bbf5ce1483b7316"
       }
     ]
   },

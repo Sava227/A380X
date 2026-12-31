@@ -36,10 +36,10 @@ class SharedFcuDisplayTests(unittest.TestCase):
         vertices = [list(map(float, row.split()[1:])) for row in changed.splitlines() if row.startswith('VT\t')]
         self.assertAlmostEqual(vertices[0][0], .014283556)
         self.assertAlmostEqual(vertices[1][0], .115242831)
-        self.assertEqual((vertices[0][6], vertices[1][6]), (.75, .5))
+        self.assertEqual((vertices[0][6], vertices[1][6]), (.5, 0))
         self.assertAlmostEqual(vertices[8][0], -.115033157)
         self.assertAlmostEqual(vertices[9][0], -.016629022)
-        self.assertEqual((vertices[8][6], vertices[9][6]), (1, .75))
+        self.assertEqual((vertices[8][6], vertices[9][6]), (1, .5))
 
     def test_migration_is_idempotent_and_marker_is_validated(self):
         changed, _ = patch_shared_displays(self.fixture())
@@ -51,8 +51,11 @@ class SharedFcuDisplayTests(unittest.TestCase):
 
     def test_refuse_unknown_uv_mapping_and_duplicate_draws(self):
         original = self.fixture()
+        first = next(row for row in original.splitlines() if row.startswith('VT\t'))
+        words = first.split('\t')
+        self.assertEqual(len(words), 9)
         with self.assertRaises(ValueError):
-            patch_shared_displays(original.replace('\t0.625\t0.53125', '\t0.7\t0.53125', 1))
+            patch_shared_displays(original.replace(first, '\t'.join([*words[:7], '0.7', words[8]]), 1))
         with self.assertRaises(ValueError):
             patch_shared_displays(original+'TRIS\t0\t6\n')
 

@@ -210,7 +210,7 @@ static void test_hardware_adoption(void)
 {
     A380XThrust t;
     A380XXpLever read[4];
-    int i;
+    int i, k;
     a380x_thrust_init(&t, NULL);
     for (i = 0; i < 4; ++i) { read[i].reverse = 0; read[i].ratio = 25.0 / 45.0 + 0.01; }
     a380x_thrust_sync_external(&t, read);
@@ -223,11 +223,13 @@ static void test_hardware_adoption(void)
     CHECK(a380x_thrust_take_clicks(&t) != 0, "hardware detent entries click (FBW plays on position)");
     a380x_thrust_sync_external(&t, read);
     CHECK(a380x_thrust_take_clicks(&t) == 0, "unchanged hardware: nothing");
-    /* X-Plane reverse toggle on all engines with the throttles forward: refused everywhere. */
+    /* An axis thrown from forward thrust into X-Plane's reverse range, no frame at IDLE between: the lever is where it is. */
     for (i = 0; i < 4; ++i) read[i].reverse = 1;
     a380x_thrust_sync_external(&t, read);
-    CHECK(t.reverse[1].value == 0.0 && t.dirty[0] && t.dirty[1] && t.dirty[2] && t.dirty[3],
-          "reverse refused: levers not at IDLE / outer engines");
+    CHECK(t.reverse[1].value == 1.0 && t.reverse[2].value == 1.0 && t.lever[1].value == 0.0 && !t.dirty[1] && !t.dirty[2],
+          "reverse from forward thrust: inner engines follow the axis");
+    CHECK(t.reverse[0].value == 0.0 && t.lever[0].value == 0.0 && t.lever[3].value == 0.0 && t.dirty[0] && t.dirty[3],
+          "outer engines: no reverser, held at IDLE");
     for (i = 0; i < 4; ++i) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
     /* Throttles to idle, then reverse toggle: inner engines reverse at IDLE REV, outer refused. */
     for (i = 0; i < 4; ++i) { read[i].reverse = 0; read[i].ratio = 0.0; }
@@ -249,23 +251,18 @@ static void test_hardware_adoption(void)
     for (i = 0; i < 4; ++i) { read[i].reverse = 0; read[i].ratio = 0.0; }
     a380x_thrust_sync_external(&t, read);
     CHECK(t.reverse[1].value == 0.0 && t.lever[1].value == 0.0, "stowed");
-    /* The reverse toggle pressed twice: X-Plane decides from engine 1 (kept forward), so the second press
-     * asks for reverse on all engines again; the inner engines already reversing must stow. */
+    /* A quadrant lever held in X-Plane's reverse range asks for reverse on engine 1 in every frame, and the adapter puts it
+     * back every time: the inner engines stay in reverse (tester's log 2026-12: TLA 0/-20/0/0, 0/0/0/0 in turns). */
     for (i = 0; i < 4; ++i) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
-    for (i = 0; i < 4; ++i) read[i].reverse = 1;
-    a380x_thrust_sync_external(&t, read);                                       /* first press */
-    CHECK(t.reverse[1].value > 0.0 && t.reverse[2].value > 0.0, "toggle: inner engines reverse");
-    for (i = 0; i < 4; ++i) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
-    for (i = 0; i < 4; ++i) { read[i] = a380x_thrust_xp_lever(&t, i); read[i].reverse = 1; }
-    a380x_thrust_sync_external(&t, read);                                       /* second press */
-    CHECK(t.reverse[1].value == 0.0 && t.reverse[2].value == 0.0 && t.dirty[1] && t.dirty[2]
-          && !a380x_thrust_xp_lever(&t, 1).reverse, "toggle again: inner engines stow (EWD REV clears)");
-    for (i = 0; i < 4; ++i) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
-    /* The aircraft's own reverse toggle (shift + /): deploy at IDLE REV, then stow (FBW: inner engines only). */
-    CHECK(a380x_thrust_toggle_reverse(&t) && t.reverse[1].value == A380X_REV_IDLE_POSITION && t.reverse[0].value == 0.0,
-          "toggle: inner reversers out");
-    CHECK(!a380x_thrust_toggle_reverse(&t) && t.reverse[1].value == 0.0 && t.reverse[2].value == 0.0, "toggle: stowed");
-    for (i = 0; i < 4; ++i) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
+    for (k = 0; k < 10; ++k) {
+        for (i = 0; i < 4; ++i) { read[i].reverse = 1; read[i].ratio = 1.0; }
+        a380x_thrust_sync_external(&t, read);
+        CHECK(t.reverse[1].value == 1.0 && t.reverse[2].value == 1.0 && t.dirty[0] && t.dirty[3], "reverse range held: no flicker");
+        for (i = 0; i < 4; ++i) if (t.dirty[i]) a380x_thrust_mark_written(&t, i, a380x_thrust_xp_lever(&t, i));
+    }
+    for (i = 0; i < 4; ++i) { read[i].reverse = 0; read[i].ratio = 0.0; }
+    a380x_thrust_sync_external(&t, read);
+    CHECK(t.reverse[1].value == 0.0 && t.reverse[2].value == 0.0 && !t.dirty[1], "stowed with the lever");
     /* In flight reverse is never accepted. */
     t.reverse_inhibited = 1;
     for (i = 1; i <= 2; ++i) read[i].reverse = 1;

@@ -64,16 +64,27 @@ static SurvRef survh_refs[SURV_STATE_COUNT] = {
 #undef SURVR
 static int survh_state[SURV_STATE_COUNT];
 static int survh_last_mode = -1, survh_last_filter = -1;
+/* X-Plane's transponder mode: as both sides last had it (-1 not read yet), as it reads now and since when, what somebody else
+ * set last, when we wrote last, and the updates in which it is only X-Plane's answer to that. */
+static int survh_mode_known = -1, survh_mode_now = -1, survh_mode_theirs = -1, survh_mode_answer;
+static float survh_mode_since, survh_mode_quiet, survh_mode_wrote;
+#define SURV_MODE_SETTLE_S 0.3f   /* a rotary switch passes the modes in between */
+#define SURV_MODE_REPEAT_S 15.0f  /* the same number again so soon after we wrote ours: a program that repeats itself */
+#define SURV_NEW_FLIGHT_S 3.0f
+
+/* X-Plane puts its transponder where a new flight wants it. For a moment that is no wish: what is selected here goes out again. */
+static void survh_new_flight(void) { survh_mode_quiet = XPLMGetElapsedTime() + SURV_NEW_FLIGHT_S; }
 
 static void survh_defaults(int cold_and_dark)
 {
+    survh_new_flight();
     memset(survh_state, 0, sizeof(survh_state));
     survh_state[SURV_XPDR_AUTO] = !cold_and_dark;
     survh_state[SURV_ALT_RPTG] = 1;
     survh_state[SURV_TCAS_LEVEL] = cold_and_dark ? 0 : 2;
     survh_state[SURV_WXR_TAWS_SYS] = 1;
     survh_state[SURV_XPDR_TCAS_SYS] = 1;
-    survh_last_mode = survh_last_filter = -1;
+    survh_last_mode = survh_last_filter = survh_mode_known = survh_mode_theirs = -1;
 }
 
 static void survh_set(int i, int v)
@@ -109,18 +120,61 @@ static int survh_register(void)
 
 static int sys_xpdr_failed(void) { return sys_raw[SYS_IN_XPDR_FAIL] && XPLMGetDatai(sys_raw[SYS_IN_XPDR_FAIL]) >= 6; }
 
-/* Transponder mode law (FBW Transponder.ts:90-106 on X-Plane's enum), written on a change only so
- * other writers (EFB, hardware) are not fought every frame. */
+/* Transponder mode law (FBW Transponder.ts:90-106) on X-Plane's enum: 0 off, 1 standby, 2 on (A), 3 altitude (C), 4 test,
+ * 5 ground, 6 TA only, 7 TA/RA. */
+static int survh_mode_law(int on_ground)
+{
+    if (!survh_state[SURV_XPDR_AUTO]) return 1;
+    if (on_ground) return 5;
+    if (!survh_state[SURV_ALT_RPTG]) return 2;
+    return survh_state[SURV_TCAS_LEVEL] == 0 ? 3 : survh_state[SURV_TCAS_LEVEL] == 1 ? 6 : 7;
+}
+
+/* Somebody else set the mode (a pilot client, a radio panel, X-Plane's commands): the pilot's wish as well, so our selectors
+ * follow. "On" from standby or ground says nothing about what the cockpit has selected for the flight (a client's "mode C" must
+ * not switch the TCAS off), nor does a number that is only repeated; a step down from TA/RA or from altitude reporting does. */
+static void survh_adopt_mode(int was, int mode)
+{
+    survh_state[SURV_XPDR_AUTO] = mode > 1;
+    if (mode < 2 || mode == 5) return;
+    if (mode > 2) survh_state[SURV_ALT_RPTG] = 1;
+    else if (was == 3 || was >= 6) survh_state[SURV_ALT_RPTG] = 0;
+    if (mode >= 6) survh_state[SURV_TCAS_LEVEL] = mode - 5;
+    else if (was >= 6) survh_state[SURV_TCAS_LEVEL] = 0;
+}
+
+/* The law is written when its result changes, so nobody is fought. Without power, or with a failed transponder, X-Plane's mode
+ * is nobody's wish: what was selected comes back with the power. */
 static void survh_update(int powered, int on_ground)
 {
-    int mode, filter;
-    if (!powered || sys_xpdr_failed()) mode = 0;
-    else if (!survh_state[SURV_XPDR_AUTO]) mode = 1;
-    else if (on_ground) mode = 5;
-    else if (!survh_state[SURV_ALT_RPTG]) mode = 2;
-    else mode = survh_state[SURV_TCAS_LEVEL] == 0 ? 3 : survh_state[SURV_TCAS_LEVEL] == 1 ? 6 : 7;
-    if (mode != survh_last_mode && sys_raw[SYS_IN_XPDR_MODE]) XPLMSetDatai(sys_raw[SYS_IN_XPDR_MODE], mode);
-    survh_last_mode = mode;
+    XPLMDataRef ref = sys_raw[SYS_IN_XPDR_MODE];
+    int usable = powered && !sys_xpdr_failed(), turning = 0, mode, filter;
+    if (ref) {
+        int now = XPLMGetDatai(ref);
+        float time = XPLMGetElapsedTime();
+        if (now != survh_mode_now) { survh_mode_now = now; survh_mode_since = time; }
+        if (time < survh_mode_quiet && now != survh_mode_known) survh_last_mode = -1;
+        if (!usable || time < survh_mode_quiet || survh_mode_known < 0 || survh_mode_answer) survh_mode_known = now;
+        else if (now != survh_mode_known && now != 4) {
+            turning = time - survh_mode_since < SURV_MODE_SETTLE_S;
+            if (!turning) {
+                int repeated = now == survh_mode_theirs && now > 1 && survh_state[SURV_XPDR_AUTO] && time - survh_mode_wrote < SURV_MODE_REPEAT_S;
+                survh_adopt_mode(repeated ? -1 : survh_mode_known, now);
+                survh_mode_known = survh_mode_theirs = now;
+                /* What was set stays until our law changes; only in the air "on" means the mode that is selected, but who insists gets his. */
+                survh_last_mode = !repeated && !on_ground && now > 1 && survh_mode_law(0) != now ? -1 : survh_mode_law(on_ground);
+            }
+        }
+        if (survh_mode_answer) --survh_mode_answer;
+    }
+    mode = usable ? survh_mode_law(on_ground) : 0;
+    if (mode != survh_last_mode && ref && !turning) {
+        XPLMSetDatai(ref, mode);
+        survh_mode_known = survh_mode_now = XPLMGetDatai(ref);
+        survh_mode_answer = 2;
+        survh_mode_wrote = XPLMGetElapsedTime();
+    }
+    if (!turning) survh_last_mode = mode;
     filter = survh_state[SURV_TCAS_ALT_SELECT] == 1 ? 2 : survh_state[SURV_TCAS_ALT_SELECT] == 2 ? 3 : 0;
     if (filter != survh_last_filter && sys_raw[SYS_IN_TCAS_FILTER]) XPLMSetDatai(sys_raw[SYS_IN_TCAS_FILTER], filter);
     survh_last_filter = filter;
@@ -151,7 +205,11 @@ static double fmsa_rnp_default(void)
         const A380XFplnLeg *l = &pl->pri.el[pl->active_leg_index];
         A380XNavAirportInfo info;
         if (isfinite(l->rnp_nm) && l->rnp_nm > 0.0f) return l->rnp_nm;
-        if (l->segment == A380X_SEG_APPROACH || l->segment == A380X_SEG_MISSED) return 0.30;
+        if (l->segment == A380X_SEG_APPROACH || l->segment == A380X_SEG_MISSED) {   /* 0.3 needs satellites (FBW RequiredPerformance.ts) */
+            char name[24];
+            a380x_fpln_approach_name(fmsa_fpln, &pl->pri, name, sizeof(name));
+            return !strncmp(name, "RNV", 3) || !strncmp(name, "GPS", 3) ? 0.30 : 0.50;
+        }
         if (fmsa_in.position_valid && fmsa_in.baro_alt_ft < 15000.0 && fmsa_nav) {
             const char *apts[2] = {pl->pri.origin_icao, pl->pri.dest_icao};
             int k;
@@ -226,50 +284,6 @@ static void sys_run(XPLMCommandRef c, double action)
     if (action == A380X_MFD_ACT_BEGIN) XPLMCommandBegin(c);
     else if (action == A380X_MFD_ACT_END) XPLMCommandEnd(c);
     else XPLMCommandOnce(c);
-}
-
-/* Typed FCU target: apply amount 0 first (collapses dashes like a first detent), then the
- * difference to the current selection in detents (spec 06 section 13). */
-static void sys_fcu_apply(A380XFcuCommand cmd, double amount)
-{
-    if (!guidance_inputs.powered) return;
-    a380x_guidance_command(&guidance, &guidance_inputs, cmd, amount);
-    if (fcu_command_observer) fcu_command_observer(cmd);
-}
-
-static void sys_fcu_set(unsigned int cmd, double target)
-{
-    double d;
-    if (!isfinite(target)) return;
-    switch (cmd) {
-    case A380X_FCUB_C_SET_SPEED:
-        sys_fcu_apply(A380X_FCU_SPD_ROTATE, 0);
-        sys_fcu_apply(A380X_FCU_SPD_ROTATE, round(target - guidance.selected_speed_knots));
-        break;
-    case A380X_FCUB_C_SET_MACH:
-        sys_fcu_apply(A380X_FCU_SPD_ROTATE, 0);
-        sys_fcu_apply(A380X_FCU_SPD_ROTATE, round((target - guidance.selected_mach) * 100.0));
-        break;
-    case A380X_FCUB_C_SET_HEADING:
-        sys_fcu_apply(A380X_FCU_HDG_ROTATE, 0);
-        d = fmod(target - guidance.selected_heading_deg + 540.0, 360.0) - 180.0;
-        sys_fcu_apply(A380X_FCU_HDG_ROTATE, round(d));
-        break;
-    case A380X_FCUB_C_SET_ALTITUDE:
-        d = (target - guidance.selected_altitude_ft) / (guidance.altitude_increment_1000 ? 1000.0 : 100.0);
-        sys_fcu_apply(A380X_FCU_ALT_ROTATE, d);
-        break;
-    case A380X_FCUB_C_SET_VS:
-        sys_fcu_apply(A380X_FCU_VS_ROTATE, 0);
-        sys_fcu_apply(A380X_FCU_VS_ROTATE, round((target - guidance.selected_vs_fpm) / 50.0));
-        break;
-    case A380X_FCUB_C_SET_FPA:
-        sys_fcu_apply(A380X_FCU_VS_ROTATE, 0);
-        sys_fcu_apply(A380X_FCU_VS_ROTATE, round((target - guidance.selected_fpa_deg) / 0.1));
-        break;
-    default:
-        break;
-    }
 }
 
 static double sys_efis_field(int side, int k)
@@ -386,7 +400,7 @@ static void fmsa_sys_command(void *ctx, MfdSide side, unsigned int cmd, double v
         sys_run(sys_fcu_cmd[cmd - A380X_FCUB_C_SPEED_UP], value);
         return;
     }
-    if (cmd >= A380X_FCUB_C_SET_SPEED && cmd <= A380X_FCUB_C_SET_FPA) { sys_fcu_set(cmd, value); return; }
+    if (cmd >= A380X_FCUB_C_SET_SPEED && cmd <= A380X_FCUB_C_SET_FPA) { fcu_set_value((int)(cmd - A380X_FCUB_C_SET_SPEED), value); return; }
     if (cmd >= A380X_EFIS_C_CSTR && cmd <= A380X_EFIS_C_BARO_UNIT) {
         sys_run(sys_efis_cmd[side ? 1 : 0][cmd - A380X_EFIS_C_CSTR], value);
         return;
@@ -600,10 +614,14 @@ static SysPfnWeather sys_weather_at;
 static struct { int used; uint32_t id; char icao[5]; int type; double due; } atis_queue[ATIS_PENDING];
 static struct { char icao[5]; int letter, rwy_hdg; char rwy[6]; double wind_dir, wind_kt, qnh; int hour; } atis_mem[8];
 
+/* D-ATIS of a network instead (a380x_cpdlc_adapter.inc); it returns 0 while the source is X-Plane's weather. */
+static int (*atis_network)(const char *icao, int type, uint32_t id);
+
 static void atis_request(void *ctx, const char *icao, int type, int overwrite, uint32_t id)
 {
     int i;
     (void)ctx; (void)overwrite;
+    if (atis_network && atis_network(icao ? icao : "", type, id)) return;
     for (i = 0; i < ATIS_PENDING; ++i) if (!atis_queue[i].used) break;
     if (i == ATIS_PENDING) i = 0;
     atis_queue[i].used = 1;
@@ -700,8 +718,10 @@ static void atis_build(uint32_t id, const char *icao, int type)
         snprintf(part, sizeof(part), "TRANSITION LEVEL FL%03d. ", (int)lround(info.trans_level_ft / 100.0));
         atis_append(a.text, sizeof(a.text), part);
     }
+    /* an ATIS gives the wind against magnetic north, as the runways and the wind of the PERF APPR page (a METAR: true north) */
+    if (isfinite(info.magvar_deg)) wdir -= info.magvar_deg;
     if (wkt < 1.0) snprintf(part, sizeof(part), "WIND CALM. ");
-    else snprintf(part, sizeof(part), "WIND %03d DEG %d KT. ", ((int)lround(wdir) + 359) % 360 + 1, (int)lround(wkt));
+    else snprintf(part, sizeof(part), "WIND %03d DEG %d KT. ", ((int)lround(wdir) + 719) % 360 + 1, (int)lround(wkt));
     atis_append(a.text, sizeof(a.text), part);
     if (vis >= 9999.0) snprintf(part, sizeof(part), "VIS 10 KM OR MORE. ");
     else snprintf(part, sizeof(part), "VIS %d M. ", (int)(vis / 100.0) * 100);

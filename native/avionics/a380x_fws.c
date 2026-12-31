@@ -68,7 +68,7 @@ static int fws_ref_confirmed(const Fws *f, const FwsAlertRef *r)
     return fws_has(&f->lists.active_abnormal_non_sensed, r->id);
 }
 
-/* Evaluation of one alert (non-sensed: FBW default vectors). */
+/* Evaluation of one alert (non-sensed: FBW default vectors, and the TAWS FLAP MODE switch in the two that ask for it). */
 static void fws_ref_eval(const Fws *f, const FwsAlertRef *r, const FwsProcedureDef *proc, FwsAlertEval *e)
 {
     int i, n = proc ? proc->num_items : 0;
@@ -77,6 +77,8 @@ static void fws_ref_eval(const Fws *f, const FwsAlertRef *r, const FwsProcedureD
     e->active = 1;
     e->n_items = (unsigned char)(n > FWS_MAX_ITEMS ? FWS_MAX_ITEMS : n);
     for (i = 0; i < e->n_items; ++i) e->items_to_show[i] = 1;
+    if (r->id == 270900004u) e->items_checked[2] = f->sig.in.taws_flap_off;   /* LDG WITH FLAPS LEVER JAMMED */
+    if (r->id == 270900005u) e->items_checked[3] = f->sig.in.taws_flap_off;   /* LDG WITH NO SLATS NO FLAPS */
 }
 
 /* Is this deferred procedure (signals index) triggered by abnormal procedure id? */
@@ -144,6 +146,16 @@ static void fws_fill_ecl_input(Fws *f, const FwsInputs *in, const FwsCycleInput 
     }
 }
 
+/* An alert that goes and comes at the edge of its limit chimes at most every 20 s, unless MASTER CAUT was pressed in
+ * between. What somebody does (A/THR OFF: no procedure) chimes every time. */
+static int fws_may_chime(Fws *f, const FwsAlertRef *ref, int is_procedure)
+{
+    if (!is_procedure || ref->sig < 0) return 1;
+    if (f->chime_wait[ref->sig] > 0) return 0;
+    f->chime_wait[ref->sig] = 20;
+    return 1;
+}
+
 /* The abnormal procedures loop and its bookkeeping (5538-5930). */
 static void fws_life_cycle(Fws *f, int caution_pressed, float dt)
 {
@@ -174,6 +186,7 @@ static void fws_life_cycle(Fws *f, int caution_pressed, float dt)
     }
     f->lists.recall_failures = recall_keys;
     f->non_cancellable_warning_count = 0;
+    for (i = 0; i < count; ++i) f->chime_wait[i] = caution_pressed || f->chime_wait[i] < dt ? 0 : f->chime_wait[i] - dt;
     for (i = 0; i < f->lists.presented_abnormal.count; ++i) {
         f->lists.presented_abnormal.entries[i].has_updated_items = 0;
         memset(f->lists.presented_abnormal.entries[i].updated_items, 0, FWS_MAX_ITEMS);
@@ -290,7 +303,7 @@ static void fws_life_cycle(Fws *f, int caution_pressed, float dt)
                     fws_ecl_keys_push(&crc_keys, ref->id);
                 }
                 if (!has_aural && failure == 2) {
-                    if (new_warning) new_sc = 1;
+                    if (new_warning && fws_may_chime(f, ref, is_procedure)) new_sc = 1;
                     any_sc = 1;
                 }
                 if (is_procedure) {
@@ -318,7 +331,8 @@ static void fws_life_cycle(Fws *f, int caution_pressed, float dt)
                 fws_ecl_keys_push(&crc_keys, ref->id);
             }
             if (eval.aural == FWS_AURAL_SINGLE_CHIME) {
-                if (new_warning) new_sc = 1;
+                /* FBW skips an alert that is new and inhibited in this phase: the chime comes with the text. */
+                if (new_warning && !(desc->phase_inhib & FWS_PHASE_BIT(phase)) && fws_may_chime(f, ref, is_procedure)) new_sc = 1;
                 any_sc = 1;
             }
         }
@@ -391,7 +405,8 @@ static void fws_life_cycle(Fws *f, int caution_pressed, float dt)
         /* NXLogicTriggeredMonostableNode(2): rising edge (re)arms a 2 s output when idle. */
         int sc_out, set, reset;
         if (f->single_chime_timer > 0) f->single_chime_timer = fmax(f->single_chime_timer - dt, 0.0);
-        if (f->single_chime_timer == 0 && new_sc && !f->single_chime_previous) f->single_chime_timer = 2.0;
+        if (caution_pressed) f->single_chime_timer = 0;   /* the pilot has seen the first caution: the next one chimes at once */
+        if (f->single_chime_timer == 0 && new_sc && !f->single_chime_previous) { f->single_chime_timer = 2.0; ++f->single_chimes; }
         f->single_chime_previous = (unsigned char)new_sc;
         sc_out = f->single_chime_timer > 0;
         /* NXLogicMemoryNode(false).write(set, reset): setStar = false, so reset wins a tie. */

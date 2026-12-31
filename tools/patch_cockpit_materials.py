@@ -364,10 +364,10 @@ def build_plan(root: Path, source_path: Path, asset_root: Path, max_size: int, l
     source = SourceTextures(source_path, asset_root, max_size)
     plan, report = {}, {"objects": [], "warnings": [], "runtime_verified": False,
                        "source_uv_audit": uv_report}
-    acf_files = [p for p in root.glob("*.acf") if not p.name.startswith("._")]
-    if len(acf_files) != 1:
-        raise ValueError("Expected one aircraft ACF")
-    acf = acf_files[0].read_text()
+    acf_file = root / "A380X-XP12.acf"          # A380X-XP12_NoCabin.acf is made from it (make_no_cabin_acf.py)
+    if not acf_file.is_file():
+        raise ValueError(f"Expected {acf_file.name}")
+    acf = acf_file.read_text()
     for filename, material_name, kind in TARGETS:
         relative = OBJ_DIR / filename
         path = root / relative

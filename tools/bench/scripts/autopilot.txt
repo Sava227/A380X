@@ -1,0 +1,11 @@
+# After "place": a flight that starts in the air. What was on goes off, then autopilot 1 and the automatic thrust hold
+# height, heading and speed.
+new_flight
+hands off
+press a380x/xp12/fcu/ap_disconnect 2
+levers 25
+wait 8   # the autopilot refuses in the first 5 seconds of a flight
+switch a380x/afs/debug/athr_active 1 a380x/xp12/fcu/athr_toggle
+switch a380x/afs/debug/ap1 1 a380x/xp12/fcu/ap1_toggle
+press a380x/xp12/fcu/altitude_hold
+press a380x/xp12/fcu/speed_pull

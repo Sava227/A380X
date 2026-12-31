@@ -58,7 +58,7 @@ def compact_targets(text):
         *('IDX\t'+str(i) for i in indices),*commands,''])
 
 
-def append_geometry(text, vertices, indices, commands):
+def append_geometry(text, vertices, indices, commands, marker=MARKER):
     lines = text.splitlines()
     row = next(i for i,line in enumerate(lines) if line.startswith('POINT_COUNTS'))
     count = list(map(int,lines[row].split()[1:]))
@@ -79,7 +79,7 @@ def append_geometry(text, vertices, indices, commands):
         if words and words[0]=='TRIS':
             line=f'TRIS\t{int(words[1])+count[3]}\t{words[2]}'
         adjusted.append(line)
-    return '\n'.join([*lines,'',MARKER,*adjusted,''])
+    return '\n'.join([*lines,'',marker,*adjusted,''])
 
 
 def augment_controls(text, patch):

@@ -80,6 +80,12 @@ EFB_COMMANDS = (
     "a380x/xp12/efb/window_toggle", "a380x/xp12/efb/window_open",
     "a380x/xp12/efb/window_close",
 )
+# Jet bridges to both decks (a380x_jetway.inc, docs/JET_BRIDGES.md): the datarefs are for A380XGround, which draws the upper one.
+JETWAY_COMMANDS = tuple("a380x/xp12/jetway/" + name for name in ("call_or_send", "upper_deck_toggle"))
+JETWAY_DATAREFS = ("a380x/xp12/ground/place", *("a380x/xp12/ground/upper/" + name for name in (
+    "anchor_lat", "anchor_lon", "anchor_psi", "way", "canopy", "show", "lamps", "plan")))
+# The turnaround at one press (a380x_turnaround.inc, docs/TURNAROUND.md)
+TURNAROUND_COMMANDS = tuple("a380x/xp12/turnaround/" + name for name in ("departure", "arrival", "stop"))
 FCU_COMMANDS = tuple("a380x/xp12/fcu/" + name for name in (
     *(f"{selector}_{action}" for selector in ("speed", "heading", "altitude", "vertical_speed")
       for action in ("up", "down", "push", "pull")),
@@ -227,6 +233,9 @@ COCKPIT_DOOR_COMMANDS = (
 COCKPIT_DOOR_DATAREFS = (
     "a380x/xp12/cockpit_door/position", "a380x/xp12/cockpit_door/locked",
 )
+# Cockpit windows (a380x_windows.inc, docs/COCKPIT_GLASS.md): the glass, and the pushbutton PROBE & WINDOW HEAT.
+WINDOW_COMMANDS = ("a380x/xp12/windows/glass_toggle", "a380x/xp12/ovhd/pb/probes_window_heat")
+WINDOW_DATAREFS = ("a380x/xp12/windows/glass_shown", "a380x/xp12/windows/glass_hidden", "a380x/xp12/ovhd/pb/probes_window_heat")
 # L/G GRVTY panel (native/avionics/a380x_lg_grvty.inc, docs/LG_GRVTY.md). Order = native registry.
 GRVTY_COMMANDS = tuple("a380x/xp12/gear/" + name for name in (
     "grvty_master_guard_toggle", "grvty_guard_1_toggle", "grvty_guard_2_toggle",
@@ -255,6 +264,10 @@ THRUST_DATAREFS = (*THRUST_INPUT_DATAREFS, *("a380x/xp12/thrust/" + name for nam
     "engine_command_1", "engine_command_2", "engine_command_3", "engine_command_4",
     "thrust_limit_n1", "flex_n1", "flex_temp_c", "athr_disc_held_s",
 )))
+# Start automatics (a380x_eng_start.inc) and engine readings (a380x_engine_life.inc), docs/ENGINE_BEHAVIOUR.md.
+ENGINE_DATAREFS = ("a380x/xp12/eng_start/starting", *("a380x/xp12/engine/" + name for name in (
+    "n1_percent", "throttle_position_n1", "egt_c", "oil_temperature_c", "oil_pressure_psi", "nacelle_temperature_c",
+    "vibration_n1", "vibration_n2", "vibration_n3", "autothrust_status")))
 # FLAPS lever (pull-out detents, gates at 1 and 3), FBW SFCC 1 / 1+F, load relief, cruise baulk, alpha lock
 # and the FPPU flap/slat drives (native/avionics/a380x_flaps.inc, docs/FLAPS_LEVER.md). Order = native
 # registry (test_flaps_adapter --contracts).
@@ -295,7 +308,7 @@ FCTL_DATAREFS = (*("a380x/xp12/fbw/" + name for name in (
     "pitch_w", "pitch_z", "pitch_kq", "pitch_ki", "pitch_ff", "pitch_e_max", "pitch_delay", "pitch_kn",
     "pitch_kn_tau", "pitch_kn_max", "flare_kq", "flare_ki", "flare_kn", "flare_kn_tau", "ground_kq",
     "ground_ki", "ground_acc", "roll_w", "roll_damping", "roll_ki", "roll_delay", "roll_e_max", "yaw_w",
-    "yaw_damping", "yaw_ki", "yaw_ff_turn")),
+    "yaw_damping", "yaw_ki", "yaw_ff_turn", "yaw_out_w", "yaw_out_min")),
     "a380x/xp12/fbw/recorder")
 # MFD + KCCU (docs/mfd-spec/09-port-integration.md section 1.4, spec 01 section 12.5,
 # spec 08 sections 10.1 and 10.5, spec 07 section 10.3).
@@ -346,6 +359,8 @@ SURV_DATAREFS = tuple("a380x/xp12/surv/" + name for name in (
 ))  # spec 06 section 4.2, shared by both MFDs, writable
 MFD_DEVICES = (("a380x.xp12.mfd.captain", "A380X MFD CAPT"),
                ("a380x.xp12.mfd.first_officer", "A380X MFD F/O"))
+# Window of the Engine / Warning Display (a380x_ewd_window.inc, docs/EWD_DEVELOPMENT.md).
+EWD_COMMANDS = ("a380x/xp12/ewd/popup", "a380x/xp12/ewd/popout")
 SD_COMMANDS = tuple("a380x/xp12/ecam/sd/" + name for name in
                     ("engine","apu","bleed","cond","press","door","elec_ac","elec_dc","fuel","wheel","hyd","fctl","cb","cruise","status","video",
                      "next_page","brightness_up","brightness_down","popup","all","more","to_config","clear_left","clear_right","recall","recall_last",
@@ -356,13 +371,18 @@ SD_DATAREFS = tuple("a380x/xp12/ecam/sd/" + name for name in
                          "a380x/xp12/ecam/buttons/eng/press_ratio",
                          "a380x/xp12/ecam/buttons/eng/selected")
 SD_DEVICES = ("a380x.xp12.ecam.sd",)
+# Taxi camera (a380x_etacs.inc, docs/TAXI_CAMERA.md): the panel's camera instrument asks for camera_shown; the next four are for
+# the test in the simulator; the TAXI keys are EFIS_COMMANDS.
+ETACS_DATAREFS = tuple("a380x/xp12/etacs/" + name for name in (
+    "camera_shown", "hold_frames", "pass", "overlay", "fov", "state"))
 # Cockpit aurals (a380x_aurals.inc): GPWS voice new / old A380 recording (also on the EFB).
 AURAL_COMMANDS = ("a380x/xp12/aurals/gpws_voice_toggle",)
 # FBW A380X engine / APU / control sounds (a380x_fbw_sound.inc, docs/FBW_SOUNDS.md). The sound pack itself
 # (plugins/A380XAvionics/sounds/fbw) is generated locally from FBW audio and is not part of this package.
 SOUND_DATAREFS = tuple("a380x/xp12/sound/" + name for name in (
     "fbw_enabled", "interior_engine_volume", "exterior_volume", "fbw_loaded", "fbw_voices", "fbw_clicks",
-    "interior_wind_volume", "fbw_filters", "fbw_lvars"))   # pack v2: wind volume setting, filtered voices, L:vars
+    "interior_wind_volume", "fbw_filters", "fbw_lvars",   # pack v2: wind volume setting, filtered voices, L:vars
+    "engine_source", "engine_source_now", "engine_voices"))   # a380x_engine_sound.inc, docs/ENGINE_SOUND.md
 # A380 hydraulics (a380x_hyd.inc, docs/HYDRAULICS.md).
 HYD_COMMANDS = (*(f"a380x/xp12/hyd/edp_reset_{n}" for n in range(1, 5)), "a380x/xp12/hyd/service")
 HYD_DATAREFS = (*(f"a380x/xp12/hyd/{system}/{name}" for system in ("green", "yellow") for name in (
@@ -374,22 +394,67 @@ HYD_DATAREFS = (*(f"a380x/xp12/hyd/{system}/{name}" for system in ("green", "yel
                     "emp_active", "emp_running", "emp_fault", "emp_ovht", "emp_ctl_memo", "emp_on_light", "emp_rpm",
                     "native_bridge", "gsp/ground_cart", "gsp/air_cart", "gsp/depress", "gsp/refill", "hsmu/flight_parity",
                     "fail/edp", "fail/emp", "fail/emp_ovht", "fail/rsvr_ovht", "fail/leak", "fail/air_leak")))
+# Head shake (a380x_head_shake.inc, docs/HEAD_SHAKE.md).
+HEADSHAKE_COMMANDS = ("a380x/xp12/headshake/toggle",)
+HEADSHAKE_DATAREFS = ("a380x/xp12/headshake/status",)
+# How turning engines look (a380x_engine_looks.inc, docs/ENGINE_LOOKS.md), their nod on the pylons (a380x_eng_wobble.inc) and the
+# bend of the wings (a380x_wing_flex.inc): with the engine numbers, as the exterior objects read them.
+ENGINE_LOOKS_DATAREFS = tuple(f"a380x/xp12/eng/{name}{engine}" for name in ("fan_blur", "fan_mark_level", "fan_mark_deg", "intake_mist",
+                              "start_vapour", "wobble_pitch_deg", "wobble_yaw_deg") for engine in ("", "[0]", "[1]", "[2]", "[3]"))
+WING_FLEX_DATAREFS = tuple(f"a380x/xp12/wing/flex_{side}_{part}" for side in ("left", "right")
+                           for part in ("inboard", "inboard_mid", "outboard_mid", "outboard"))
+# One command per position of the rotary switches (a380x_hardware.h, docs/HARDWARE.md).
+HARDWARE_COMMANDS = tuple(f"a380x/xp12/{switch}_{position}" for switches, positions in (
+    ("center_right/autobrake", "disarm btv lo 2 3 hi"), ("center_right/antiskid", "off on"),
+    ("efis/captain/mode efis/first_officer/mode", "ls vor nav arc plan"),
+    ("efis/captain/range efis/first_officer/range", "zoom 10 20 40 80 160 320 640"),
+    ("efis/captain/baro efis/first_officer/baro", "hpa inhg"), ("fcu/altitude_step", "100 1000"),
+    ("wipers/captain wipers/first_officer", "off slow fast"), ("adirs/ir1_mode adirs/ir2_mode adirs/ir3_mode", "off nav att"),
+    ("eng_start/selector", "crank norm start"), ("eng_master/1 eng_master/2 eng_master/3 eng_master/4", "off on"),
+    ("elec/bat_selector", "ess apu off bat1 bat2"), ("elec/lights/nose", "off taxi to"), ("elec/lights/strobe", "off auto on"),
+    ("cockpit/logo_lt", "off auto on"), ("cockpit/wing_lt cockpit/rwy_turn_off cockpit/storm_lt", "off on"),
+    ("cockpit/stby_compass_lt", "off ice compass"), ("cockpit/emer_exit_lt", "off arm on"),
+    ("ovhd/seat_belts ovhd/no_mobile", "off auto on"), ("ovhd/ann_lt", "test bright dim"), ("cockpit/xbleed", "shut auto open"),
+    ("switching/att_hdg switching/air_data", "captain norm first_officer"), ("switching/fms", "both_on_2 norm both_on_1"),
+) for switch in switches.split() for position in positions.split())
+# What the AIR, CABIN PRESS, CARGO, FUEL and FIRE panels do (a380x_switch_effects.inc, docs/SWITCH_EFFECTS.md).
+SWITCH_EFFECTS_DATAREFS = (*("a380x/xp12/air/" + name for name in (
+                               "prv_open", "hpv_open", "crossbleed_open", "apu_bleed_open", "duct_psi", "precooler_c", "pack_valve_open", "pack_flow",
+                               "pack_outlet_c", "hot_air_open", "ram_air_open", "zone_c", "ags_word", "tcs_word", "vcs_word", "extract_open",
+                               "outflow_open", "cabin_manual", "cabin_altitude_ft", "cabin_vs_fpm", "cabin_diff_psi", "cabin_alt_target_ft",
+                               "cabin_vs_target_fpm")),
+                           *("a380x/xp12/fuel/" + name for name in ("valve_open", "pump_running", "pump_on", "tank_kg", "transfer_kgs",
+                                                                    "fbw_tank_kg", "jettison")),
+                           "a380x/xp12/fire/cargo_smoke",
+                           *(f"a380x/xp12/fire/lamp/{unit}" for unit in ("eng1", "eng2", "eng3", "eng4", "apu")))
+# What nobody can see is not drawn (a380x_hide.inc, hide_objects.py, docs/NO_CABIN.md).
+HIDE_DATAREFS = tuple(f"a380x/xp12/hide/{name}" for name in ("cabin", "door_linings", "cargo", "slides", "far", "stand_in"))
 AVIONICS_COMMANDS = (*EFB_COMMANDS, *FCU_COMMANDS, *EFIS_COMMANDS, *LIGHTING_COMMANDS, *DU_COMMANDS,
-                     *GLARESHIELD_COMMANDS, *CLOCK_COMMANDS, *CENTER_RIGHT_COMMANDS,
-                     *COCKPIT_DOOR_COMMANDS, *ADIRS_COMMANDS, *KCCU_COMMANDS, *MFD_COMMANDS, *SD_COMMANDS,
-                     *ELEC_COMMANDS, *ELEC_NETWORK_COMMANDS, *OVHD_COMMANDS, *GRVTY_COMMANDS, *THRUST_COMMANDS,
-                     *FLAPS_COMMANDS, *SPEEDBRAKE_COMMANDS, *AURAL_COMMANDS, *FCTL_COMMANDS, *HYD_COMMANDS)
+                     *GLARESHIELD_COMMANDS, *CLOCK_COMMANDS, *CENTER_RIGHT_COMMANDS, *JETWAY_COMMANDS, *TURNAROUND_COMMANDS,
+                     *COCKPIT_DOOR_COMMANDS, *WINDOW_COMMANDS, *ADIRS_COMMANDS, *KCCU_COMMANDS, *MFD_COMMANDS, *SD_COMMANDS,
+                     *ELEC_COMMANDS, *ELEC_NETWORK_COMMANDS, *OVHD_COMMANDS, *GRVTY_COMMANDS, *THRUST_COMMANDS, *EWD_COMMANDS,
+                     *FLAPS_COMMANDS, *SPEEDBRAKE_COMMANDS, *AURAL_COMMANDS, *FCTL_COMMANDS, *HYD_COMMANDS,
+                     *HEADSHAKE_COMMANDS, *HARDWARE_COMMANDS)
 AVIONICS_DATAREFS = (*FCU_DATAREFS, *FCU_MOTION_DATAREFS, *FCU_LIGHT_DATAREFS,
+                     *SWITCH_EFFECTS_DATAREFS,
                      *PFD_DATAREFS, *EFIS_DATAREFS, *LIGHTING_DATAREFS, *DU_DATAREFS,
-                     *GLARESHIELD_DATAREFS, *CLOCK_DATAREFS, *CENTER_RIGHT_DATAREFS,
-                     *COCKPIT_DOOR_DATAREFS, *ADIRS_DATAREFS, *KCCU_DATAREFS, *MFD_DATAREFS,
-                     *FMS_DATAREFS, *SURV_DATAREFS, *SD_DATAREFS, *ELEC_DATAREFS, *ELEC_NETWORK_DATAREFS,
-                     *OVHD_DATAREFS, *GRVTY_DATAREFS, *THRUST_DATAREFS, *FLAPS_DATAREFS, *SPEEDBRAKE_DATAREFS, *FCTL_DATAREFS,
-                     *HYD_DATAREFS, *SOUND_DATAREFS)
+                     *GLARESHIELD_DATAREFS, *CLOCK_DATAREFS, *CENTER_RIGHT_DATAREFS, *JETWAY_DATAREFS,
+                     *COCKPIT_DOOR_DATAREFS, *WINDOW_DATAREFS, *ADIRS_DATAREFS, *KCCU_DATAREFS, *MFD_DATAREFS,
+                     *FMS_DATAREFS, *SURV_DATAREFS, *SD_DATAREFS, *ETACS_DATAREFS, *ELEC_DATAREFS, *ELEC_NETWORK_DATAREFS,
+                     *OVHD_DATAREFS, *GRVTY_DATAREFS, *THRUST_DATAREFS, *ENGINE_DATAREFS, *FLAPS_DATAREFS, *SPEEDBRAKE_DATAREFS, *FCTL_DATAREFS,
+                     *HYD_DATAREFS, *SOUND_DATAREFS, *HEADSHAKE_DATAREFS, *ENGINE_LOOKS_DATAREFS, *WING_FLEX_DATAREFS, *HIDE_DATAREFS)
+
+# Aircraft Check (a380x_check.inc, docs/REPORTING.md).
+CHECK_COMMANDS = ("a380x/xp12/check/report",)
+AVIONICS_COMMANDS += CHECK_COMMANDS
+# Situations: the whole flight saved and loaded again (a380x_situation_ui.inc, docs/SITUATIONS.md).
+SITUATION_COMMANDS = tuple("a380x/xp12/situation/" + name for name in ("save", "load_last", "load_saved", "autosave_toggle"))
+AVIONICS_COMMANDS += SITUATION_COMMANDS
 
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
 
 
 def package_avionics_provider(root: Path, project: Path) -> dict:

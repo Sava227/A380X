@@ -8,6 +8,7 @@
 extern float m_door[20]; extern int m_armed[16]; extern double m_t; extern XPLMFlightLoop_f loop_cb; extern XPLMCommandCallback_f m_stow;
 typedef struct { const char *name; XPLMGetDatavf_f gvf; XPLMGetDataf_f gf; void *ref; } Acc; extern Acc acc[16]; extern int nacc;
 PLUGIN_API int XPluginStart(char *, char *, char *);
+PLUGIN_API void XPluginReceiveMessage(XPLMPluginID, int, void *);
 static float slide(int k) { int i; float v = -1; for (i = 0; i < nacc; ++i) if (!strcmp(acc[i].name, "a380x/xp12/doors/slide_ratio")) acc[i].gvf(acc[i].ref, &v, k, 1); return v; }
 static void run(double secs, int door, float door_rate) {
     int i, n = (int)(secs / 0.02);
@@ -29,6 +30,7 @@ int main(void) {
     run(6.5, 2, 1.0f / 8);
     printf("M2L 6.5 s later: door %.3f slide %.3f\n", m_door[2], slide(2));
     assert(slide(2) > 0.99f);
+    XPluginReceiveMessage(0, XPLM_MSG_PLANE_LOADED, (void *)1); assert(slide(2) > 0.99f);   /* another aircraft appears: ours stays as it is */
     run(9, 0, 1.0f / 8);                              /* M1L (not armed) opens */
     printf("M1L opened disarmed: slide %.3f\n", slide(0)); assert(slide(0) == 0.0f);
     run(2.7, 12, 1.0f / 8);                           /* U2L: 0.34 of travel, below the upper threshold */

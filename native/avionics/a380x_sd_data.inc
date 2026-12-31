@@ -241,14 +241,15 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     double n1[4], n3[4], ff_kgs[4];
     int running[4], starter[4], state[4], fire_pb[4], any_ignition = 0;
     for (i = 0; i < 4; ++i) {
-        n1[i] = sdd_get(SDD_XP "cockpit2/engine/indicators/N1_percent", i, NAN);
+        n1[i] = sdd_get("a380x/xp12/engine/n1_percent", i, sdd_get(SDD_XP "cockpit2/engine/indicators/N1_percent", i, NAN));
         n3[i] = sdd_get(SDD_XP "cockpit2/engine/indicators/N2_percent", i, NAN);
         ff_kgs[i] = sdd_get(SDD_XP "cockpit2/engine/indicators/fuel_flow_kg_sec", i, NAN);
         running[i] = sdd_get(SDD_XP "flightmodel/engine/ENGN_running", i, 0.0) != 0.0;
         starter[i] = sdd_get(SDD_XP "flightmodel2/engines/starter_is_running", i, 0.0) != 0.0;
         fire_pb[i] = sdd_get("a380x/xp12/engine/fire_pushbutton", i, 0.0) != 0.0;
-        /* FBW EngineState: OFF 0, ON 1, STARTING 2 (SHUTTING 4 is not distinguished here). */
-        state[i] = starter[i] ? 2 : running[i] ? 1 : 0;
+        /* FBW EngineState: OFF 0, ON 1, STARTING 2 (SHUTTING 4 is not distinguished here). The start goes on
+         * after the starter valve closed (a380x_eng_start.inc). */
+        state[i] = sdd_get("a380x/xp12/eng_start/starting", i, starter[i]) != 0.0 ? 2 : running[i] ? 1 : 0;
         any_ignition |= starter[i] || sdd_get(SDD_XP "cockpit2/engine/actuators/igniter_on", i, 0.0) != 0.0;
     }
     double apu_n = sdd_get("a380x/xp12/apu/n_percent", 0, NAN);
@@ -257,7 +258,11 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     int apu_start = sdd_get("a380x/xp12/apu/start_on", 0, 0.0) != 0.0;
     int apu_ecb = sdd_get("a380x/xp12/apu/ecb_powered", 0, 0.0) != 0.0;
     int apu_bleed_pb = sdd_get(SDD_XP "cockpit2/bleedair/actuators/apu_bleed", 0, 0.0) != 0.0;
-    int apu_bleed_open = apu_bleed_pb && apu_avail;   /* FBW: valve opens on APU AVAIL with APU BLEED on */
+    /* What the AIR, CARGO, CABIN PRESS and FUEL panels do (a380x_switch_effects.inc, docs/SWITCH_EFFECTS.md); without
+     * its datarefs the pages show what X-Plane alone knows. */
+    int air_model = sdd_ref("a380x/xp12/air/duct_psi") != NULL, fuel_model = sdd_ref("a380x/xp12/fuel/valve_open") != NULL;
+    /* FBW: valve opens on APU AVAIL with APU BLEED on */
+    int apu_bleed_open = air_model ? sdd_get("a380x/xp12/air/apu_bleed_open", 0, 0.0) > 0.5 : apu_bleed_pb && apu_avail;
 
     /* ---- pneumatics (X-Plane duct availability, FBW 40 psi regulation) */
     double avail_l = sdd_clamp(sdd_get(SDD_XP "cockpit2/bleedair/indicators/bleed_available_left", 0, 0.0), 0, 1);
@@ -387,7 +392,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     }
 
     /* ================================================================ ENGINE */
-    sdd_num(j, "L:XMLVAR_ENG_MODE_SEL", any_ignition ? 2.0 : 1.0);   /* no ENG MODE selector in the port */
+    /* The ENG START selector (0 CRANK, 1 NORM, 2 IGN START); at NORM an engine started by X-Plane's own commands shows its ignition. */
+    int start_selector = (int)sdd_clamp(sdd_get("a380x/xp12/eng_start/selector", 0, 1.0), 0, 2);
+    sdd_num(j, "L:XMLVAR_ENG_MODE_SEL", start_selector == 1 && any_ignition ? 2.0 : start_selector);
     if (ctx->idle_n1_valid) sdd_num(j, "L:A32NX_ENGINE_IDLE_N1", ctx->idle_n1);
     for (i = 0; i < 4; ++i) {
         int n = i + 1;
@@ -398,7 +405,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         snprintf(name, sizeof(name), "L:A32NX_ENGINE_N2:%d", n);
         sdd_num(j, name, isfinite(n3[i]) && n3[i] > 0.0 ? n3[i] + 0.7 : (isfinite(n3[i]) ? 0.0 : NAN));
         snprintf(name, sizeof(name), "L:A32NX_ENGINE_FF:%d", n); sdd_num(j, name, ff_kgs[i] * 3600.0);
-        snprintf(name, sizeof(name), "L:A32NX_OVHD_FADEC_%d", n); sdd_flag(j, name, 0);
+        snprintf(name, sizeof(name), "a380x/xp12/ovhd/pb/fadec%d", n);
+        int fadec_ground_power = sdd_get(name, 0, 0.0) != 0.0;
+        snprintf(name, sizeof(name), "L:A32NX_OVHD_FADEC_%d", n); sdd_flag(j, name, fadec_ground_power);
         snprintf(name, sizeof(name), "L:A32NX_FIRE_BUTTON_ENG%d", n); sdd_flag(j, name, fire_pb[i]);
         snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_STARTER_VALVE_OPEN", n); sdd_flag(j, name, starter[i]);
         /* FBW oil quantity (a380x_engine_indications.h). */
@@ -411,43 +420,55 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         {
             double t = sdd_get(SDD_XP "cockpit2/engine/indicators/oil_temperature_deg_C", i, NAN);
             if (sdd_get(SDD_XP "aircraft/engine/acf_oilT_is_C", 0, 1.0) == 0.0) t = (t - 32.0) * 5.0 / 9.0;
-            snprintf(name, sizeof(name), "GENERAL ENG OIL TEMPERATURE:%d", n); sdd_num(j, name, t);
+            snprintf(name, sizeof(name), "GENERAL ENG OIL TEMPERATURE:%d", n);
+            sdd_num(j, name, sdd_get("a380x/xp12/engine/oil_temperature_c", i, t));
         }
-        /* FBW Polynomial_A380X::oilPressure(simN3). */
+        /* FBW Polynomial_A380X::oilPressure(simN3), with cold oil and four engines in a380x_engine_life.h. */
         snprintf(name, sizeof(name), "ENG OIL PRESSURE:%d", n);
-        sdd_num(j, name, isfinite(n3[i]) ? fmax(0.0, -0.88921 + 0.23711 * n3[i] + 0.00682 * n3[i] * n3[i]) : NAN);
-        /* X-Plane has no vibration model: a healthy engine reads 0.0. */
-        snprintf(name, sizeof(name), "TURB ENG VIBRATION:%d", n); sdd_num(j, name, 0.0);
+        sdd_num(j, name, sdd_get("a380x/xp12/engine/oil_pressure_psi", i,
+            isfinite(n3[i]) ? fmax(0.0, -0.88921 + 0.23711 * n3[i] + 0.00682 * n3[i] * n3[i]) : NAN));
+        /* X-Plane has neither vibration nor nacelle temperature (a380x_engine_life.h). The page knows one vibration;
+         * the last three names are for the patched one (tools/patch_xp_kit_sd.py). */
+        snprintf(name, sizeof(name), "TURB ENG VIBRATION:%d", n);
+        sdd_num(j, name, sdd_get("a380x/xp12/engine/vibration_n1", i, 0.0));
+        snprintf(name, sizeof(name), "L:A380X_ENGINE_VIB_N2:%d", n);
+        sdd_num(j, name, sdd_get("a380x/xp12/engine/vibration_n2", i, 0.0));
+        snprintf(name, sizeof(name), "L:A380X_ENGINE_VIB_N3:%d", n);
+        sdd_num(j, name, sdd_get("a380x/xp12/engine/vibration_n3", i, 0.0));
+        snprintf(name, sizeof(name), "L:A380X_ENGINE_NACELLE_TEMP:%d", n);
+        sdd_num(j, name, sdd_get("a380x/xp12/engine/nacelle_temperature_c", i, 240.0));
     }
 
     /* ================================================================ BLEED */
-    sdd_flag(j, "L:A32NX_PNEU_XBLEED_VALVE_L_OPEN", xbleed_l);
-    sdd_flag(j, "L:A32NX_PNEU_XBLEED_VALVE_R_OPEN", xbleed_r);
-    sdd_flag(j, "L:A32NX_PNEU_XBLEED_VALVE_C_OPEN", xbleed_l && xbleed_r);
-    sdd_flag(j, "L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON", 0);   /* RAM AIR pb not bound: normal (off) */
+    sdd_flag(j, "L:A32NX_PNEU_XBLEED_VALVE_L_OPEN", air_model ? sdd_get("a380x/xp12/air/crossbleed_open", 0, 0.0) > 0.5 : xbleed_l);
+    sdd_flag(j, "L:A32NX_PNEU_XBLEED_VALVE_C_OPEN", air_model ? sdd_get("a380x/xp12/air/crossbleed_open", 1, 0.0) > 0.5 : xbleed_l && xbleed_r);
+    sdd_flag(j, "L:A32NX_PNEU_XBLEED_VALVE_R_OPEN", air_model ? sdd_get("a380x/xp12/air/crossbleed_open", 2, 0.0) > 0.5 : xbleed_r);
+    sdd_flag(j, "L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON", sdd_get("a380x/xp12/ovhd/pb/ram_air", 0, 0.0) != 0.0);
     for (i = 0; i < 4; ++i) {
         int n = i + 1;
-        double manifold = SDD_PRV_TARGET_PSI * (i < 2 ? avail_l : avail_r);
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PR_VALVE_OPEN", n); sdd_flag(j, name, prv[i]);
+        double psi = SDD_PRV_TARGET_PSI * (i < 2 ? avail_l : avail_r), outlet = prv[i] ? SDD_PRECOOLER_C : oat;
         /* FBW opens the HP valve at low spool speed (IP pressure below 33.5 psi). */
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_HP_VALVE_OPEN", n);
-        sdd_flag(j, name, prv[i] && isfinite(n3[i]) && n3[i] < 80.0);
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_REGULATED_TRANSDUCER_PRESSURE", n);
-        sdd_num(j, name, manifold);
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PRECOOLER_OUTLET_TEMPERATURE", n);
-        sdd_num(j, name, prv[i] ? SDD_PRECOOLER_C : oat);
+        int pr_open = prv[i], hp_open = prv[i] && isfinite(n3[i]) && n3[i] < 80.0;
+        if (air_model) {
+            pr_open = sdd_get("a380x/xp12/air/prv_open", i, 0.0) > 0.5; hp_open = sdd_get("a380x/xp12/air/hpv_open", i, 0.0) > 0.5;
+            psi = sdd_get("a380x/xp12/air/duct_psi", i, NAN); outlet = sdd_get("a380x/xp12/air/precooler_c", i, NAN);
+        }
+        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PR_VALVE_OPEN", n); sdd_flag(j, name, pr_open);
+        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_HP_VALVE_OPEN", n); sdd_flag(j, name, hp_open);
+        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_REGULATED_TRANSDUCER_PRESSURE", n); sdd_num(j, name, psi);
+        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PRECOOLER_OUTLET_TEMPERATURE", n); sdd_num(j, name, outlet);
     }
     for (k = 0; k < 2; ++k)
         for (i = 0; i < 2; ++i) {
-            int open = pack_operating[k];
+            int open = air_model ? sdd_get("a380x/xp12/air/pack_valve_open", 2 * k + i, 0.0) > 0.5 : pack_operating[k];
             snprintf(name, sizeof(name), "L:A32NX_COND_PACK_%d_FLOW_VALVE_%d_IS_OPEN", k + 1, i + 1);
             sdd_flag(j, name, open);
             snprintf(name, sizeof(name), "L:A32NX_PNEU_PACK_%d_FLOW_VALVE_%d_FLOW_RATE", k + 1, i + 1);
-            sdd_num(j, name, open ? 0.5 * (k ? avail_r : avail_l) : 0.0);
+            sdd_num(j, name, air_model ? sdd_get("a380x/xp12/air/pack_flow", 2 * k + i, 0.0) : open ? 0.5 * (k ? avail_r : avail_l) : 0.0);
         }
     for (k = 0; k < 2; ++k) {
         snprintf(name, sizeof(name), "L:A32NX_COND_PACK_%d_OUTLET_TEMPERATURE", k + 1);
-        sdd_num(j, name, SDD_CABIN_TARGET_C);
+        sdd_num(j, name, sdd_get("a380x/xp12/air/pack_outlet_c", k, SDD_CABIN_TARGET_C));
         for (i = 0; i < 2; ++i) {
             snprintf(name, sizeof(name), "L:A32NX_COND_FDAC_%d_CHANNEL_%d_FAILURE", k + 1, i + 1);
             sdd_flag(j, name, 0);
@@ -459,8 +480,12 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     {
         uint32_t ags = (pack_operating[0] ? SDD_BIT(13) : 0) | (pack_operating[1] ? SDD_BIT(14) : 0);
         uint32_t tcs = (pack_operating[0] ? SDD_BIT(15) : 0) | (pack_operating[1] ? SDD_BIT(16) : 0);
-        /* Cargo isolation valves and cabin fans pbs not bound (FBW default ON); fans need AC. */
+        /* Cargo isolation valves, their fans and the cabin fans: normal positions; fans need AC. */
         uint32_t vcs = ac_main ? (SDD_BIT(13) | SDD_BIT(14) | SDD_BIT(15) | SDD_BIT(16) | SDD_BIT(17)) : 0;
+        if (air_model) {
+            ags = (uint32_t)sdd_get("a380x/xp12/air/ags_word", 0, 0.0); tcs = (uint32_t)sdd_get("a380x/xp12/air/tcs_word", 0, 0.0);
+            vcs = (uint32_t)sdd_get("a380x/xp12/air/vcs_word", 0, 0.0);
+        }
         for (k = 1; k <= 4; ++k) {
             snprintf(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_AGS_DISCRETE_WORD", k); sdd_word(j, name, ags, computer_ssm);
             snprintf(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_TCS_DISCRETE_WORD", k); sdd_word(j, name, tcs, computer_ssm);
@@ -473,10 +498,18 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         sdd_flag(j, "L:A32NX_VENT_FWD_VCM_CHANNEL_2_FAILURE", 0);
         sdd_flag(j, "L:A32NX_VENT_AFT_VCM_CHANNEL_1_FAILURE", 0);
         sdd_flag(j, "L:A32NX_VENT_AFT_VCM_CHANNEL_2_FAILURE", 0);
-        sdd_flag(j, "L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN", 0);
-        /* No zone thermal model in the port: each zone relaxes (tau 10 min) to the FBW default
-         * selection while a pack operates, otherwise to the outside air temperature. */
-        if (isfinite(oat)) {
+        sdd_flag(j, "L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN", sdd_get("a380x/xp12/air/extract_open", 0, 0.0) > 0.5);
+        /* VENT AVNCS EXTRACT in OVRD opens the avionics' overboard valve partly, unless DITCHING closes everything */
+        sdd_num(j, "L:A380X_AVNCS_OVBD_VALVE_OPEN", sdd_get("a380x/xp12/ovhd/pb/vent_extract", 0, 0.0) != 0.0 && sdd_get("a380x/xp12/ovhd/pb/ditching", 0, 0.0) == 0.0);
+        for (k = 0; k < 3; ++k)   /* the SMOKE text of each hold (tools/patch_xp_kit_sd.py) */
+            sdd_num(j, k == 2 ? "L:A380X_CARGO_SMOKE_BULK" : k ? "L:A380X_CARGO_SMOKE_AFT" : "L:A380X_CARGO_SMOKE_FWD",
+                    sdd_get("a380x/xp12/fire/cargo_smoke", k, 0.0));
+        if (air_model) {
+            for (k = 0; k < 18; ++k) sdd.zone_c[k] = sdd_get("a380x/xp12/air/zone_c", k, NAN);
+            sdd.zone_valid = 1;
+        } else if (isfinite(oat)) {
+            /* Without that model each zone relaxes (tau 10 min) to the FBW default selection while a pack operates,
+             * otherwise to the outside air temperature. */
             int packs = pack_operating[0] || pack_operating[1];
             for (k = 0; k < 18; ++k) {
                 double target = packs ? (k >= 16 ? SDD_CARGO_TARGET_C : SDD_CABIN_TARGET_C) : oat;
@@ -506,6 +539,11 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         double ofv = 100.0 * sdd_get(SDD_XP "cockpit2/pressurization/indicators/outflow_valve", 0, NAN);
         double alt_target = sdd_get(SDD_XP "cockpit2/pressurization/actuators/cabin_altitude_ft", 0, NAN);
         double vs_target = sdd_get(SDD_XP "cockpit2/pressurization/actuators/cabin_vvi_fpm", 0, NAN);
+        if (air_model) {   /* X-Plane's cabin, or the one the MAN and EXTRACT pushbuttons ask for */
+            cab_alt = sdd_get("a380x/xp12/air/cabin_altitude_ft", 0, NAN); cab_vs = sdd_get("a380x/xp12/air/cabin_vs_fpm", 0, NAN);
+            delta_p = sdd_get("a380x/xp12/air/cabin_diff_psi", 0, NAN); ofv = 100.0 * sdd_get("a380x/xp12/air/outflow_open", 0, NAN);
+            alt_target = sdd_get("a380x/xp12/air/cabin_alt_target_ft", 0, NAN); vs_target = sdd_get("a380x/xp12/air/cabin_vs_target_fpm", 0, NAN);
+        }
         for (k = 1; k <= 4; ++k) {
             snprintf(name, sizeof(name), "L:A32NX_PRESS_CABIN_ALTITUDE_B%d", k); sdd_word(j, name, cab_alt, computer_ssm);
             snprintf(name, sizeof(name), "L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B%d", k); sdd_word(j, name, alt_target, computer_ssm);
@@ -537,8 +575,8 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             snprintf(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_CHANNEL_2_FAILURE", i); sdd_flag(j, name, 0);
             snprintf(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_AUTO_PARTITION_FAILURE", i); sdd_flag(j, name, 0);
         }
-        sdd_flag(j, "L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO", 1);   /* MAN pbs not bound: AUTO */
-        sdd_flag(j, "L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO", 1);
+        sdd_flag(j, "L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO", sdd_get("a380x/xp12/ovhd/pb/press_man_alt", 0, 0.0) == 0.0);   /* in = MAN */
+        sdd_flag(j, "L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO", sdd_get("a380x/xp12/ovhd/pb/press_man_vs", 0, 0.0) == 0.0);
         double phase;
         if (sdd_read("a380x/xp12/avionics/flight_phase", 0, &phase)) sdd_num(j, "L:A32NX_FWC_FLIGHT_PHASE", phase);
         double elevation = sdd_get("a380x/xp12/fms/landing_elevation_ft", 0, NAN);
@@ -662,13 +700,12 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         }
         sdd_flag(j, "L:A32NX_LGCIU_1_NOSE_GEAR_COMPRESSED", compressed[0]);
         sdd_flag(j, "L:A32NX_LGCIU_2_NOSE_GEAR_COMPRESSED", compressed[0]);
-        /* Brake n -> X-Plane gear: wing L 1,2,5,6; wing R 3,4,7,8; body L 9,10,13,14; body R 11,12,15,16.
-         * Brake temperature = OAT + 1000 C x absorbed-energy ratio (1.0 = X-Plane brake failure). */
+        /* Brake n -> X-Plane gear: wing L 1,2,5,6; wing R 3,4,7,8; body L 9,10,13,14; body R 11,12,15,16. */
         static const int brake_gear[16] = {1, 1, 2, 2, 1, 1, 2, 2, 3, 3, 4, 4, 3, 3, 4, 4};
         if (isfinite(oat)) {
             for (i = 0; i < 16; ++i) {
                 snprintf(name, sizeof(name), "L:A32NX_REPORTED_BRAKE_TEMPERATURE_%d", i + 1);
-                sdd_num(j, name, oat + 1000.0 * rat[brake_gear[i]]);
+                sdd_num(j, name, a380x_brake_temperature(oat, rat[brake_gear[i]]));
             }
         }
         /* Read by WheelPage but never written by FBW: MSFS returns 0 for an unset LVar. */
@@ -697,8 +734,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         if (sdd_read(SDD_XP "flightmodel2/misc/door_open_ratio", 18, &v)) sdd_flag(j, "L:A32NX_AFT_DOOR_CARGO_LOCKED", v < 0.01);
         if (sdd_read(SDD_XP "cockpit2/switches/beacon_on", 0, &v)) sdd_flag(j, "LIGHT BEACON ON", v != 0.0);
         if (sdd_read(SDD_XP "cockpit2/oxygen/actuators/o2_valve_on", 0, &v)) sdd_flag(j, "L:PUSH_OVHD_OXYGEN_CREW", v == 0.0);
-        sdd_num(j, "L:CPT_SLIDING_WINDOW", 0.0);   /* sliding windows not animated: closed */
-        sdd_num(j, "L:FO_SLIDING_WINDOW", 0.0);
+        /* the page shows a window as closed only at exactly 0 */
+        sdd_num(j, "L:CPT_SLIDING_WINDOW", floor(100.0 * sdd_get("a380x/xp12/cockpit/captain_sliding_window", 0, 0.0)));
+        sdd_num(j, "L:FO_SLIDING_WINDOW", floor(100.0 * sdd_get("a380x/xp12/cockpit/first_officer_sliding_window", 0, 0.0)));
     }
 
     /* ================================================================ FUEL */
@@ -722,6 +760,8 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             for (i = 0; i < 8; ++i) if (!isfinite(m[i]) || m[i] < 0.0f) m[i] = 0.0f;
             q[0] = m[5]; q[1] = m[1]; q[2] = 0.5 * m[0]; q[3] = fmax(0.0, m[2] - feed23); q[4] = fmin(m[2], feed23);
             q[5] = fmin(m[3], feed23); q[6] = fmax(0.0, m[3] - feed23); q[7] = 0.5 * m[0]; q[8] = m[4]; q[9] = m[6]; q[10] = m[7];
+            /* the same split, but an inner tank whose pumps are off keeps its fuel; FlyByWire's tanks where it has the fuel */
+            if (fuel_model) for (i = 0; i < 11; ++i) q[i] = sdd_get("a380x/xp12/fuel/tank_kg", i, 0.0);
             static const char *const tank[11] = {"LEFT_OUTER", "FEED_1", "LEFT_MID", "LEFT_INNER", "FEED_2", "FEED_3",
                                                  "RIGHT_INNER", "RIGHT_MID", "FEED_4", "RIGHT_OUTER", "TRIM"};
             for (i = 0; i < 11; ++i) {
@@ -730,15 +770,26 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
                 snprintf(name, sizeof(name), "L:A32NX_FQDC_2_%s_TANK_QUANTITY", tank[i]); sdd_word(j, name, q[i], computer_ssm);
             }
         }
-        /* Pump running words (bits 12..21). Feed MAIN = the bound FEED pb (X-Plane engine fuel
-         * pump); STBY pumps are not modelled; transfer pumps follow the mapped X-Plane tank pump. */
+        /* Pump running words, bits 12..21: feed MAIN and STBY of two engines, outer, mid FWD and AFT, inner FWD and AFT,
+         * trim. Without the fuel model: feed MAIN = X-Plane's engine fuel pump, no STBY, transfer pumps = X-Plane's tank pump. */
         uint32_t left = 0, right = 0;
-        for (i = 0; i < 4; ++i)
+        if (fuel_model) {
+            static const unsigned char pump_of[2][10] = {{0, 1, 2, 3, 8, 9, 10, 11, 12, 18}, {4, 5, 6, 7, 13, 14, 15, 16, 17, 19}};
+            static const unsigned char circuit[20] = {2, 3, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81};
+            for (i = 0; i < 10; ++i) {
+                if (sdd_get("a380x/xp12/fuel/pump_running", pump_of[0][i], 0.0) != 0.0) left |= SDD_BIT(12 + i);
+                if (sdd_get("a380x/xp12/fuel/pump_running", pump_of[1][i], 0.0) != 0.0) right |= SDD_BIT(12 + i);
+            }
+            for (i = 0; i < 20; ++i) {   /* 0: switched off, the page draws the pump amber */
+                snprintf(name, sizeof(name), "CIRCUIT CONNECTION ON:%d", circuit[i]);
+                sdd_flag(j, name, sdd_get("a380x/xp12/fuel/pump_on", i, 1.0) != 0.0);
+            }
+        } else for (i = 0; i < 4; ++i)
             if (ac_main && sdd_get(SDD_XP "cockpit2/engine/actuators/fuel_pump_on", i, 0.0) != 0.0) {
                 uint32_t bit = SDD_BIT(i & 1 ? 14 : 12);
                 if (i < 2) left |= bit; else right |= bit;
             }
-        if (ac_main) {
+        if (ac_main && !fuel_model) {
             static const int xp_tank[2][4] = {{5, 0, 2, 7}, {6, 0, 3, 7}};   /* outer, mid, inner, trim */
             for (k = 0; k < 2; ++k) {
                 uint32_t *word = k ? &right : &left;
@@ -750,16 +801,19 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         }
         sdd_word(j, "L:A32NX_FQMS_LEFT_FUEL_PUMP_RUNNING_WORD", left, computer_ssm);
         sdd_word(j, "L:A32NX_FQMS_RIGHT_FUEL_PUMP_RUNNING_WORD", right, computer_ssm);
-        /* FUELSYSTEM VALVE OPEN:n (FBW flight_model.cfg numbering), 0..1. The port has no A380
-         * transfer/trim/jettison model: those valves stay closed (no transfer ever happens). */
+        /* FUELSYSTEM VALVE OPEN:n (FBW flight_model.cfg numbering), 0..1. Without the fuel model only the LP,
+         * crossfeed and APU valves are known, the others stay closed. */
         int crossfeed = sdd_get(SDD_XP "cockpit2/fuel/fuel_crossfeed_selector", 0, 0.0) != 0.0;
         for (k = 1; k <= 59; ++k) {
             double open = 0.0;
             if (k <= 4) open = sdd_get(SDD_XP "cockpit2/engine/actuators/mixture_ratio", k - 1, 0.0) >= 0.5 && !fire_pb[k - 1];
             else if (k >= 46 && k <= 49) open = crossfeed;
             else if (k == 50 || k == 51) open = apu_master;   /* APU isolation / LP valve */
+            if (fuel_model) open = sdd_get("a380x/xp12/fuel/valve_open", k, 0.0);
             snprintf(name, sizeof(name), "FUELSYSTEM VALVE OPEN:%d", k); sdd_num(j, name, open);
         }
+        /* The pilot is jettisoning: the page draws open valves white and green instead of amber (tools/patch_xp_kit_sd.py). */
+        sdd_num(j, "L:A380X_FUEL_JETTISON", sdd_get("a380x/xp12/fuel/jettison", 0, 0.0));
     }
 
     /* ================================================================ F/CTL (SDv2 bus topics) */
@@ -889,8 +943,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
                  sdd_get("a380x/xp12/efis/first_officer/baro_std", 0, 0.0) != 0.0 ? SDD_BIT(11) : 0, computer_ssm);
         sdd_word(j, "L:A32NX_FQMS_TOTAL_FUEL_ON_BOARD", sdd_get(SDD_XP "flightmodel/weight/m_fuel_total", 0, NAN), computer_ssm);
         sdd_word(j, "L:A32NX_FQMS_GROSS_WEIGHT", sdd_get(SDD_XP "flightmodel/weight/m_total", 0, NAN), computer_ssm);
-        /* X-Plane publishes no gross-weight CG in %MAC: no computed data ("--", FBW). */
-        sdd_word(j, "L:A32NX_FQMS_CENTER_OF_GRAVITY_MAC", 0.0, dc_avionics ? SDD_SSM_NCD : SDD_SSM_FW);
+        /* Weight and balance (a380x_perf_adapter.inc), 0 while it has no result: no computed data ("--", FBW). */
+        double cg = sdd_get("a380x/xp12/wb/gw_cg_pct", 0, 0.0);
+        sdd_word(j, "L:A32NX_FQMS_CENTER_OF_GRAVITY_MAC", cg, !dc_avionics ? SDD_SSM_FW : cg > 0.0 ? SDD_SSM_NO : SDD_SSM_NCD);
     }
     sdd_refind = 0;
 }

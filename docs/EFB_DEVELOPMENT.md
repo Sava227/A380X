@@ -62,7 +62,7 @@ This document says how the page and the plugin work together. The **ISCS floatin
 
 ## 3. The frame (plugin -> page)
 
-One JSON object per tablet, built by `a380x_efb_frame_json()`, at most 49,152 bytes (normal: 12-30 KB, most of it saved
+One JSON object per tablet, built by `a380x_efb_frame_json()`, at most 98,304 bytes (normal: 12-30 KB, most of it saved
 settings). A value that is not finite, or not known, is `null`. `src/vars.ts` turns the frame into FlyByWire's simulator
 variables.
 
@@ -108,6 +108,7 @@ characters, the whole line below 128 bytes. Anything else is refused and counted
 | `fail_arm`, `fail_random` | id mode value; hours | Arm a failure (no controls on the page yet); random failures, 0 = off |
 | `radio` | swap1/2, guard, ident, stby1/2 freq, squawk code, mode | COM and transponder. The mode is kept in the values of the MFD's SURV page (`a380x/xp12/surv/…`), so MFD, RMP and tablets agree |
 | `vol`, `gpws` | id 0-100 / restore; voice new/old | X-Plane's volumes, the GPWS voice |
+| `thr` | THRUST_LEVERS.md | The throttle calibration (`a380x_throttle_cal.inc`; frame object `thr`) |
 | `pa`, `pastop`, `purser` | id / order | Announcements |
 | `simbrief` | fms | The plan on the tablet to the FMS |
 | `map` | current / low / high | X-Plane's own map |
@@ -140,14 +141,14 @@ on X-Plane's aircraft:
 * **Fuel kept between flights:** what is on board when the aircraft stands with an engine off is saved per livery
   (`Output/preferences/A380X-XP12_fuel.prf`). The next cold start on the ground with that livery gets it back, unless the
   fuel was changed in X-Plane's own window in between. Settings > Realism switches it off.
-* **Services:** our own vehicles (GROUND_EQUIPMENT.md), only the jet bridge is the airport's. The plugin keeps every service's
+* **Services:** our own vehicles (GROUND_EQUIPMENT.md); the jet bridges are the airport's two and our own to the upper deck (JET_BRIDGES.md). The plugin keeps every service's
   state (called, there, leaving), the vehicles are drawn from it, and the doors open when a vehicle has arrived.
 * **Pushback:** FlyByWire's tug model: 15 ft/s at full speed, steering by the nose wheel up to 70 degrees. The tug moves the
   aircraft only while it is attached, on the ground, with the parking brake released; the page's line shows the path.
 
 ## 6. The pages
 
-The toolbar has FlyByWire's pages in FlyByWire's order, then our two, then Settings. What this aircraft adds is marked **+**.
+The toolbar has FlyByWire's pages in FlyByWire's order, then our three, then Settings. What this aircraft adds is marked **+**.
 
 | Page | Content, and what differs from FlyByWire's A380X |
 | --- | --- |
@@ -156,16 +157,18 @@ The toolbar has FlyByWire's pages in FlyByWire's order, then our two, then Setti
 | **Ground > Services** | The vehicles and doors as FlyByWire's; the buttons show what the plugin knows, so both tablets agree. **+** air starter, air conditioning, water & lavatory, wheel chocks, "All Doors & Slides" |
 | **Ground > Fuel** | Tank capacities are those of the aircraft file. A block fuel above them is cut to the capacity, with a message |
 | **Ground > Payload** | As FlyByWire's guide describes it, including seats by tapping the cabin and typed cargo. **+** "THS for take-off", a note when the load is above X-Plane's limit |
+| **Ground > Turnaround +** | Departure, Arrival and Stop at one press, with the list of steps ([TURNAROUND.md](TURNAROUND.md)) |
 | **Ground > Pushback** | FlyByWire's tug and map; the map is a grid, because X-Plane gives no airport picture. **+** "Before Pushback": doors, slides, chocks, beacon |
 | **Performance** | Top of Descent and Temperature Correction are FlyByWire's. **+** Landing: FlyByWire has no A380 data, ours is an estimate and says so ([LANDING_PERF.md](LANDING_PERF.md)) |
 | **Navigation & Charts** | Local Files shows the pilot's own charts from `Output/A380X charts` (PDF on macOS only, PNG, JPG; one level of folders), Pinned Charts. **From**, **To** and **Altn** look for the airport's code in the folder and file names: a folder `EGLL` holds the charts of Heathrow. LIDO, FAA and Navigraph charts need services of MSFS and are left out. **+** X-Plane's own map |
 | **Air Traffic Control** | Controllers near the aircraft (VATSIM or IVAO) and COM 1. **+** COM 2, swap and 121.500 buttons, transponder code, mode and IDENT. Without a list the page says why |
 | **Failures** | FlyByWire's page with the 233 failures of this aircraft in 21 ATA chapters (`docs/FAILURES.md`). **+** number active, "Random", "Repair All" |
 | **Checklists** | FlyByWire's A380 lists. Both tablets share the progress; a new flight clears it. With Settings > Realism > Autofill Checklists the items tick from the aircraft's state |
-| **Presets** | Aircraft states run through our electrical network (`a380x_elec_presets.c`); eight lighting presets |
+| **Presets** | Aircraft states run through our electrical network (`a380x_elec_presets.c`); eight lighting presets. **+** Situations: the whole flight, saved and loaded ([SITUATIONS.md](SITUATIONS.md)) |
 | **Doors & Slides +** | All 20 doors and 16 slides on the aircraft's outline, open or close all, arm or disarm all, EMERGENCY OPS (section 7) |
 | **Announcements +** | The captain's and the purser's recordings, the call to the purser ([Announcements](#announcements)) |
-| **Settings** | FlyByWire's pages without the rows of services that only MSFS has. **+** Audio: X-Plane's ten volumes and the GPWS voice. **+** Realism: Keep Fuel Between Flights |
+| **Flight Report +** | The flight from stand to stand, the landing drawn to scale, and a logbook of the last 200 flights ([FLIGHT_REPORT.md](FLIGHT_REPORT.md)) |
+| **Settings** | FlyByWire's pages without the rows of services that only MSFS has. **+** Audio: X-Plane's ten volumes and the GPWS voice. **+** Realism: Keep Fuel Between Flights. **+** Sim Options: Throttle Detents ([THRUST_LEVERS.md](THRUST_LEVERS.md)). **+** ATSU / AOC: the datalink service ([CPDLC.md](CPDLC.md)). **+** X-Plane Options: display rate, passenger cabin, frame rate test ([FRAME_RATE_TEST.md](FRAME_RATE_TEST.md)), textures, head shake, taxi camera, window glass. **+** About: [Aircraft Check](#aircraft-check) |
 | **Quick Controls** | Align ADIRS is the aircraft's Quick Align and says why when it cannot; Finish Boarding, on-screen keyboard, Pause at T/D, simulation rate, brightness, Sleep, Power |
 
 **Settings that act in other modules** (all read with `a380x_efb_setting()`):
@@ -182,7 +185,7 @@ The toolbar has FlyByWire's pages in FlyByWire's order, then our two, then Setti
 | Automatic Step Climb | In cruise the FMS sets and starts each planned step 20 NM ahead (`fmsa_step_...` in `a380x_fms_adapter.inc`). Without it the MFD only says STEP AHEAD |
 | Exterior, engine and wind volume | This aircraft's own sounds |
 
-Left out because X-Plane or this aircraft has no counterpart: SimBridge, GSX, ACARS and Telex, Navigraph account, error reports,
+Left out because X-Plane or this aircraft has no counterpart: SimBridge, GSX, Telex, Navigraph account, error reports,
 calculated ILS, flight data recorder, pilot seat, cabin lighting, ECL soft keys, the MSFS route import, OANS performance mode.
 
 ## 7. Doors and escape slides
@@ -228,6 +231,8 @@ calculated ILS, flight data recorder, pilot seat, cabin lighting, ECL soft keys,
   | --- | --- |
   | `A380X-XP12_flypad.prf` | The flyPad's settings by FlyByWire's own names, one `KEY value` per line; both tablets share them. Other modules read them with `a380x_efb_setting()` |
   | `A380X-XP12_fuel.prf` | The fuel of the last flight, per livery |
+  | `A380X-XP12_throttle.prf` | The throttle calibration (THRUST_LEVERS.md) |
+  | `A380X-XP12_acars.prf` | The datalink service, its private code, the D-ATIS source ([CPDLC.md](CPDLC.md)) |
   | `A380X-XP12_efb.prf`, `A380X-XP12_simbrief.prf` | The GPWS voice, the SimBrief pilot ID |
 
 * **Commands.** `a380x/xp12/efb/page/<dashboard|dispatch|ground|performance|navigation|atc|failures|checklists|presets|settings>`
@@ -332,7 +337,7 @@ The new page has not run inside X-Plane yet. Check there:
 8. **Windows.** The page, the plugin and the helper are built and checked here on a Mac; they have not run on a Windows
    PC with this page.
 
-Limits: X-Plane reports no state for the airport's jet bridge, so the tablet shows what was asked for.
+Limits: X-Plane reports no state for its own jet bridges, so without openSAM the tablet shows what was asked for (JET_BRIDGES.md).
 Boarding does not move X-Plane's own centre of gravity. PDF charts are drawn on macOS only; on Windows, pictures
 (PNG, JPG) are shown.
 
@@ -356,6 +361,35 @@ random-fault scheduling, external account logins and a full take-off calculator 
 there and are labelled unavailable. Simulator-configuration switches hold session-local UI state, except
 METRIC UNITS: it is the flyPad's weight unit (`CONFIG_USING_METRIC_UNIT`), both follow each other, and the
 window shows its weights in KG or LB accordingly.
+
+## Aircraft Check
+
+Settings > About > Aircraft Check, and one version for everything. How a pilot uses it: [REPORTING.md](REPORTING.md).
+
+* **Rows.** `a380x_check.h` (no X-Plane in it) says one sentence and one of three states for each of 13 parts of the aircraft; in
+  doubt "Not known". A row without a sentence is left out: "Last Session" while the crash memory (`a380x_crash_parts.inc`, included
+  before `a380x_check.inc`) knows nothing. `a380x_check.inc` collects the facts. A new row needs an entry in `CHKR_...` and in
+  `chk_row_names`, a function that `chk_rows()` calls, and its fact in `ChkFacts` and `chk_collect()`; page and report show it by
+  themselves.
+* **Page.** `src/settings/Check.tsx`, texts in `patches/check.mjs`. Frame object `check`: `version`, `report` (0 none, 1 written,
+  2 being written, -1 it cannot be written), `when`, `mixed` (files of different versions: the status bar turns red and leads to the
+  page, as FlyByWire's does for damaged files), and only while that tablet's page is open `rows`. Actions `check open` (the page says
+  so every two seconds) and `check report`.
+* **Report.** `Output/A380X-XP12_report.txt`, also without a page: command `a380x/xp12/check/report`, "Write Fault Report" in
+  X-Plane's Aircraft menu. Every line goes through `chk_put()`, which takes out folders, names, addresses, numbers and codes. A
+  line that is too long loses its last word, too, and ends with "...": half a code would not be recognised. A setting is shown only
+  when its name is in `chk_settings`: never put one there that holds a name, a code or free text.
+* **Cost.** Page closed: two additions per frame, a few values once a second. Page open: one look a second, and up to 128 kB of
+  `Log.txt` per frame until its end is reached.
+* **Version.** Every build script gives the text of the file `VERSION` to its compiler (`tools/aircraft_version.py`). Each plugin says
+  it in `Log.txt` (`A380X version: 0.2.0-beta.20261231 (A380XGround)`) and in its description, the display helper in `display-host.log`
+  beside it. Where they differ, the first row names the part and the pilot is told once. So after a change of `VERSION` build **all
+  seven plugins and both display helpers** again, also the two that seldom change: `native/doors/build.sh` and
+  `native/aileron_datarefs/build.py` (`--without-lua` where the project's `tests/` and `FlyWithLua/` are not there). Prove it with
+  `python3 tools/aircraft_version.py <aircraft folder>`; `tools/validate_aircraft.py` refuses an aircraft with different versions.
+  `aircraft_version.py` also refuses one that holds a `display-host.log`: the helper writes it where the aircraft is flown, and it can
+  name folders of that computer. Delete it before the aircraft is given away.
+* **Tests.** `test_part_check.c`, `test_part_check_adapter.c`, `tools/test_aircraft_check.py`, `tools/efb_page_check.script`.
 
 ## Announcements
 

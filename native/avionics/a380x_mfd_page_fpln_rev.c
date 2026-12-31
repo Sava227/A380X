@@ -1006,6 +1006,7 @@ static void hold_page(MfdPageContext *ctx)
 
 static double fprev_ett_s = NAN;
 double a380x_mfd_fpln_ett(void) { return fprev_ett_s; }
+void a380x_mfd_fpln_set_ett(double utc_s) { fprev_ett_s = utc_s; }
 
 static int vrev_list(const FprevCtx *c, int altn, const char **vals, int *map, int max)
 {

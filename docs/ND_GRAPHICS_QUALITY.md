@@ -101,10 +101,9 @@ Dynamic BTV remains above the viewport; the new canvas does not intercept
 input. The extra RGBA canvas is approximately 2.25 MiB per ND. Its cached
 paths and rendered pixels are reused when only the pointer moves.
 
-Terrain/weather imagery and TCAS classification are not implemented by this
-port. Their existing INOP/STBY indications remain; this work does not add
-invented overlays. Existing brightness/power behavior remains the supported
-day/night mechanism.
+Terrain, weather and traffic are layers of their own (ND_TERRAIN.md); this work
+does not add invented overlays. Existing brightness/power behavior remains the
+supported day/night mechanism.
 
 ## Source and asset ownership
 

@@ -312,6 +312,23 @@ static int atc_adsc_button(MfdUi *ui, MfdId id, MfdRect r, const char *lt, const
 /* CONNECT (spec 06 section 7)                                                              */
 /* ======================================================================================== */
 
+void a380x_mfd_atccom_adsc(MfdPageContext *ctx, MfdAtcConnectState *s)
+{
+    MfdUi *ui = ctx->ui;
+    /* ADS-C row (margin-top 30 -> 508): two 300 px blocks centred (84..384, 384..684) */
+    mfd_text(ui, 234.0f, 525.6f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "ADS-C");
+    if (atc_adsc_button(ui, AID(5), mfd_rect(134.0f, 540.0f, 200.0f, 70.0f), "ARMED", "OFF", s->adsc_armed))
+        s->adsc_armed = !s->adsc_armed;
+    mfd_text(ui, 534.0f, 525.6f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "ADS-C EMERGENCY");
+    if (atc_adsc_button(ui, AID(6), mfd_rect(479.0f, 540.0f, 110.0f, 70.0f), "ARMED", "OFF", s->adsc_emer_armed))
+        s->adsc_emer_armed = !s->adsc_emer_armed;
+
+    /* connected ground stations (row 640..662) and the empty list box (672..937) */
+    mfd_text(ui, 110.0f, 657.6f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "ADS-C CONNECTED GROUND STATIONS :");
+    mfd_text(ui, 588.2f, 657.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "NONE");
+    mfd_draw_stroke_rect(ctx->dl, mfd_rect(217.0f, 672.0f, 360.0f, 265.0f), 2.0f, MFD_COL_LIGHT_GREY);
+}
+
 static void atc_connect_page(MfdPageContext *ctx)
 {
     MfdAtcConnectState *s = MFD_PAGE_STATE(ctx, MfdAtcConnectState);
@@ -341,18 +358,7 @@ static void atc_connect_page(MfdPageContext *ctx)
     mfd_button(ui, AID(4), mfd_rect(495.2f, 394.0f, 260.0f, 62.0f), "MODIFY\nMAX UPLINK DELAY", MFD_BTN_DISABLED);
     mfd_draw_fill_rect(ctx->dl, mfd_rect(0.0f, 476.0f, 768.0f, 2.0f), MFD_COL_LIGHT_GREY);
 
-    /* ADS-C row (margin-top 30 -> 508): two 300 px blocks centred (84..384, 384..684) */
-    mfd_text(ui, 234.0f, 525.6f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "ADS-C");
-    if (atc_adsc_button(ui, AID(5), mfd_rect(134.0f, 540.0f, 200.0f, 70.0f), "ARMED", "OFF", s->adsc_armed))
-        s->adsc_armed = !s->adsc_armed;
-    mfd_text(ui, 534.0f, 525.6f, MFD_ANCHOR_CENTER, 22.0f, MFD_COL_WHITE, "ADS-C EMERGENCY");
-    if (atc_adsc_button(ui, AID(6), mfd_rect(479.0f, 540.0f, 110.0f, 70.0f), "ARMED", "OFF", s->adsc_emer_armed))
-        s->adsc_emer_armed = !s->adsc_emer_armed;
-
-    /* connected ground stations (row 640..662) and the empty list box (672..937) */
-    mfd_text(ui, 110.0f, 657.6f, MFD_ANCHOR_LEFT, 22.0f, MFD_COL_WHITE, "ADS-C CONNECTED GROUND STATIONS :");
-    mfd_text(ui, 588.2f, 657.0f, MFD_ANCHOR_LEFT, 20.0f, MFD_COL_WHITE, "NONE");
-    mfd_draw_stroke_rect(ctx->dl, mfd_rect(217.0f, 672.0f, 360.0f, 265.0f), 2.0f, MFD_COL_LIGHT_GREY);
+    a380x_mfd_atccom_adsc(ctx, s);
 }
 
 /* ======================================================================================== */
@@ -590,7 +596,7 @@ static void atc_datis_list_page(MfdPageContext *ctx)
 /* ======================================================================================== */
 
 #define ATC_ROWS_PER_PAGE 18
-#define ATC_MAX_ROWS 40
+#define ATC_MAX_ROWS 72                    /* the longest text of a network (A380X_DATIS_TEXT_LEN) with room to spare */
 
 /* processAtisToArray: rows of <= 39 characters (FBW test ignores the separating space). */
 static int atc_rows(const char *text, char rows[ATC_MAX_ROWS][48])

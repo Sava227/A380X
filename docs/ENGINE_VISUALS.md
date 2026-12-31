@@ -90,5 +90,6 @@ source-derived normals and native-only datarefs. The October 7 final whole
 package check (`package-final-validation.json`) reports zero errors, with the
 existing Lua-runtime and missing custom-FMOD-bank warnings. Blender images are offline previews, not
 X-Plane screenshots. Reload the aircraft for native visual acceptance. This
-pass does not add fan blur discs or alter thrust physics, reverser interlocks,
-or cockpit control behavior.
+pass does not alter thrust physics, reverser interlocks, or cockpit control
+behavior. The blurred fans, the nod and the vapours came later:
+[ENGINE_LOOKS.md](ENGINE_LOOKS.md).

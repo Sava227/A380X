@@ -101,10 +101,10 @@ class Atlas:
         return (x + s * w) / self.size, 1 - (y + (1 - t) * h) / self.size
 
     def save(self, base):
-        def out(a, name, mode): Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8), mode).save(name, optimize=True)
-        out(self.col, base + '.png', 'RGB')
-        out(self.nrm, base + '_nml.png', 'RGBA')
-        out(self.lit, base + '_lit.png', 'RGB')
+        def out(a, name): Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).save(name, optimize=True)      # 3 or 4 colours: RGB or RGBA
+        out(self.col, base + '.png')
+        out(self.nrm, base + '_nml.png')
+        out(self.lit, base + '_lit.png')
 
 
 def font_tile(text, fg, bg, font, w=512, h=64, gloss=0.5):
@@ -448,5 +448,5 @@ def write(root, path, texture, title, lod=600):
     lines = ['IDX10\t' + '\t'.join(map(str, idx[s:s + 10])) for s in range(0, n, 10)] + [f'IDX\t{x}' for x in idx[n:]]
     text = '\n'.join(head + vt + [''] + lines + ['', f'# {title} (tools/ground/make_ground_equipment.py), GPL-3.0-or-later', f'ATTR_LOD\t0\t{lod}',
                                                   f'ATTR_light_level\t0\t1\t{LAMPS}'] + body) + '\n'
-    open(path, 'w', encoding='ascii').write(text)
+    with open(path, 'w', encoding='ascii') as f: f.write(text)
     return len(vt), len(idx) // 3

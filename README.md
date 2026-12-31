@@ -2,9 +2,9 @@
 
 This directory is an independent A380X conversion workbench using the downloaded FlyByWire source and MSFS glTF assets. No third-party X-Plane A380 is used as a carrier or dependency.
 
-## Latest update: 20 December 2026
+## Latest update: 31 December 2026, open beta
 
-Softer fly-by-wire and autopilot, autoland with flare and roll-out, a ram air turbine, FlyByWire's A380X flyPad, our own ground vehicles, an MFD wind page and 233 failures. **Tested offline only, not flown in X-Plane yet.** Full list: [`docs/WHATS_NEW.md`](docs/WHATS_NEW.md).
+The nose wheel and the flight controls work again. New: jet bridges to both decks, more natural engines, an A380X without a cabin and 2K textures for smaller computers, throttle calibration, saved situations, taxi camera, head shake, CPDLC, traffic on the displays, a flight report, rain on the windows and more. **This is a beta.** The version of 24 December, on which it is built, was flown in X-Plane; what came after that was tested offline only. Full list: [`docs/WHATS_NEW.md`](docs/WHATS_NEW.md).
 
 Mac and Windows: open the A380X Installer ([`installer/download/`](installer/download/)) and press **Update**.
 
@@ -25,11 +25,12 @@ Then copy the resulting `A380X/output/A380X-XP12` folder into X-Plane 12's `Airc
 
 Windows x64 display parity now has a dedicated `--xpkit --xpkit-windows` build:
 the existing native systems plugin plus a seven-view WebView2 display host,
-isolated airport-reader runtime, surface-dataref plugin and required Lua drivers.
+isolated airport-reader runtime and surface-dataref plugin.
 Use the complete generated Windows plugin kit and its rollback-safe installer;
 `install_windows.ps1` now delegates to that kit rather than copying a legacy Lua
-controller. Microsoft WebView2 Evergreen and FlyWithLua NG remain required.
-Build/ABI/payload tests pass, but Windows X-Plane runtime testing is still pending.
+controller. Microsoft WebView2 Evergreen is required, FlyWithLua is not.
+The build of 24 December ran in X-Plane on a Windows PC
+([`docs/SMOOTH_DISPLAYS_WINDOWS.md`](docs/SMOOTH_DISPLAYS_WINDOWS.md)); later builds have not yet.
 See [`docs/WINDOWS_AVIONICS.txt`](docs/WINDOWS_AVIONICS.txt) for installation,
 verification and the existing aircraft's unported-system limits.
 

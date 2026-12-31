@@ -1,0 +1,31 @@
+# What a situation file keeps of the autopilot, A380XAFS (docs/SITUATIONS.md).
+# S saved, - field left out, N not saved and why; read by tools/build_situation_table.py.
+S g_afs
+- AfsState.g
+- AfsState.log
+- AfsState.log_count
+- AfsState.log_dropped
+-? AfsState.wall    X-Plane's clock
+-? AfsState.note    sentences for the pilot, of that moment
+-? AfsState.note_count
+-? AfsState.note_lost
+-? AfsState.note_next
+S g_rwy
+S g_fpln_source
+S g_dark_s
+# Every name here begins with g_, so each stands for itself: with g_* a new one would never be noticed
+N g_dr_type,g_cmds,g_gain_names,g_dir   handles of X-Plane, their names, the folder of the gains
+N g_l_*             what is borrowed from X-Plane stays as it is now
+N g_enabled,g_reset_pending     the plugin itself; a reset comes before what was saved (sit_use_pending)
+N g_s,g_have_sensors,g_motion   read every frame
+N g_plan,g_wire,g_wire_ok,g_wire_serial,g_xp_read_t,g_xp_serial,g_xp_version,g_source_used   the flight plan is read again
+N g_ils_*,g_have_loc,g_loc_*,g_have_gs,g_gs_*   localizer and glide slope: searched again for the place
+N g_xp_lat,g_xp_vert,g_xp_checked   modes written to X-Plane's panel: written again when they change
+N g_spool           begins with the thrust that the engines have (a380x_spool.h)
+N g_state_wire,g_heartbeat      made every frame for A380XAvionics
+N g_q,g_qn,g_self_cmd,g_athr_held   keys on their way, a key that is held
+N g_note,g_note_*   sentences for the pilot, of that moment
+N g_resolve_t,g_missing_logged_t    timers of the search for X-Plane's values
+# ---- inside functions
+N read_joystick().*         joystick axes: read again
+N read_xplane_fms().tmp     work area

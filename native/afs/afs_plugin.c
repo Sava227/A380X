@@ -13,7 +13,8 @@
  *   outputs   orders for the flight law of A380XAvionics in the state wire (load factor, bank, sideslip, roll-out
  *             pedals); without that plugin a virtual sidestick (override_joystick_pitch/roll + yoke ratios) and pedals,
  *             throttles while the A/THR is active (override_throttles + ENGN_thro_use), leg sequencing,
- *             the state wire (FCU / FMA / FD for the displays), Log.txt lines (never a popup).
+ *             the state wire (FCU / FMA / FD for the displays), Log.txt lines, sentences for the pilot
+ *             (a380x/afs/notice, shown by A380XAvionics), X-Plane's mode numbers for the lights of panels.
  * Every override is restored to the value it had when this plugin took it. */
 #include <math.h>
 #include <stdint.h>
@@ -26,7 +27,9 @@
 #include "XPLMPlugin.h"
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
+#include "../a380x_version.h"
 #include "a380x_motion.h"
+#include "a380x_spool.h"
 #include "afs_core.h"
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -47,10 +50,11 @@ static XPLMDataRef g_dr[DR_COUNT];
 static XPLMDataTypeID g_dr_type[DR_COUNT];
 
 enum { W_OVR_PITCH, W_OVR_ROLL, W_OVR_HEADING, W_OVR_ALL, W_OVR_THROTTLE, W_OVR_AP, W_YOKE_PITCH, W_YOKE_ROLL,
-       W_YOKE_HEADING, W_COUNT };
+       W_YOKE_HEADING, W_XP_HEADING_MODE, W_XP_ALTITUDE_MODE, W_COUNT };
 static const char *const k_w_names[W_COUNT] = {
     AFS_W_OVERRIDE_PITCH, AFS_W_OVERRIDE_ROLL, AFS_W_OVERRIDE_HEADING, AFS_W_OVERRIDE_ALL, AFS_W_OVERRIDE_THROTTLE,
-    AFS_W_OVERRIDE_AP, AFS_W_YOKE_PITCH, AFS_W_YOKE_ROLL, AFS_W_YOKE_HEADING
+    AFS_W_OVERRIDE_AP, AFS_W_YOKE_PITCH, AFS_W_YOKE_ROLL, AFS_W_YOKE_HEADING, AFS_W_XP_HEADING_MODE,
+    AFS_W_XP_ALTITUDE_MODE
 };
 static XPLMDataRef g_w[W_COUNT];
 static XPLMDataRef g_fpln_ref, g_seq_ref;
@@ -60,12 +64,14 @@ static XPLMDataRef g_fpln_ref, g_seq_ref;
 /* ---------------------------------------------------------------------------------------------- */
 static AfsState g_afs;
 static AfsSensors g_s;
+static double g_dark_s[2];         /* s without power, AP1 and AP2 (read_sensors) */
 static AfsPlan g_plan;
 static A380XAfsFplnWire g_wire;
 static A380XAfsStateWire g_state_wire;
 static uint32_t g_heartbeat;
 static XPLMFlightLoopID g_loop;
 static int g_enabled, g_have_sensors, g_reset_pending, g_self_cmd;
+static A380XSpool g_spool;   /* the A/THR command to the fuel the engines get */
 static double g_resolve_t, g_missing_logged_t = -1.0;
 static int g_fpln_source = AFS_FPLN_SOURCE_DEFAULT, g_source_used;
 static uint32_t g_wire_serial;
@@ -84,6 +90,11 @@ static Lease g_l_pitch, g_l_roll, g_l_heading, g_l_thr, g_l_ap;
 typedef struct { AfsEventType ev; int amount; } QEvent;
 static QEvent g_q[64];
 static int g_qn;
+
+/* the sentence for the pilot that is published now */
+static char g_note[AFS_NOTE_LEN];
+static int g_note_serial, g_note_lost;      /* the last one told what dropped out */
+static double g_note_t;
 
 static void logline(const char *s)
 {
@@ -160,7 +171,7 @@ static void lease_take(Lease *l, int w)
 static void lease_release(Lease *l, int w)
 {
     if (!l->held) return;
-    if (g_w[w]) XPLMSetDatai(g_w[w], l->prev ? 1 : 0);
+    if (g_w[w]) XPLMSetDatai(g_w[w], l->prev && XPLMGetDatai(g_w[w]) ? 1 : 0);   /* given up by the other plugin meanwhile: nothing to hand back */
     l->held = 0;
 }
 
@@ -172,17 +183,25 @@ static double g_ils_t = -100.0, g_loc_lat, g_loc_lon, g_loc_crs, g_gs_lat, g_gs_
 
 static AfsRunway g_rwy;   /* the landing runway (afs_landing_runway) */
 
+static AfsRunway g_ils_rwy;   /* what the last search was made with */
+static int g_ils_near_plan;
+static double g_ils_lat, g_ils_lon, g_ils_hdg;
+
+static int ils_near_plan(double lat, double lon) { return g_rwy.valid && afs_gc_dist_nm(lat, lon, g_rwy.lat, g_rwy.lon) < 40.0; }
+
 static void find_ils(int freq, double lat, double lon, double hdg, double now)
 {
     float flat = (float)lat, flon = (float)lon, la = 0, lo = 0, h = 0, hd = 0;
     int f = freq, fr = 0;
     XPLMNavType type = xplm_Nav_Unknown;
     XPLMNavRef r;
-    const int near_plan = g_rwy.valid && afs_gc_dist_nm(lat, lon, g_rwy.lat, g_rwy.lon) < 40.0;
+    const int near_plan = ils_near_plan(lat, lon);
     g_ils_freq = freq;
     g_ils_t = now;
+    g_ils_rwy = g_rwy; g_ils_near_plan = near_plan;
+    g_ils_lat = lat; g_ils_lon = lon; g_ils_hdg = hdg;
     g_have_loc = g_have_gs = 0;
-    if (freq <= 0) return;
+    if (freq < 10810 || freq > 11195 || freq / 10 % 2 == 0) return;   /* a VOR: no localizer of the world is on these channels */
     if (near_plan) {
         /* The localizer stands behind the far end of the landing runway: both ends can share one frequency. */
         double fl, fo;
@@ -210,7 +229,7 @@ static void find_ils(int freq, double lat, double lon, double hdg, double now)
     if (fr != freq) return;
     g_loc_lat = la; g_loc_lon = lo;
     g_loc_crs = afs_wrap360(hd);   /* localizer heading of the nav database: TRUE inbound course */
-    g_have_loc = afs_gc_dist_nm(lat, lon, la, lo) < 60.0;
+    g_have_loc = 1;
     {
         /* The glide slope stands beside the touchdown point. Seen from the localizer antenna the one of the other end is
          * nearer, and it can have the same frequency (EGLL, KJFK): the search starts 2 nm before the antenna. */
@@ -234,14 +253,26 @@ static void find_ils(int freq, double lat, double lon, double hdg, double now)
     }
 }
 
+/* XPLMFindNavAid compares every navaid of the world, 6 to 8 ms in one frame, and a search needs up to three of them. So not
+ * again and again, but when something it goes by has changed: the frequency, the landing runway, and without that runway near
+ * the place and the heading, of interest only while the receiver has a signal (without it there is no localizer in any case). */
+static int ils_outdated(int freq, int received, const AfsSensors *s, double now)
+{
+    const int near_plan = ils_near_plan(s->lat, s->lon);
+    if (freq != g_ils_freq || memcmp(&g_ils_rwy, &g_rwy, sizeof(g_rwy))) return 1;
+    if (now - g_ils_t <= 10.0) return 0;
+    if (near_plan || g_ils_near_plan) return near_plan != g_ils_near_plan;
+    return received && !(afs_gc_dist_nm(s->lat, s->lon, g_ils_lat, g_ils_lon) < 0.5 && fabs(afs_wrap180(s->hdg_true - g_ils_hdg)) < 10.0);
+}
+
 static void read_ils(AfsSensors *s, double now)
 {
     int freq = (int)rd(DR_NAV1_FREQ, 0), hvalid = g_dr[DR_NAV1_HVALID] ? (int)rd(DR_NAV1_HVALID, 0) : 1;
     int vvalid = g_dr[DR_NAV1_VVALID] ? (int)rd(DR_NAV1_VVALID, 0) : 1;
     double alat, alon, xtk, atk, dist;
     s->loc_valid = s->gs_valid = 0;
-    if (freq != g_ils_freq || now - g_ils_t > 10.0) find_ils(freq, s->lat, s->lon, s->hdg_true, now);
-    if (!g_have_loc) return;
+    if (ils_outdated(freq, hvalid, s, now)) find_ils(freq, s->lat, s->lon, s->hdg_true, now);
+    if (!g_have_loc || !(afs_gc_dist_nm(s->lat, s->lon, g_loc_lat, g_loc_lon) < 60.0)) return;
     afs_gc_dest(g_loc_lat, g_loc_lon, g_loc_crs + 180.0, 30.0, &alat, &alon);
     afs_gc_xtk(alat, alon, g_loc_lat, g_loc_lon, s->lat, s->lon, &xtk, &atk, NULL);
     dist = 30.0 - atk;   /* nm to the localizer antenna along the course */
@@ -320,7 +351,7 @@ static void read_sensors(AfsSensors *s, double elapsed, double now)
 {
     float f[16];
     int iv[16], i, n;
-    double vx, vy, vz, tpsi, psi, spd;
+    double vx, vy, vz, vup, tpsi, psi, spd;
     int paused = (int)rd(DR_PAUSED, 0) || (int)rd(DR_REPLAY, 0);
     spd = rd(DR_SIM_SPEED, 1.0);
     /* simulated time: X-Plane slows the world down when it cannot hold 20 frames/s */
@@ -331,9 +362,10 @@ static void read_sensors(AfsSensors *s, double elapsed, double now)
     s->mach = rd(DR_MACH, 0);
     s->tas = rd(DR_TAS, 0) / AFS_KT;
     vx = rd(DR_VX, 0); vy = rd(DR_VY, 0); vz = rd(DR_VZ, 0);
+    vup = vy + (vx * rd(DR_LX, 0) + vz * rd(DR_LZ, 0)) / 6371000.0;   /* along the true vertical; vh_ind_fpm is 1 s late */
     s->gs = hypot(vx, vz) / AFS_KT;
     s->alt = rd(DR_ALT, 0);
-    s->vs = rd(DR_VS, 0);
+    s->vs = vup * 196.8504;
     s->ra = rd(DR_RA, 0);
     s->elev_ft = rd(DR_ELEV, 0) / AFS_FT;
     s->pitch = rd(DR_PITCH, 0);
@@ -343,7 +375,7 @@ static void read_sensors(AfsSensors *s, double elapsed, double now)
     s->hdg_true = afs_wrap360(tpsi);
     s->magvar = afs_wrap180(tpsi - rd(DR_MAG_PSI, tpsi));
     s->trk_true = hypot(vx, vz) > 0.5 ? afs_wrap360(atan2(vx, -vz) * AFS_R2D + (tpsi - psi)) : s->hdg_true;
-    s->fpa = atan2(vy, fmax(hypot(vx, vz), 1.0)) * AFS_R2D;
+    s->fpa = atan2(vup, fmax(hypot(vx, vz), 1.0)) * AFS_R2D;
     /* inertial acceleration along the flight path (kt/s), for the speed complementary filter */
     s->accel_valid = g_dr[DR_AX] && g_dr[DR_AY] && g_dr[DR_AZ] && (int)rd(DR_ON_GROUND, 0) == 0 && hypot(hypot(vx, vy), vz) > 30.0;
     if (s->accel_valid) {
@@ -400,10 +432,9 @@ static void read_sensors(AfsSensors *s, double elapsed, double now)
                      (!g_dr[DR_AVIONICS_ON] && !g_dr[DR_BUS_VOLTS]);
         s->ap_dark[0] = s->ap_dark[1] = 0;
         if (g_dr[DR_ELEC_ON] && g_dr[DR_BUS_AP1] && g_dr[DR_BUS_AP2] && rd(DR_ELEC_ON, 0) != 0) {   /* the A380's own buses */
-            static double dark_s[2];   /* a computer rides through a switch-over of its bus */
-            for (i = 0; i < 2; ++i) {
-                dark_s[i] = rd(i ? DR_BUS_AP2 : DR_BUS_AP1, 0) == 0 ? dark_s[i] + s->dt : 0.0;
-                s->ap_dark[i] = dark_s[i] > 0.5;
+            for (i = 0; i < 2; ++i) {   /* a computer rides through a switch-over of its bus */
+                g_dark_s[i] = rd(i ? DR_BUS_AP2 : DR_BUS_AP1, 0) == 0 ? g_dark_s[i] + s->dt : 0.0;
+                s->ap_dark[i] = g_dark_s[i] > 0.5;
             }
             s->powered = !s->ap_dark[0] || !s->ap_dark[1];
         }
@@ -539,14 +570,20 @@ static AfsCmd g_cmds[] = {
 };
 #define N_CMDS ((int)(sizeof(g_cmds) / sizeof(g_cmds[0])))
 
-static void queue_event(AfsEventType ev, int amount)
-{
-    if (g_qn < (int)(sizeof(g_q) / sizeof(g_q[0]))) { g_q[g_qn].ev = ev; g_q[g_qn].amount = amount; ++g_qn; }
-}
-
 static int is_rotate(AfsEventType ev)
 {
     return ev == AFS_EV_SPD_ROTATE || ev == AFS_EV_HDG_ROTATE || ev == AFS_EV_ALT_ROTATE || ev == AFS_EV_VS_ROTATE;
+}
+
+static void queue_event(AfsEventType ev, int amount)
+{
+    QEvent *last = g_qn > 0 ? &g_q[g_qn - 1] : NULL;
+    if (last && last->ev == ev) {
+        /* A knob turned fast brings many clicks in one frame: those of one direction add up, none is lost. */
+        if (is_rotate(ev) && (last->amount > 0) == (amount > 0)) { last->amount += amount; return; }
+        if (ev >= AFS_EV_SPD_SET) { last->amount = amount; return; }
+    }
+    if (g_qn < (int)(sizeof(g_q) / sizeof(g_q[0]))) { g_q[g_qn].ev = ev; g_q[g_qn].amount = amount; ++g_qn; }
 }
 
 static int cmd_cb(XPLMCommandRef c, XPLMCommandPhase ph, void *refcon)
@@ -611,7 +648,8 @@ static void gains_save(void)
     fp = fopen(path, "w");
     if (!fp) { snprintf(buf, sizeof(buf), "cannot write %s", path); logline(buf); return; }
     fprintf(fp, "# A380X AFS gains (afs_config.h). name = value. Edit in flight with the datarefs a380x/afs/gain/<name>,\n"
-                "# save with the command a380x/afs/gains_save. Values are clamped to the limits in afs_config.h.\n");
+                "# save with the command a380x/afs/gains_save. Values are clamped to the limits in afs_config.h.\n"
+                "version            = %d    # of the control laws these gains belong to: other versions are not read\n", AFS_GAINS_VERSION);
     for (i = 0; i < afs_gains_count(); ++i)
         fprintf(fp, "%-18s = %.6g    # %s [%g .. %g]\n", afs_gain_name(i), *afs_gain_ptr(&g_afs.g, i), afs_gain_desc(i),
                 afs_gain_min(i), afs_gain_max(i));
@@ -622,9 +660,9 @@ static void gains_save(void)
 
 static void gains_load(void)
 {
-    char path[1100], line[512], name[96], buf[1200];
+    char path[1100], line[512], name[96], buf[1300];
     FILE *fp;
-    int n = 0;
+    int n = 0, version = 0;
     double v;
     gains_path(path, sizeof(path));
     fp = fopen(path, "r");
@@ -635,6 +673,14 @@ static void gains_load(void)
         while (*p == ' ' || *p == '\t') ++p;
         if (*p == '#' || *p == '\n' || *p == '\r' || !*p) continue;
         if (sscanf(p, "%95[^= \t] = %lf", name, &v) != 2) continue;
+        if (!strcmp(name, "version")) { version = isfinite(v) && fabs(v) < 1e6 ? (int)v : 0; continue; }
+        if (version != AFS_GAINS_VERSION) {     /* "version" is the first value of the file */
+            fclose(fp);
+            snprintf(buf, sizeof(buf), "%s belongs to another version of the autopilot (%d, this one is %d): not used. Save the "
+                     "gains again to replace it.", path, version, AFS_GAINS_VERSION);
+            logline(buf);
+            return;
+        }
         i = afs_gain_index(name);
         if (i < 0 || !isfinite(v)) { snprintf(buf, sizeof(buf), "gains.ini: unknown gain %s", name); logline(buf); continue; }
         *afs_gain_ptr(&g_afs.g, i) = v;
@@ -649,18 +695,45 @@ static void gains_load(void)
 /* ---------------------------------------------------------------------------------------------- */
 /* Own datarefs                                                                                     */
 /* ---------------------------------------------------------------------------------------------- */
-static XPLMDataRef g_state_ref, g_src_ref, g_src_used_ref;
-static XPLMDataRef g_dbg_refs[40];
+static XPLMDataRef g_state_ref, g_src_ref, g_src_used_ref, g_note_ref, g_note_serial_ref;
+static XPLMDataRef g_dbg_refs[40], g_set_refs[A380X_AFS_SET_COUNT];
 
-static int state_read(void *ref, void *out, int off, int max)
+static int bytes_read(const void *from, int size, void *out, int off, int max)
 {
-    int size = (int)sizeof(g_state_wire), n;
-    (void)ref;
+    int n;
     if (!out) return size;
     if (off < 0 || off >= size || max <= 0) return 0;
     n = size - off < max ? size - off : max;
-    memcpy(out, (const char *)&g_state_wire + off, (size_t)n);
+    memcpy(out, (const char *)from + off, (size_t)n);
     return n;
+}
+
+static int state_read(void *ref, void *out, int off, int max) { (void)ref; return bytes_read(&g_state_wire, (int)sizeof(g_state_wire), out, off, max); }
+static int note_read(void *ref, void *out, int off, int max) { (void)ref; return bytes_read(g_note, (int)sizeof(g_note), out, off, max); }
+static int note_serial_get(void *ref) { (void)ref; return g_note_serial; }
+
+/* The FCU windows by value (A380X_AFS_SET_*). A write is an event like a click, so it keeps its place among them. */
+static float set_get(void *ref)
+{
+    const AfsState *a = &g_afs;
+    switch ((int)(intptr_t)ref) {
+    case A380X_AFS_SET_SPEED: return (float)a->sel_spd;
+    case A380X_AFS_SET_MACH: return (float)a->sel_mach;
+    case A380X_AFS_SET_HEADING: return (float)a->sel_hdg;
+    case A380X_AFS_SET_ALTITUDE: return (float)a->fcu_alt;
+    case A380X_AFS_SET_VS: return (float)a->sel_vs;
+    default: return (float)a->sel_fpa;
+    }
+}
+
+static void set_set(void *ref, float v)
+{
+    static const struct { AfsEventType ev; double scale, limit; } k[A380X_AFS_SET_COUNT] = {
+        { AFS_EV_SPD_SET, 1.0, 999.0 }, { AFS_EV_MACH_SET, 1000.0, 9.0 }, { AFS_EV_HDG_SET, 1.0, 720.0 },
+        { AFS_EV_ALT_SET, 1.0, 99999.0 }, { AFS_EV_VS_SET, 1.0, 9999.0 }, { AFS_EV_FPA_SET, 100.0, 90.0 }
+    };
+    int i = (int)(intptr_t)ref;
+    if (g_enabled && isfinite(v)) queue_event(k[i].ev, (int)lrint(afs_clamp(v, -k[i].limit, k[i].limit) * k[i].scale));
 }
 
 static int src_get(void *ref) { (void)ref; return g_fpln_source; }
@@ -722,7 +795,7 @@ static float dbg_get(void *ref)
     }
 }
 
-static int dbg_geti(void *ref) { return (int)dbg_get(ref); }
+static int dbg_geti(void *ref) { const float v = dbg_get(ref); return fabsf(v) < 2e9f ? (int)v : 0; }      /* no number: 0 */
 
 static void notify_dre(const char *name)
 {
@@ -742,6 +815,13 @@ static void register_own_refs(void)
                                          NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     g_src_used_ref = XPLMRegisterDataAccessor("a380x/afs/fpln_source_active", xplmType_Int, 0, src_used_get, NULL, NULL,
                                               NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    g_note_ref = XPLMRegisterDataAccessor(A380X_AFS_NOTICE_DATAREF, xplmType_Data, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+                                          NULL, NULL, NULL, NULL, note_read, NULL, NULL, NULL);
+    g_note_serial_ref = XPLMRegisterDataAccessor(A380X_AFS_NOTICE_SERIAL_DATAREF, xplmType_Int, 0, note_serial_get, NULL,
+                                                 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    for (i = 0; i < A380X_AFS_SET_COUNT; ++i)
+        g_set_refs[i] = XPLMRegisterDataAccessor(a380x_afs_set_name(i), xplmType_Float, 1, NULL, NULL, set_get, set_set, NULL,
+                                                 NULL, NULL, NULL, NULL, NULL, NULL, NULL, (void *)(intptr_t)i, (void *)(intptr_t)i);
     for (i = 0; i < afs_gains_count() && i < 128; ++i) {
         snprintf(g_gain_names[i], sizeof(g_gain_names[i]), "a380x/afs/gain/%s", afs_gain_name(i));
         g_gain_refs[i] = XPLMRegisterDataAccessor(g_gain_names[i], xplmType_Float, 1, NULL, NULL, gain_get, gain_set, NULL,
@@ -761,6 +841,9 @@ static void notify_own_refs(void)
     char name[160];
     notify_dre("a380x/afs/fpln_source");
     notify_dre("a380x/afs/fpln_source_active");
+    notify_dre(A380X_AFS_NOTICE_DATAREF);
+    notify_dre(A380X_AFS_NOTICE_SERIAL_DATAREF);
+    for (i = 0; i < A380X_AFS_SET_COUNT; ++i) notify_dre(a380x_afs_set_name(i));
     for (i = 0; i < afs_gains_count() && i < 128; ++i) notify_dre(g_gain_names[i]);
     for (i = 0; i < N_DBG && i < 40; ++i) { snprintf(name, sizeof(name), "a380x/afs/debug/%s", k_dbg[i]); notify_dre(name); }
 }
@@ -771,9 +854,13 @@ static void unregister_own_refs(void)
     if (g_state_ref) XPLMUnregisterDataAccessor(g_state_ref);
     if (g_src_ref) XPLMUnregisterDataAccessor(g_src_ref);
     if (g_src_used_ref) XPLMUnregisterDataAccessor(g_src_used_ref);
+    if (g_note_ref) XPLMUnregisterDataAccessor(g_note_ref);
+    if (g_note_serial_ref) XPLMUnregisterDataAccessor(g_note_serial_ref);
+    for (i = 0; i < A380X_AFS_SET_COUNT; ++i) if (g_set_refs[i]) XPLMUnregisterDataAccessor(g_set_refs[i]);
     for (i = 0; i < 128; ++i) if (g_gain_refs[i]) XPLMUnregisterDataAccessor(g_gain_refs[i]);
     for (i = 0; i < 40; ++i) if (g_dbg_refs[i]) XPLMUnregisterDataAccessor(g_dbg_refs[i]);
-    g_state_ref = g_src_ref = g_src_used_ref = NULL;
+    g_state_ref = g_src_ref = g_src_used_ref = g_note_ref = g_note_serial_ref = NULL;
+    memset(g_set_refs, 0, sizeof(g_set_refs));
     memset(g_gain_refs, 0, sizeof(g_gain_refs));
     memset(g_dbg_refs, 0, sizeof(g_dbg_refs));
 }
@@ -788,6 +875,14 @@ static void reset_afs(const char *why)
     g_afs.g = keep;
     logline(why);
 }
+
+#ifndef A380X_SITUATION_TABLE_PASS   /* tools/build_situation_table.py reads the variables of this file */
+#include "afs_situation.inc"
+#else
+static void sit_use_pending(void) {}
+static void sit_register(void) {}
+static void sit_unregister(void) {}
+#endif
 
 static int own_cmd(XPLMCommandRef c, XPLMCommandPhase ph, void *refcon)
 {
@@ -812,6 +907,47 @@ static void release_all(void)
     lease_release(&g_l_roll, W_OVR_ROLL);
     lease_release(&g_l_heading, W_OVR_HEADING);
     lease_release(&g_l_thr, W_OVR_THROTTLE);
+    a380x_spool_release(&g_spool, 0.0);
+}
+
+/* The HDG, NAV, APPR, ALT and V/S lights of autopilot panels are made from X-Plane's mode numbers. While
+ * override_autopilot is held they are ours to write, unless another plugin held it before: once at every change, so
+ * nothing fights if X-Plane keeps its own. */
+static int g_xp_lat, g_xp_vert = 3, g_xp_checked;
+
+static void write_panel_modes(int lat, int vert)
+{
+    if (!g_l_ap.held || g_l_ap.prev) return;
+    if (!g_xp_checked && (g_xp_lat || g_xp_vert != 3)) {     /* one frame after the first mode */
+        g_xp_checked = 1;
+        if ((g_w[W_XP_HEADING_MODE] && XPLMGetDatai(g_w[W_XP_HEADING_MODE]) != g_xp_lat) ||
+            (g_w[W_XP_ALTITUDE_MODE] && XPLMGetDatai(g_w[W_XP_ALTITUDE_MODE]) != g_xp_vert))
+            logline("X-Plane does not take the mode numbers of this autopilot: the mode lights of stock panels stay dark");
+    }
+    if (lat != g_xp_lat && g_w[W_XP_HEADING_MODE]) XPLMSetDatai(g_w[W_XP_HEADING_MODE], lat);
+    if (vert != g_xp_vert && g_w[W_XP_ALTITUDE_MODE]) XPLMSetDatai(g_w[W_XP_ALTITUDE_MODE], vert);
+    g_xp_lat = lat;
+    g_xp_vert = vert;
+}
+
+static int xp_heading_mode(AfsLat lat)
+{
+    switch (lat) {
+    case AFS_LAT_HDG: case AFS_LAT_TRK: return 1;
+    case AFS_LAT_NAV: case AFS_LAT_LOC_CPT: case AFS_LAT_LOC: case AFS_LAT_ROLLOUT: return 2;
+    default: return 0;
+    }
+}
+
+static int xp_altitude_mode(AfsVert vert)
+{
+    switch (vert) {
+    case AFS_VERT_VS: case AFS_VERT_FPA: return 4;
+    case AFS_VERT_CLB: case AFS_VERT_OP_CLB: case AFS_VERT_DES: case AFS_VERT_OP_DES: return 5;
+    case AFS_VERT_ALT_CPT: case AFS_VERT_ALT: return 6;
+    case AFS_VERT_GS_CPT: case AFS_VERT_GS: case AFS_VERT_FLARE: return 8;
+    default: return 3;
+    }
 }
 
 static void apply_outputs(void)
@@ -838,16 +974,20 @@ static void apply_outputs(void)
         lease_release(&g_l_heading, W_OVR_HEADING);
     }
     if (o->athr_controls && g_dr[DR_THRO_USE]) {
-        float t[16];
+        float t[16] = {0};
+        double given[A380X_SPOOL_ENGINES];
         lease_take(&g_l_thr, W_OVR_THROTTLE);
         rdvf(DR_THRO_USE, t, 16);
-        for (i = 0; i < n && i < 4; ++i) t[i] = (float)afs_clamp(o->throttle[i], 0.0, 1.0);
+        a380x_spool_step(&g_spool, o->throttle, t, NULL, g_s.eng_running, g_s.nz, g_s.dt, given);
+        for (i = 0; i < n && i < A380X_SPOOL_ENGINES; ++i) t[i] = (float)given[i];
         XPLMSetDatavf(g_dr[DR_THRO_USE], t, 0, n);
     } else {
         lease_release(&g_l_thr, W_OVR_THROTTLE);
+        a380x_spool_release(&g_spool, g_s.dt);
     }
     /* X-Plane's own autopilot stays off */
     if (AFS_OVERRIDE_XP_AUTOPILOT) lease_take(&g_l_ap, W_OVR_AP);
+    write_panel_modes(xp_heading_mode(g_afs.lat), xp_altitude_mode(g_afs.vert));
     if (g_s.xp_servos) xp_command_once(AFS_XP_CMD_SERVOS_OFF);
     if (g_s.xp_athr) xp_command_once(AFS_XP_CMD_ATHR_OFF);
     /* leg sequencing */
@@ -878,9 +1018,11 @@ static float flight_loop(float since_last, float since_loop, int counter, void *
         reset_afs("reset (aircraft / situation loaded)");
         g_qn = 0;
     }
+    sit_use_pending();
     read_sensors(&g_s, since_last, now);
     g_have_sensors = 1;
     read_plan(now);
+    g_afs.wall = now;
     g_afs.athr_disc_held = g_athr_held;
     for (i = 0; i < g_qn; ++i) afs_event(&g_afs, &g_s, &g_plan, g_q[i].ev, g_q[i].amount);
     g_qn = 0;
@@ -889,6 +1031,9 @@ static float flight_loop(float since_last, float since_loop, int counter, void *
     afs_fill_state_wire(&g_afs, &g_s, &g_plan, &g_state_wire, ++g_heartbeat);
     n = afs_take_log(&g_afs, lines, AFS_LOG_MAX);
     for (i = 0; i < n; ++i) logline(lines[i]);
+    /* one sentence at a time, so that each can be read; only what dropped out does not wait for a refusal */
+    i = g_afs.note_lost > 0;
+    if ((now - g_note_t >= 2.0 || (i && !g_note_lost)) && afs_take_note(&g_afs, g_note)) { ++g_note_serial; g_note_t = now; g_note_lost = i; }
     if (g_afs.log_dropped) { logf_("%.0f log lines dropped", (double)g_afs.log_dropped); g_afs.log_dropped = 0; }
     return -1.0f;
 }
@@ -917,11 +1062,13 @@ PLUGIN_API int XPluginStart(char *name, char *sig, char *desc)
     snprintf(name, 256, "%s", AFS_PLUGIN_NAME);
     snprintf(sig, 256, "%s", A380X_AFS_PLUGIN_SIGNATURE);
     snprintf(desc, 256, "%s", AFS_PLUGIN_DESC);
+    a380x_version_start("A380XAFS", desc, XPLMDebugString);
     XPLMEnableFeature("XPLM_USE_NATIVE_PATHS", 1);
     find_plugin_dir();
     afs_init(&g_afs);
     gains_load();
     register_own_refs();
+    sit_register();
     g_c_save = XPLMCreateCommand("a380x/afs/gains_save", "A380X AFS: save the gains to gains.ini");
     g_c_reload = XPLMCreateCommand("a380x/afs/gains_reload", "A380X AFS: read gains.ini");
     g_c_default = XPLMCreateCommand("a380x/afs/gains_default", "A380X AFS: gains back to the defaults");
@@ -950,6 +1097,7 @@ PLUGIN_API void XPluginStop(void)
     XPLMUnregisterCommandHandler(g_c_reload, own_cmd, 1, NULL);
     XPLMUnregisterCommandHandler(g_c_default, own_cmd, 1, NULL);
     XPLMUnregisterCommandHandler(g_c_reset, own_cmd, 1, NULL);
+    sit_unregister();
     unregister_own_refs();
 }
 
@@ -960,7 +1108,7 @@ PLUGIN_API int XPluginEnable(void)
     for (i = 0; i < N_CMDS; ++i) {
         /* XPLMCreateCommand returns the existing command, or creates it for A380XAvionics to find */
         g_cmds[i].ref = g_cmds[i].consume ? XPLMFindCommand(g_cmds[i].name)
-                                          : XPLMCreateCommand(g_cmds[i].name, "A380X FCU");
+                                          : XPLMCreateCommand(g_cmds[i].name, a380x_fcu_command_text(g_cmds[i].name));
         if (g_cmds[i].ref) XPLMRegisterCommandHandler(g_cmds[i].ref, cmd_cb, 1, &g_cmds[i]);
     }
     g_enabled = 1;
@@ -979,6 +1127,7 @@ PLUGIN_API void XPluginDisable(void)
         if (g_cmds[i].ref) XPLMUnregisterCommandHandler(g_cmds[i].ref, cmd_cb, 1, &g_cmds[i]);
     if (g_loop) XPLMScheduleFlightLoop(g_loop, 0.0f, 0);
     release_all();
+    write_panel_modes(0, 3);
     lease_release(&g_l_ap, W_OVR_AP);
     g_enabled = 0;
     logline("disabled: every override released");

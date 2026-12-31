@@ -80,7 +80,7 @@ typedef struct { int reverse; double ratio; } A380XXpLever;
 typedef struct {
     int on_ground;
     int engine_running[A380X_THRUST_ENGINES];
-    double n1[A380X_THRUST_ENGINES];          /* X-Plane N1 %, for the closed-loop mode only */
+    double n1[A380X_THRUST_ENGINES];          /* X-Plane N1 %: the closed-loop mode, and what the core turns for (a380x_spool.h) */
     double ground_plant_weight;             /* 0 outside the measured ground envelope, 1 inside */
     double ias_knots;                         /* FBW V_ias_kn (low-speed N1 rules) */
     int flex_temp_valid;                      /* FMGC FLEX temperature valid (raw FMS value != 0) */
@@ -240,40 +240,20 @@ static inline int a380x_thrust_xp_differs(A380XXpLever a, A380XXpLever b)
 /* Foreign changes of X-Plane's actuators (hardware axis, keyboard/joystick commands, other
  * plugins) are adopted as lever positions, without stickiness, and become the new baseline (an
  * adopted value is not written back, so a hardware axis is never fought). The A380 refuses reverse
- * on the outer engines, in flight, and on an inner engine whose thrust lever is not at IDLE; while
- * an inner engine reverses, outer levers are held at IDLE (a single hardware axis then drives the
- * reverse amount). Refusals mark the engine dirty so the adapter restores the lever in X-Plane. */
-/* X-Plane's thrust_reverse_toggle, handled by the aircraft: stows the inner reversers when either is out,
- * else deploys both at IDLE REV (thrust levers at IDLE, on the ground). Returns 1 when deployed. */
-static inline int a380x_thrust_toggle_reverse(A380XThrust *t)
-{
-    int i, out = t->reverse[1].value > 0.0 || t->reverse[2].value > 0.0;
-    for (i = 1; i <= 2; ++i) {
-        if (out) { a380x_detent_lever_set(&t->reverse[i], 0.0); t->dirty[i] = 1; }
-        else if (!t->reverse_inhibited && t->lever[i].value <= 0.0) {
-            a380x_detent_lever_set(&t->reverse[i], A380X_REV_IDLE_POSITION);
-            t->dirty[i] = 1;
-        }
-    }
-    return !out && (t->reverse[1].value > 0.0 || t->reverse[2].value > 0.0);
-}
-
+ * on the outer engines and in flight; while an inner engine reverses, outer levers are held at IDLE
+ * (a single hardware axis then drives the reverse amount). Refusals mark the engine dirty so the
+ * adapter restores the lever in X-Plane; the axis may ask again in every frame. */
 static inline void a380x_thrust_sync_external(A380XThrust *t, const A380XXpLever read[A380X_THRUST_ENGINES])
 {
-    int i, inner_reverse = 0, first = !t->synced, toggled_off = 0;
-    int was_reversing = t->reverse[1].value > 0.0 || t->reverse[2].value > 0.0;
+    int i, inner_reverse = 0, first = !t->synced;
     for (i = 0; i < A380X_THRUST_ENGINES; ++i) {
         A380XXpLever r = read[i];
         if (!isfinite(r.ratio)) continue;
         r.ratio = a380x_detent_clamp(r.ratio, 0.0, 1.0);
         if (t->written_valid && !a380x_thrust_xp_differs(r, t->written[i])) continue;
         if (r.reverse) {
-            if (!a380x_thrust_has_reverser(i) || t->reverse_inhibited
-                || (t->lever[i].value > 0.0 && t->reverse[i].value <= 0.0)) {
-                t->dirty[i] = 1;          /* no reverser / in flight / thrust lever not at IDLE: refused */
-                /* X-Plane's reverse toggle decides from engine 1, which we keep forward: pressed again
-                 * while the inner engines reverse it asks for reverse once more instead of forward. */
-                if (!a380x_thrust_has_reverser(i) && was_reversing) toggled_off = 1;
+            if (!a380x_thrust_has_reverser(i) || t->reverse_inhibited) {   /* no reverser / in flight: put back to forward */
+                t->dirty[i] = 1;
                 continue;
             }
             a380x_detent_lever_set(&t->lever[i], 0.0);
@@ -286,10 +266,6 @@ static inline void a380x_thrust_sync_external(A380XThrust *t, const A380XXpLever
         t->dirty[i] = 0;
     }
     t->written_valid = 1;
-    if (toggled_off) for (i = 1; i <= 2; ++i) if (t->reverse[i].value > 0.0) {
-        a380x_detent_lever_set(&t->reverse[i], 0.0);   /* stowed: the adapter writes forward idle */
-        t->dirty[i] = 1;
-    }
     for (i = 1; i <= 2; ++i) inner_reverse = inner_reverse || t->reverse[i].value > 0.0;
     if (inner_reverse) for (i = 0; i < A380X_THRUST_ENGINES; i += 3) if (t->lever[i].value > 0.0) {
         a380x_detent_lever_set(&t->lever[i], 0.0);
@@ -302,6 +278,23 @@ static inline void a380x_thrust_sync_external(A380XThrust *t, const A380XXpLever
         }
         t->synced = 1;
     }
+}
+
+/* The thrust lever angle of engine i as the pilot's own calibrated lever gives it (a380x_throttle_cal.h): reverse only on
+ * the ground and on the inner engines. Set again in every frame, so what X-Plane's axis or a plugin wrote does not last. */
+static inline void a380x_thrust_axis(A380XThrust *t, int i, double angle)
+{
+    double travel = angle < 0.0 && a380x_thrust_has_reverser(i) && !t->reverse_inhibited ? angle / A380X_TLA_MAX_REV : 0.0;
+    if (fabs(t->reverse[i].value - travel) > 1e-6) a380x_detent_lever_set(&t->reverse[i], travel);
+    if (angle < 0.0) angle = 0.0;
+    if (fabs(t->lever[i].value - angle) > 1e-6) a380x_detent_lever_set(&t->lever[i], angle);
+}
+/* X-Plane's handle of engine i does not show the lever: written again. Else it is the new baseline, so that a later
+ * change is seen when X-Plane's own axes move the levers again (calibration switched off). */
+static inline void a380x_thrust_keep(A380XThrust *t, int i, A380XXpLever read)
+{
+    if (!isfinite(read.ratio) || a380x_thrust_xp_differs(read, a380x_thrust_xp_lever(t, i))) t->dirty[i] = 1;
+    else t->written[i] = read;
 }
 
 /* Keyboard / joystick-button throttle commands (sim/engines/throttle_up, throttle_down and their
@@ -558,6 +551,38 @@ static inline double a380x_thrust_engine_command(A380XThrust *t, int i, const A3
         t->loop_trim[i] = 0.0;
     }
     return u;
+}
+
+/* The fan speed on the scale of the A380's displays, %. X-Plane's own N1 has another one (27 % at idle, 100 % at TOGA; the
+ * Trent idles near 18 % and takes off near 84 %), so its number stood above every N1 limit of the E/WD. This is the command
+ * chain above run backwards: a settled engine reads its N1 command, a moving one follows the real spool, below idle (start,
+ * run-down) in proportion. reverser: 0 stowed .. 1 deployed; idle_n2: X-Plane's N2 at idle, % (it moves a little with speed
+ * and height). NAN without valid limits. */
+static inline double a380x_thrust_shown_n1(const A380XThrust *t, int i, const A380XThrustInputs *in, double xp_n1, double reverser,
+                                           double idle_n2)
+{
+    const A380XThrustLimits *l = &in->limits;
+    const double out = a380x_detent_clamp(reverser, 0.0, 1.0), top = l->toga + (l->rev - l->toga) * out;
+    double u, low, high, floor_use;
+    int k;
+    if (!l->valid || !isfinite(xp_n1) || !isfinite(out) || !isfinite(top) || !(top > l->idle)) return NAN;
+    xp_n1 = fmax(xp_n1, 0.0);
+    if (t->fadec_mode == A380X_FADEC_N1_LOOP) return xp_n1;      /* that loop puts the N1 command on X-Plane's own gauge */
+    idle_n2 = isfinite(idle_n2) ? 0.01 * a380x_detent_clamp(idle_n2, 60.0, 85.0) : A380X_XP_IDLE_N2;
+    u = (pow(0.01 * xp_n1, 1.0 / A380X_XP_N2_POWER) - idle_n2) / (1.0 - idle_n2);
+    if (u <= 0.0) return l->idle * 0.01 * xp_n1 / pow(idle_n2, A380X_XP_N2_POWER);
+    low = l->idle + (top - l->idle) * u;
+    if (t->fadec_mode != A380X_FADEC_SCHEDULED || !in->on_ground || !in->engine_running[i] || out > 0.0
+        || !(in->ground_plant_weight > 0.0) || !(in->ias_knots < 60.0)) return low;
+    /* The ground correction only lowers the ratio, so the N1 it belongs to lies at or above the straight line. */
+    high = fmax(low, l->toga);
+    floor_use = (A380X_GROUND_PLANT_MIN_N1 - l->idle) / (l->toga - l->idle);
+    for (k = 0; k < 16; ++k) {
+        const double n1 = 0.5 * (low + high), base = a380x_detent_clamp((n1 - l->idle) / (l->toga - l->idle), 0.0, 1.0);
+        if (a380x_thrust_ground_command(n1, base, floor_use, in->ias_knots, in->ground_plant_weight) < u) low = n1;
+        else high = n1;
+    }
+    return 0.5 * (low + high);
 }
 
 /* A/THR authority: the engine command of the lever's own N1 (FBW clamps A/THR to [IDLE, N1_TLA]). */

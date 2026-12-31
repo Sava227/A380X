@@ -1,0 +1,49 @@
+# Fuel given from outside (the flyPad's fuel page, a situation, X-Plane's own menu) stays on board: with the engines off, and with them running.
+runway EDDM 26L
+stand 100 0
+air 1018 6
+clock 11
+wait 20
+show sim/flightmodel/weight/m_fuel_total a380x/wasm/owns
+say less fuel, engines off
+set sim/flightmodel/weight/m_fuel[0] 4000
+set sim/flightmodel/weight/m_fuel[1] 10000
+set sim/flightmodel/weight/m_fuel[2] 10000
+set sim/flightmodel/weight/m_fuel[3] 10000
+set sim/flightmodel/weight/m_fuel[4] 10000
+set sim/flightmodel/weight/m_fuel[5] 4000
+set sim/flightmodel/weight/m_fuel[6] 3500
+set sim/flightmodel/weight/m_fuel[7] 3500
+wait 3
+expect sim/flightmodel/weight/m_fuel_total 54400 55300 three seconds later
+wait 25
+expect sim/flightmodel/weight/m_fuel_total 54400 55300 and after half a minute
+say more fuel, engines off
+set sim/flightmodel/weight/m_fuel[0] 7900
+set sim/flightmodel/weight/m_fuel[1] 22000
+set sim/flightmodel/weight/m_fuel[2] 24000
+set sim/flightmodel/weight/m_fuel[3] 24000
+set sim/flightmodel/weight/m_fuel[4] 22000
+set sim/flightmodel/weight/m_fuel[5] 7900
+set sim/flightmodel/weight/m_fuel[6] 7000
+set sim/flightmodel/weight/m_fuel[7] 7000
+wait 3
+expect sim/flightmodel/weight/m_fuel_total 121000 122200 three seconds later
+wait 25
+expect sim/flightmodel/weight/m_fuel_total 121000 122200 and after half a minute
+say with the engines running
+include ready.txt
+show sim/flightmodel/weight/m_fuel_total a380x/wasm/owns
+set sim/flightmodel/weight/m_fuel[0] 4000
+set sim/flightmodel/weight/m_fuel[1] 15000
+set sim/flightmodel/weight/m_fuel[2] 16000
+set sim/flightmodel/weight/m_fuel[3] 16000
+set sim/flightmodel/weight/m_fuel[4] 15000
+set sim/flightmodel/weight/m_fuel[5] 4000
+set sim/flightmodel/weight/m_fuel[6] 5000
+set sim/flightmodel/weight/m_fuel[7] 5000
+wait 3
+expect sim/flightmodel/weight/m_fuel_total 79300 80400 three seconds later
+wait 60
+expect sim/flightmodel/weight/m_fuel_total 78800 80400 after a minute at idle
+show sim/flightmodel/weight/m_fuel_total sim/flightmodel/weight/m_fuel[0] sim/flightmodel/weight/m_fuel[1] sim/flightmodel/weight/m_fuel[2] sim/flightmodel/weight/m_fuel[3] sim/flightmodel/weight/m_fuel[4] sim/flightmodel/weight/m_fuel[5] sim/flightmodel/weight/m_fuel[6] sim/flightmodel/weight/m_fuel[7]

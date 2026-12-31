@@ -581,7 +581,10 @@ static void test_atccom(void)
     shot("atccom_datis_format_error");
 }
 
-int main(int argc, char **argv)
+#ifndef PAGES_H_MAIN                /* test_mfd_pages_cpdlc.c uses this file's page driver */
+#define PAGES_H_MAIN main
+#endif
+int PAGES_H_MAIN(int argc, char **argv)
 {
     snprintf(g_dir, sizeof(g_dir), "%s", argc > 1 ? argv[1] : ".");
     if (!mfd_font_decode(g_atlas)) {

@@ -40,7 +40,7 @@ const char *a380x_simbrief_message(void);           /* why the last fetch failed
 const char *a380x_simbrief_raw(size_t *size);
 
 /* flyPad weather / controller lists: GET https://api.flybywiresim.com<path> on a worker thread, only for a path
- * that starts with /metar, /taf, /atis or /api/v1/atc, one request per slot (0, 1 = the tablets).
+ * that starts with /metar, /taf, /atis or /api/v1/atc, one request per slot (0, 1 = the tablets, 2 = D-ATIS on the MFD).
  * get: 1 = started. poll (main thread): 0 = idle or busy, 1 = answered (data/size valid until free or the next get),
  * -1 = failed (error). The service is FlyByWire's public API; nothing but the path is sent. */
 int a380x_web_get(int slot, const char *path);

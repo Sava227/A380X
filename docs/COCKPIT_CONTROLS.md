@@ -90,7 +90,7 @@ port exposes equivalent local state rather than MSFS SimConnect variables.
 
 | EFIS control | Side | Native development action |
 | --- | --- | --- |
-| WX; TERR; TRAF | Captain and first officer | Toggle the side-specific weather, terrain, or traffic selection |
+| WX; TERR; TRAF | Captain and first officer | Toggle the side-specific weather, terrain, or traffic selection; a terrain alert selects TERR and a TCAS advisory TRAF on both sides |
 | CSTR; ARPT | Captain and first officer | Toggle the side-specific constraints or airports |
 | WPT; VOR D; NDB | Captain and first officer | One side-specific selection: a key replaces the other two, pressed again it deselects |
 | RANGE | Captain and first officer | Increase or decrease the side-specific map range |
@@ -114,17 +114,16 @@ Two settings of the flyPad act on both EFIS panels (`a380x_efis.inc`):
 | --- | --- | --- |
 | ELEC + EMER ELEC PWR | All 26 pushbuttons and 6 guards | Native ELEC panel module (`a380x/xp12/elec/...`); see [ELEC_PANEL.md](ELEC_PANEL.md) |
 | APU | MASTER; START | Switch native APU power on/off, then start the native APU |
-| ANTI ICE | ENG 1-4; WING; PROBES/WINDOW | Toggle native engine, wing bleed-air, or window heat |
+| ANTI ICE | ENG 1-4; WING; PROBE & WINDOW | Toggle native engine or wing bleed-air heat; PROBE & WINDOW HEAT is AUTO or ON ([COCKPIT_GLASS.md](COCKPIT_GLASS.md)) |
 | AIR | ENG 1-4 BLEED; PACK 1/2; APU BLEED | Toggle the corresponding native bleed or pack |
 | FUEL | FEED 1-4 MAIN | Toggle native fuel pumps 1-4 |
-| EXT LT | NAV; BEACON; STROBE; NOSE; LAND | Toggle native navigation, beacon, strobe, taxi, or landing lights |
-| SIGNS | SEAT BELTS; NO SMOKING | Toggle the corresponding native passenger sign |
+| EXT LT | NAV; BEACON; STROBE; NOSE; LAND | Native navigation, beacon, strobe, taxi, or landing lights; STROBE has OFF / AUTO / ON ([OVERHEAD_SWITCHES.md](OVERHEAD_SWITCHES.md)) |
+| SIGNS | SEAT BELTS; NO MOBILE | OFF / AUTO / ON of the corresponding native passenger sign |
 
 Each of these 32 overhead targets also drives the original FBW source control
 animation from the corresponding native X-Plane state. Pushbuttons depress,
-two-position rockers move between their end positions, and the source
-three-position light/sign switches use their two end positions for X-Plane's
-boolean controls. The APU START button follows the native OFF/ON/START state.
+two-position rockers move between their end positions, and STROBE, NOSE and
+the two signs use all three positions of their source switches. The APU START button follows the native OFF/ON/START state.
 This gives an immediate in-cockpit response while keeping the simulator state,
 rather than a separate cosmetic variable, authoritative.
 
@@ -234,7 +233,8 @@ aircraft-local command to the MFD on its own side only. The hover label reads
 | DIR; PERF; INIT; F-PLN; DEST | `.../dir`, `.../perf`, `.../init`, `.../fpln`, `.../dest` | FMS ACTIVE F-PLN direct-to, PERF, INIT, F-PLN, F-PLN at destination |
 | NAVAID; SEC INDEX; SURV; ATC COM | `.../navaid`, `.../secindex`, `.../surv`, `.../atccom` | POSITION navaids, SEC index, SURV controls, ATC COM connect |
 | CLR INFO | `.../clrinfo` | Clear the latest FMS message |
-| MAILBOX; ND; KBD | `.../mailbox`, `.../nd`, `.../kbd` | No MFD function |
+| MAILBOX | `.../mailbox` | Next message of the ATC mailbox, or the last closed one ([CPDLC.md](CPDLC.md)) |
+| ND; KBD | `.../nd`, `.../kbd` | No MFD function |
 | REWIND; FORWARD | `.../rewind`, `.../forward` | Inoperative (cursor to the left/right display) |
 | Scroll wheel | `.../wheel_up`, `.../wheel_down` (command knob) | Scroll at the MFD cursor |
 | Cursor-select button (outboard side) | `.../click` | Primary click at the MFD cursor while the cursor is shown |

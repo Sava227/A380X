@@ -125,6 +125,7 @@ static void native_display_draw(void *refcon)
             pfd_line_scale = 1.0f;
             glPopMatrix();
             gb_scope_end();
+            PFD_CAMERA_OVERLAY(d->side);
         } else {
             native_nd_content(d->side);
             if (!efis[d->side].zoom) terrain_draw_overlay(d->side);   /* TERRAIN on ND pointer elevation */

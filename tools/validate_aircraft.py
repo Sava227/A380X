@@ -8,15 +8,19 @@ import math
 import re
 import struct
 from pathlib import Path
+import hide_objects
+import make_no_cabin_acf
 from aileron_visual_provider import MANIFEST as AILERON_MANIFEST, validate_provider
 from avionics_provider import validate_avionics_provider
 from avionics_panel_layout import (
-    EFB_PANEL_RECT, EWD_PANEL_RECT, FCU_PANEL_RECT, FCU_LCD_PANEL_RECTS,
+    EFB_PANEL_RECT, ETACS_CAMERA_RECT, EWD_PANEL_RECT, FCU_PANEL_RECT, FCU_LCD_PANEL_RECTS,
     MFD_AUTO_ADJUST, MFD_DEVICE_BUS, MFD_DEVICE_IDS, MFD_LIGHTING_CHANNELS,
     ND_PANEL_RECTS, PANEL_SIZE, PFD_PANEL_RECTS,
 )
 from cockpit_draw_order import cockpit_decal_order_errors
+from etacs_camera import PANEL_GROUP as ETACS_PANEL_GROUP, panel_errors as etacs_panel_errors
 from obj8_numbers import has_exponent
+from texture_sets import MB, aircraft_errors as texture_errors
 
 
 PFD_EFIS_INSTRUMENTS = (
@@ -76,6 +80,9 @@ def native_panel_declaration(panel: str) -> bool:
     # and absence of stock instruments are still checked independently below.
     records = [line.strip() for line in panel.splitlines()
                if line.strip() and not line.lstrip().startswith('#')]
+    # The taxi camera may follow it, exactly the one of tools/etacs_camera.py.
+    if records[4:] == [line.strip() for line in ETACS_PANEL_GROUP.splitlines() if line.strip()]:
+        del records[4:]
     return (len(records)==4 and records[0] in ('GROUP A380 NATIVE AVIONIC',
             'GROUP A380 NATIVE AVIONICS') and records[1:]==['LOCKED','HIDE','END_GROUP'])
 
@@ -89,6 +96,16 @@ TRIM_DATAREFS = ('pitch_switch', 'rudder_knob', 'reset_pressed', 'pitch_ratio', 
                  'manual_pitch_available', 'auto_pitch_active', 'rudder_resetting',
                  'device_bound', 'computer_active')
 TRIM_DEVICE = 'a380x.xp12.trim.rudder'
+# Two more plugins without a manifest: the doors with cabin, gear and spoilers (native/doors/A380XDoors.c; value: how many, 0 = no
+# array) and the two OIT screens (native/oit/src/oit_xplm.c; device: its lighting channel).
+DOORS_PLUGIN = Path('plugins') / 'A380XDoors'
+DOORS_VALUES = {'cabin/bin': 160, 'cabin/bin_ratio': 160, 'cabin/shade': 256, 'cabin/shade_ratio': 256, 'doors/slide_ratio': 16,
+                'gear/bogie_tilt_deg': 5, 'gear/height_m': 5, 'gear/steer_vis_deg': 5, 'surfaces/aileron_ground_up': 0,
+                'surfaces/spoiler_deg': 16}
+DOORS_DATAREFS = {f'a380x/xp12/{name}{index}' for name, count in DOORS_VALUES.items()
+                  for index in ([f'[{n}]' for n in range(count)] or [''])}
+OIT_PLUGIN = Path('plugins') / 'A380XOIT'
+OIT_DEVICES = {'a380x.xp12.oit.captain': 26, 'a380x.xp12.oit.first_officer': 27}
 
 
 def trim_provider(root: Path) -> dict | None:
@@ -163,6 +180,17 @@ def aerodynamic_wing_errors(text: str) -> list[str]:
             if fields.get('_part_specs_eq') != '1']
 
 
+def flight_law_errors(text: str) -> list[str]:
+    """X-Plane's own Airbus law and auto-trim must be off: A380XAvionics flies the aircraft.
+
+    With them on, X-Plane filters or ignores the orders of the plugin's law (docs/FLIGHT_CONTROLS.md, "When X-Plane does
+    not follow"): from 2026-12-17 to 2026-12-23 none of them reached a surface in flight.
+    """
+    props = dict(re.findall(r'^P (acf/_airbus_FBW|acf/_auto_trim_EQ) (\S+)', text, re.M))
+    return [f'{key} is {value}: it must be 0, or the orders of the flight law do not reach the control surfaces'
+            for key, value in sorted(props.items()) if value != '0']
+
+
 def trim_configuration_errors(text: str) -> list[str]:
     """Reject the native XP12 flying-stabilizer/elevator-tab load conflict."""
     props = dict(re.findall(r'^P ([^ ]+) (.*)$', text, re.M))
@@ -193,8 +221,8 @@ def trim_configuration_errors(text: str) -> list[str]:
     return errors
 
 
-def cockpit_region_quad_bounds(obj: str) -> list[tuple[float, float, float, float]]:
-    """Return UV bounds for six-index draws in cockpit region zero."""
+def cockpit_region_draws(obj: str) -> list[list[tuple[float, float]]]:
+    """Return the UV corners, three per triangle, of every draw in cockpit region zero."""
     vertices: list[tuple[float, float]] = []
     indices: list[int] = []
     draws: list[tuple[int, int]] = []
@@ -214,21 +242,44 @@ def cockpit_region_quad_bounds(obj: str) -> list[tuple[float, float, float, floa
             in_region = False
         elif command == 'TRIS' and in_region and len(words) >= 3:
             draws.append((int(words[1]), int(words[2])))
-    bounds = []
+    result = []
     for first, count in draws:
-        if count != 6 or first < 0 or first + count > len(indices):
+        if first < 0 or first + count > len(indices):
             continue
         try:
-            uv = [vertices[index] for index in indices[first:first + count]]
+            result.append([vertices[index] for index in indices[first:first + count]])
         except IndexError:
             continue
-        bounds.append((
-            min(point[0] for point in uv),
-            min(point[1] for point in uv),
-            max(point[0] for point in uv),
-            max(point[1] for point in uv),
-        ))
-    return bounds
+    return result
+
+
+def uv_bounds(uv: list[tuple[float, float]]) -> tuple[float, float, float, float]:
+    return (min(point[0] for point in uv), min(point[1] for point in uv),
+            max(point[0] for point in uv), max(point[1] for point in uv))
+
+
+def cockpit_region_quad_bounds(obj: str) -> list[tuple[float, float, float, float]]:
+    """Return UV bounds for six-index draws in cockpit region zero."""
+    return [uv_bounds(uv) for uv in cockpit_region_draws(obj) if len(uv) == 6]
+
+
+def cockpit_region_overlaps(obj: str, rect: tuple[int, int, int, int]) -> int:
+    """Count the triangles of cockpit region zero that show a part of a panel rectangle.
+
+    The retired flyPad surfaces do not count: their opaque page is drawn over the taxi camera's finished picture.
+    """
+    def panel(uv):
+        left, bottom, right, top = uv_bounds(uv)
+        return left * PANEL_SIZE[0], bottom * PANEL_SIZE[1], right * PANEL_SIZE[0], top * PANEL_SIZE[1]
+    count = 0
+    for uv in cockpit_region_draws(obj):
+        for first in range(0, len(uv) - 2, 3):
+            left, bottom, right, top = panel(uv[first:first + 3])
+            flypad = (left > EFB_PANEL_RECT[0] - .5 and bottom > EFB_PANEL_RECT[1] - .5
+                      and right < EFB_PANEL_RECT[2] + .5 and top < EFB_PANEL_RECT[3] + .5)
+            count += (not flypad and left < rect[2] - .01 and right > rect[0] + .01
+                      and bottom < rect[3] - .01 and top > rect[1] + .01)
+    return count
 
 
 def cockpit_device_quads(obj: str, manipulated: bool = False) -> dict[str, list[tuple[float, float, float, float]]]:
@@ -307,6 +358,7 @@ def validate_native_panel(
         'cockpit_region_efb_quads': 0,
         'cockpit_region_fcu_quads': 0,
         'efb_orientation': None,
+        'taxi_camera': False,
         'cockpit_device_quads': {},
         'cockpit_device_touch_quads': {},
     }
@@ -338,6 +390,8 @@ def validate_native_panel(
     for token in forbidden:
         if token in panel:
             errors.append(f'A388 panel still consumes forbidden stock X-Plane avionics: {token}')
+    errors.extend(etacs_panel_errors(root, panel))
+    report['taxi_camera'] = 'EFIS_camera' in panel
     provider, provider_errors = validate_avionics_provider(root)
     errors.extend(provider_errors)
     if provider is not None:
@@ -372,6 +426,8 @@ def validate_native_panel(
                      controls_text, re.M):
         errors.append(f'{controls}: cockpit region zero is not {PANEL_SIZE[0]}x{PANEL_SIZE[1]}')
     bounds = cockpit_region_quad_bounds(controls_text)
+    if report['taxi_camera'] and cockpit_region_overlaps(controls_text, ETACS_CAMERA_RECT):
+        errors.append(f'{controls}: a cockpit surface shows the part of the panel that holds the taxi camera')
 
     def panel_uv(rect: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
         left, bottom, right, top = rect
@@ -460,6 +516,9 @@ def validate_native_panel(
         if efb_check(controls_text, (root / 'objects' / MFD_SCREENS_ATTACHMENT).read_text(encoding='utf-8', errors='replace')
                      if (root / 'objects' / MFD_SCREENS_ATTACHMENT).is_file() else ''):
             errors.append(f'{controls}: web EFB device geometry incomplete (tools/efb_cockpit_devices.py)')
+    if provider and (root / OIT_PLUGIN).is_dir():
+        expected_devices.extend(OIT_DEVICES)
+        expected_attributes.update({device: {('1', str(channel), '1')} for device, channel in OIT_DEVICES.items()})
     if provider and provider.get('isis'):
         from isis_cockpit_device import ISIS_DEVICES, ISIS_CHANNELS, ISIS_COMMANDS
         expected_devices.extend(device for device in ISIS_DEVICES if device in provider['isis'].get('cockpit_devices', ()))
@@ -485,10 +544,19 @@ def validate_native_panel(
         if touch_counts.get(device) != 1:
             errors.append(f'{controls}: expected one full-UV ATTR_manip_device touch quad for MFD device '
                           f'{device}; found {touch_counts.get(device, 0)}' + refresh_hint)
+    # The ATC mailbox, the lower quarter of the SD, is touchable (tools/sd_mailbox_touch.py); the page above it is not.
+    from sd_mailbox_touch import MARKER as MAILBOX_MARKER, TOP as MAILBOX_TOP
+    touch_attributes = dict(expected_attributes)
+    if MAILBOX_MARKER in controls_text:
+        from sd_cockpit_device import SD_CHANNEL, SD_DEVICE
+        touch_counts.pop(SD_DEVICE, None)
+        touch_attributes[SD_DEVICE] = {('1', str(SD_CHANNEL), '1')}
+        if cockpit_device_quads(controls_text, True).get(SD_DEVICE) != [(0.0, 0.0, 1.0, MAILBOX_TOP)]:
+            errors.append(f'{controls}: the ATC mailbox needs one touch quad over the lower quarter of the SD')
     unexpected = sorted(set(touch_counts) - set(expected_devices))
     if unexpected:
         errors.append(f'{controls}: unexpected cockpit devices: ' + ', '.join(unexpected))
-    if cockpit_device_attributes(controls_text) != expected_attributes and \
+    if cockpit_device_attributes(controls_text) != touch_attributes and \
             any(touch_counts.get(device) for device in expected_devices):
         errors.append(f'{controls}: MFD ATTR_cockpit_device bus/channel/auto values differ from '
                       'avionics_panel_layout')
@@ -580,6 +648,16 @@ def validate_fmod_package(root: Path) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
+def cabin_errors(root: Path, text: str, published: set[str]) -> list[str]:
+    """docs/NO_CABIN.md: every object that X-Plane may leave out has its switch, the plugin has the value, and the aircraft file
+    without a cabin is the one that the main file gives."""
+    errors = [f'{hide_objects.ACF}: {problem}; run tools/hide_objects.py' for problem in hide_objects.problems(text)]
+    errors += [f'_obj_hide_dataref has no verified provider: {name}'
+               for name in sorted(set(re.findall(r'^P _obja/\d+/_obj_hide_dataref (a380x/\S+)', text, re.M)))
+               if re.sub(r'\[\d+\]$', '', name) not in published]
+    return errors or make_no_cabin_acf.problems(root)
+
+
 def validate(root: Path, datarefs: Path | None = None, commands: Path | None = None) -> dict:
     errors, warnings, objects = [], [], []
     packaged_commands = set()
@@ -634,11 +712,21 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
             packaged_devices.update(avionics_provider['isis']['cockpit_devices'])
             packaged_commands.update(avionics_provider['isis']['commands'])
             custom_refs.update(avionics_provider['isis']['datarefs'])
+    from aircraft_version import mixed as mixed_versions
+    if differ := mixed_versions(root):
+        errors.append('The plugins have different versions, which every pilot would be told; build all of them again: ' + '; '.join(differ))
     trim = trim_provider(root)
     if trim is not None:
         packaged_commands.update(trim['commands'])
         custom_refs.update(trim['datarefs'])
         packaged_devices.add(trim['device'])
+    if (root / DOORS_PLUGIN).is_dir():
+        custom_refs.update(DOORS_DATAREFS)
+    if (root / OIT_PLUGIN).is_dir():
+        packaged_devices.update(OIT_DEVICES)
+    if any(path.startswith(hide_objects.CABIN) for path in paths):
+        errors.extend(cabin_errors(root, text, custom_refs))
+        attachments.append(('', hide_objects.CLOSED))       # only the second aircraft file has it: its triangles count as well
     flags = {
         index: int(value)
         for index, value in re.findall(r'^P _obja/(\d+)/_obj_flags (-?\d+)$', text, re.M)
@@ -673,7 +761,7 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
         sample_vertices, sample_indices = [], []
         textures, animated_refs, manipulator_commands, manipulator_refs = [], set(), set(), set()
         manipulator_devices, cockpit_device = set(), None
-        exponent_lines, first_exponent = 0, None
+        exponent_lines, first_exponent, rain = 0, None, False
         for line_number, line in enumerate(file_lines(obj), 1):
             words = line.split()
             if not words:
@@ -705,7 +793,7 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
                     errors.append(f'{relative}: invalid TRIS range {first} {count}')
             elif command == 'POINT_COUNTS':
                 points = list(map(int, words[1:]))
-            elif command.startswith('TEXTURE'):
+            elif command.startswith('TEXTURE') or command in ('WIPER_texture', 'THERMAL_texture'):
                 value = line.strip().split(maxsplit=2 if command == 'TEXTURE_MAP' else 1)[-1]
                 if value.upper() in ('TEXTURE', 'NONE'):
                     continue
@@ -718,7 +806,12 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
                 if not texture.resolve().is_relative_to(root.resolve()):
                     errors.append(f'{relative}: texture outside package {value}')
                 if texture.with_suffix('.dds').is_file():
-                    warnings.append(f'{relative}: DDS overrides portable PNG: {value}')
+                    errors.append(f'{relative}: DDS overrides portable PNG: {value}')
+            elif command == 'RAIN_scale':
+                rain = True
+            elif command in ('WIPER_param', 'THERMAL_source', 'THERMAL_source2'):
+                # WIPER_param <dataref> <start> <end> <width>; THERMAL_source2 <index> <seconds or dataref> <on/off dataref>
+                animated_refs.update(ref for ref in (words[1:2] if command == 'WIPER_param' else words[-2:]) if '/' in ref)
             elif command == 'ANIM_begin':
                 animation_depth += 1
             elif command == 'ANIM_end':
@@ -754,6 +847,12 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
                     errors.append(f'{relative}: malformed toggle manipulator')
                 else:
                     manipulator_refs.add(words[4])
+            elif command == 'ATTR_manip_axis_switch_up_down':
+                # <cursor> <min> <max> <step click> <step hold> <dataref> <tooltip>
+                if len(words) < 8:
+                    errors.append(f'{relative}: malformed axis-switch manipulator')
+                else:
+                    manipulator_refs.add(words[6])
             elif command == 'ATTR_manip_drag_rotate':
                 # <cursor> <x y z> <dx dy dz> <angle1> <angle2> <lift> <v1min v1max> <v2min v2max>
                 # <dataref1> <dataref2|none> <tooltip>
@@ -777,6 +876,8 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
                     cockpit_device = None
                 else:
                     cockpit_device = words[1]
+                if hide_objects.switch(relative):
+                    errors.append(f'{relative}: X-Plane may leave out the live display {words[1]}: take the object out of the table in tools/hide_objects.py')
             elif command in ('ATTR_no_cockpit', 'ATTR_cockpit_region', 'ATTR_cockpit'):
                 cockpit_device = None
             elif command == 'ATTR_manip_device':
@@ -814,6 +915,8 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
             errors.append(f'{relative}: vertex index outside 0..{verts-1}')
         if animation_depth:
             errors.append(f'{relative}: unclosed animation blocks')
+        if rain and flags.get(attachment_index) not in (8194, 8195):
+            errors.append(f'{relative}: rain glass must be attached as X-Plane attaches its own (_obj_flags 8194 outside, 8195 inside)')
         if key_table is not None:
             errors.append(f'{relative}: unclosed animation key table')
         winding = {'clockwise': 0, 'counterclockwise': 0, 'degenerate_or_unsampled': 0}
@@ -867,11 +970,15 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
         warnings.append('Partial asset build: check that detailed cockpit and all gear assemblies are included')
     errors.extend(aerodynamic_wing_errors(text))
     errors.extend(trim_configuration_errors(text))
+    errors.extend(flight_law_errors(text))
     fmod_errors, fmod_warnings = validate_fmod_package(root)
     errors.extend(fmod_errors)
     warnings.extend(fmod_warnings)
+    wasted, total, locked = texture_errors(root)
+    errors.extend(wasted)
     return {'static_validation_only': True, 'aircraft': str(root), 'errors': errors,
             'warnings': warnings, 'native_panel': native_panel,
+            'texture_memory_mb': {'total': round(total / MB), 'never_lowered': round(locked / MB)},
             'objects': objects, 'passed': not errors}
 
 

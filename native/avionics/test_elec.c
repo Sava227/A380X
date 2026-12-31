@@ -39,6 +39,7 @@ static void run(double seconds)
     in.dt = 0.05;
     for (i = 0; i < n; ++i) a380x_eln_step(&s, &c, &in);
 }
+static int near(double a, double b) { return fabs(a - b) < 0.01; }
 static void engines(double n2) { int i; for (i = 0; i < 4; ++i) in.eng_n2[i] = n2; }
 static void ext(int connected) { int i; for (i = 0; i < 4; ++i) in.ext_connected[i] = (unsigned char)connected; }
 
@@ -301,9 +302,11 @@ static void test_failures_and_feed(void)
     /* galley shedding */
     reset(A380X_ELN_SPAWN_READY); in.apu_n = 100.0; run(1.0);
     CHECK(s.galley_main_shed && !s.galley_sec_shed);
+    CHECK(near(s.apu_gen_load_pct[0], 100.0 / 3.0) && near(s.apu_gen_load_pct[1], 100.0 / 3.0));       /* 2 x 20 of 120 kVA */
     reset(A380X_ELN_SPAWN_READY); engines(70.0); run(1.0);
     CHECK(!s.galley_main_shed && !s.galley_sec_shed);
-    c.comm_on[0] = 0; run(0.1); CHECK(s.galley_main_shed && s.galley_sec_shed);
+    CHECK(near(s.gen_load_pct[0], 20.0) && near(s.gen_load_pct[3], 20.0) && s.apu_gen_load_pct[0] == 0.0f);
+    c.comm_on[0] = 0; run(0.1); CHECK(s.galley_main_shed && s.galley_sec_shed && near(s.gen_load_pct[0], 10.0));
     c.comm_on[0] = 1; c.pax_sys_on = 0; run(0.1); CHECK(s.galley_sec_shed);
     /* bus failure overrides and battery fault */
     reset(A380X_ELN_SPAWN_READY); engines(70.0); in.fail.dc_bus[2] = 1; run(1.0);
@@ -510,6 +513,7 @@ static void test_presets(void)
     mock[A380X_PI_APU_AVAIL][0] = 1;
     for (frames = 0; frames < 200 && r.running; ++frames) a380x_preset_update(&r, &host, 0.1);
     CHECK(!r.running && r.done && mock[A380X_PI_APU_BLEED][0] == 1 && r.steps_done == r.steps_total);
+    CHECK(mock[A380X_PI_STROBE][0] == 1 && mock[A380X_PI_SEATBELTS][0] == 2 && mock[A380X_PI_NO_SMOKING][0] == 1);   /* FBW: AUTO, ON, AUTO */
     /* re-running with everything satisfied sets nothing */
     mock_sets = 0; a380x_preset_start(&r, A380X_PRESET_TURNAROUND, 0);
     for (frames = 0; frames < 400 && r.running; ++frames) a380x_preset_update(&r, &host, 0.1);
@@ -535,6 +539,17 @@ static void test_presets(void)
     CHECK(!r.running && r.done && mock[A380X_PI_BAT][0] == 0 && mock[A380X_PI_ENG_MASTER][0] == 0 && mock[A380X_PI_BEACON][0] == 0);
     CHECK(mock_pumps() == 0 && mock[A380X_PI_EMER_EXIT][0] == 0 && mock[A380X_PI_GND_CTL][0] == 0);
     CHECK(mock[A380X_PI_FIRE_TEST][A380X_PFT_DONE] == 0);   /* tested again after the next power-up */
+    /* the turnaround at one press ends first: it stops when the beacon goes on, and the airport's bridges leave open doors */
+    for (n = A380X_PRESET_PUSHBACK; n <= A380X_PRESET_TAKEOFF; ++n) {
+        memset(mock, 0, sizeof(mock)); mock[A380X_PI_APU_AVAIL][0] = mock[A380X_PI_TURNAROUND][0] = 1;
+        a380x_preset_start(&r, n, n & 1);
+        for (frames = 0; frames < 3000; ++frames) a380x_preset_update(&r, &host, 0.1);
+        CHECK(r.running && r.current && !strcmp(r.current, "Await Turnaround") && mock[A380X_PI_APU_BLEED][0] == 1 && mock[A380X_PI_ADIRS_MODE][0] == 1);
+        CHECK(mock[A380X_PI_GPU][0] == 1 && mock[A380X_PI_EXT_PB][1] == 1 && !mock[A380X_PI_BEACON][0] && !mock[A380X_PI_ENG_MASTER][0]);
+        mock[A380X_PI_TURNAROUND][0] = 0;
+        for (frames = 0; frames < 200; ++frames) a380x_preset_update(&r, &host, 0.1);
+        CHECK(!mock[A380X_PI_GPU][0] && !mock[A380X_PI_EXT_PB][1] && mock[A380X_PI_BEACON][0] == 1);
+    }
     /* cancel */
     a380x_preset_start(&r, A380X_PRESET_TURNAROUND, 0); a380x_preset_update(&r, &host, 0.0);
     a380x_preset_cancel(&r); CHECK(!a380x_preset_update(&r, &host, 1.0) && !r.done);

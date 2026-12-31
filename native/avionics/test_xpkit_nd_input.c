@@ -49,6 +49,8 @@ static void show_popup(XPLMAvionicsID id,int v){assert(id);popup_shown=v;}
 static int popup_visible(XPLMAvionicsID id){assert(id);return popup_shown;}
 static void get_geom(XPLMAvionicsID id,int *l,int *t,int *r,int *b){assert(id);*l=geom[0];*t=geom[1];*r=geom[2];*b=geom[3];}
 static void set_geom(XPLMAvionicsID id,int l,int t,int r,int b){assert(id);geom[0]=l;geom[1]=t;geom[2]=r;geom[3]=b;}
+void XPLMGetAllMonitorBoundsGlobal(XPLMReceiveMonitorBoundsGlobal_f f, void *refcon) { (void)f; (void)refcon; }   /* X-Plane in a window */
+void XPLMGetMouseLocationGlobal(int *x, int *y) { *x = *y = 0; }
 void XPLMGetScreenBoundsGlobal(int *l,int *t,int *r,int *b){*l=0;*t=982;*r=1512;*b=0;}
 static int xpkit_draw_view(int side,float x,float y,float w,float h) {
     assert(side>=0&&side<4);assert(x==0&&y==0&&w==768&&h==1024);++views;
@@ -91,6 +93,11 @@ static void rotate(float angle,float x,float y,float z){assert(angle==-90&&x==0&
 #define glBlendFunc(...) ((void)0)
 #define glClear(...) ((void)0)
 #define XPLMSetGraphicsState(...) ((void)0)
+/* The taxi camera (a380x_etacs.inc): over the finished PFD, in the same units; a new picture asks for a redraw. */
+static int camera_drawn[2],camera_new[2];
+static void camera_overlay(int side){assert(matrices==1&&views+pfd_natives==1);++camera_drawn[side];}
+#define PFD_CAMERA_OVERLAY(side) camera_overlay(side)
+#define PFD_CAMERA_CHANGED(side) (camera_new[side]&&camera_new[side]--)
 #include "a380x_xpkit_nd_input.inc"
 #include "a380x_xpkit_pfd.inc"
 /* 768x1024 logical unit -> device texel on the A380X_ND_SCALE denser ND device. */
@@ -197,7 +204,12 @@ int main(void) {
     web_possible=0;count=redraws;xpkit_pfd_poll();xpkit_pfd_poll();xpkit_pfd_poll();assert(redraws==count+6);
     views=0;xpkit_pfd_draw_device(f);assert(pfd_natives==1&&views==0);
     web_possible=1;
-    puts("Native PFD devices: bound = active, held web frame (black before the first) while a web renderer can run, native PFD every frame only without one passed");
+    /* The taxi camera: last on a lit PFD, whichever renderer drew it, and never on a dark one; one redraw per picture. */
+    views=pfd_natives=0;xpkit_pfd_draw_device(f);assert(views==1&&camera_drawn[0]==3&&!camera_drawn[1]);xpkit_pfd_poll();
+    camera_new[1]=2;count=redraws;for(int i=0;i<4;++i)xpkit_pfd_poll();assert(redraws==count+2);
+    views=pfd_natives=0;xpkit_pfd_draw_device(&xpkit_pfd[1]);assert(camera_drawn[1]==1&&views==1);
+    refs.side[1].display_valid=0;xpkit_pfd_draw_device(&xpkit_pfd[1]);assert(camera_drawn[1]==1);refs.side[1].display_valid=1;
+    puts("Native PFD devices: bound = active, held web frame (black before the first) while a web renderer can run, native PFD every frame only without one, the taxi camera last and one redraw per picture passed");
     puts("Native ND input: ordered clicks, five airport zoom levels (on both NDs with the panels synced), native cursor geometry, separate texture/presentation scheduling, no cursor uploads, held frame while the helper restarts, native ND only without a web renderer and 3:4 pop-up passed");
     return 0;
 }

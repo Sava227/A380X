@@ -273,6 +273,9 @@ static void test_flare_retard_rollout_and_athr(void) {
     i.radio_height_ft = 0; i.on_ground = 1; run(&s, &i, 1);
     i.reverse_selected[1] = i.reverse_selected[2] = 1; run(&s, &i, .1);
     assert(!s.athr_armed && !s.land.retard_active);
+    /* Full reverse puts the inner handles at 1 like TOGA: no go-around, the roll-out goes on. */
+    levers(&i, 0); i.throttle_lever_ratio[1] = i.throttle_lever_ratio[2] = 1; run(&s, &i, .1);
+    assert(!s.land.go_around_active && s.land.rollout_active && s.ap1 && s.ap2 && !s.athr_armed);
     a380x_guidance_destroy(&s);
 }
 

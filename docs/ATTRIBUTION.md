@@ -17,7 +17,7 @@ The development `.acf` and airfoil starting structure comes from the open-source
 
 Reference project: https://github.com/mSparks43/747-400
 
-Brake to vacate and ROW/ROP (`native/avionics/a380x_xwb_btv.h`, `a380x_xwb_btv_adapter.inc`) are a C port of the logic in Project XWB 2.18.0 (`Project_XWB.lua`, a FlyWithLua add-on), used under its MIT licence. The OANS airport map follows the same add-on's map rules and colours (`tools/nd_airport_preview.py`, `native/avionics/xp-kit-nd/oans-map-layer.js`, `oans-xwb-layer.js`). Its callout recordings are not included. The licence:
+Brake to vacate and ROW/ROP (`native/avionics/a380x_xwb_btv.h`, `a380x_xwb_btv_adapter.inc`) are a C port of the logic in Project XWB 2.18.0 (`Project_XWB.lua`, a FlyWithLua add-on), used under its MIT licence. The OANS airport map follows the same add-on's map rules and colours (`tools/nd_airport_preview.py`, `native/avionics/xp-kit-nd/airport-reader.js`, `oans-map-layer.js`, `oans-xwb-layer.js`). Its callout recordings are not included. The licence:
 
 ```text
 MIT License

@@ -145,7 +145,7 @@ typedef struct {
     float indicated_alt_ft;                    /* Simplane.getAltitude() (altitude alert) */
     unsigned char true_north_ref;
     unsigned char stall_warning_raw;           /* stall_warning_on */
-    unsigned char normal_law;                  /* FCDC word 1 bit 11 (port: always 1) */
+    unsigned char normal_law;                  /* FCDC word 1 bit 11; 0: the law is DIRECT (a380x_fctl) */
 
     /* ---- GROUND / GEAR / BRAKES ---- */
     unsigned char sim_on_ground;               /* Simplane.getIsGrounded() (flight phases only) */
@@ -158,6 +158,7 @@ typedef struct {
     float gear_extended_ratio;                 /* GEAR TOTAL PCT EXTENDED / 100 */
     float nose_gear_ratio;                     /* GEAR POSITION:0 */
     unsigned char park_brake_set;              /* L:A32NX_PARK_BRAKE_LEVER_POS == 1 */
+    unsigned char gpws_off, taws_flap_off, taws_gs_off;   /* L:A32NX_GPWS_SYS_OFF, _FLAPS_OFF, _GS_OFF (MFD SURV) */
     unsigned char antiskid_on;                 /* ANTISKID BRAKES ACTIVE */
     unsigned char autobrake_active;            /* L:A32NX_AUTOBRAKES_ACTIVE */
     unsigned char autobrake_mode;              /* A380AutobrakeMode: 0 DISARM,1 BTV,2 LO,3 L2,4 L3,5 HI,6 RTO */
@@ -215,6 +216,7 @@ typedef struct {
     unsigned char feed_pump_main_fault[4], feed_pump_stby_fault[4];
     unsigned char crossfeed_open[4];
     unsigned char refuel_panel_open, refuel_in_progress, defuel_in_progress;
+    unsigned char jettison_in_progress, outer_tank_transfer, forward_transfer;   /* the pilot's own, FUEL panel */
 
     /* ---- HYDRAULICS (stock, 1 = green, 2 = yellow) ---- */
     unsigned char hyd_valid;

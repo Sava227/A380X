@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "a380x_apt_dat.h"
 
 #define XWB_KT 0.514444
 #define XWB_R_EARTH 6371000.0
@@ -85,39 +86,6 @@ static inline void xwb_apt_free(XwbAirport *a)
 {
     free(a->nodes); free(a->edges);
     memset(a, 0, sizeof(*a));
-}
-
-static inline void xwb_copy(char *buf, size_t size, const char *line)   /* row prefix; tokens past it are unused */
-{
-    size_t n = strlen(line);
-    if (n >= size) n = size - 1;
-    memcpy(buf, line, n);
-    buf[n] = 0;
-}
-static inline int xwb_tokens(char *line, char **t, int max)
-{
-    int k = 0;
-    char *p = line;
-    while (*p && k < max) {
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
-        if (!*p) break;
-        t[k++] = p;
-        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') ++p;
-        if (*p) *p++ = 0;
-    }
-    return k;
-}
-
-/* The airport header row ("1 elev 0 0 ICAO name", also 16 / 17): its ICAO, or "" for any other row. */
-static inline int xwb_header_icao(const char *line, char *icao, size_t size)
-{
-    char buf[256], *t[6];
-    int k;
-    xwb_copy(buf, sizeof(buf), line);
-    k = xwb_tokens(buf, t, 6);
-    if (k < 5 || (strcmp(t[0], "1") && strcmp(t[0], "16") && strcmp(t[0], "17"))) return 0;
-    snprintf(icao, size, "%s", t[4]);
-    return 1;
 }
 
 /* Feed one apt.dat row of the airport's block (starting with its header). Returns 1 when the block has ended (the

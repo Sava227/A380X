@@ -4,7 +4,8 @@
  *
  * Pictures: each display window has a Windows.Graphics.Capture session (GPU texture -> staging copy ->
  * RGBA in the shared memory), polled from the main loop. CapturePreview PNG snapshots (about 5 pictures a
- * second, the former only path) remain the fallback when that API is missing or delivers nothing.
+ * second, the former only path) are the bridge until its first picture and the way back when it is missing,
+ * fails, or gives black, wrong or old pictures: a380x_xpkit_picture.h decides, display-host.log says so.
  * Port of the C# helper in windows_display_host/ (docs/SMOOTH_DISPLAYS_WINDOWS.md).
  */
 #define WIN32_LEAN_AND_MEAN
@@ -18,6 +19,7 @@
 /* MinGW 14 defines IReference<BYTE> and IReference<boolean> as the same type (both unsigned char); skip the unused one. */
 #define ____FIReference_1_BYTE_INTERFACE_DEFINED__
 #include <d3d11.h>
+#include <d3d10.h>          /* ID3D10Multithread */
 #include <dxgi.h>
 #include <roapi.h>
 #include <winstring.h>
@@ -34,7 +36,10 @@
 #include <thread>
 #include <vector>
 #include <fstream>
+#include <ctime>
+#include "../a380x_version.h"
 #include "a380x_xpkit_wire.hpp"
+#include "a380x_xpkit_picture.h"
 #include "a380x_xpkit_pace.hpp"
 
 static A380XXpKitShared *shared;
@@ -61,14 +66,27 @@ static std::string utf8(const wchar_t *s) {
     if(!n)throw std::runtime_error("Invalid Windows text");
     std::string out(n,0);WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,s,-1,out.data(),n,nullptr,nullptr);out.pop_back();return out;
 }
-static void error(const std::string &text) {
-    if(shared){snprintf(shared->error,sizeof(shared->error),"%s",text.c_str());shared->errors.fetch_add(1);}
-    static std::mutex log_mutex;static std::string last_error;
-    std::lock_guard<std::mutex> lock(log_mutex);
-    if(text==last_error)return;
-    last_error=text;
+/* display-host.log beside this program: every start with the version, and the errors of this start. */
+static void own_log(const std::string &line,const wchar_t *mode) {
     std::wstring log=plugin+L"\\display-host.log";
-    FILE *file=_wfopen(log.c_str(),L"ab");if(file){fprintf(file,"A380X Windows display: %s\n",text.c_str());fclose(file);}
+    FILE *file=_wfopen(log.c_str(),mode);   /* a folder nobody may write to is no reason to stop */
+    if(file){fprintf(file,"%s\n",line.c_str());fclose(file);}
+}
+static void own_log_start() {
+    char when[32]="";time_t now=time(nullptr);WIN32_FILE_ATTRIBUTE_DATA had{};
+    strftime(when,sizeof(when),"%Y-%m-%d %H:%M",localtime(&now));
+    bool full=GetFileAttributesExW((plugin+L"\\display-host.log").c_str(),GetFileExInfoStandard,&had)&&(had.nFileSizeHigh||had.nFileSizeLow>65536);
+    own_log(std::string(a380x_version_text)+" (A380XDisplayHost), started "+when,full?L"wb":L"ab");   /* never larger than a few weeks of starts */
+}
+static bool quiet;   /* another attempt at what has failed three times: said often enough */
+static void error(const std::string &text) {
+    if(quiet)return;
+    if(shared){snprintf(shared->error,sizeof(shared->error),"%s",text.c_str());shared->errors.fetch_add(1);}
+    static std::mutex log_mutex;static std::string last_error;static int logged;
+    std::lock_guard<std::mutex> lock(log_mutex);
+    if(text==last_error||++logged>200)return;
+    last_error=text;
+    own_log("A380X Windows display: "+text,L"ab");
 }
 static bool okay(HRESULT hr,const char *where) {
     if(SUCCEEDED(hr))return true;
@@ -114,7 +132,10 @@ namespace wdx=ABI::Windows::Graphics::DirectX;
 extern "C" HRESULT WINAPI CreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice *dxgi,IInspectable **out);
 struct IDirect3DDxgiInterfaceAccess:IUnknown{virtual HRESULT STDMETHODCALLTYPE GetInterface(REFIID iid,void **out)=0;};
 static const IID iid_dxgi_access={0xa9b3d012,0x3df2,0x4ee3,{0xb8,0xd1,0x86,0x95,0xf4,0x57,0xd3,0xc1}};
-static bool force_png;
+/* Windows 11 24H2: without it no more than 60 pictures a second. Not in MinGW's headers; a TimeSpan is one 64-bit number of 100 ns. */
+struct ICaptureInterval:IInspectable{virtual HRESULT STDMETHODCALLTYPE get_MinUpdateInterval(INT64 *value)=0;virtual HRESULT STDMETHODCALLTYPE put_MinUpdateInterval(INT64 value)=0;};
+static const IID iid_capture_interval={0x67c0ea62,0x1f85,0x5061,{0x92,0x5a,0x23,0x9b,0xe0,0xac,0x09,0xcb}};
+static const char *no_direct;   /* why there can be no direct pictures on this PC */
 static ID3D11Device *d3d;static ID3D11DeviceContext *d3d_context;static wdx::Direct3D11::IDirect3DDevice *winrt_device;
 static wgc::IDirect3D11CaptureFramePoolStatics2 *pool_factory;static IGraphicsCaptureItemInterop *item_factory;
 template<class T>static HRESULT factory(const wchar_t *name,REFIID iid,T **out){
@@ -122,18 +143,34 @@ template<class T>static HRESULT factory(const wchar_t *name,REFIID iid,T **out){
     if(SUCCEEDED(hr))hr=RoGetActivationFactory(text,iid,(void**)out);
     if(text)WindowsDeleteString(text);return hr;
 }
-/* One device for all displays (everything runs on this thread). False: PNG snapshots only. */
+/* For display-host.log: which Windows, which graphics card. */
+static std::string pc_text(IDXGIDevice *dxgi){
+    OSVERSIONINFOW v{};v.dwOSVersionInfoSize=sizeof(v);HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    auto version=nt?(LONG(WINAPI*)(OSVERSIONINFOW*))GetProcAddress(nt,"RtlGetVersion"):nullptr;if(version)version(&v);
+    std::string text="Windows build "+std::to_string(v.dwBuildNumber);
+    IDXGIAdapter *adapter=nullptr;DXGI_ADAPTER_DESC d{};
+    if(dxgi&&SUCCEEDED(dxgi->GetAdapter(&adapter))){if(SUCCEEDED(adapter->GetDesc(&d))){d.Description[127]=0;text+=", "+utf8(d.Description);}adapter->Release();}
+    return text;
+}
+template<class T>static void drop(T *&object){if(object)object->Release();object=nullptr;}
+static void capture_close(){drop(pool_factory);drop(item_factory);drop(winrt_device);drop(d3d_context);drop(d3d);}
+/* One device for all displays; its pictures are fetched on this thread only. False: no direct pictures, now or (no_direct) ever. */
 static bool capture_setup(){
-    if(force_png)return false;if(pool_factory)return true;
+    if(no_direct)return false;if(pool_factory)return true;
+    capture_close();   /* what an attempt before left half done */
     wgc::IGraphicsCaptureSessionStatics *statics=nullptr;boolean supported=false;
     if(FAILED(factory(L"Windows.Graphics.Capture.GraphicsCaptureSession",__uuidof(wgc::IGraphicsCaptureSessionStatics),&statics))||
-       FAILED(statics->IsSupported(&supported))||!supported){if(statics)statics->Release();return false;}
-    statics->Release();
+       FAILED(statics->IsSupported(&supported)))supported=false;
+    drop(statics);
+    if(!supported){no_direct="this Windows cannot hand over the pictures of a window";own_log("Pictures: snapshots, "+std::string(no_direct)+" ("+pc_text(nullptr)+")",L"ab");return false;}
     D3D_FEATURE_LEVEL level;
     if(!okay(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&d3d,&level,&d3d_context),"D3D11CreateDevice"))return false;
+    /* The capture works with the same device on threads of its own. */
+    ID3D10Multithread *threads=nullptr;if(SUCCEEDED(d3d->QueryInterface(__uuidof(ID3D10Multithread),(void**)&threads))){threads->SetMultithreadProtected(TRUE);threads->Release();}
     IDXGIDevice *dxgi=nullptr;IInspectable *inspectable=nullptr;
     if(!okay(d3d->QueryInterface(__uuidof(IDXGIDevice),(void**)&dxgi),"DXGI device"))return false;
     dxgi->SetGPUThreadPriority(7);   /* the copy is tiny, but behind a simulator that fills the GPU it would wait a frame */
+    std::string pc;try{pc=pc_text(dxgi);}catch(const std::exception &){}   /* the name of a graphics card is no reason to fail */
     HRESULT hr=CreateDirect3D11DeviceFromDXGIDevice(dxgi,&inspectable);dxgi->Release();
     if(!okay(hr,"CreateDirect3D11DeviceFromDXGIDevice"))return false;
     hr=inspectable->QueryInterface(__uuidof(wdx::Direct3D11::IDirect3DDevice),(void**)&winrt_device);inspectable->Release();
@@ -142,17 +179,20 @@ static bool capture_setup(){
     if(!okay(factory(L"Windows.Graphics.Capture.GraphicsCaptureItem",__uuidof(IActivationFactory),&items),"Capture item factory"))return false;
     hr=items->QueryInterface(__uuidof(IGraphicsCaptureItemInterop),(void**)&item_factory);items->Release();
     if(!okay(hr,"Capture item interop"))return false;
-    return okay(factory(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool",__uuidof(wgc::IDirect3D11CaptureFramePoolStatics2),&pool_factory),"Capture frame pool factory");
+    if(!okay(factory(L"Windows.Graphics.Capture.Direct3D11CaptureFramePool",__uuidof(wgc::IDirect3D11CaptureFramePoolStatics2),&pool_factory),"Capture frame pool factory"))return false;
+    if(!quiet)own_log("Pictures: direct from Windows, where they pass the comparison with a snapshot ("+pc+")",L"ab");
+    return true;
 }
 static void close_winrt(IUnknown *object){
     if(!object)return;ABI::Windows::Foundation::IClosable *c=nullptr;
     if(SUCCEEDED(object->QueryInterface(__uuidof(ABI::Windows::Foundation::IClosable),(void**)&c))){c->Close();c->Release();}
     object->Release();
 }
-/* One display window's capture: the newest frame is copied to a staging texture, read back on a later poll. */
+/* One display window's capture: the newest frame is copied to a staging texture, fetched on a later round. */
 struct Capture {
     int width,height;wgc::IGraphicsCaptureItem *item=nullptr;wgc::IDirect3D11CaptureFramePool *pool=nullptr;
     wgc::IGraphicsCaptureSession *session=nullptr;ID3D11Texture2D *staging=nullptr;bool pending=false;
+    bool full=false;   /* the copied frame was the last that Windows had room for: a later one may be lost */
     Capture(int w,int h):width(w),height(h){}
     ~Capture(){close_winrt(session);close_winrt(pool);if(item)item->Release();if(staging)staging->Release();}
     bool start(HWND window){
@@ -166,95 +206,174 @@ struct Capture {
         if(!okay(pool->CreateCaptureSession(item,&session),"Capture session"))return false;
         wgc::IGraphicsCaptureSession2 *s2=nullptr;if(SUCCEEDED(session->QueryInterface(__uuidof(wgc::IGraphicsCaptureSession2),(void**)&s2))){s2->put_IsCursorCaptureEnabled(false);s2->Release();}
         wgc::IGraphicsCaptureSession3 *s3=nullptr;if(SUCCEEDED(session->QueryInterface(__uuidof(wgc::IGraphicsCaptureSession3),(void**)&s3))){s3->put_IsBorderRequired(false);s3->Release();}
+        ICaptureInterval *s5=nullptr;if(SUCCEEDED(session->QueryInterface(iid_capture_interval,(void**)&s5))){s5->put_MinUpdateInterval(10000);s5->Release();}
         return okay(session->StartCapture(),"Start display capture session");
     }
-    /* 1: rgba filled, 0: nothing new, -1: failed. */
-    int poll(unsigned char *rgba){
+    /* 1: a picture (in <to>, if there is one), 0: nothing new, -1: failed. */
+    int poll(unsigned char *to){
         int got=0;
         if(pending){
             D3D11_MAPPED_SUBRESOURCE m{};HRESULT hr=d3d_context->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
             if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return 0;
             if(!okay(hr,"Read display picture"))return -1;
-            /* BGRA rows (the GPU's order) -> RGBA, opaque */
-            const size_t pairs=size_t(width)/2;uint64_t *o=(uint64_t*)rgba;
-            for(int y=0;y<height;++y){const uint64_t *i=(const uint64_t*)((const unsigned char*)m.pData+size_t(y)*m.RowPitch);
-                for(size_t k=0;k<pairs;++k){uint64_t p=i[k];*o++=(p&0x0000ff000000ff00ull)|((p>>16)&0x000000ff000000ffull)|((p<<16)&0x00ff000000ff0000ull)|0xff000000ff000000ull;}}
+            if(to)xpkit_picture_rgba(to,(const unsigned char*)m.pData,m.RowPitch,width,height);
             d3d_context->Unmap(staging,0);pending=false;got=1;
         }
-        wgc::IDirect3D11CaptureFrame *frame=nullptr,*next=nullptr;
-        while(SUCCEEDED(pool->TryGetNextFrame(&next))&&next){if(frame)close_winrt(frame);frame=next;next=nullptr;}   /* only the newest */
+        wgc::IDirect3D11CaptureFrame *frame=nullptr,*next=nullptr;int waiting=0;HRESULT hr;
+        while(SUCCEEDED(hr=pool->TryGetNextFrame(&next))&&next){if(frame)close_winrt(frame);frame=next;next=nullptr;++waiting;}   /* only the newest */
+        if(!okay(hr,"Next display picture")){if(frame)close_winrt(frame);return -1;}
         if(!frame)return got;
         int result=got;ABI::Windows::Graphics::SizeInt32 size{};frame->get_ContentSize(&size);
         wdx::Direct3D11::IDirect3DSurface *surface=nullptr;IDirect3DDxgiInterfaceAccess *access=nullptr;ID3D11Texture2D *texture=nullptr;
         if(size.Width!=width||size.Height!=height){error("Display window changed its size");result=-1;}
         else if(SUCCEEDED(frame->get_Surface(&surface))&&SUCCEEDED(surface->QueryInterface(iid_dxgi_access,(void**)&access))&&
-                SUCCEEDED(access->GetInterface(__uuidof(ID3D11Texture2D),(void**)&texture))){d3d_context->CopyResource(staging,texture);pending=true;}
+                SUCCEEDED(access->GetInterface(__uuidof(ID3D11Texture2D),(void**)&texture))){
+            d3d_context->CopyResource(staging,texture);
+            d3d_context->Flush();   /* Map never waits, so nothing else would send the copy to the graphics card */
+            pending=true;full=waiting>=2;
+        }
         else{error("Display capture frame has no texture");result=-1;}
         if(texture)texture->Release();if(access)access->Release();if(surface)surface->Release();close_winrt(frame);
         return result;
     }
 };
+/* The values of PFD and ND: read once for their four pages, as the script these run. */
+static struct{uint32_t sequence=0;uint64_t hash=0;double sent=0;std::wstring script;}values;
+static const std::string values_head="window.__a380xTrial.apply(",values_tail=");window.__a380NativeFrame();window.__a380Nd?window.__a380Nd.needsSnapshot?.()!==false:true";
+static void read_values(){
+    auto before=shared->state_seq.load(std::memory_order_acquire);
+    if(!before||(before&1)||before==values.sequence||!shared->state_size||shared->state_size>=XPKIT_JSON_CAP)return;
+    double sent=shared->state_time;std::string text(shared->state,shared->state_size);
+    std::atomic_thread_fence(std::memory_order_acquire);if(shared->state_seq.load()!=before)return;
+    values.sequence=before;values.sent=sent;
+    uint64_t hash=xpkit_state_hash(text);if(hash==values.hash)return;
+    values.script=wide(values_head+text+values_tail);values.hash=hash;   // our own JSON, as it is
+}
 
 struct View;
 struct AirportResult{View *view;int request;XpJson data;std::string problem;};
 static void airport(View *view,int request,const std::string &icao);
 struct View {
     int side;HWND window=nullptr;ICoreWebView2Controller *controller=nullptr;ICoreWebView2 *web=nullptr;
-    bool loaded=false,busy=false,last_valid=false;uint32_t last_sequence=0;
-    std::vector<unsigned char> bitmap;
-    /* direct capture; png: the CapturePreview fallback for good */
-    std::unique_ptr<Capture> grab;bool png=false,applied=false;uint32_t shown_state=0;int applied_count=0,frames=0;
-    double capture_since=0,last_frame=0,last_check=0,last_idle=0;
-    /* PFD/ND: captured pictures wait here; pacer hands one over at each new simulator frame. */
-    XpkitPace pace;std::thread pacer;std::mutex handing;
-    void alive(){shared->frame_time[side]=seconds();}
-    bool has_frame(){return shared->frame_seq[side].load()!=0;}
+    std::string address;
+    bool loaded=false,busy=false,last_valid=false,taken=false;   /* the page: ready; a script or snapshot on its way; what it shows; has shown anything */
+    uint32_t last_sequence=0;uint64_t last_hash=0;double applied=0,last_idle=0;
+    bool fresh=true;                                             /* values and a snapshot are due, whatever the page says */
+    int failures=0,reloads=0;double failed_since=0,retry_at=0;
+    /* its pictures */
+    XpKitWatch watch{};std::unique_ptr<Capture> grab;
+    int pictures=0,seen=0;bool patched=false,doubt=false,dark=false,comparing=false;
+    double last_picture=0,dark_looked=0,held=0;                  /* held: the page stands still for a comparison since then */
+    unsigned direct_total=0,snapshot_total=0;
+    /* PFD and ND: direct pictures wait here, and the pacer hands one over at each new simulator frame. Whoever writes the picture in
+     * the shared memory holds `handing`, from taking it out of the queue to its number: an older one never follows a newer one. */
+    XpkitPace pace;std::mutex handing;std::atomic<bool> ending{false};std::thread pacer;
+    static double comparing_until;                               /* one display at a time */
+    std::string name()const{static const char *names[XPKIT_VIEWS]={"PFD-L","PFD-R","ND-L","ND-R","MFD-L","MFD-R","SD","EFB-L","EFB-R"};return names[side];}
+    void alive(){if(direct_total||snapshot_total)shared->frame_time[side]=seconds();}
     /* The number changes only when the picture is complete and is never odd: the Windows plugin keeps the copy it took. */
-    void publish(const unsigned char *rgba,double began){
-        std::lock_guard<std::mutex> lock(handing);
+    void published(double began){
         auto seq=shared->frame_seq[side].load()&~1u;
-        memcpy(xpkit_view_pixels(shared,side),rgba,xpkit_view_bytes(side));
         shared->surface_front[side].store(XPKIT_SURFACE_PIXELS,std::memory_order_release);shared->frame_time[side]=seconds();
         shared->frame_seq[side].store(seq+2,std::memory_order_release);
         if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.snapshot_count.fetch_add(1);p.snapshot_ns.fetch_add(uint64_t((seconds()-began)*1e9));}
     }
+    void hand_over(XpkitPace::Ready ready){   /* with `handing` held */
+        if(!ready.pixels)return;
+        memcpy(xpkit_view_pixels(shared,side),ready.pixels.get(),xpkit_view_bytes(side));published(ready.began);pace.give_back(std::move(ready.pixels));
+    }
     void run_pacer(){
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
-        while(!closing){
+        while(!closing&&!ending){
             Sleep(1);unsigned state=shared->state_seq.load(std::memory_order_acquire);if(state==UINT32_MAX)return;
             if(!pace.due(state,seconds()))continue;
-            auto ready=pace.take();if(!ready.pixels)continue;
-            publish(ready.pixels.get(),ready.began);pace.give_back(std::move(ready.pixels));
+            std::lock_guard<std::mutex> lock(handing);hand_over(pace.take());
         }
     }
-    void use_png(){grab.reset();png=true;}
+    /* The picture in the shared memory is the newest one, and the pacer has nothing left that could change it. */
+    void settle(){if(side<4){std::lock_guard<std::mutex> lock(handing);hand_over(pace.newest());}}
+    void show_snapshot(const std::vector<unsigned char> &rgba,double began){
+        std::lock_guard<std::mutex> lock(handing);pace.clear();
+        memcpy(xpkit_view_pixels(shared,side),rgba.data(),rgba.size());++snapshot_total;published(began);
+    }
+    void release_page(){if(held>0){held=0;comparing=false;comparing_until=0;}}
+    void forget_pictures(){grab.reset();pace.clear();pictures=0;patched=doubt=dark=false;}
+    void use_snapshots(){
+        forget_pictures();release_page();fresh=true;
+        if(watch.lost<=3&&!no_direct)error(name()+": "+watch.why+"; snapshots, about 5 pictures a second, "+(watch.final?"from now on":"until Windows' own pictures work again"));
+    }
+    void capture_failed(const char *why){if(watch.running){xpkit_watch_lost(&watch,seconds(),why,0);use_snapshots();}}
     void start_capture(){
-        capture_since=seconds();applied_count=0;frames=0;
-        if(!capture_setup()){use_png();return;}
-        grab=std::make_unique<Capture>(xpkit_view_width(side),xpkit_view_height(side));
-        if(!grab->start(window)){error("Display "+std::to_string(side)+": direct capture unavailable, PNG snapshots in use");use_png();}
+        forget_pictures();quiet=watch.lost>3;bool ok=false;
+        try{ok=capture_setup();if(ok){grab=std::make_unique<Capture>(xpkit_view_width(side),xpkit_view_height(side));ok=grab->start(window);}}
+        catch(const std::exception &e){error(e.what());ok=false;}
+        quiet=false;
+        if(!ok){xpkit_watch_lost(&watch,seconds(),no_direct?no_direct:"direct pictures did not start",no_direct!=nullptr);use_snapshots();}
     }
-    /* After the page took new values: direct capture sends a picture only when the page changes. */
-    void after_apply(){
-        ++applied_count;applied=true;if(has_frame())alive();
+    /* Every round, before the page gets new values: fetch a picture, and is it to be trusted? */
+    void watch_capture(){
+        if(!taken)return;
+        if(grab){
+            bool here=xpkit_watch_shown(&watch,pictures);XpkitPace::Picture picture;if(here&&side<4)picture=pace.buffer();
+            unsigned char *to=side<4?picture.get():xpkit_view_pixels(shared,side);
+            double began=seconds();int r=grab->poll(here?to:nullptr);
+            if(r<0){capture_failed("direct pictures failed");return;}
+            if(r>0){
+                ++pictures;last_picture=seconds();doubt=grab->full;
+                if(here){
+                    patched=false;++direct_total;
+                    if(last_picture-dark_looked>1){dark_looked=last_picture;dark=!xpkit_picture_lit(to,xpkit_view_bytes(side));}
+                    if(picture)pace.add(std::move(picture),began);else published(began);
+                }
+            }
+            if(picture)pace.give_back(std::move(picture));
+        }
         double now=seconds();
-        if(!grab){start_capture();return;}
-        if(frames==0&&now-capture_since>3.0&&applied_count>20){error("Display "+std::to_string(side)+": direct capture delivers no picture, PNG snapshots in use");use_png();return;}
-        /* No picture for a while: nothing changed, or Windows stopped sending. A snapshot keeps it current; restart the session. */
-        if(frames>0&&now-last_frame>(side<4?2.0:5.0)&&now-last_check>(side<4?10.0:60.0)){last_check=now;grab.reset();busy=true;capture(last_sequence,last_valid,now);}
+        if(held>0){
+            if(!busy&&(now-std::max(held,last_picture)>XPKIT_SETTLED||now-held>XPKIT_HELD)){comparing=true;seen=pictures;busy=true;snapshot(now);}
+            else if(now-held>15){busy=false;release_page();watch.due=now+600;}   /* the browser owes the snapshot: the pictures go on without it */
+            return;
+        }
+        switch(xpkit_watch_step(&watch,now,pictures,last_picture,doubt,dark,side>=4)){
+        case XPKIT_START:start_capture();break;
+        case XPKIT_COMPARE:if(loaded&&now>comparing_until){held=now;comparing_until=now+20;}break;
+        case XPKIT_STOP:use_snapshots();break;
+        }
     }
-    void poll_capture(){
-        if(!grab)return;
-        double began=seconds();XpkitPace::Picture picture;if(side<4)picture=pace.buffer();
-        int r=grab->poll(side<4?picture.get():bitmap.data());
-        if(r<0){error("Display "+std::to_string(side)+": direct capture failed, PNG snapshots in use");use_png();return;}
-        if(r>0){++frames;last_frame=seconds();if(side<4){pace.add(std::move(picture),began);return;}publish(bitmap.data(),began);}
-        if(picture)pace.give_back(std::move(picture));
+    void compared(const std::vector<unsigned char> *rgba,double began){
+        settle();
+        XpKitCompared c{};c.known=rgba!=nullptr;c.moved=pictures!=seen;c.patched=patched;
+        if(rgba)xpkit_picture_compare(&c,xpkit_view_pixels(shared,side),rgba->data(),xpkit_view_width(side),xpkit_view_height(side));
+        release_page();doubt=false;
+        int answer=xpkit_watch_compared(&watch,seconds(),&c,side>=4);
+        if(answer==XPKIT_KEEP)return;
+        show_snapshot(*rgba,began);patched=true;dark=false;
+        if(answer==XPKIT_STOP)use_snapshots();
     }
-    explicit View(int i):side(i),bitmap(xpkit_view_bytes(i)),pace(xpkit_view_bytes(i)){
-        if(side<4){pacer=std::thread([this]{run_pacer();});}
+    /* One entry of the State line in display-host.log. */
+    std::string state(){
+        int lit=xpkit_picture_lit(xpkit_view_pixels(shared,side),xpkit_view_bytes(side));
+        std::string text=name()+(loaded?"":" page not loaded,")+(watch.direct?" direct":" snapshots")+
+            (watch.why&&!watch.direct?std::string(" (")+watch.why+")":std::string())+", "+std::to_string(direct_total)+"+"+std::to_string(snapshot_total)+" pictures, "+
+            std::to_string(lit/10)+"."+std::to_string(lit%10)+" % lit";
+        if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];text+=" (plugin fetched "+std::to_string(p.upload_count.load())+", drew "+std::to_string(p.draw_count.load())+")";}
+        return text;
     }
-    ~View(){if(pacer.joinable())pacer.join();grab.reset();if(controller){controller->Close();controller->Release();}if(web)web->Release();if(window)DestroyWindow(window);}
+    explicit View(int i):side(i),pace(xpkit_view_bytes(i)){if(side<4)pacer=std::thread([this]{run_pacer();});}
+    ~View(){ending=true;if(pacer.joinable())pacer.join();grab.reset();if(controller){controller->Close();controller->Release();}if(web)web->Release();if(window)DestroyWindow(window);}
+    void open(){okay(web->Navigate(wide(address).c_str()),"Open aircraft display");}
+    /* A page that failed: three times it is opened again. A PFD or ND must not stand still for good: after that the plugin starts all anew. */
+    void open_again(const char *why){
+        loaded=busy=false;release_page();shared->ready[side].store(0);
+        if(reloads>=3){error(name()+": "+why+(side<4?"; the display helper ends to start again":"; the plugin draws it"));if(side<4)PostQuitMessage(1);return;}
+        ++reloads;failures=0;error(name()+": "+why+", page opened again ("+std::to_string(reloads)+")");open();
+    }
+    /* The page did not take over the values. The picture is the old one: it must not get a new time, so that the plugin draws the display itself. */
+    void refused(){
+        double now=seconds();busy=false;retry_at=now+.1;
+        if(!failures++){failed_since=now;error(name()+": the page did not take over the values");}
+        if(failures>30&&now-failed_since>3)open_again("it does not take over the values");
+    }
     HRESULT script(const std::string &source,ICoreWebView2ExecuteScriptCompletedHandler *done=nullptr){return web->ExecuteScript(wide(source).c_str(),done);}
     void message(ICoreWebView2WebMessageReceivedEventArgs *args) {
         LPWSTR source=nullptr,text=nullptr;args->get_Source(&source);
@@ -262,7 +381,7 @@ struct View {
         if(!trusted||FAILED(args->TryGetWebMessageAsString(&text)))return;
         std::string value=utf8(text);CoTaskMemFree(text);if(value.size()>65536)return;
         XpJson data=XpJson::parse(value);std::string type=data.value("type","");
-        if(type=="a380x-loaded"){loaded=data.value("ok",false);shared->ready[side].store(loaded);}
+        if(type=="a380x-loaded"){loaded=data.value("ok",false);fresh=true;last_sequence=0;last_hash=0;retry_at=0;shared->ready[side].store(loaded);}
         else if(type=="a380x-error")error(data.value("text","Display script error"));
         else if(type=="a380x-efb-action"&&side>=XPKIT_EFB_VIEW0&&data.contains("id")&&data["id"].is_number_unsigned()&&data.contains("action")&&data["action"].is_string()){
             // Page -> plugin ring (single producer: this UI thread). The native EFB validates again.
@@ -300,79 +419,87 @@ struct View {
             }
         }
     }
-    void capture(uint32_t page_sequence,bool valid,double began) {
-        IStream *raw=nullptr;if(!okay(CreateStreamOnHGlobal(nullptr,TRUE,&raw),"Create capture stream")){busy=false;return;}
+    /* The page as a PNG of the browser: to be shown, or to compare the direct pictures with. */
+    void snapshot(double began) {
+        IStream *raw=nullptr;if(!okay(CreateStreamOnHGlobal(nullptr,TRUE,&raw),"Create capture stream")){snapshot_failed(began);return;}
         // Both the callback and this call own a stream reference until capture completes.
         auto stream=std::shared_ptr<IStream>(raw,[](IStream *p){p->Release();});
-        auto done=callback<ICoreWebView2CapturePreviewCompletedHandler,HRESULT>([this,stream,page_sequence,valid,began](HRESULT hr){
-            if(!okay(hr,"CapturePreview")){busy=false;return S_OK;}
-            LARGE_INTEGER zero{};stream->Seek(zero,STREAM_SEEK_SET,nullptr);
-            IWICBitmapDecoder *d=nullptr;IWICBitmapFrameDecode *f=nullptr;IWICBitmapScaler *s=nullptr;IWICFormatConverter *c=nullptr;
-            hr=imaging->CreateDecoderFromStream(stream.get(),nullptr,WICDecodeMetadataCacheOnLoad,&d);Com<IWICBitmapDecoder> decoder(d);
-            if(SUCCEEDED(hr))hr=d->GetFrame(0,&f);Com<IWICBitmapFrameDecode> frame(f);
-            if(SUCCEEDED(hr))hr=imaging->CreateBitmapScaler(&s);Com<IWICBitmapScaler> scaler(s);
-            int width=xpkit_view_width(side),height=xpkit_view_height(side);size_t bytes=xpkit_view_bytes(side);
-            if(SUCCEEDED(hr))hr=s->Initialize(f,width,height,WICBitmapInterpolationModeFant);
-            if(SUCCEEDED(hr))hr=imaging->CreateFormatConverter(&c);Com<IWICFormatConverter> converter(c);
-            if(SUCCEEDED(hr))hr=c->Initialize(s,GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom);
-            if(SUCCEEDED(hr))hr=c->CopyPixels(nullptr,width*4,(UINT)bytes,bitmap.data());
-            if(okay(hr,"Decode display pixels")){
-                // Protocol v9: Windows frames are always in the pixel arrays (no zero-copy surfaces).
-                (void)bytes;publish(bitmap.data(),began);last_frame=seconds();
-                last_sequence=page_sequence;last_valid=valid;
-            }
-            busy=false;return S_OK;
+        auto done=callback<ICoreWebView2CapturePreviewCompletedHandler,HRESULT>([this,stream,began](HRESULT hr){
+            std::vector<unsigned char> rgba;
+            if(!okay(hr,"CapturePreview")||!decode(stream.get(),rgba)){snapshot_failed(began);return S_OK;}
+            busy=false;
+            if(comparing)compared(&rgba,began);
+            else if(!watch.direct){show_snapshot(rgba,began);fresh=false;}
+            return S_OK;
         });
-        if(!okay(web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,stream.get(),done.get()),"Start display capture"))busy=false;
+        if(!okay(web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,stream.get(),done.get()),"Start display capture"))snapshot_failed(began);
+    }
+    void snapshot_failed(double began){busy=false;fresh=true;retry_at=seconds()+.1;if(comparing)compared(nullptr,began);}
+    bool decode(IStream *stream,std::vector<unsigned char> &rgba) {
+        LARGE_INTEGER zero{};stream->Seek(zero,STREAM_SEEK_SET,nullptr);
+        IWICBitmapDecoder *d=nullptr;IWICBitmapFrameDecode *f=nullptr;IWICBitmapScaler *s=nullptr;IWICFormatConverter *c=nullptr;
+        HRESULT hr=imaging->CreateDecoderFromStream(stream,nullptr,WICDecodeMetadataCacheOnLoad,&d);Com<IWICBitmapDecoder> decoder(d);
+        if(SUCCEEDED(hr))hr=d->GetFrame(0,&f);Com<IWICBitmapFrameDecode> frame(f);
+        if(SUCCEEDED(hr))hr=imaging->CreateBitmapScaler(&s);Com<IWICBitmapScaler> scaler(s);
+        int width=xpkit_view_width(side),height=xpkit_view_height(side);
+        if(SUCCEEDED(hr))hr=s->Initialize(f,width,height,WICBitmapInterpolationModeFant);
+        if(SUCCEEDED(hr))hr=imaging->CreateFormatConverter(&c);Com<IWICFormatConverter> converter(c);
+        if(SUCCEEDED(hr))hr=c->Initialize(s,GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom);
+        if(SUCCEEDED(hr)){try{rgba.resize(xpkit_view_bytes(side));}catch(const std::exception &){hr=E_OUTOFMEMORY;}}
+        if(SUCCEEDED(hr))hr=c->CopyPixels(nullptr,width*4,(UINT)rgba.size(),rgba.data());
+        return okay(hr,"Decode display pixels");
     }
     void tick() {
-        if(!loaded||busy)return;
-        auto before=shared->state_seq.load(std::memory_order_acquire);
-        if(!before||(before&1)||!shared->state_size||shared->state_size>=XPKIT_JSON_CAP)return;
-        double sent=shared->state_time;std::string state(shared->state,shared->state_size);
-        std::atomic_thread_fence(std::memory_order_acquire);if(shared->state_seq.load()!=before)return;
-        bool valid=seconds()-sent<1.5;uint32_t page_sequence=0;
-        if(side>=XPKIT_EFB_VIEW0){tick_efb(valid);return;}
-        if(side<4&&!png&&applied&&before==shown_state&&valid==last_valid){if(has_frame())alive();return;}
-        if(side>=4){page_sequence=side<6?shared->mfd[side-4].sequence.load():shared->sd.sequence.load();
-            if(!page_sequence||(page_sequence&1))return;
-            if(page_sequence==last_sequence&&valid==last_valid&&shared->frame_seq[side].load()){
-                shared->frame_time[side]=seconds();return;
-            }
-        }
-        std::string source;
+        if(!loaded||!values.sequence)return;
+        double now=seconds();
+        if(held>0){if(!busy)alive();return;}
+        if(busy||now<retry_at)return;
+        bool valid=now-values.sent<1.5;uint32_t page_sequence=0;uint64_t hash=0;std::wstring other;const std::wstring *source=&other;
+        if(side>=XPKIT_EFB_VIEW0){tick_efb(valid,now);return;}
         if(side<4){
-            auto payload=valid?XpJson::parse(state):XpJson{{"ok",false},{"mode","native"}};
-            source="window.__a380xTrial.apply("+payload.dump()+");window.__a380NativeFrame();";
-            source+=side>=2?"window.__a380Nd?.needsSnapshot?.()!==false":"true";
-        }else if(side<6){
-            auto copy=std::make_unique<A380XXpKitMfd>();memcpy(copy.get(),&shared->mfd[side-4],sizeof(*copy));
-            std::atomic_thread_fence(std::memory_order_acquire);if(shared->mfd[side-4].sequence.load()!=page_sequence)return;
-            source="window.__a380xTrial.apply({ok:"+std::string(valid?"true":"false")+"});window.__a380Mfd.apply("+xpkit_mfd_json(*copy).dump()+");true";
+            // The same values (the simulator is paused) keep the finished picture. Twice a second the page is asked in any case: an
+            // airport map may have finished loading meanwhile.
+            hash=valid?values.hash:0;
+            if(!fresh&&hash==last_hash&&valid==last_valid&&now-applied<.5){alive();return;}
+            applied=now;
+            static const std::wstring none=wide(values_head+"{\"ok\":false,\"mode\":\"native\"}"+values_tail);
+            source=valid?&values.script:&none;
         }else{
-            uint32_t count=shared->sd.size;if(!count||count>=XPKIT_SD_CAP)return;
-            std::string json(shared->sd.json,count);std::atomic_thread_fence(std::memory_order_acquire);
-            if(shared->sd.sequence.load()!=page_sequence)return;
-            auto payload=valid?XpJson::parse(json):XpJson{{"powered",false},{"page",0},{"vars",XpJson::object()}};
-            source="window.__a380Sd.apply("+payload.dump()+");true";
-        }
-        busy=true;double began=seconds();
-        auto done=callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([this,page_sequence,valid,began,before](HRESULT hr,LPCWSTR result){
-            if(!okay(hr,"Apply native display state")){busy=false;return S_OK;}
-            if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.apply_count.fetch_add(1);p.apply_ns.fetch_add(uint64_t((seconds()-began)*1e9));}
-            if(!png){busy=false;shown_state=before;last_sequence=page_sequence;last_valid=valid;after_apply();return S_OK;}
-            if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];
-                if(result&&wcscmp(result,L"false")==0&&valid==last_valid&&shared->frame_seq[side].load()){
-                    shared->frame_time[side]=seconds();p.skipped_count.fetch_add(1);busy=false;return S_OK;
-                }
+            page_sequence=side<6?shared->mfd[side-4].sequence.load():shared->sd.sequence.load();
+            if(!page_sequence||(page_sequence&1))return;
+            if(!fresh&&page_sequence==last_sequence&&valid==last_valid){alive();return;}
+            if(side<6){
+                auto copy=std::make_unique<A380XXpKitMfd>();memcpy(copy.get(),&shared->mfd[side-4],sizeof(*copy));
+                std::atomic_thread_fence(std::memory_order_acquire);if(shared->mfd[side-4].sequence.load()!=page_sequence)return;
+                other=wide("window.__a380xTrial.apply({ok:"+std::string(valid?"true":"false")+"});window.__a380Mfd.apply("+xpkit_mfd_json(*copy).dump()+");true");
+            }else{
+                uint32_t count=shared->sd.size;if(!count||count>=XPKIT_SD_CAP)return;
+                std::string json(shared->sd.json,count);std::atomic_thread_fence(std::memory_order_acquire);
+                if(shared->sd.sequence.load()!=page_sequence)return;
+                auto payload=valid?XpJson::parse(json):XpJson{{"powered",false},{"page",0},{"vars",XpJson::object()}};
+                other=wide("window.__a380Sd.apply("+payload.dump()+");true");
             }
-            capture(page_sequence,valid,seconds());return S_OK;
+        }
+        busy=true;double began=now;
+        auto done=callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([this,page_sequence,valid,hash,began](HRESULT hr,LPCWSTR result){
+            // WebView2 says S_OK to a script that fails too; its last word is missing then.
+            if(!okay(hr,"Apply native display state")||!(result&&(!wcscmp(result,L"true")||!wcscmp(result,L"false")))){refused();return S_OK;}
+            bool same=side>=2&&side<4&&!wcscmp(result,L"false")&&valid==last_valid;
+            if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.apply_count.fetch_add(1);p.apply_ns.fetch_add(uint64_t((seconds()-began)*1e9));if(same&&!watch.direct)p.skipped_count.fetch_add(1);}
+            last_sequence=page_sequence;last_valid=valid;last_hash=hash;took_over(same);return S_OK;
         });
-        if(!okay(script(source,done.get()),"Execute display update"))busy=false;
+        if(!okay(web->ExecuteScript(source->c_str(),done.get()),"Execute display update")){busy=false;retry_at=now+.1;}
     }
-    // EFB tablet: apply a new native frame (or a stale notice) and capture only when the page reports
-    // a visual change; otherwise renew the texture heartbeat (as the MFD/SD views do).
-    void tick_efb(bool valid) {
+    /* The page shows its values. Windows sends a picture of it by itself, else a snapshot is taken, if there is anything new to see. */
+    void took_over(bool same){
+        busy=false;taken=true;failures=0;
+        if(watch.direct){fresh=false;alive();return;}
+        if(same&&!fresh){alive();return;}
+        busy=true;snapshot(seconds());
+    }
+    // EFB tablet: apply a new native frame (or a stale notice); the page reports whether it changed. Otherwise it is asked 20 times a
+    // second for what moves by itself, which also renews the texture heartbeat (as the MFD/SD views do).
+    void tick_efb(bool valid,double now) {
         auto &efb=shared->efb[side-XPKIT_EFB_VIEW0];
         uint32_t sequence=efb.sequence.load(std::memory_order_acquire);std::string source;uint32_t applied_seq=0;
         if(sequence&&!(sequence&1)&&(sequence!=last_sequence||valid!=last_valid)&&efb.size>0&&efb.size<XPKIT_EFB_CAP){
@@ -380,18 +507,16 @@ struct View {
             if(efb.sequence.load()!=sequence)return;
             source="window.__a380Efb.apply("+XpJson::parse(json).dump()+","+(valid?"true":"false")+")";applied_seq=sequence;
         }else{
-            double now=seconds();if(!png&&now-last_idle<.05)return;   /* the 2 ms loop: idle at most 20 a second */
+            if(now-last_idle<.05)return;
             last_idle=now;source="window.__a380Efb.idle()";
         }
         busy=true;
         auto done=callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([this,applied_seq,valid](HRESULT hr,LPCWSTR result){
-            if(!okay(hr,"Apply native EFB frame")){busy=false;return S_OK;}
+            if(!okay(hr,"Apply native EFB frame")||!result||!wcscmp(result,L"null")){refused();return S_OK;}
             if(applied_seq){last_sequence=applied_seq;last_valid=valid;}
-            if(!png){busy=false;after_apply();return S_OK;}
-            if(!(result&&wcscmp(result,L"true")==0)&&shared->frame_seq[side].load()){shared->frame_time[side]=seconds();busy=false;return S_OK;}
-            capture(applied_seq?applied_seq:last_sequence,last_valid,seconds());return S_OK;
+            took_over(wcscmp(result,L"true")!=0);return S_OK;
         });
-        if(!okay(script(source,done.get()),"Execute EFB update"))busy=false;
+        if(!okay(script(source,done.get()),"Execute EFB update")){busy=false;retry_at=now+.1;}
     }
     void configure(ICoreWebView2Controller *value) {
         controller=value;controller->AddRef();controller->get_CoreWebView2(&web);
@@ -413,7 +538,15 @@ struct View {
         });web->add_NavigationCompleted(navigated.get(),&token);
         auto popup=callback<ICoreWebView2NewWindowRequestedEventHandler,ICoreWebView2*,ICoreWebView2NewWindowRequestedEventArgs*>([](ICoreWebView2*,auto *args){args->put_Handled(TRUE);return S_OK;});web->add_NewWindowRequested(popup.get(),&token);
         auto permission=callback<ICoreWebView2PermissionRequestedEventHandler,ICoreWebView2*,ICoreWebView2PermissionRequestedEventArgs*>([](ICoreWebView2*,auto *args){args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);return S_OK;});web->add_PermissionRequested(permission.get(),&token);
-        auto failure=callback<ICoreWebView2ProcessFailedEventHandler,ICoreWebView2*,ICoreWebView2ProcessFailedEventArgs*>([this](ICoreWebView2*,auto*){loaded=false;shared->ready[side].store(0);error("WebView2 display process failed");return S_OK;});web->add_ProcessFailed(failure.get(),&token);
+        auto failure=callback<ICoreWebView2ProcessFailedEventHandler,ICoreWebView2*,ICoreWebView2ProcessFailedEventArgs*>([this](ICoreWebView2*,auto *args){
+            COREWEBVIEW2_PROCESS_FAILED_KIND kind=COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;args->get_ProcessFailedKind(&kind);
+            // With the browser all displays are gone: the plugin starts this helper again. A page alone is opened again. The others
+            // (the graphics process above all) come back by themselves.
+            if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED){error("The browser of the displays has ended");PostQuitMessage(1);}
+            else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED)open_again("its process has ended");
+            else error("A process of the browser failed, kind "+std::to_string((int)kind));
+            return S_OK;
+        });web->add_ProcessFailed(failure.get(),&token);
         web->AddWebResourceRequestedFilter(L"*",COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
         auto resource=callback<ICoreWebView2WebResourceRequestedEventHandler,ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs*>([](ICoreWebView2*,auto *args){
             ICoreWebView2WebResourceRequest *r=nullptr;LPWSTR uri=nullptr;args->get_Request(&r);if(r){r->get_Uri(&uri);r->Release();}
@@ -425,13 +558,21 @@ struct View {
         const wchar_t *shim=L"window.webkit={messageHandlers:{a380:{postMessage:data=>window.chrome.webview.postMessage(JSON.stringify(data))}}};";
         auto injected=callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,HRESULT,LPCWSTR>([this](HRESULT result,LPCWSTR){
             if(!okay(result,"Install native IPC bridge"))return S_OK;
-            const wchar_t *file=side<2?L"pfd.html":side<4?L"nd.html":side<6?L"mfd.html":side<XPKIT_EFB_VIEW0?L"sd.html":L"efb.html";
-            const wchar_t *query=side==0?L"?index=1&duID=0":side==1?L"?index=2&duID=3":side==2?L"?index=1&duID=1":side==3?L"?index=2&duID=4":side==4?L"?index=1&duID=2":side<XPKIT_EFB_VIEW0?L"?index=2&duID=5":side==XPKIT_EFB_VIEW0?L"?tablet=0":L"?tablet=1";
-            okay(web->Navigate((origin+file+query).c_str()),"Open aircraft display");return S_OK;
+            static const char *pages[XPKIT_VIEWS]={"pfd.html?index=1&duID=0","pfd.html?index=2&duID=3","nd.html?index=1&duID=1","nd.html?index=2&duID=4",
+                "mfd.html?index=1&duID=2","mfd.html?index=2&duID=5","sd.html?index=2&duID=5","efb.html?tablet=0","efb.html?tablet=1"};
+            address=utf8(origin.c_str())+pages[side];open();return S_OK;
         });okay(web->AddScriptToExecuteOnDocumentCreated(shim,injected.get()),"Add native bridge");
     }
 };
+double View::comparing_until;
 static std::vector<std::unique_ptr<View>> views;
+/* What every display is doing: the first thing to read in display-host.log when a screen stays dark or is slow. Pictures: direct+snapshots. */
+static void report(const char *when) {
+    char clock[16]="";time_t now=time(nullptr);strftime(clock,sizeof(clock),"%H:%M:%S",localtime(&now));
+    std::string line=std::string("State ")+clock+when+(seconds()-values.sent<1.5?":":" (simulator paused or loading):");
+    for(auto &view:views)line+=(view->side?"; ":" ")+view->state();
+    own_log(line,L"ab");
+}
 static std::wstring quote(const std::wstring &value) {
     std::wstring out=L"\"";unsigned slashes=0;
     for(wchar_t c:value){if(c==L'\\'){++slashes;continue;}out.append(slashes*(c==L'"'?2:1),L'\\');slashes=0;if(c==L'"')out+=L'\\';out+=c;}
@@ -450,15 +591,17 @@ static void airport(View *view,int request,const std::string &icao) {
                 STARTUPINFOW start{};start.cb=sizeof(start);start.dwFlags=STARTF_USESTDHANDLES;start.hStdOutput=write;start.hStdError=write;
                 PROCESS_INFORMATION child{};
                 if(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,nullptr,&start,&child)){
-                    CloseHandle(write);write=nullptr;CloseHandle(child.hThread);std::string output;double began=seconds();bool failed=false;
+                    CloseHandle(write);write=nullptr;CloseHandle(child.hThread);std::string output;double began=seconds();bool failed=false,ended=false;
                     while(true){DWORD pending=0;
                         if(PeekNamedPipe(read,nullptr,0,nullptr,&pending,nullptr)&&pending){char buffer[8192];DWORD count=0;if(ReadFile(read,buffer,std::min<DWORD>(pending,sizeof(buffer)),&count,nullptr))output.append(buffer,count);}
-                        else if(WaitForSingleObject(child.hProcess,10)!=WAIT_TIMEOUT)break;
+                        else if(ended)break;   // not before one more look: Python's last words come just before its end
+                        else ended=WaitForSingleObject(child.hProcess,10)!=WAIT_TIMEOUT;
                         if(closing||seconds()-began>60||output.size()>16*1024*1024){TerminateProcess(child.hProcess,1);failed=true;break;}
                     }
                     DWORD status=1;GetExitCodeProcess(child.hProcess,&status);CloseHandle(child.hProcess);
                     try{if(failed||status)throw std::runtime_error("Airport reader failed or exceeded its limit");result->data=XpJson::parse(output);
-                        std::lock_guard<std::mutex> lock(airport_mutex);if(airports.size()>=4)airports.erase(airports.begin());airports[icao]=result->data;
+                        if(!result->data.contains("problem")){   // a failure is not kept: DISPLAY AIRPORT reads it once more
+                            std::lock_guard<std::mutex> lock(airport_mutex);if(airports.size()>=4)airports.erase(airports.begin());airports[icao]=result->data;}
                     }catch(const std::exception &e){result->problem=e.what();}
                 }else result->problem="Bundled airport reader could not start";
                 if(write)CloseHandle(write);CloseHandle(read);
@@ -476,6 +619,7 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM w,LPARAM l) {
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     int argc=0;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv||argc!=5)return 2;
     assets=argv[2];simulator=argv[3];plugin=assets.substr(0,assets.find_last_of(L"/\\"));
+    own_log_start();
     parent_process=OpenProcess(SYNCHRONIZE,FALSE,wcstoul(argv[4],nullptr,10));
     HANDLE mapping=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,argv[1]);LocalFree(argv);
     if(!mapping||!parent_process)return 3;
@@ -505,21 +649,31 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     });
     Com<ICoreWebView2EnvironmentOptions> options(new Options());
     if(!okay(create(nullptr,cache.c_str(),options.get(),ready.get()),"Locate WebView2 Evergreen Runtime"))return 9;
-    force_png=_wgetenv(L"A380X_XPKIT_PNG_CAPTURE")!=nullptr;
+    if(_wgetenv(L"A380X_XPKIT_PNG_CAPTURE")){no_direct="asked for with A380X_XPKIT_PNG_CAPTURE";own_log("Pictures: snapshots, "+std::string(no_direct)+" ("+pc_text(nullptr)+")",L"ab");}
     timeBeginPeriod(1);
     /* Wake for the browser's messages at once and every 2 ms for a new simulator state and new pictures. */
-    MSG msg{};bool quit=false;
+    MSG msg{};bool quit=false;double report_at=seconds()+30;
     while(!quit){
         MsgWaitForMultipleObjectsEx(0,nullptr,2,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         for(int i=0;i<64&&PeekMessageW(&msg,nullptr,0,0,PM_REMOVE);++i){if(msg.message==WM_QUIT){quit=true;break;}TranslateMessage(&msg);DispatchMessageW(&msg);}
         if(quit)break;
         if(WaitForSingleObject(parent_process,0)!=WAIT_TIMEOUT||shared->state_seq.load()==UINT32_MAX)break;
-        for(auto &view:views)try{view->tick();view->poll_capture();}catch(const std::exception &e){error(e.what());view->busy=false;}
+        try{read_values();}catch(const std::exception &e){error(e.what());}
+        if(d3d&&FAILED(d3d->GetDeviceRemovedReason())){   /* the driver was updated or has crashed: everything made with the device is dead */
+            for(auto &view:views)view->capture_failed("the graphics driver started again");
+            capture_close();
+        }
+        for(auto &view:views){
+            try{view->watch_capture();}catch(const std::exception &e){error(e.what());view->capture_failed("direct pictures failed");}
+            try{view->tick();}catch(const std::exception &e){error(e.what());view->busy=false;view->retry_at=seconds()+.1;}
+        }
+        if(seconds()>=report_at){report("");report_at=seconds()+300;}
     }
+    report(", end");
     closing=true;for(auto &worker:workers)if(worker.joinable())worker.join();
     for(int i=0;i<XPKIT_VIEWS;++i)shared->ready[i].store(0);
     views.clear();   /* the captures go before their device */
-    if(pool_factory)pool_factory->Release();if(item_factory)item_factory->Release();if(winrt_device)winrt_device->Release();if(d3d_context)d3d_context->Release();if(d3d)d3d->Release();
+    capture_close();
     if(environment)environment->Release();imaging->Release();CoUninitialize();
     UnmapViewOfFile(shared);CloseHandle(mapping);CloseHandle(parent_process);FreeLibrary(loader);timeEndPeriod(1);return quit?(int)msg.wParam:0;
 }

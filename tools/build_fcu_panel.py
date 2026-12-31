@@ -4,7 +4,9 @@
 The generated files are consumed by the special X-Plane cockpit object.  They
 do not replace the optional FlyWithLua windows.  The aircraft-local native
 plugin draws the FBW-derived captain/first-officer PFD and ND pairs and EWD into the
-opaque display beds; no stock X-Plane EFIS instrument is placed in those beds.
+opaque display beds; no stock X-Plane EFIS instrument is placed in those beds. The
+taxi camera's instrument (tools/etacs_camera.py) stands in a part of the panel that
+no cockpit surface shows.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from avionics_panel_layout import (
     EFIS_BARO_PANEL_RECTS,
     EFIS_UPPER_PANEL_RECTS,
     EFIS_LOWER_PANEL_RECTS,
+    ETACS_CAMERA_RECT,
     EWD_PANEL_RECT,
     FCU_PANEL_RECT,
     FCU_SCREEN_HEIGHT,
@@ -33,6 +36,7 @@ from build_cockpit_controls import (FCU_LABEL_COLUMNS, FCU_LABEL_ROWS, FCU_LABEL
                                     GLARE_ANNUNCIATORS, GLARE_ANNUNCIATOR_FIRST_CELL,
                                     ADIRS_ANNUNCIATORS, ADIRS_ANNUNCIATOR_FIRST_CELL,
                                     ELEC_LEGEND_CELLS)
+from etacs_camera import PANEL_GROUP as ETACS_PANEL_GROUP, write_efis as write_etacs_efis
 
 
 LABEL_COLOR = (220, 226, 235, 255)
@@ -274,7 +278,7 @@ def build_panel_definition(output: Path) -> None:
         '  LOCKED\n'
         '  HIDE\n'
         'END_GROUP\n'
-    )
+    ) + ETACS_PANEL_GROUP
     (output / 'panel_3d.txt').write_text(definitions, encoding='ascii')
 
 
@@ -290,6 +294,7 @@ def main() -> None:
     build_label_atlas(args.output)
     build_panel_background(args.output)
     build_panel_definition(args.output)
+    write_etacs_efis(args.output / 'EFIS')
     report = {
         'output': str(args.output),
         'panel_size': PANEL_SIZE,
@@ -301,6 +306,7 @@ def main() -> None:
         'efis_baro_regions': EFIS_BARO_PANEL_RECTS,
         'efis_upper_regions': EFIS_UPPER_PANEL_RECTS,
         'efis_lower_regions': EFIS_LOWER_PANEL_RECTS,
+        'taxi_camera_region': ETACS_CAMERA_RECT,
         'labels': len(FCU_LABELS),
         'fcu_region': FCU_PANEL_RECT,
         'display_renderer': 'aircraft-native FBW-derived avionics plugin',

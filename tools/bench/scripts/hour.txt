@@ -1,0 +1,12 @@
+# One hour in the air with the autopilot: does memory grow, does Log.txt fill, does the display helper stay well?
+include ready.txt
+include cruise.txt
+rate 20
+draw_every 5
+wait 3600
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is still on
+expect bank -30 30
+expect crashes 0 0
+expect helpers 1 1
+expect log_kb 0 400
+expect memory_mb_per_hour -500 60

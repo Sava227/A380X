@@ -1,6 +1,6 @@
 import unittest
 from adapt_a388_flightmodel import merge, properties, selected, extended_contact
-from validate_aircraft import aerodynamic_wing_errors, trim_configuration_errors
+from validate_aircraft import aerodynamic_wing_errors, flight_law_errors, trim_configuration_errors
 
 
 def fixture(donor=False):
@@ -140,6 +140,15 @@ class AdaptTests(unittest.TestCase):
     def test_invalid_trim_numbers_rejected(self):
         bad = self.result.decode().replace('acf/_ptch_acft_up_trim_rat 0', 'acf/_ptch_acft_up_trim_rat nan')
         self.assertTrue(trim_configuration_errors(bad))
+
+
+class FlightLawTests(unittest.TestCase):
+    def test_x_planes_own_airbus_law_must_be_off(self):
+        good = 'P acf/_airbus_AAA 7\nP acf/_airbus_FBW 0\nP acf/_auto_trim_EQ 0\n'
+        self.assertEqual(flight_law_errors(good), [])
+        self.assertEqual(flight_law_errors('P acf/_name A380\n'), [])
+        self.assertEqual(len(flight_law_errors(good.replace('_FBW 0', '_FBW 2'))), 1)
+        self.assertEqual(len(flight_law_errors(good.replace(' 0', ' 1'))), 2)
 
 
 if __name__ == '__main__':

@@ -107,7 +107,7 @@ static void landing_go_around(A380XGuidanceState *s, const A380XGuidanceInputs *
     A380XLandingState *l = &s->land;
     int n, count = 0, rising;   /* previous_toga_count: levers at or beyond the GA TLA */
     if (lever_inputs_valid(i))
-        for (n = 0; n < 4; ++n) if (landing_tla(i, i->throttle_lever_ratio[n]) >= GA_TLA_DEG) ++count;
+        for (n = 0; n < 4; ++n) if (!i->reverse_selected[n] && landing_tla(i, i->throttle_lever_ratio[n]) >= GA_TLA_DEG) ++count;
     rising = count >= GA_MIN_LEVERS && l->previous_toga_count < GA_MIN_LEVERS;
     l->previous_toga_count = count;
     /* pitch_goaround_active set: TOGA rising edge, flaps >= 1, not on ground for 30 s, guidance valid. */

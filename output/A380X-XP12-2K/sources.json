@@ -1,0 +1,968 @@
+{
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/a380x_fuse1_material_gloss.png": {
+  "full": "aeb3fe68d5e0fa71136db5d9fe6c4e1e5b0ca875fb28e1bcaba3ca0e47d93912",
+  "small": "8110fce8af6b23ab4240ef711713edf17433912aa6fcb4086c7255f965d7ba06",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/a380x_fuse2_material_gloss.png": {
+  "full": "b36939396dc6af66cab73e33a20f22512364504be61bcf75360e6cd9bc0f7888",
+  "small": "5b5ec90471f332d39c2e860f5400a811e352b5b8c0467b0a82c139afc34172a0",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/a380x_fuse3_material_gloss.png": {
+  "full": "47a63f716b9ba9e236315dfb4a326cd87f6436cb1a7423b564e0643d7cbef611",
+  "small": "a68a0114c53fec1d0a07ac12e4f33f2247cae90510dff3203b8dcf5e9e3aca50",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/a380x_fuse4_material_gloss.png": {
+  "full": "c7753c30ed8216948fbc2d3db1cae95be7e4c343a488fba8a6b3d5258bf92bb2",
+  "small": "5fdc7d14befd22941026dbd308d5316b54147cbdc32ea3900dd9302367db8401",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/a380x_fuse5_material_gloss.png": {
+  "full": "eca619cfe8a8495ffbce6509c4c7ded31048be81e7ef26d6b11362c7b24199ef",
+  "small": "04ed7fd7104a1555f24e3974feb78c35e43d7ecd6360422e8861a85baa380f2e",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/image-008.png": {
+  "full": "d8bd7c9d25977e18e78077cbccad13df9bc47ce48f31fee8326e0818d83c2a05",
+  "small": "e0d979d30a2d3c6106cd92fa9c0a739324097620faa9c433404cd2f0c4b73a73",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/image-011.png": {
+  "full": "0a9b42c7c04e16f324824dba8dda0a37cdc9de460f6db5b62151451e11904731",
+  "small": "675dea9a01b7f12d190869dfb212c7d74cb5cf5546c274d2326e100edb15548f",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/image-021.png": {
+  "full": "3cb62ddcb65d0d445b4e7a21d4e2ef1b46414452be2ba345e261bff97eb1fb81",
+  "small": "4696aad34a2be4ae09fd0666a1a7db7ea6014060cc525bd991b4b436a72ff0c8",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/image-024.png": {
+  "full": "e6b0c5b6a8cbc30e2498b4d3750f056d2e24e480301225250d95c4328567e002",
+  "small": "9a5b8a7505dc4a9f9edefd43d60ee48581fb5d97d4b2b28ca234d51f0c86a47e",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/fuselage/image-030.png": {
+  "full": "567480567a470289c8fed5c75912060e03058cde0417bccc0edf78ad9e01bd79",
+  "small": "9f9193f3dc83897ebbd729fbf2c2332506bd35482c89753a629f329f424d0805",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/wings/image-020.png": {
+  "full": "5eed6ae9b8bce8c90e487d732ec70c65ba7dfb17767a37e24183944026e1fffd",
+  "small": "dd737c80a6c22ff05c7a255647446d5acb4ee21838ffa3299f384d2d86d2dea3",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Emirates A6-EUI/textures/exterior/wings/image-049.png": {
+  "full": "8deb1217afe5468cdeb092384d5de45b80942c447d2ea232a796d7340c8a233e",
+  "small": "bb210e14bb9fa3d29b7b9758633e076e41adb62828ab709a8b9669c1351c62d3",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/a380x_fuse1_material_gloss.png": {
+  "full": "0deb763cf5cee9d049903427768c9c7c1053dc97f0d731a7a9bd57e0a67f3e7a",
+  "small": "54bd26046643a355c63f05ff9897941474915cebdfc7beac3d2ba0ef3d272878",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/a380x_fuse2_material_gloss.png": {
+  "full": "32bf59517cd61174300313eb08819d8145131d866014d0363bae11335dc87523",
+  "small": "432c4ba07cddf1473f443bfeea463901ebed0672bd5c85096f772a9a7df7c728",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/a380x_fuse3_material_gloss.png": {
+  "full": "99c1a87e79daf800f36c19922e802d85647b915ef0d801648747ba9d683a7748",
+  "small": "4981f068f08678e092c4d43e3847431e5dab7dd44880561eba8762dfb95f2091",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/a380x_fuse4_material_gloss.png": {
+  "full": "5b7682d7cd29242f26d9cb8c3192216c88671c0146204f5af61d0ff42e4fafcf",
+  "small": "60f480c901b563f8bf21df664f4407bea874fe460d23f8f7fb59c33f29f4af5d",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/a380x_fuse5_material_gloss.png": {
+  "full": "2247ab9811c380026b6aa14b1ae262a0d93acb6552636c8fb8d47bd40b31aef6",
+  "small": "9d57580c5897d20668bc85c9cda38710a06794ccc9cf58cec9e8f440281922a4",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/image-008.png": {
+  "full": "eb97c0cb3aff543e7146156508ee3528dc147da5caf8eaee98c9849bec2b37a2",
+  "small": "c4b2be6a57a746aa2e0dbdf4202395df8de1436aa190faca5537e2eec1364bce",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/image-011.png": {
+  "full": "54d0710c655214f44051b1d7f0f8f74585b100a1b73611ad986a144d5670e642",
+  "small": "6c9461d6747fd0283d62950a5dfe3dd0483e73d39a6849718ec0fd913d85c729",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/image-021.png": {
+  "full": "7a342bb5af644949e606f4aaba2657ca74aad02d068fe72e7b8745acbc33983a",
+  "small": "117628e08b004095a4113565bc0ba04f603730b8052977642e41e8d6e49d1487",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/image-024.png": {
+  "full": "6bff9ce3098db779b2750e95c48f770f2a53c4eeaac7acb899a7c4c306b1b908",
+  "small": "fae7065974237a6fe186b3dc7f7898561bd7041a8150c1add26bd4de5f2881fe",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/fuselage/image-030.png": {
+  "full": "e76156c8f3deda982bf74b40aea8e3255a57d8cd907509601fa049f2498a7e7f",
+  "small": "49e18219c22a94012508f65a8efd7a4d90db672d52e47d8cf5de750eff44bda8",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/wings/a380x_eng_lh_material_gloss.png": {
+  "full": "33f8c1d43b11c82d9a7546ec57ddf61d90ba1029c40b84157d70aedbb2ab0b19",
+  "small": "f1df30b7e3e1a88795d131d440b7bf5e03590e54d774ef88552bc08babc45bb5",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/wings/a380x_eng_rh_material_gloss.png": {
+  "full": "4716dd998f769d0b683d3ab84b9ffe41d7f7cbbce581d21808274e610971749e",
+  "small": "0bdd593024037b4e5349dd32e78684575cfbd10f03ecb2cebc9e1c4538f6fde2",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/wings/a380x_wingfence_material_gloss.png": {
+  "full": "d4d82e8509a6c2e1107a50127dcc8ac401c36f7fee27b414f32da83308b95247",
+  "small": "8c99cfc8ae86d5718a37780c09deff7b8cfe7dc8305b004241c44590b9c7f991",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/wings/image-012.png": {
+  "full": "4bcb4c26b4918ee9e4d36c0f506f2a0298cad9263264c5a77b93375f1dc7a249",
+  "small": "6c0df762425c4b2c9bf91e7a390849f1b8785010496748c05eb9cd5f7203c928",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/wings/image-020.png": {
+  "full": "eaccfb336fe12756b4de32358f84ded17147c79a8452984789b21c01d6ee5304",
+  "small": "83595e07c90aa5504cb9cb5d4199b6ccad457d3c70c2624878bb742fc68d918c",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/wings/image-037.png": {
+  "full": "f37bb86375ca9e8057b09f940b8b026a07b13d0908f198ae78b3f58f6d28d188",
+  "small": "7917f48d124ab21750480de2571d340b6ae285e27ace7853a9df1b7fae6ee38a",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Lufthansa D-AIMM Old Livery/textures/exterior/wings/image-049.png": {
+  "full": "242f360fd9924079fa12bd74623d3c8c70273bd8aefe470425f4633134be7614",
+  "small": "30c049102f7208549ace42cdbe9accccbd004ac6bd9fb26159d2ce90289e3d41",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/a380x_fuse1_material_gloss.png": {
+  "full": "43cacf2441bdedbcec8514144e733c19ef9e6c788f399eda14927db1a3977e56",
+  "small": "8c4dae03fa9821dc28f4adf02bd2650e922f7715fe0334de12cb05a5f0f9e428",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/a380x_fuse2_material_gloss.png": {
+  "full": "69af8a21d9f3603e16fc15825e72eb32c04f07244e351029fbac59d736ea6f12",
+  "small": "23b6d39b1409e75f5c6186ee1219a0c6c11fa50f45f709274fb80c60a2673e63",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/a380x_fuse3_material_gloss.png": {
+  "full": "536121c0f27d65ab3650a3fe11e8e6d2784463127f4ed17ea014571f791eb21e",
+  "small": "b8c8228828a799746c8b6bad86a763fc998b64ee23a83375941bbfa4a98b4c62",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/a380x_fuse4_material_gloss.png": {
+  "full": "bd42fcce186dcd57940313730bfd3764004c002881902f31ae46afd859c40446",
+  "small": "1899130ff6afdac8ed029d4861e60479d11628eb68499746575002a92880fcca",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/a380x_fuse5_material_gloss.png": {
+  "full": "84e71b9339104ad2cb1eb4e3d5b6908d3bb3d3e7e351be9a12fc3def92c41062",
+  "small": "aa5f325a02a471694596dfe8c732caace5db35d7f1511a7b9034593525285ff7",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/image-008.png": {
+  "full": "5ad7c66026594c4707d8eea7eb77bba8e01a1df26fed2e7d5c568eae960277b5",
+  "small": "4cea9ebeef8e5b4fcd0aaf91378cd6cd3f0ac079e0163309b77ea949536187e7",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/image-011.png": {
+  "full": "7b605b4d10e30fcdc72b350777bc641c7bcccc19077fbc0a34c09273e7dec1bd",
+  "small": "0df27e48192e6927df116032101a7a432ea7e4f85c60d83b1c7bf909bb840218",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/image-021.png": {
+  "full": "d97e50f3188ce906ba74834bc1dd3a117779cebbe2f60c9b20493727a187ceb1",
+  "small": "09f60c1cd7f0c5cc6fe7274cf660d47bf4f684d3b94d435d422de5bd0ab1180d",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/image-024.png": {
+  "full": "9e3b8350fb73aa8fd52eb53bb024f4e0ff0305d4a7a64107909912b3787e22d8",
+  "small": "fa741a149b236c377515d377cd222be35bb78cafccb5a2169242d386aa286f60",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/fuselage/image-030.png": {
+  "full": "adc6d77e3017d27e5684a14c8b6fdc72032461a28c6ceb88974345b73f82ff4f",
+  "small": "4ac58df84bec22a46402e944b2909f38672ca6ef660f74e13f9146b865897fc2",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/wings/a380x_eng_lh_material_gloss.png": {
+  "full": "e28758cba3a428bea67fc6e246889d7ae180dce915433c976b50d8fb518856fb",
+  "small": "03f80551de00719ff4b0be44784449e4f8e2398fb84c544c1c127c7d127dd19e",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/wings/a380x_eng_rh_material_gloss.png": {
+  "full": "f1ac46d764d9d8d993c64f6581105000ce334bef6e136abecb2b0d5bf3de2ea9",
+  "small": "e752f0fa8388212dddd710cfb39c55dfdf9dc4d0d426368595b5c6807c536643",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/wings/a380x_wingfence_material_gloss.png": {
+  "full": "6ad63382cdc576e788fdb259b05a60db8305d2243f33d3d441e885b0c91cb2a2",
+  "small": "143eb80b2d4d5d975daee4e8062ada4109e83b6955dcfc6118ad90e01cafb12a",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/wings/image-012.png": {
+  "full": "85256b3bcd88e3d0bd845cc25fe865b266b9ba3fbc8e02b44755b30af4a4f761",
+  "small": "7461d9bff5490a22db1a04da95170c646d822ab1795e957bb25a79bd861c9c72",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/wings/image-020.png": {
+  "full": "4c5151e09dc5b3583b918f9221031f9bea853557fcf9577ea1d94a1d836e4052",
+  "small": "6615c9a720171552e1f436f4f154f0cb7cdf0fa704bb0ec1d5a530d541eff490",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/wings/image-037.png": {
+  "full": "b7ccac94db2883760581a3498000d49f68002adf1ee702b5cecd69d7fe2800bd",
+  "small": "3e21b9854b475f1907d8821bc0adad8684177f97d900110f8be283e7bb8fdda5",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Malaysia Airlines 9M-MNA/textures/exterior/wings/image-049.png": {
+  "full": "edc03f706cc3d7b8ca98b71375430580cde3ce30f159e7f5946fc63f19e58ca4",
+  "small": "8561cdbbab9dca06c83c42d15e671950d27449ae4d97f80a4816733cc5b8301e",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/a380x_fuse1_material_gloss.png": {
+  "full": "aeb3fe68d5e0fa71136db5d9fe6c4e1e5b0ca875fb28e1bcaba3ca0e47d93912",
+  "small": "8110fce8af6b23ab4240ef711713edf17433912aa6fcb4086c7255f965d7ba06",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/a380x_fuse2_material_gloss.png": {
+  "full": "b36939396dc6af66cab73e33a20f22512364504be61bcf75360e6cd9bc0f7888",
+  "small": "5b5ec90471f332d39c2e860f5400a811e352b5b8c0467b0a82c139afc34172a0",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/a380x_fuse3_material_gloss.png": {
+  "full": "47a63f716b9ba9e236315dfb4a326cd87f6436cb1a7423b564e0643d7cbef611",
+  "small": "a68a0114c53fec1d0a07ac12e4f33f2247cae90510dff3203b8dcf5e9e3aca50",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/a380x_fuse4_material_gloss.png": {
+  "full": "c7753c30ed8216948fbc2d3db1cae95be7e4c343a488fba8a6b3d5258bf92bb2",
+  "small": "5fdc7d14befd22941026dbd308d5316b54147cbdc32ea3900dd9302367db8401",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/a380x_fuse5_material_gloss.png": {
+  "full": "eca619cfe8a8495ffbce6509c4c7ded31048be81e7ef26d6b11362c7b24199ef",
+  "small": "04ed7fd7104a1555f24e3974feb78c35e43d7ecd6360422e8861a85baa380f2e",
+  "from": 4096,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/image-008.png": {
+  "full": "b29c85b0dde270e270eecbb65ef48e17bd5c651d964911bf1456df248e0d9b63",
+  "small": "7331bb8f6756b5371ed31d6c882867724a6de0aa1ea7aa9b98b98f804743afc1",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/image-011.png": {
+  "full": "6b8bcba4803241f8cc9003cf07d7a7d900a3cf710dfc0ddc914c2ba09ae7a3ba",
+  "small": "bffef10359e095bbe191170eee84d10ffe15c99c890930163e6bb687935f12ad",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/image-021.png": {
+  "full": "dc3e8a44c6d57f34e464eceed9d220cba72643b61187d289b1162b2744ca26dd",
+  "small": "8199c69bcaf282c8a6473f8e348ef77f8131c27a66346902735b9a67f12c615b",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/image-024.png": {
+  "full": "517d4202b4c614b8552c36ced72c4c6ec62fcf2acf9bd6cdef6ee0cfa36cdd8f",
+  "small": "3351e63380eaa12da56e24c6c8ba40493cf6b191d4bb38602bfe15689d8d10a8",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/fuselage/image-030.png": {
+  "full": "51a3978cdb36f6daa4d82c607217ceb3edcc092b41e6fe487e9bcda2d092af1f",
+  "small": "f1980e149e5362fad302bc8c1f4c418b1918d78a91ced7a95d1186cc19ab3194",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/a380x_eng_lh_material_gloss.png": {
+  "full": "f19b358c0a8f9947c53ebf3cb709f71ef3fd3ee5234287f803f3d3d9dee479a3",
+  "small": "4ce3434d34496be0aa4e3cb028d315f7fbe39b6423c38e252b9222bc10ac265e",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/a380x_eng_rh_material_gloss.png": {
+  "full": "836c349fc2aeea97cb2aa9b196d07dbebf16ad929baf39a627b8345f6d64f43b",
+  "small": "52213e127f483a025b6eb038a12f42ff7f9bb18dc7f3e69dd982c358c62e4ef4",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/a380x_wingfence_material_gloss.png": {
+  "full": "63f8dec64ace9e06fcee4f264a72ea6063fdbda1ae83567cbe109975a1efe059",
+  "small": "d3cc452b79f5b2a9a41f01144b7186c03799aa3ce76cbe8dcf21bc68abcfece5",
+  "from": 2048,
+  "to": 1024
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/image-012.png": {
+  "full": "f7f6c1449b05f8adcd14aadfa73b2ada4e65b044f2c4b1848cfd7017188b6130",
+  "small": "59feed2001eaff22298a9fa47e3a95d369b1e15ef3da1c9f0186e9603dff39a7",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/image-020.png": {
+  "full": "9ccf8a101cd8b960388742723cf9ef28dbbaa165468bb29cff87394a69e25803",
+  "small": "3034fd106e2336b30ac3512bb9971daa376a7c5c9175ec681ccbc5298a55b44a",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/image-023.png": {
+  "full": "92ddcf330eb7df60dd2a7751639c580f28f647b235ffa55763397d043872220a",
+  "small": "8d4c75802e4705be51286566f5053bf560bdca160f07e5903e8cea9660cc72fb",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/image-034.png": {
+  "full": "f83b8d8974c6d47e9b3dfcaf335eb54bbf7f3a1cc0ad7f33a69bcd3ab44084a1",
+  "small": "1216b09985d32bb2a6f4b7b7d80b04ea37bf13aa7369b2ead73d641997ffe23d",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/image-037.png": {
+  "full": "35bfa2d33d9252dd7d5c5de34414fc21925a1c6dca10db9ca1aefdaf7e8fb5d2",
+  "small": "dc57105d50a78e046961f195171a688fe582bc6d20c97ad2f33f9250bebaf412",
+  "from": 4096,
+  "to": 2048
+ },
+ "liveries/Thai Airways HS-TUA/textures/exterior/wings/image-049.png": {
+  "full": "029906421f3ff6b3ed2fb2e28addb45b72b58c128b2cffcc849c62d30bf16be1",
+  "small": "63cbb63ee4934afce87b5c2ffe52b8a3589b164182e60a8021ccbbac41515bce",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/fuselage/a380x_accessories_material_gloss.png": {
+  "full": "98a3e855c62af1a62d32dba22e1f1bd25109e206d5c6fe7e899df6feb48b0f0c",
+  "small": "ba0706a53492de37d55299dda01d76de4a50a307f36974af8b7b663570a7ab02",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/a380x_fuse1_material_gloss.png": {
+  "full": "8530d619e753f454c5236aaef2b3386e715a7e7570d43f336fb13cb313d40737",
+  "small": "a293e04663822ce35c36d71bf1e9a48c10c5820596fd7dad814a94a96fe64fd4",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/a380x_fuse2_material_gloss.png": {
+  "full": "2a666801d6ab9d004a0fc6941eef18bdda00280e0a5e1f0c0352871a7409c0f8",
+  "small": "6f1e5bfebc9f35e386bbf2b4e3bf673bad0edfa815fb466d5b94a6dc519ce95a",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/a380x_fuse3_material_gloss.png": {
+  "full": "efbe153c5621a8c2600bf4b99c17ed597a2b707405cfd20635305b1a39fd5126",
+  "small": "5342fbaad99bfc61e93b2d22232bee6fed99c17fd11a8f53b5dcc84c1e3a60df",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/a380x_fuse4_material_gloss.png": {
+  "full": "4bb27528ac44dfdad26223a1e837648dd5305988e898fa8d69bb66710726ea35",
+  "small": "c39f8c0b47a0442be78aeb4b3c0c03bd6b6bab56fb61be60a67bcc6d4838bdfd",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/a380x_fuse5_material_gloss.png": {
+  "full": "db204e5098f17c775dec48c830844678775069628a7de6f7e84b012ea6484652",
+  "small": "c5169ee558dd9582288b5288c84a5fd3ec5f7ebce5f755e7c7e3d4240a3bb6c1",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/a380x_pax_window_material_gloss.png": {
+  "full": "1709b8bdf875048457e64345cd3622da58c6751acaa44360609b6b7dfa4f997b",
+  "small": "1d91b9a70fa34e39a389d30da8f66ce6972fb10eaa3d4af121aed77db9097079",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/image-008.png": {
+  "full": "e854d8ced06430e8e4c73b7a00082ba1f34a908b54cd0619953527ac329b1eee",
+  "small": "3d3c74d4b83c6e48f1a3da94324d1167e6a6db07d1539da52026851d32001cf3",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/fuselage/image-011.png": {
+  "full": "5d0c913a6591c5ab0e18c0f790a3706882e6b4fcfaac2568b57a9696b542e232",
+  "small": "69d002bff69f670bb502e28a8b22151a587e626bb43fc3d6ed118042777fc5e3",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/fuselage/image-016.png": {
+  "full": "3916ef2c2359024cf50b793aaa78315eedc114b31d68bba27880267418e7497e",
+  "small": "706b3b2396f04edf195a61983381142ffba1f57abfc601fc76679963e7775884",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/fuselage/image-018.png": {
+  "full": "bc6299cfbde24d405020a7716c18ec04ed5bc2c299d83fb068af8814f0e5a878",
+  "small": "1aa4d9d3247441b5374f840e9ecfb24e81c638e6d6483a43a9e9c8c098cdcedf",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/fuselage/image-021.png": {
+  "full": "b6f05cafdf7b9a34ba9bd14c082e2cc66b4243fe5030dc99edf0d4f8b9c307fd",
+  "small": "a3112110c531b9597550784d6e94f74ba3a5a94596e0c908d807b23ca010c70b",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/fuselage/image-024.png": {
+  "full": "56e85fef3f701bcd9ba5b1c28ea736d629ebdc9c2f537aec760ec8a40b3e9908",
+  "small": "64bb47f5263e000273ab8487fdb8dbdd2803579e667273b520d6e568112e815a",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/fuselage/image-030.png": {
+  "full": "52dfdfd95036227ae53951f64e49e6ff18656a9f50c4a4ea7160ebbc1b6536fc",
+  "small": "d925cbd77bb35072c13ca6ae9ef4f8cfab4c103568c0c6143138e4737088e88c",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/fuselage/image-040.png": {
+  "full": "f08f32b00d6801db7adc4869b1b995842c8a61923864dcbd5161b26a0ed1394a",
+  "small": "b5a9500773b40a2b4e43583365b823c180e097534060e4fff09ddc4f71f75c56",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/gear-wing-lh/image-006.png": {
+  "full": "48d762ec79fd14d068d4a9691e2a778f0e1edc86dd0c16acf4f176c2ba3c1a1c",
+  "small": "bfe93650f529d00f283262fd084fcc4e53ca92f4bb5cf4c8bff628c814222b8c",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/gear-wing-rh/image-006.png": {
+  "full": "2aa1d411b6afc47ea8731e179c520eaa038ce7f0dbebdf6784d9bbd1090a5159",
+  "small": "ddc1f194ec31d2b20b20eb8860cb510cad3a8d9c6b8d8393b18d1a72df219874",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_eng_cores_lh_material_gloss.png": {
+  "full": "eb6b3b3baaa0b4546d231e34795f3afa95dfcb03d45276eeb0a17d5d52183f3e",
+  "small": "95e3b0696416c86aeeb25d50f4c5feabee7fe8819560aaa602fad2be92f87c7d",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_eng_cores_lh_normal.png": {
+  "full": "9609c3939ddd5b619b44088bf4d021fea590eee6d43265ceb125cff9db9722ff",
+  "small": "7146d1049dd77eaa082b7a81e0788a64cd58629593b6eec719150c175ca64cc2",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_eng_cores_rh_normal.png": {
+  "full": "daa5bd946c97482d23058d55f27fcac6b8d05991cccad6c10c1cb5a5b73e0fd4",
+  "small": "0a6926e35bca30fad96f0db35bbe151cbd554caf4250fbb7628f6d33b1287511",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_eng_lh_material_gloss.png": {
+  "full": "756de39fa4fcf2a1dbd697cd80780a4a358d2ebf13cb2ff7abc6d57aa5599328",
+  "small": "e5cb4fbbc43aca06892e04b37e225805e08b31a49e8d7220b0dd6d2c266a3490",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_eng_lh_normal.png": {
+  "full": "093db9200443c6cbef07f9c8cbb2f38868a1d3b6d11054c5d2c5e28700b2ad79",
+  "small": "6c0a67e260f73c9b15d027c20d773d72a5fffc844eab77a82ab9aa8a6fdb6e88",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_eng_rh_material_gloss.png": {
+  "full": "e88c7473aeada5988c9b6f5183f4fd7f989f419c21625c7d12c087e8211d9371",
+  "small": "b04a7e2a988ecacd92680d0ff955dbfbe24e8fd5f7dff1cbc099b28192dc210f",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_eng_rh_normal.png": {
+  "full": "cc2b115ed104309aaef0284f52d24faf1b70e7765b80d7cba374eac0512278cb",
+  "small": "f389731c5973cde0ce411cfb9c6cb74be446f98b9c6d9847c3e252375cda59d7",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_fan_material_gloss.png": {
+  "full": "8aac25648accf67d4073d52beaa79873785e23c89153269fc45f8c3d0597834f",
+  "small": "6addcdb006d81372cfed0b9ba3ed54cc07f2fb828b93b2973bfd90037ce646ac",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_fans_normal.png": {
+  "full": "83db4e9a80e50d6e4804246a4be5b314c6d7f2ec4cd0962147a826fcd5781549",
+  "small": "bffbefa3a0cc68653719630261fb16f82d95163096930211d1640604c77b16da",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_pylon_material_gloss.png": {
+  "full": "816f2a877cd377f759e816a73563b66e6a959af92ff7a0782ac691b73b7c2d4d",
+  "small": "b68789e032f79bf8bb8d630e1e22844f2113fa796de71a7e1df9059b9ea5db4d",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_wing1_2_material_gloss.png": {
+  "full": "d0ca16ee82417673226781daf85db4aa82b1800bebf24434c795d9e1ba43a965",
+  "small": "12f7e3c68581b155bdaf91f83f0f8746206377da4439a94232a42e06875480bb",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_wing1_material_gloss.png": {
+  "full": "e402cb5aecd618f498ff5cdbb227ad85de2fc6a6170197344a1f173901c7cb76",
+  "small": "45e69a1dca5c12722c0f1c98d8de3f350e748679cb0a20a1054c5ffda9e4ba3a",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_wing2_2_material_gloss.png": {
+  "full": "46a64f5092ab8d17ba2498efb2a31b3c4f204a7b2fbfd39aac3b8a8e0a3356a3",
+  "small": "b462cd0e5a9f80217e0c840d31bccadbad0d8a607eddace8df56dd01754e130f",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_wing2_material_gloss.png": {
+  "full": "33e5704ef713dfec29d910d3284a8888a8f5065475c1aafd4891b7e567eecadf",
+  "small": "200d7dd73cf7e5406e21029f893b6e331c9020db00e3830451f2b930e8843c57",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/wings/a380x_wingfence_material_gloss.png": {
+  "full": "e3cb421a027b5d2c7394fdb7f9f6324b81a68a1aceffb91ddeed4017c44e10cf",
+  "small": "168f9c66cbdc44550f2d5bb9ce06ab31da97bf452c4f5ae170c153f239818461",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/image-000.png": {
+  "full": "fd21ece5bb028f5f87ffff27ced08eeca8baaf60abeedb4e97114acf21b1c68a",
+  "small": "403eac9910b61d8b8740495756877ba40772641b2b6bdad166ee72efae95fac0",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/image-002.png": {
+  "full": "c8d592045c7bf886765425f07db404c55abd3ce52d5bce12acaf14006d1d1fa2",
+  "small": "2dac00ce59c45e2d27ec369982ba5c8abf48efeb1564d27ce190aae4df847d02",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-010.png": {
+  "full": "2aa1d411b6afc47ea8731e179c520eaa038ce7f0dbebdf6784d9bbd1090a5159",
+  "small": "ddc1f194ec31d2b20b20eb8860cb510cad3a8d9c6b8d8393b18d1a72df219874",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/image-012.png": {
+  "full": "8b13e3329b6dcf547dd2ddb8879bba9fa5059a7c2a3e59600e7517ecaed69b1a",
+  "small": "b3a7105cdca70a53a5dd2bb8fffe2eb9e82d7059207a9268b05e670d2de37e54",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-017.png": {
+  "full": "d5cee6c2be5fc3357cf1e84daf6c869ed5ad3eefbcca5bc2e0f26d9a6b6699ed",
+  "small": "c0758b96a5a0e30ecba4afd1883d727d7ddebfd6b29c8dd7be4fc3538443692b",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-020.png": {
+  "full": "00a4efb0882a8c40667968ad8a890048a6222626285ecef664cb07e966f3f527",
+  "small": "0f57876bcc52418795fa5c05e49ca11b6f2af3b46c7513f98336fd7f464cecb2",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-021.png": {
+  "full": "42d1d4160dbdc8d63ce20ac9075677a121d3a3e96f49981a270b3a9234a89772",
+  "small": "113a9377a329edf96c758fe948c39003e14b24619064ac922e3d32d9f7931621",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/exterior/wings/image-023.png": {
+  "full": "d9cbf5b12173059889ac9c6b14990fb43d46b68d380ebc932d2a902efd1ece6e",
+  "small": "723ef1eee27ac038e6cebd9d47b89429b58be5a3a016b9dfdf086e19b12099f1",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-034.png": {
+  "full": "c88ad6427ad928c4c34138e5d44508834cc8999f7a0624f0acb8ca600b092348",
+  "small": "e9b1d8510d99f27b894ac1322ecc4cfddd5e5f5adc95afab311efd1ea849b33f",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-035.png": {
+  "full": "48d762ec79fd14d068d4a9691e2a778f0e1edc86dd0c16acf4f176c2ba3c1a1c",
+  "small": "bfe93650f529d00f283262fd084fcc4e53ca92f4bb5cf4c8bff628c814222b8c",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/image-037.png": {
+  "full": "2606e556dc2f31e6a8696d3a6865ae143d886cad57d7aa98640f3529960344f0",
+  "small": "60d81a73ebf047d96233f077b46c7f7b697f897fb9cbac1dfef7ac2e24706ae7",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-041.png": {
+  "full": "97cfb41f4d485735b524d7bfe10ca4dfc55b95f7105531f55cb59137805c8246",
+  "small": "a921a53ff755c8a445d4783e775406f10788145821f1fa46d9baa3cff9c4d0ec",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/exterior/wings/image-043.png": {
+  "full": "4708080c74a3fe8541e3f050f7ee428f2d5ebdf79911580986c5bfc3356a419b",
+  "small": "b7519e2c90b35efd8925fb6e7afc2de493c6f73bd9f9ab3038900f54d808bc29",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-046.png": {
+  "full": "1f5cc28699f94f9664407c9a31c150bd64c4d6a9518d32d230eef22e9180caa5",
+  "small": "08545a1ac0ebadc1884b084d99457f8062d9e9bf158459eb18382ed71a04d0ab",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/exterior/wings/image-049.png": {
+  "full": "388f2b32c102cd8d3999e50e0758055051f11af2bcbf415b1a95b21e7a60ae1b",
+  "small": "1a5fd85dff76b2ec11c0b711af89021a10b5dd75310a1cc979c18e054b46dbae",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cabin/a380x_upper_deck_doors_material_gloss.png": {
+  "full": "1de41f1e0e5dd6c3aa0a53a31dd044c78008c2b267419b701434035aecf36f9f",
+  "small": "1a45061721a04f379db183e423783b52805ce7efc347c5bd076da661800972bd",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_fcu_4k_albedo.png": {
+  "full": "9b5253c15fe00a643d15df408757de6b31f416b3c11326c881fc638a1f18de68",
+  "small": "780cbd9a7060f68c4a5c48040c640c9437a7cb401a059570120e653f7a10b9dc",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_fcu_4k_material_gloss.png": {
+  "full": "3b1ba63fa05020f06a300efd879f93f422bc403b08d36a57f7b41f6113925ffa",
+  "small": "d1aef58ccf6e3e9df6c27cfeb8a07820decd43a294f4a26ee3d1209fd6db7d72",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_fcu_4k_normal.png": {
+  "full": "de9b1830c52b62844a307f1ad38d8ca4a62a8810e5c8d0f9ca7a12d63ffd6abc",
+  "small": "933d4aecb632b5078b1914e61e1ed863130f85afbd50e9e8a28a3593a299360c",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_glareshield_4k_albedo.png": {
+  "full": "ab31e0bd1da19bfc2615621e5bad10ed21e58a3063dffe11ff1449882c3cf337",
+  "small": "3e1a3ad8c02bed294faffbdd33a5a85fcad43b09fbd5ccfe04ed5df246c5b52c",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_glareshield_4k_normal.png": {
+  "full": "ec32a91906d3b356e932306c8cfa8daef389bf54d8c8fcbeef925813de20e416",
+  "small": "153800cfe405672bf16388da4c2f929947536dd6277f1aaef5e933e40518c2ca",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip01_8k_albedo.png": {
+  "full": "326c43cb07ccd7cb63f4d80d35bf0266199d3edcf0ba723d65a77b83899a871d",
+  "small": "76f7f940e58cf505686fcca7f2e0e4573fd5fd12e27a660645920a3aba87532e",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip01_8k_material_gloss.png": {
+  "full": "5423b63ff3b3fe2ac973c73368c5d529922f4b7bb3031cd70ea9704b46e9da4c",
+  "small": "69d30de38f3a528fd5b8e905456f232d9bb26de0b2232f661dc356ede1c519db",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip01_8k_normal.png": {
+  "full": "4403d21453f22c2b8c80423f14770c6b0486a5362b090d820631df51bdb26c5d",
+  "small": "a44ab9d23b85cea858f4d1ea5aca4cd00e8939551c0e3c1eb984b0381d0154a6",
+  "from": 4096,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip02_4k_albedo.png": {
+  "full": "eda00826118c278dbd9d4fed18f688b97f179c06580d1bada67fd410e6bf97f3",
+  "small": "c0c39b6c3c35f66b84ed0feb6c86066597e073ff2ccbb27144ed4578e54f1616",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip02_4k_material_gloss.png": {
+  "full": "900b6a6c21ddc4790fd1639049665b6218fc9372f7c40fb559565ffcfe9f8444",
+  "small": "83a413a926247c25a87db56b9469441c86813bdbf9fdb936dbcb6510223f4d10",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip02_4k_normal.png": {
+  "full": "ac86155eef81077f9bee5fc456785617e021fc9258b1c21fe671615959c3aa19",
+  "small": "5dbec0f7fba7a398a9b57a829b79a851999bdad1069ecee3d698b42ca04a5be7",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip04_4k_albedo.png": {
+  "full": "a1e3936ee3303b99c6748faab3132e665080165580ae6a1913a13852b8b3e459",
+  "small": "e1d7f20d3bcda5a52bbe59ca8ad38063f02486b82e3c078e5336d4456eda86ec",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip04_4k_material_gloss.png": {
+  "full": "f5feb23aceba7d0da1fc474ce568002a52276c221dd35bbf1af7383b9a87ed50",
+  "small": "b22d83988670b53a2bc8257d437e5fedf3a9b44b5db2d5506f0d1a8a05f8fcc0",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380_cockpit_mip04_4k_normal.png": {
+  "full": "c0d9278d01cda064ac9bf3a5e860f6a58f5a2d03136f7881f4defac1c586abae",
+  "small": "2d6de8dc7713e597d126c3e41b136c4918f7f8d8cee52092ce43e5617d2f58d5",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/a380x_cockpit_decal_emis_albedo.png": {
+  "full": "e3706f4860a8d25d7bd3a2d4a982e0afd01f740e01c5ce6f45d9c15867fd0e61",
+  "small": "24204176d2ab03c35e1b00e58cc30a10b0493ca6bbe798e1121ea25c6bf077a3",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/a380x_cockpit_decal_emis_lit.png": {
+  "full": "b60d5d319ab3c82cbd46aa498e90984cab86bcc35eb9dc480bbc7fdfb53456bb",
+  "small": "e76082e58d78ee2dbeac3f09294c9f14d779be000fec3fca9ce41dade337401e",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/a380x_cockpit_decal_emis_normal.png": {
+  "full": "df7a63eacac71b7c4eb5129aaad444964c93b23a9422ae8b35fe41142559763b",
+  "small": "5402441e74248400c5aea5fda480c52a2585f614c79ca3b7db7ac0a66fe39349",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/mip03_restoration_albedo.png": {
+  "full": "68c40ca30792f0d24d87557a16629fcd83c38c9b3952bc8cffca072217a01fa9",
+  "small": "17d2548a0df9415e13a0342da8b61eec9d97377f6ea0309ed9fd7d6c550fb632",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/mip03_restoration_lit.png": {
+  "full": "aad220d3da8529c23281833540f97c73dc872b7b65d7cea1e1a03d6bf2bd85d4",
+  "small": "2a53be449cefc212753c58df7b5fc7e46934ffa4ca1114bc7a37507997e4bb13",
+  "from": 4096,
+  "to": 2048
+ },
+ "textures/interior/cockpit-panels/mip03_restoration_material_gloss.png": {
+  "full": "be5d09157342d84c3c8e47349102e29d910ee7c201b471ee5edd2a8e7f6c56e5",
+  "small": "79554f294cbff6c701fd5e479e4c21a806bedc683324e14f8815a136d688da4b",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit-panels/mip03_restoration_normal.png": {
+  "full": "b94f593d85dde3e456b87244c1681e7ad9cc357e06a9956ae61be3535db859f7",
+  "small": "2227565bd67e0f2a213b9ca24d05495267f51d0dd592a730eaf6f30c92b55509",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_aft_misc04_4k_material_gloss.png": {
+  "full": "985b070bcc7f82f953e8896d79fa8da933eefd344802c5f427b15cf5990c19c4",
+  "small": "1a6ee174cdb3873dfb0bafb3c1d195333fd6d984753fbf6737a610c6f1d57902",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_backwall_4k_material_gloss.png": {
+  "full": "ae63f905a1ce32e1157c7d933c4dbb184593534c74adf819dc92e6aa2b118db6",
+  "small": "b0ae5707f872dafcc1a99ed5d6666b4ca9aede253ba129645e516d2e10a84a9c",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_ceiling01_4k_material_gloss.png": {
+  "full": "d095809088d9a9afc1970b658817edd22a0a266dc4fc4c4ae4d88b6a572fa25b",
+  "small": "3949fdf0061207c754b2bfffab7167501b649dda30d72787be3013e5ec799cad",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_ceiling02_4k_material_gloss.png": {
+  "full": "53c32c6517b4ed04a3ce37b48831903520dbd01709076d2ecf9c40abfa346ba9",
+  "small": "b29473bdecccb66b1d069ef26ccbe8f72c96aba767a20ab48166b0686dfee977",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_floor_4k_material_gloss.png": {
+  "full": "df4e765cd65fd7da7376a555f969433833473fd7edc497b12ec2303201514537",
+  "small": "9f36d2b02a6d7998d79fa17ae618930070c4923dc95dd991d7ef78dc8b8dffe4",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_misc02_no_emis_material_gloss.png": {
+  "full": "d54180c402152a3b03644102944110c99254797d69cf375f350d4e195b55b7ed",
+  "small": "f9d7bab17fb5b0a29f2a90029ff328bb32b367bdabb0d10e30ed083dad9759d2",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_ovhd_screws_4k_material_gloss.png": {
+  "full": "5bc7c92853f4a5b4c18f6bb8b55c13be1128609f7e2c2aa5a337687980f61ef4",
+  "small": "edf2d338d61cad8b80d2193bca1878be665f87220d5bf937c316f30a5504f38c",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_pedestal_misc01_4k_material_gloss.png": {
+  "full": "0f7e93847946a5a2bec29553a014c69037495270fcbea56334f9dc66f2eb022b",
+  "small": "cabad1a90929d58b6e89ce2635c74df937eedafaeb884479991398a766c533ea",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_rudder_4k_material_gloss.png": {
+  "full": "b075a7047c33ddb688a6f87715615dfcc91c849e9d388ab376f9be1da518e064",
+  "small": "c200b2e8046146512caa55fe48af04878668463ebdbad1e915d9d5fbd8008a46",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_sidewall_misc01_4k_material_gloss.png": {
+  "full": "84ea548a88e8b85a95bb2f90da995cba7a93bda618f9674ea14102c8ca7f7400",
+  "small": "700c7ff197f9519b8c706e98633a54a6bcdd708c9714471772bf4475af5ed60b",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_sidewalls_frontshield_4k_material_gloss.png": {
+  "full": "57eeb6385ec198dcee585ebf47c9905242d7cd254d4c5d1b643403d96b852b72",
+  "small": "107c97d3cb28781894596ee6e7852ec7ee6ba7d7ef646f170e6ce96ccd50e4f9",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/a380_cockpit_windshield_frame_4k_material_gloss.png": {
+  "full": "867a177b760e6dc6315c42b7b0bb861f174d662454c5b4375e405e192fb0a8fb",
+  "small": "f9b69ac1312c493aad8e5c31fa010d49e91effba161585c0c21efba90a19e359",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-000.png": {
+  "full": "0cf898b19ff2c99ddb573c58ea91a6a3ed2b64bf2847db32a4c6d9c2e911ed90",
+  "small": "90ea72adec52efe1cd4aa3cec620f7f1a5c53f565975ce5a1e06feb0da64768e",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-003.png": {
+  "full": "3ee7ef4490078b657cd75a9b2835308630556aa609ea4b360bf40182f65f30fd",
+  "small": "80a43a6eb566f78a76db90412e1aa4128c1a7f838f8e6b5ce18b0a2dc653b71d",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-006.png": {
+  "full": "b26c879273371f51a08a6fa33efc68eb20ff96c5958757ef97d5cfd85c82e278",
+  "small": "cfdfad3e9086ff7b997132f15a7302ca7af18b84668cea5479d9673a46379b5a",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-011.png": {
+  "full": "03554c21bf5388dbffdc329b72e2217a00bc20c1cd5c112465adefb4a97af3bd",
+  "small": "a8c49d6a41b82da211f0eeeafc9721fd40d2da26d625fcfc99353baf529d43fc",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-014.png": {
+  "full": "7a147f76a3b527f2df0012c570a77470ed2bddccd456b4b09e003ad112ebd0e0",
+  "small": "fd465ac4d9ff2957e5122a3e424ec48dc99452897348569198c3ab87e2086c5d",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-017.png": {
+  "full": "3b144e5e290d019bdaa5e3f71cc3aa6732914b20aee45f8c6607971d2cdaee07",
+  "small": "6a7ab1357386f82c7f39d2252c418879d5b5734736d73deee20c9a78499b25c7",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-020.png": {
+  "full": "142b66a08e66d0f8c58024c8a3fe4d0da6168947918cf4fe2833d99e470035fc",
+  "small": "498c9b7fb25a9f64ab631925d85af47ba7af15ad0669e2ef08e9e6df8f201ba4",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-023.png": {
+  "full": "c521c14e40fc3ddf2f246a2e0e98988115fab40ef659e759a3e2d7ea781f4179",
+  "small": "a7a438291adbbdb53a48c508cb282d745bfc98db36e98201a0dda1d7ded521b3",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-026.png": {
+  "full": "7c3df9576fda5afdbee91371ee985ebe91540cf9998cffa40bc3dc7410c45dbe",
+  "small": "e3607d89acd5ef035295370327bf65c12a639d562f88d603a9536cade80d4fa0",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-029.png": {
+  "full": "95ff7b0645688bd71a3e4808b4eb3658f7ef9045d418a19268a7bb2474b0784f",
+  "small": "e8a6596b9d8accf4ac216b045ffca39034ee4a792b7eae57725d71d52d66c6ae",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-033.png": {
+  "full": "d5563595e691bd2067582949d2a62cf64347cfcfb84f5a1b00ad933973eca36b",
+  "small": "d4e2d33090355d1a57fa0603171734e57bdf8ed6582c812c9f5b3a45d1a76040",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-037.png": {
+  "full": "c4f94055addda8cc040c2ef903b0368bee3939453dc1ea8cabdcb0e7a8e47c5b",
+  "small": "851894b6353ae9e64146b1e4b2f1ad0b207e97036113f9f47bbc3b5d7f9e0a51",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-040.png": {
+  "full": "cdb0120207d56f3bc91d11d83be84e47b90bbc08f945eb19948327d37cafce4f",
+  "small": "e3920b67f87adba3cf57e8009d1615933f00724a6c2a1e5eb82b177d7a287af9",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/image-059.png": {
+  "full": "f4e77511eea566f31ae61a0d3c43ba24b6fc1a572ed208fb4e913652cff6eb94",
+  "small": "caaa5654e6c4c4748a816297a9b6c93ee63714fda17e5f4ae7214a3bc371e1b2",
+  "from": 2048,
+  "to": 1024
+ },
+ "textures/interior/cockpit/misc_material_gloss.png": {
+  "full": "4b78df3df60414ac637e6a20eab17bf0ebd644ad6163c9489d5b9b0d8253f4df",
+  "small": "32e9fd84d4771c762df6017fe628963cd18196eae64e2bef0879531c3a7959a9",
+  "from": 2048,
+  "to": 1024
+ }
+}

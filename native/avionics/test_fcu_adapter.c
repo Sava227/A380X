@@ -12,6 +12,7 @@
 #include "XPLMUtilities.h"
 #include "a380x_guidance.h"
 #include "a380x_pfd_data.h"
+#include "a380x_efb.h"
 #define ARRAY_LEN(a) ((int)(sizeof(a)/sizeof((a)[0])))
 
 typedef struct {
@@ -20,7 +21,7 @@ typedef struct {
     XPLMDataTypeID types;
     XPLMGetDatai_f read_i; XPLMGetDataf_f read_f; void *read_refcon;
 } MockRef;
-typedef struct { char name[180]; XPLMCommandCallback_f callback; void *refcon; int active; } MockCommand;
+typedef struct { char name[180],text[160]; XPLMCommandCallback_f callback; void *refcon; int active; } MockCommand;
 static MockRef mock_refs[400];
 static MockCommand mock_commands[100];
 static int ref_count,command_count,registrations,registration_fail=-1,command_once_count;
@@ -101,9 +102,9 @@ XPLMCommandRef XPLMFindCommand(const char *name) {
     int i;for(i=0;i<command_count;++i)if(!strcmp(mock_commands[i].name,name))return &mock_commands[i];return NULL;
 }
 XPLMCommandRef XPLMCreateCommand(const char *name,const char *description) {
-    MockCommand*p=(MockCommand*)XPLMFindCommand(name);(void)description;if(p)return p;
+    MockCommand*p=(MockCommand*)XPLMFindCommand(name);if(p)return p;
     assert(command_count<ARRAY_LEN(mock_commands));p=&mock_commands[command_count++];memset(p,0,sizeof(*p));
-    snprintf(p->name,sizeof(p->name),"%s",name);return p;
+    snprintf(p->name,sizeof(p->name),"%s",name);snprintf(p->text,sizeof(p->text),"%s",description);return p;
 }
 void XPLMRegisterCommandHandler(XPLMCommandRef ref,XPLMCommandCallback_f handler,int before,void *refcon) {
     MockCommand*p=(MockCommand*)ref;assert(before);p->callback=handler;p->refcon=refcon;p->active=1;
@@ -129,9 +130,15 @@ void XPLMCommandOnce(XPLMCommandRef ref) {
 }
 float XPLMGetElapsedTime(void) { return mock_clock; }
 void XPLMDebugString(const char *message) {size_t n=strlen(mock_debug);snprintf(mock_debug+n,sizeof(mock_debug)-n,"%s",message);}
-static char mock_spoken[512];
+static char mock_spoken[512],mock_tablets[512];
+static int mock_told;
 void XPLMGetSystemPath(char *out) {out[0]=0;}
 void XPLMSpeakString(const char *text) {snprintf(mock_spoken,sizeof(mock_spoken),"%s",text);}
+/* The tablets show the same sentence as the screen; the line there takes 159 characters. */
+void a380x_efb_tell(A380XEfbTell kind,const char *text) {
+    assert(kind==A380X_EFB_REFUSAL&&strlen(text)<160&&!strcmp(text,mock_spoken));
+    snprintf(mock_tablets,sizeof(mock_tablets),"%s",text);++mock_told;
+}
 void XPLMGetNthAircraftModel(int index,char *filename,char *path) {
     assert(index==0);strcpy(filename,"User Selected Aircraft.acf");strcpy(path,mock_aircraft_path);
 }
@@ -254,7 +261,7 @@ static void prepare_aircraft(void) {
 }
 static void setup(void) {
     int i;memset(mock_refs,0,sizeof(mock_refs));memset(mock_commands,0,sizeof(mock_commands));
-    memset(&fcu,0,sizeof(fcu));memset(&guidance,0,sizeof(guidance));
+    memset(&fcu,0,sizeof(fcu));memset(&guidance,0,sizeof(guidance));memset(&a380x_magvar,0,sizeof(a380x_magvar));
     ref_count=command_count=registrations=command_once_count=0;registration_fail=-1;missing_raw=NULL;mock_clock=0;
     mock_debug[0]=0;prepare_aircraft();
     refs.avionics_power=XPLMFindDataRef("sim/cockpit2/switches/avionics_power_on");
@@ -390,7 +397,7 @@ static void test_clean_performance_boundary(void) {
     fcu_shutdown();
 }
 static void test_raw_sensor_and_radio_contracts(void) {
-    setup();assert(fcu_init());r(fcu.magvar)->value=7;r(refs.ground_track)->value=101;
+    setup();assert(fcu_init());r(XPLMFindDataRef("sim/flightmodel/position/true_psi"))->value=2;r(XPLMFindDataRef("sim/flightmodel/position/mag_psi"))->value=355;r(XPLMFindDataRef("sim/flightmodel/position/psi"))->value=1;r(refs.ground_track)->value=100;
     refs.side[1].ias_value=260;refs.side[1].heading_value=120;guidance.ap2=1;
     r(refs.side[0].baro)->value=30;r(refs.side[1].baro)->value=29;
     r(refs.side[1].baro_standard)->value=1;r(refs.side[1].nav_loc)->value=.5;r(refs.side[1].nav_gs)->value=-.7;
@@ -437,6 +444,9 @@ static void test_override_lifecycles(void) {
     command("athr_toggle");tick(1);assert(fcu.own_throttle);r(fcu.override_throttle)->value=0;tick(1);assert(!guidance.athr_armed&&!guidance.athr_active&&!fcu.own_throttle);
     r(fcu.override_throttle)->value=1;command("athr_toggle");assert(!guidance.athr_armed);
     assert(strstr(mock_spoken,"A/THR not armed"));
+    /* The co-pilot waits until the voice has read it (a380x_copilot.inc): 119 letters take the Mac's voice 8.7 s; two sentences follow each other. */
+    afs_spoken_until=-100;afs_show("No SRS for this take-off: V1, VR and V2 are not entered on the MFD PERF page. The flight directors give no pitch order.");
+    assert(afs_spoken_until-mock_clock>8.7f&&afs_spoken_until-mock_clock<11);afs_show("ABC");assert(afs_spoken_until-mock_clock>9.3f&&afs_spoken_until-mock_clock<11);
     guidance.athr_armed=1;tick(1);assert(!guidance.athr_active&&XPLMGetDatai(fcu.override_throttle)==1);
     r(fcu.override_pitch)->value=1;command("ap1_toggle");assert(!guidance.ap1);
     assert(strstr(mock_spoken,"AP1 not engaged: the flight controls are held by another add-on"));
@@ -515,7 +525,7 @@ static void test_ap_after_liftoff(void) {
 /* The plugin default flies X-Plane's AP: the same 5 s rule must release (the guidance timers ran only in native mode,
  * so "less than 5 s since liftoff" repeated for the whole flight, in-sim 2026-11-30). */
 static void test_xpap_ap_after_liftoff(void) {
-    XPLMDataRef servos;
+    XPLMDataRef servos;int i;
     setup();assert(fcu_init());xpap_enabled=1;assert(xpap.ready);
     servos=XPLMFindDataRef("sim/cockpit2/autopilot/servos_on");
     r(refs.on_ground)->value=1;refs.side[0].radio_altitude_value=0;tick(10);
@@ -524,6 +534,10 @@ static void test_xpap_ap_after_liftoff(void) {
     command("ap1_toggle");tick(1);assert(!XPLMGetDatai(servos)&&strstr(mock_spoken,"5 s"));
     tick(40);assert(guidance.airborne_seconds>5);
     command("ap1_toggle");tick(1);assert(XPLMGetDatai(servos)==1);
+    /* Full reverse puts the inner handles at 1: no take-off thrust (A/THR, TO/GA) after the landing. */
+    r(refs.on_ground)->value=1;for(i=0;i<4;++i) {r(fcu_thrust.levers)->array_f[i]=i==1||i==2;r(fcu_thrust.prop_mode)->array_i[i]=i==1||i==2?3:1;}
+    tick(1);assert(guidance_inputs.throttle_levers_valid&&!xpap.takeoff_levers&&!xpap.toga_levers);
+    for(i=0;i<4;++i) {r(fcu_thrust.levers)->array_f[i]=1;r(fcu_thrust.prop_mode)->array_i[i]=1;} tick(1);assert(xpap.takeoff_levers&&xpap.toga_levers);
     xpap_enabled=0;fcu_shutdown();
 }
 static int calibration_text(const char *text,size_t length) {
@@ -598,6 +612,110 @@ static void test_stock_authority_bridge(void) {
     plugin_enabled=0;stock_command("sim/autopilot/servos_on");assert(XPLMGetDatai(fcu_authority.stock_servos[0])==1&&!guidance.ap1);
     fcu_shutdown();for(i=0;i<command_count;++i)assert(!mock_commands[i].active);
 }
+/* One AP button on a panel, and "on" sent twice in a frame. */
+static void test_panel_buttons(void) {
+    setup();assert(fcu_init());tick(70);
+    stock_command("sim/autopilot/servos_toggle");tick(1);assert(guidance.ap1&&!guidance.ap2);
+    stock_command("sim/autopilot/servos_toggle");tick(1);assert(!guidance.ap1&&!guidance.ap2);
+    command("ap2_toggle");tick(1);assert(guidance.ap2);
+    stock_command("sim/autopilot/servos_toggle");tick(1);assert(!guidance.ap1&&!guidance.ap2);   /* the engaged one, not AP1 on */
+    /* "arm" and "on" in one frame (A380XAFS, which answers a frame later: test_part_panels_rough.c) */
+    stock_command("sim/autopilot/autothrottle_arm");stock_command("sim/autopilot/autothrottle_on");assert(guidance.athr_armed);
+    stock_command("sim/autopilot/autothrottle_toggle");assert(!guidance.athr_armed);
+    stock_command("sim/autopilot/autothrottle_on");assert(guidance.athr_armed);   /* off in between: "on" counts at once */
+    /* a second press of any AP-off button ends the AP OFF warning */
+    command("ap1_toggle");tick(1);assert(guidance.ap1);
+    stock_command("sim/autopilot/servos_fdir_off");assert(!guidance.ap1&&guidance.disconnect_seconds>0);
+    stock_command("sim/autopilot/servos_fdir_off");assert(guidance.disconnect_seconds==0);
+    fcu_shutdown();
+}
+/* Values typed on the MFD's FCU backup page or set by a panel (fallback guidance; A380XAFS: its own test). */
+static int observed;
+static void observer(A380XFcuCommand c) {observed=c;}
+static void test_fcu_values(void) {
+    setup();assert(fcu_init());tick(70);fcu_command_observer=observer;
+    guidance.selected_speed_knots=250;observed=-1;
+    fcu_set_value(A380X_AFS_SET_SPEED,287);assert(guidance.selected_speed_knots==287&&!guidance.mach_mode&&observed==A380X_FCU_SPD_ROTATE);
+    fcu_set_value(A380X_AFS_SET_MACH,.84);assert(guidance.mach_mode&&fabs(guidance.selected_mach-.84)<1e-9);
+    fcu_set_value(A380X_AFS_SET_SPEED,240);assert(!guidance.mach_mode&&guidance.selected_speed_knots==240);
+    guidance.selected_heading_deg=10;fcu_set_value(A380X_AFS_SET_HEADING,350);assert(fabs(guidance.selected_heading_deg-350)<1e-9);
+    guidance.altitude_increment_1000=1;guidance.selected_altitude_ft=10000;
+    fcu_set_value(A380X_AFS_SET_ALTITUDE,12300);assert(fabs(guidance.selected_altitude_ft-12300)<1e-6);
+    guidance.altitude_increment_1000=0;fcu_set_value(A380X_AFS_SET_ALTITUDE,9000);assert(fabs(guidance.selected_altitude_ft-9000)<1e-6);
+    fcu_set_value(A380X_AFS_SET_VS,-750);assert(guidance.selected_vs_fpm==-750&&!guidance.vs_dashes);
+    fcu_set_value(A380X_AFS_SET_FPA,-3);assert(guidance.selected_vs_fpm==-750);   /* that window is not in use */
+    command("trk_fpa_toggle");fcu_set_value(A380X_AFS_SET_FPA,-3);assert(fabs(guidance.selected_fpa_deg+3)<1e-9);
+    fcu_set_value(A380X_AFS_SET_COUNT,5);fcu_set_value(-1,5);fcu_set_value(A380X_AFS_SET_ALTITUDE,NAN);
+    assert(fabs(guidance.selected_altitude_ft-9000)<1e-6);
+    r(refs.avionics_power)->value=0;tick(1);observed=-1;
+    fcu_set_value(A380X_AFS_SET_ALTITUDE,20000);assert(fabs(guidance.selected_altitude_ft-9000)<1e-6&&observed==-1);   /* a dark FCU */
+    fcu_command_observer=NULL;fcu_shutdown();
+}
+/* Whatever is refused says so, once in five seconds, and in the words the tablets show too. */
+static int told(const char *needle) {int n=mock_told;mock_told=0;return n==1&&strstr(mock_tablets,needle)!=NULL;}
+static void test_refusals_are_told(void) {
+    setup();assert(fcu_init());mock_told=0;
+    r(refs.on_ground)->value=1;refs.side[0].radio_altitude_value=0;tick(10);
+    command("athr_toggle");assert(!guidance.athr_armed&&told("Autothrust not engaged: on the ground it arms by itself"));
+    command("athr_toggle");assert(!mock_told);                    /* the same again within 5 s */
+    command("heading_pull");assert(told("HDG not engaged: it is available 5 seconds after lift-off"));   /* another reason at once */
+    tick(51);command("athr_toggle");assert(told("Autothrust not engaged"));
+    r(refs.on_ground)->value=0;refs.side[0].radio_altitude_value=60;tick(1);
+    command("athr_toggle");assert(told("it engages above 100 ft"));
+    refs.side[0].radio_altitude_value=300;tick(60);
+    command("approach_toggle");assert(!guidance.approach_selected&&told("APPR not armed: it needs HDG or NAV as the lateral mode and at least 400 ft"));
+    command("loc_toggle");assert(!guidance.loc_armed&&told("LOC not armed"));
+    refs.side[0].radio_altitude_value=8000;tick(1);
+    command("speed_push");assert(!guidance.speed_managed&&told("Managed speed is not available"));
+    command("altitude_push");assert(told("Managed guidance is not available"));
+    command("heading_pull");command("approach_toggle");assert(guidance.approach_selected&&!mock_told);   /* accepted: no word */
+    command("approach_toggle");assert(!guidance.approach_selected&&!mock_told);
+    guidance.land.land_active=1;
+    command("heading_pull");assert(told("LAND is active: the FCU modes are locked until the landing"));
+    command("athr_toggle");assert(!mock_told);
+    guidance.land.land_active=0;
+    r(refs.avionics_power)->value=0;tick(1);mock_told=0;
+    command("athr_toggle");command("speed_push");assert(!mock_told);        /* dark: nothing answers */
+    fcu_shutdown();
+    /* dropping out by itself */
+    setup();assert(fcu_init());for(int i=0;i<4;++i)r(fcu_thrust.levers)->array_f[i]=.55f;
+    tick(70);command("athr_toggle");tick(1);assert(guidance.athr_active);mock_told=0;
+    for(int i=0;i<4;++i)r(fcu_thrust.levers)->array_f[i]=0;
+    tick(1);assert(!guidance.athr_armed&&told("A/THR disconnected: the thrust levers are at IDLE"));
+    for(int i=0;i<4;++i)r(fcu_thrust.levers)->array_f[i]=.55f;
+    tick(1);command("athr_toggle");tick(1);command("athr_disconnect");tick(1);assert(!guidance.athr_armed&&!mock_told);   /* the pilot's own */
+    command("athr_toggle");tick(1);assert(guidance.athr_active);r(refs.avionics_power)->value=0;
+    tick(1);assert(!guidance.athr_armed&&told("A/THR disconnected: the FCU has lost its electrical power"));
+    r(refs.avionics_power)->value=1;tick(1);command("athr_toggle");tick(1);assert(guidance.athr_active&&!mock_told);
+    refs.side[0].air_valid=0;tick(1);assert(!guidance.athr_active&&told("A/THR disconnected: its speed data are lost. Set the thrust with the levers"));
+    refs.side[0].air_valid=1;tick(1);
+    r(fcu.override_throttle)->value=1;fcu.own_throttle=0;command("athr_toggle");
+    assert(!guidance.athr_armed&&told("A/THR not armed: the throttles are held by another add-on. Switch that add-on off"));
+    r(fcu.override_throttle)->value=0;fcu_thrust_link.ready=fcu_thrust_link.athr_inhibited=1;tick(1);command("athr_toggle");
+    assert(!guidance.athr_armed&&told("A/THR not armed: it is off for this flight, the disconnect button was held for 15 seconds. It is available again after the landing."));
+    fcu_thrust_link.ready=fcu_thrust_link.athr_inhibited=0;
+    fcu_shutdown();
+    /* the hand of the pilot, or another add-on */
+    setup();assert(fcu_init());engage();mock_told=0;
+    r(fcu.axis_assignments)->array_i[0]=1;r(fcu.axis_minimum)->array_f[0]=0;r(fcu.axis_maximum)->array_f[0]=1;r(fcu.axis_values)->array_f[0]=.9f;
+    tick(1);assert(!guidance.ap1&&told("AP1 disconnected: the sidestick or the rudder pedals were moved. If you did not touch them, calibrate them in X-Plane's settings."));
+    r(fcu.axis_values)->array_f[0]=.5f;command("ap1_toggle");tick(1);assert(guidance.ap1&&!mock_told);
+    r(fcu.pilot_rudder)->value=.6f;tick(1);assert(!guidance.ap1&&told("AP1 disconnected: the rudder was moved."));
+    r(fcu.pilot_rudder)->value=0;command("ap1_toggle");tick(1);assert(guidance.ap1&&!mock_told);
+    r(fcu.override_roll)->value=0;tick(1);
+    assert(!guidance.ap1&&told("AP1 disconnected: another add-on took the flight controls. Switch that add-on off, then press AP1 again."));
+    fcu_shutdown();
+}
+/* X-Plane's keyboard and joystick lists show these: a sentence, not a path. */
+static void test_command_texts(void) {
+    int i,j;setup();assert(fcu_init());
+    for(i=0;i<ARRAY_LEN(fcu_commands);++i) {
+        const char *text=((MockCommand*)fcu_commands[i].handle)->text;
+        assert(strlen(text)>12&&strlen(text)<100&&!strstr(text,"a380x/")&&!strchr(text,'_'));
+        for(j=0;j<i;++j)assert(strcmp(text,((MockCommand*)fcu_commands[j].handle)->text));
+    }
+    fcu_shutdown();
+}
 static void test_individual_engine_lever_limits(void) {
     const float levers[4]={0,.2f,25.f/45,.4f};int i;MockRef *valid,*request;
     setup();assert(fcu_init());refs.side[0].ias_value=200;
@@ -639,5 +757,6 @@ int main(int argc,char **argv) {
     test_individual_engine_lever_limits();
     test_ap_after_liftoff();
     test_xpap_ap_after_liftoff();
+    test_panel_buttons();test_fcu_values();test_refusals_are_told();test_command_texts();
     puts("a380x FCU XPLM adapter tests passed");return 0;
 }

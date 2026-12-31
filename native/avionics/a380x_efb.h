@@ -3,6 +3,7 @@
 #define A380X_EFB_H
 
 #include <stddef.h>
+#include "a380x_efb_core.h"   /* the frame's writer and the page's actions, for the parts below */
 
 int a380x_efb_init(void);
 void a380x_efb_shutdown(void);
@@ -28,6 +29,20 @@ void a380x_efb_needs_drawing(int tablet);                 /* a new web frame for
 int a380x_efb_gpws_voice(void);
 void a380x_efb_set_gpws_voice(int old_voice);
 int a380x_efb_atlas_needed(void);                         /* legacy panel-atlas tablet still needed */
+/* A part of the plugin outside a380x_efb.c that has something on the tablets (throttle calibration, situations, ...): `key` is
+ * the name of its object in the page's frame, frame.<key>, and the verb of its actions, post('<key> <args>'). Added once,
+ * after a380x_efb_init; the part stays where it is. json writes the members of the object four times a second for each
+ * tablet: values at hand, no work. action: 1 done or refused with a reason for the pilot (a380x_efb_tell), 0 not understood. */
+typedef struct {
+    const char *key;
+    void (*json)(A380XEfbJson *j, int tablet);
+    int (*action)(int tablet, const A380XEfbAction *a);
+} A380XEfbPart;
+int a380x_efb_add_part(const A380XEfbPart *part);         /* 0: no room, or the key is taken */
+void a380x_efb_touch(void);                               /* a part's values changed: the page gets them at once */
+int a380x_efb_shown(void);                                /* 1: a tablet is on; what a380x_efb_tell says to dark ones is lost */
+typedef enum { A380X_EFB_STATUS, A380X_EFB_NOTICE, A380X_EFB_REFUSAL } A380XEfbTell;
+void a380x_efb_tell(A380XEfbTell kind, const char *text); /* a line for the pilot: quietly, as news, as the reason of a refusal */
 /* Payload split for weight & balance: passengers per cabin section (a380x_wb.h), their weight in the seat, and the
  * three holds with the bags. Returns 1 while this is the load the flyPad boarded, 0 when X-Plane's payload was set
  * elsewhere (then: that payload as passengers with bags, the rest as freight). */
@@ -38,7 +53,10 @@ const char *a380x_efb_setting(const char *key, const char *fallback);
 unsigned a380x_efb_settings_revision(void);
 int a380x_efb_set_setting(const char *key, const char *value);   /* changed elsewhere in the cockpit; 0 = not saved */
 int a380x_efb_refuelling(void);                           /* 1 refuelling, -1 defuelling, 0 neither */
+int a380x_efb_turnaround(void);                           /* 1: the turnaround at one press waits or works */
 void a380x_efb_plane_loaded(void);                        /* a new flight: loading, tug and ground services end */
+void a380x_efb_sound_gone(void);                          /* X-Plane takes its sound system down: an announcement ends */
+void a380x_efb_aircraft_loaded(void);                     /* the aircraft itself: other plugins read their files about it again */
 /* Implemented by the FMS (a380x_fms_adapter.inc): an airport with its runways from X-Plane's navigation data as JSON for
  * the flyPad's performance pages (xp-kit-flypad/src/network.ts AirportData). Length, 0 when it is unknown. */
 int a380x_fms_airport_text(const char *icao, char *out, size_t cap);

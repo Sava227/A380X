@@ -7,6 +7,9 @@
  * Pack version 2 adds FlyByWire L:var sources with a fallback, sums, absolute values, the learned-idle spool
  * mapping (X-Plane N2 -> FlyByWire's N3 scale), the one-frame "chg" condition and the Wwise low-pass /
  * high-pass filter curves (values 0..100, summed per layer, turned into a cutoff by fs_wwise_cutoff_hz).
+ * The project's own set (sounds/own, tools/build_own_sounds.py, docs/OWN_SOUNDS.md) has the same format, and four things that
+ * FlyByWire's pack does not use: sources that lag behind another one, FILL (an event whose controls X-Plane clicks itself where
+ * the A330 list is in the aircraft), controls that start to rise or fall, and controls that arrive at 1 (top) or 0 (bottom).
  */
 #ifndef A380X_FBW_SOUND_H
 #define A380X_FBW_SOUND_H
@@ -15,22 +18,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "a380x_engine_acoustics.h"
 
 enum {
     FS_MAX_SRC = 160, FS_MAX_CLIP = 480, FS_MAX_EVENT = 160, FS_MAX_LAYER = 560, FS_MAX_CURVE = 2400,
-    FS_MAX_COND = 400, FS_MAX_CTRL = 720, FS_MAX_PTS = 16, FS_MAX_ATT = 16, FS_MAX_IN = 6
+    FS_MAX_COND = 400, FS_MAX_CTRL = 1800, FS_MAX_PTS = 16, FS_MAX_ATT = 16, FS_MAX_IN = 6
 };
-enum { FS_SRC_DREF, FS_SRC_DERIV, FS_SRC_MAX, FS_SRC_SETTING, FS_SRC_LVAR, FS_SRC_SUM, FS_SRC_ABS, FS_SRC_SPOOL, FS_SRC_LATCH };
+enum { FS_SRC_DREF, FS_SRC_DERIV, FS_SRC_MAX, FS_SRC_SETTING, FS_SRC_LVAR, FS_SRC_SUM, FS_SRC_ABS, FS_SRC_SPOOL, FS_SRC_LATCH, FS_SRC_LAG };
 enum { FS_EV_WHILE, FS_EV_ENTER, FS_EV_CONTROL };
 enum { FS_OP_GE, FS_OP_GT, FS_OP_LE, FS_OP_LT, FS_OP_IN, FS_OP_OUT, FS_OP_DET, FS_OP_CHG };
 enum { FS_P_VOL, FS_P_PITCH, FS_P_LPF, FS_P_HPF };
-enum { FS_CTRL_PRESS, FS_CTRL_RELEASE, FS_CTRL_CHANGE };
+enum { FS_CTRL_PRESS, FS_CTRL_RELEASE, FS_CTRL_CHANGE, FS_CTRL_RISE, FS_CTRL_FALL, FS_CTRL_TOP, FS_CTRL_BOTTOM };
 
 typedef struct {
     char name[24], ref[128];
     int kind, index, a, b, nin, in[FS_MAX_IN];
     double scale, tau, value, prev;   /* prev: last input of a derivative / spool */
-    double p[4], learn, hold;         /* spool: target idle, X-Plane full, target full, default X-Plane idle; learned idle */
+    double p[4], learn, hold;         /* spool: target idle, X-Plane full, target full, default X-Plane idle; learned idle. setting: p[0] its middle */
     int primed;
 } FsSource;
 typedef struct { char file[96]; int channels, rate, loop; } FsClipInfo;
@@ -39,18 +43,24 @@ typedef struct {
     int clip, ext, inside, outside, group, att_n, first_curve, ncurves, event, has_filter;
     float vol_db, pitch_cents, att_max, att_x[FS_MAX_ATT], att_y[FS_MAX_ATT];
     float bleed;   /* an outside-only layer heard from inside at this gain (0: not heard inside) */
+    int engine, way;   /* engine layers: 0..3 and which way they radiate (a380x_engine_acoustics.h); engine -1: another sound */
+    int rev_src, n2_src;   /* reverser layers: the deploy source; start layers: the N2 source; else -1 */
+    float tas_fade;    /* inside engine layers: share of the cruise fade FlyByWire's own airspeed curves leave to do, 0..1.3 */
+    int growl, wind;   /* the deep howl of a start (the pack's _FF events); the air past the fuselage */
     unsigned char att_shape[FS_MAX_ATT];
 } FsLayer;
 typedef struct { int src, op, n, primed; float v[6]; double last; } FsCond;   /* last: chg */
-typedef struct { int edge, is_cmd, index, event; char name[128]; float pos[3]; double last; int primed; } FsCtrl;
+typedef struct { int edge, is_cmd, index, event; char name[128]; float pos[3]; double last; int primed, way; } FsCtrl;   /* way: it rises (1) or falls (-1); at the end (1) */
 typedef struct {
     char name[40];
     int kind, has_emit, first_layer, nlayers, first_cond, nconds, first_ctrl, nctrl;
-    int active, primed, was_true, last_det;
+    int active, primed, was_true, last_det, fill;
     float emit[3];
 } FsEvent;
 typedef struct {
     int nsrc, nclip, nevent, nlayer, ncurve, ncond, nctrl;
+    int src_int_engine, src_ext_master;   /* the two engine volume settings, -1 none */
+    int int_engine_curve;                 /* what the first of them does to a layer: a curve number, -1 none */
     FsSource src[FS_MAX_SRC];
     FsClipInfo clip[FS_MAX_CLIP];
     FsEvent event[FS_MAX_EVENT];
@@ -133,7 +143,7 @@ static int fs_parse(FsPack *p, char *text)
                 s->kind = FS_SRC_MAX; s->a = fs_find_src(p, tok[3]); s->b = fs_find_src(p, tok[4]);
                 if (s->a < 0 || s->b < 0) return fs_fail(p, number, "unknown source");
             } else if (!strcmp(tok[2], "setting") && n >= 5) {
-                s->kind = FS_SRC_SETTING; snprintf(s->ref, sizeof(s->ref), "%s", tok[3]); s->value = atof(tok[4]);
+                s->kind = FS_SRC_SETTING; snprintf(s->ref, sizeof(s->ref), "%s", tok[3]); s->value = s->p[0] = atof(tok[4]);
             } else if (!strcmp(tok[2], "lvar") && n >= 6) {
                 /* FlyByWire L:var (the adapter reads it); while it is missing, the fallback source ('-': 0) */
                 s->kind = FS_SRC_LVAR; snprintf(s->ref, sizeof(s->ref), "%s", tok[3]);
@@ -145,6 +155,9 @@ static int fs_parse(FsPack *p, char *text)
                 for (k = 0; k < s->nin; ++k) if ((s->in[k] = fs_find_src(p, tok[4 + k])) < 0) return fs_fail(p, number, "unknown source");
             } else if (!strcmp(tok[2], "abs") && n >= 5) {
                 s->kind = FS_SRC_ABS; s->a = fs_find_src(p, tok[3]); s->scale = atof(tok[4]);
+                if (s->a < 0) return fs_fail(p, number, "unknown source");
+            } else if (!strcmp(tok[2], "lag") && n >= 5) {   /* SRC <n> lag <src> <seconds>: follows src that slowly */
+                s->kind = FS_SRC_LAG; s->a = fs_find_src(p, tok[3]); s->tau = atof(tok[4]);
                 if (s->a < 0) return fs_fail(p, number, "unknown source");
             } else if (!strcmp(tok[2], "latch") && n >= 5) {
                 /* SRC <n> latch <src> <gate>: follows src; holds the value src had the frame before gate rose to 0.5 */
@@ -237,7 +250,8 @@ static int fs_parse(FsPack *p, char *text)
             if (p->nctrl >= FS_MAX_CTRL) return fs_fail(p, number, "too many controls");
             c = &p->ctrl[p->nctrl];
             memset(c, 0, sizeof(*c));
-            c->edge = !strcmp(tok[1], "press") ? FS_CTRL_PRESS : !strcmp(tok[1], "release") ? FS_CTRL_RELEASE : FS_CTRL_CHANGE;
+            c->edge = !strcmp(tok[1], "press") ? FS_CTRL_PRESS : !strcmp(tok[1], "release") ? FS_CTRL_RELEASE : !strcmp(tok[1], "rise") ? FS_CTRL_RISE
+                    : !strcmp(tok[1], "fall") ? FS_CTRL_FALL : !strcmp(tok[1], "top") ? FS_CTRL_TOP : !strcmp(tok[1], "bottom") ? FS_CTRL_BOTTOM : FS_CTRL_CHANGE;
             c->is_cmd = !strcmp(tok[2], "cmd");
             snprintf(c->name, sizeof(c->name), "%s", tok[3]);
             at = 4;
@@ -245,6 +259,8 @@ static int fs_parse(FsPack *p, char *text)
             c->pos[0] = (float)atof(tok[at]); c->pos[1] = (float)atof(tok[at + 1]); c->pos[2] = (float)atof(tok[at + 2]);
             c->event = p->nevent - 1;
             ++p->nctrl; ++ev->nctrl;
+        } else if (!strcmp(tok[0], "FILL")) {
+            ev->fill = 1;
         } else if (!strcmp(tok[0], "END")) {
             ev = NULL;
         } else {
@@ -321,22 +337,31 @@ static float fs_points_eval(int n, const float *x, const float *y, const unsigne
 }
 static float fs_curve_eval(const FsCurve *c, float v) { return fs_points_eval(c->n, c->x, c->y, c->shape, v); }
 
+/* The volume curve k of layer l and its source, NULL when it has another purpose. The pilot has one volume for the engines
+ * inside: an outside layer heard there (bled) follows that one, on its scale. */
+static const FsCurve *fs_volume_curve(const FsPack *p, const FsLayer *l, int k, int bled, int *src)
+{
+    const FsCurve *c = &p->curve[l->first_curve + k];
+    *src = c->src;
+    if (c->param != FS_P_VOL) return NULL;
+    if (!bled || c->src != p->src_ext_master || p->src_int_engine < 0) return c;
+    *src = p->src_int_engine;
+    return p->int_engine_curve >= 0 ? &p->curve[p->int_engine_curve] : c;
+}
 /* Linear gain of a layer: static volume, RTPC volume curves, distance attenuation (distance < 0: none),
  * the view it is heard from (inside / outside the aircraft). */
 static float fs_layer_gain(const FsPack *p, int index, int view_external, double distance)
 {
     const FsLayer *l = &p->layer[index];
-    float gain, view = 1.0f;
-    int k;
-    if (view_external ? !l->outside : !l->inside) {
-        if (view_external || !(l->bleed > 0.0f)) return 0.0f;
-        view = l->bleed;
-    }
-    gain = view * powf(10.0f, l->vol_db / 20.0f);
+    const int bled = !view_external && !l->inside && l->bleed > 0.0f;
+    float gain;
+    int k, src;
+    if ((view_external ? !l->outside : !l->inside) && !bled) return 0.0f;
+    gain = (bled ? l->bleed : 1.0f) * powf(10.0f, l->vol_db / 20.0f);
     for (k = 0; k < l->ncurves; ++k) {
-        const FsCurve *c = &p->curve[l->first_curve + k];
-        if (c->param == FS_P_VOL) {
-            float g = 1.0f + fs_curve_eval(c, (float)p->src[c->src].value);
+        const FsCurve *c = fs_volume_curve(p, l, k, bled, &src);
+        if (c) {
+            float g = 1.0f + fs_curve_eval(c, (float)p->src[src].value);
             gain *= g > 0.0f ? g : 0.0f;
         }
     }
@@ -346,29 +371,81 @@ static float fs_layer_gain(const FsPack *p, int index, int view_external, double
     }
     return isfinite(gain) ? gain : 0.0f;
 }
-/* FlyByWire hears its engines in the cockpit through dedicated interior layers: low rumble only (nearly all of it
- * below 400 Hz). The fan / whine tone lives in the exterior "Engine_<n>_Front_Ext" events alone, so from the
- * cockpit it is let through at gain (the player low-passes it); returns the number of layers marked. */
-static int fs_set_engine_bleed(FsPack *p, float gain)
+/* The part of that gain which the pilot's own volumes make: 1 with them in the middle. The make-up gain and the engines' ceiling
+ * work without it, or they would take back a third of what the pilot asks for. */
+static float fs_layer_pilot(const FsPack *p, int index, int view_external)
 {
-    int e, k, n = 0;
+    const FsLayer *l = &p->layer[index];
+    const int bled = !view_external && !l->inside && l->bleed > 0.0f;
+    float pilot = 1.0f;
+    int k, src;
+    for (k = 0; k < l->ncurves; ++k) {
+        const FsCurve *c = fs_volume_curve(p, l, k, bled, &src);
+        if (c && p->src[src].kind == FS_SRC_SETTING) {
+            float now = 1.0f + fs_curve_eval(c, (float)p->src[src].value), middle = 1.0f + fs_curve_eval(c, (float)p->src[src].p[0]);
+            if (now > 0.01f && middle > 0.01f) pilot *= now / middle;
+        }
+    }
+    return pilot;
+}
+/* What the engine layers are, once after loading: the engine they belong to, the way they radiate, and what they lack.
+ *  - FlyByWire hears its engines in the cockpit through dedicated interior layers: low rumble only (nearly all of it
+ *    below 400 Hz). Fan, whine and jet live in the exterior layers alone, so those are let through at gain `bleed`
+ *    (X-Plane's exterior bus and the player muffle them);
+ *  - a clip that plays in two exterior events of one engine at once is only twice as loud: Engine_<n>_FrontExt repeats
+ *    the layers of _FF and _Start, the copy stays silent;
+ *  - some interior layers fade with airspeed, others do not: tas_fade is what is left to do.
+ * Returns the number of exterior layers heard in the cockpit. */
+static int fs_set_engine_layers(FsPack *p, float bleed)
+{
+    int e, k, i, n = 0;
+    p->src_int_engine = fs_find_src(p, "SND_INT_ENGINE");
+    p->src_ext_master = fs_find_src(p, "SND_EXT_MASTER");
+    for (p->int_engine_curve = -1, i = 0; i < p->ncurve && p->int_engine_curve < 0; ++i)
+        if (p->src_int_engine >= 0 && p->curve[i].src == p->src_int_engine && p->curve[i].param == FS_P_VOL) p->int_engine_curve = i;
+    for (i = 0; i < p->nlayer; ++i) p->layer[i].engine = p->layer[i].rev_src = p->layer[i].n2_src = -1;
     for (e = 0; e < p->nevent; ++e) {
         const FsEvent *ev = &p->event[e];
-        size_t len = strlen(ev->name);
-        if (strncmp(ev->name, "Engine_", 7) != 0 || len < 10 || strcmp(ev->name + len - 10, "_Front_Ext") != 0) continue;
+        const char *part = strlen(ev->name) > 9 ? ev->name + 9 : "";   /* Engine_<n>_<part> */
+        int engine = *part ? ev->name[7] - '1' : -1, front, start, growl, tas = fs_find_src(p, "TAS");
+        for (k = 0; k < ev->nlayers; ++k) p->layer[ev->first_layer + k].wind = strstr(ev->name, "wind") && !strstr(ev->name, "window");
+        if (strncmp(ev->name, "Engine_", 7) != 0 || engine < 0 || engine > 3) continue;
+        front = !strncmp(part, "Front", 5);
+        start = !strcmp(part, "Start");
+        growl = !strcmp(part, "FF");
         for (k = 0; k < ev->nlayers; ++k) {
             FsLayer *l = &p->layer[ev->first_layer + k];
-            if (l->outside && !l->inside) { l->bleed = gain; ++n; }
+            float slow = 1.0f, fast = 1.0f;
+            l->engine = engine;
+            l->growl = growl;
+            l->way = front ? EA_FRONT : start || growl ? EA_ROUND : EA_JET;
+            if (start) { char name[8]; snprintf(name, sizeof(name), "N2_%d", engine); l->n2_src = fs_find_src(p, name); }
+            for (i = 0; i < l->ncurves; ++i) {
+                const FsCurve *c = &p->curve[l->first_curve + i];
+                if (c->param != FS_P_VOL) continue;
+                if (c->src == tas) { slow *= 1.0f + fs_curve_eval(c, 100.0f); fast *= 1.0f + fs_curve_eval(c, 480.0f); }
+                if (!strncmp(p->src[c->src].name, "REV_", 4)) { l->rev_src = c->src; l->way = EA_ROUND; }
+            }
+            slow = slow > 1e-4f && fast > 1e-4f ? 20.0f * log10f(fast / slow) : fast > slow ? 0.0f : -80.0f;
+            l->tas_fade = (EA_SPEED_DB + slow) / EA_SPEED_DB;
+            l->tas_fade = l->tas_fade < 0.0f ? 0.0f : l->tas_fade > 1.3f ? 1.3f : l->tas_fade;
+            if (!l->ext || l->inside || !l->outside) continue;
+            for (i = 0; front && i < p->nlayer; ++i)
+                if (p->layer[i].clip == l->clip && p->layer[i].ext && p->layer[i].event != e
+                    && !strncmp(p->event[p->layer[i].event].name, ev->name, 9)) l->outside = 0;
+            if (l->outside) { l->bleed = bleed; ++n; }
         }
     }
     return n;
 }
-/* RMS (0..1) of a PCM16 clip with its channels averaged: the basis of the pack's own level estimate. */
-static float fs_clip_rms(const unsigned char *data, uint32_t bytes, int channels)
+/* RMS (0..1) of a PCM16 clip with its channels averaged: the basis of the pack's own level estimate. hz (may be NULL)
+ * gets its RMS frequency (from the first difference): below about 110 Hz a clip is sub-bass and nothing else. */
+static float fs_clip_rms(const unsigned char *data, uint32_t bytes, int channels, int rate, float *hz)
 {
     uint32_t frames, i;
-    double sum = 0.0;
+    double sum = 0.0, step = 0.0, last = 0.0;
     int k;
+    if (hz) *hz = 0.0f;
     if (!data || channels < 1) return 0.0f;
     frames = bytes / (2u * (uint32_t)channels);
     if (!frames) return 0.0f;
@@ -380,14 +457,48 @@ static float fs_clip_rms(const unsigned char *data, uint32_t bytes, int channels
         }
         v /= channels;
         sum += v * v;
+        if (i) step += (v - last) * (v - last);
+        last = v;
     }
+    if (hz && sum > 0.0) *hz = (float)(rate * sqrt(step / sum) / 6.283185307179586);
     return (float)sqrt(sum / frames);
+}
+/* 29 of the pack's 160 loops, 21 of them engines, tick once per turn: the wave jumps from the last sample to the first (measured,
+ * by up to 14 % of full scale). Where the seam is more than twice as sharp as anything in the recording, the last 20 ms are faded
+ * into the first and dropped; bytes: the new length. 1 when repaired. */
+static int fs_close_loop(unsigned char *data, uint32_t *bytes, int channels, int rate)
+{
+    int16_t *x = (int16_t *)(void *)data;   /* both systems are little-endian; fs_parse_wav gives an even address */
+    uint32_t n, k, i;
+    int c, seam = 0, inside = 0;
+    if (!data || channels < 1 || rate < 1) return 0;
+    n = *bytes / (2u * (uint32_t)channels);
+    k = (uint32_t)rate / 50u;
+    if (n < 8u * k) return 0;
+    for (c = 0; c < channels; ++c) {
+        #define FS_AT(j) ((int)x[(j) % n * (uint32_t)channels + (uint32_t)c])
+        for (i = 0; i < n; ++i) {
+            int bend = FS_AT(i) - 2 * FS_AT(i + 1u) + FS_AT(i + 2u);
+            bend = bend < 0 ? -bend : bend;
+            if (i + 2u < n) { if (bend > inside) inside = bend; } else if (bend > seam) seam = bend;
+        }
+        #undef FS_AT
+    }
+    if (seam <= 2 * inside) return 0;
+    for (i = 0; i < k; ++i)
+        for (c = 0; c < channels; ++c) {
+            uint32_t to = i * (uint32_t)channels + (uint32_t)c, from = (n - k + i) * (uint32_t)channels + (uint32_t)c;
+            float w = 1.5707963f * ((float)i + 0.5f) / (float)k, v = (float)x[to] * sinf(w) + (float)x[from] * cosf(w);
+            x[to] = (int16_t)(v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v);
+        }
+    *bytes = (n - k) * 2u * (uint32_t)channels;
+    return 1;
 }
 /* Make-up gain. FlyByWire's Wwise mix is made for MSFS's output chain; played as is through X-Plane it sits
  * about -33 dBFS at idle (engines about -36) and about -10 dBFS on the takeoff roll. An upward compressor on the
  * pack's own estimated level lifts it by (knee - level) * (1 - 1 / ratio), at most FS_MAKEUP_MAX_DB, and leaves it
  * alone above the knee: idle comes up to about -19 dBFS (engines -22), takeoff is unchanged, the order of loudness
- * is kept. The player applies it to every layer alike, so FlyByWire's balance between sounds stays as made. */
+ * is kept. For everything but the engines, whose own gains (ea_makeup_db) leave more between idle and take-off. */
 #define FS_MAKEUP_KNEE_DB (-10.0f)
 #define FS_MAKEUP_RATIO 2.5f
 #define FS_MAKEUP_MAX_DB 14.0f
@@ -496,6 +607,10 @@ static void fs_sources_update(FsPack *p, const double *raw, double dt)
             s->primed = 1;
             break;
         }
+        case FS_SRC_LAG:
+            if (!s->primed) { s->primed = 1; s->value = p->src[s->a].value; }
+            else if (dt > 0.0) s->value += (p->src[s->a].value - s->value) * (1.0 - exp(-dt / (s->tau > 0.01 ? s->tau : 0.01)));
+            break;
         case FS_SRC_SPOOL: {
             /* X-Plane's spool speed on FlyByWire's scale: X-Plane's own idle (learned while the engine runs
              * steadily with the throttle at idle) maps to the target idle, 0 stays 0, X-Plane full to target full. */
@@ -578,12 +693,29 @@ static void fs_step(FsPack *p, FsActions *out)
         }
     }
 }
-/* A dataref control changed enough to be a click (switch thrown). Learns the first value silently. */
+/* A dataref control changed enough to be a click (switch thrown), or a part that takes its time (0..1) sets off or arrives. It sets
+ * off once in each direction, however often it stops on its way. Learns the first value silently. */
 static int fs_ctrl_changed(FsCtrl *c, double v)
 {
     int changed;
     if (!isfinite(v)) return 0;
-    if (!c->primed) { c->primed = 1; c->last = v; return 0; }
+    if (c->edge == FS_CTRL_TOP || c->edge == FS_CTRL_BOTTOM) {
+        const double left = c->edge == FS_CTRL_TOP ? 1.0 - v : v;
+        const int was = c->way;
+        if (left <= 0.01) c->way = 1;
+        else if (left > 0.1 || !c->primed) c->way = 0;
+        changed = c->primed && !was && c->way;
+        c->primed = 1;
+        return changed;
+    }
+    if (!c->primed) { c->primed = 1; c->last = v; c->way = 0; return 0; }
+    if (c->edge == FS_CTRL_RISE || c->edge == FS_CTRL_FALL) {   /* last: the furthest it came in this direction */
+        const int way = v > c->last + 0.02 ? 1 : v < c->last - 0.02 ? -1 : 0;
+        changed = way && way != c->way && way == (c->edge == FS_CTRL_RISE ? 1 : -1);
+        if (way) c->way = way;
+        if (way || (v - c->last) * c->way > 0.0) c->last = v;
+        return changed;
+    }
     changed = fabs(v - c->last) >= 0.5;
     if (changed) c->last = v;
     return changed;

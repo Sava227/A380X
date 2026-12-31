@@ -41,10 +41,16 @@ EXCLUDED_FILES = {
     "source-animation-inventory.json",
     "plugins/A380XAvionics/build-report.json",
     "plugins/A380XAvionics/mac_x64/xp-kit-build-report.json",
+    "plugins/A380XAvionics/mac_x64/display-host.log",
+    "plugins/A380XAvionics/win_x64/display-host.log",
 }
+# Never published (docs/FBW_SOUNDS.md). An aircraft that has them is somebody's own: its recordings are the real ones, too.
+PRIVATE = ("plugins/A380XWasm/", "plugins/A380XAvionics/sounds/fbw/")
 ONCE_FILES = {
     "A380X-XP12_prefs.txt",
+    "A380X-XP12_NoCabin_prefs.txt",
     "X-Camera_A380X-XP12.csv",
+    "X-Camera_A380X-XP12_NoCabin.csv",
     "fcu-calibration.ini",
 }
 GENERATED_FILES = {
@@ -119,6 +125,8 @@ def scan_package(package: Path) -> list[ManifestRow]:
             continue
         relative = path.relative_to(package).as_posix()
         validate_relative(relative)
+        if relative.startswith(PRIVATE):
+            raise DepotError(f"private aircraft, take the one from GitHub: {relative}")
         if not excluded(relative):
             candidates.append((relative, path))
 

@@ -6,6 +6,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "a380x_xpkit_supervisor.h"
 
 static int failures;
@@ -109,7 +110,23 @@ int main(void)
     CHECK(a380x_xpkit_sup_permanent_exit(2) && a380x_xpkit_sup_permanent_exit(4) && a380x_xpkit_sup_permanent_exit(9));
     CHECK(!a380x_xpkit_sup_permanent_exit(0) && !a380x_xpkit_sup_permanent_exit(1) && !a380x_xpkit_sup_permanent_exit(15));
 
+    /* The way of the pictures on Windows: the second helper lost in a session changes it, for good, and says so once. A helper that
+     * could not be started, a healthy period and a plugin switched off and on do not count and do not forget. */
+    s = (A380XXpKitSupervisor){0};
+    CHECK(!a380x_xpkit_sup_png(&s) && !a380x_xpkit_sup_ended(&s) && !a380x_xpkit_sup_png(&s));
+    (void)a380x_xpkit_sup_lost(&s, 10.0, 0, &quick); (void)a380x_xpkit_sup_lost(&s, 12.0, 0, &quick);
+    CHECK(!a380x_xpkit_sup_png(&s));
+    s.first_frame_at = 20.0; CHECK(!frame(&s, 200.0, 8, 200.0, &recovered) && s.restarts == 0 && !a380x_xpkit_sup_png(&s));
+    a380x_xpkit_sup_reset(&s); CHECK(s.first_frame_at == 0.0 && s.watch_progress == 0.0 && s.ended == 1);
+    CHECK(a380x_xpkit_sup_ended(&s) && a380x_xpkit_sup_png(&s) && !a380x_xpkit_sup_ended(&s) && a380x_xpkit_sup_png(&s));
+    a380x_xpkit_sup_reset(&s); CHECK(a380x_xpkit_sup_png(&s) && s.restarts == 0);
+
+    /* What helps, in the pilot's words: WebView2 only on Windows, the installer for missing or mixed files. */
+    CHECK(strstr(a380x_xpkit_sup_advice(1, 9), "WebView2") && !strstr(a380x_xpkit_sup_advice(0, 9), "WebView2"));
+    CHECK(strstr(a380x_xpkit_sup_advice(1, 4), "Repair") && strstr(a380x_xpkit_sup_advice(1, 8), "Repair") && strstr(a380x_xpkit_sup_advice(0, 4), "Repair"));
+    CHECK(strstr(a380x_xpkit_sup_advice(1, 0), "virus") && strstr(a380x_xpkit_sup_advice(0, 0), "Repair") && strstr(a380x_xpkit_sup_advice(1, 5), "Log.txt"));
+
     if (failures) { fprintf(stderr, "%d supervision checks failed\n", failures); return 1; }
-    puts("Display helper supervision: startup allowance after a restart on a busy Mac, 10 s frame hold then native, recovery to the web displays and flyPad, 3 quick restarts then 30 s..5 min retries, renewed budget after 2 min of frames, simulator stalls exempt, permanent exits passed");
+    puts("Display helper supervision: startup allowance after a restart on a busy Mac, 10 s frame hold then native, recovery to the web displays and flyPad, 3 quick restarts then 30 s..5 min retries, renewed budget after 2 min of frames, simulator stalls exempt, permanent exits, PNG snapshots after two lost helpers passed");
     return 0;
 }

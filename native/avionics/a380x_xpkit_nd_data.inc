@@ -2,6 +2,7 @@
  * Live map boundary: native aircraft flight plan, raw navigation database and
  * actual sensor/EFIS state. Never imports X-Plane's stock FMS route/map.
  */
+#include "a380x_magvar.h"
 static void xpkit_string(XpKitJson *j,const char *text) {
     const unsigned char *c=(const unsigned char *)text;
     while(*c && *c!='"' && *c!='\\' && *c>=32) ++c;
@@ -247,10 +248,11 @@ static void xpkit_nd_fma_numbers(XpKitJson *j) {
 static void xpkit_nd_json(XpKitJson *j) {
     xpkit_append(j,"{\"positionValid\":%s,",nd_data.position_valid?"true":"false");
     xpkit_number(j,"lat",nd_data.lat);xpkit_number(j,"lon",nd_data.lon);
-    xpkit_number(j,"magVar",fmsa_getf(FMSA_IN_MAGVAR));xpkit_number(j,"tas",fmsa_getf(FMSA_IN_TAS)*1.94384449);
+    xpkit_number(j,"magVar",a380x_magvar_here());xpkit_number(j,"tas",fmsa_getf(FMSA_IN_TAS)*1.94384449);
     xpkit_number(j,"windDir",fmsa_getf(FMSA_IN_WIND_DIR));xpkit_number(j,"windSpeed",fmsa_getf(FMSA_IN_WIND_SPD)*1.94384449);
     xpkit_number(j,"groundSpeed",ground_speed_knots);xpkit_number(j,"zulu",fmsa_getf(FMSA_IN_ZULU));
-    xpkit_number(j,"selectedHeading",guidance.selected_heading_deg);xpkit_number(j,"selectedAltitude",guidance.selected_altitude_ft);
+    xpkit_number(j,"selectedHeading",guidance.selected_heading_deg);xpkit_number(j,"headingShown",!guidance.heading_dashes);
+    xpkit_number(j,"selectedAltitude",guidance.selected_altitude_ft);
     xpkit_append(j,"\"controls\":[");
     for(int s=0;s<2;++s) {
         EfisSide *e=&efis[s];
@@ -288,8 +290,9 @@ static void xpkit_nd_json(XpKitJson *j) {
         xpkit_append(j,",\"iata\":\"\",\"coordinates\":{\"lat\":%.10g,\"lon\":%.10g},\"elev\":null}",p->lat,p->lon);
     }
     xpkit_append(j,"],\"airport\":");
-    const EfisNdNavPoint *nearest=nd_data.nav_count[0]?&nd_data.nav[0][0]:NULL;
-    xpkit_string(j,nearest&&nearest->distance_nm<20?nearest->id:"");
+    float nearest_nm;   /* to the aircraft: the first one of the list was the nearest where the list was made */
+    const EfisNdNavPoint *nearest=efis_nd_nearest_to(&nd_data,nd_data.lat,nd_data.lon,&nearest_nm);
+    xpkit_string(j,nearest&&nearest_nm<20?nearest->id:"");
     /* "symbols" was X-Plane's nearest 64 of each kind; the option symbols are in "opt" now (fpln-layer.js) */
     xpkit_append(j,",\"symbols\":[],\"route\":[");
     const A380XFplnPlan *plan=fmsa_fpln?a380x_fpln_plan(fmsa_fpln,A380X_PLAN_ACTIVE):NULL;
@@ -348,6 +351,7 @@ static void xpkit_nd_json(XpKitJson *j) {
         }
         xpkit_append(j,"]");
     }
+    tcas_nd_json(j); ndl_nd_json(j);
     /* Brake to vacate (a380x_xwb_btv_adapter.inc): FBW's OANS BTV L:vars for the pages (btv-layer.js), null = no
      * value; distances from the landing threshold; clear bumps after BTV braking so the OANS drops its selection. */
     {

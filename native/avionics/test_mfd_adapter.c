@@ -55,7 +55,7 @@ typedef struct {
     XPLMGetDatab_f getb;
     void *refcon;
 } MockRef;
-static MockRef mock_refs[512];
+static MockRef mock_refs[1024];
 static int mock_ref_count;
 
 XPLMDataRef XPLMFindDataRef(const char *name)
@@ -107,7 +107,7 @@ typedef struct {
     void *refcon;
     int active;
 } MockCommand;
-static MockCommand mock_commands[192];
+static MockCommand mock_commands[512];
 static int mock_command_count;
 
 XPLMCommandRef XPLMFindCommand(const char *name)
@@ -175,6 +175,8 @@ int XPLMUnregisterKeySniffer(XPLMKeySniffer_f cb, int before, void *refcon)
 static XPLMWindowID mock_focus;
 void XPLMTakeKeyboardFocus(XPLMWindowID w) { mock_focus = w; }
 int XPLMHasKeyboardFocus(XPLMWindowID w) { return w != NULL && w == mock_focus; }
+void XPLMGetAllMonitorBoundsGlobal(XPLMReceiveMonitorBoundsGlobal_f f, void *refcon) { (void)f; (void)refcon; }   /* X-Plane in a window */
+void XPLMGetMouseLocationGlobal(int *x, int *y) { *x = *y = 0; }
 void XPLMGetScreenBoundsGlobal(int *l, int *t, int *r, int *b) { *l = 0; *t = 1600; *r = 2560; *b = 0; }
 
 static int mock_menus;

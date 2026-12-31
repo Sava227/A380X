@@ -1,0 +1,17 @@
+# In the air after ready.txt: autopilot 1 and the automatic thrust hold altitude, heading and 250 kt.
+set sim/flightmodel/controls/parkbrake 0
+place 30 8000 230 clean   # above 260 kt FlyByWire's gear would stay down: its safety valve closes
+levers 25
+# the autopilot refuses in the first 5 seconds of a flight
+wait 8
+press a380x/xp12/fcu/athr_toggle
+press a380x/xp12/fcu/ap1_toggle
+press a380x/xp12/fcu/altitude_hold
+press a380x/xp12/fcu/speed_pull
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 250
+wait 60
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is on
+expect bank -5 5
+expect vs -500 500
+expect ias 235 265
+expect a380x/xp12/center_right/autobrake_available 1 1 pressure in the hydraulic systems

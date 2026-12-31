@@ -61,6 +61,64 @@ static int memo_right_has(const char *needle)
     return 0;
 }
 
+/* The single chime (single_chime_timer: a380x_aurals.inc sounds its start): how often in this time. */
+static int chimes(double seconds)
+{
+    double end = T + seconds;
+    int n = 0;
+    while (T < end) { int on = F.single_chime_timer > 0.0; step(); n += !on && F.single_chime_timer > 0.0; }
+    return n;
+}
+static void speed_and_height(float kt, float ra)
+{
+    int i;
+    for (i = 0; i < 3; ++i) { I.adr_cas_kt[i] = I.ir_gs_kt[i] = kt; I.ra_ft[i] = ra; I.adr_alt_ft[i] = ra; }
+    I.sim_on_ground = I.main_gear_compressed = (unsigned char)(ra <= 0.0f);
+}
+static int presented(unsigned id) { return fws_ecl_keys_index(&F.lists.presented_failures, id) >= 0; }
+
+/* One chime for each new caution, together with its text: not while the flight phase holds the caution back. */
+static void test_single_chime(void)
+{
+    int i;
+    healthy_ground();
+    for (i = 0; i < 4; ++i) {
+        I.eng_master_on[i] = I.gen_potential_normal[i] = 1;
+        I.eng_state[i] = FWS_ENG_ON;
+        I.n1_pct[i] = 20.0f; I.n3_pct[i] = 65.0f; I.egt_c[i] = 450.0f;
+        I.eng_pump_section_low[i][0] = I.eng_pump_section_low[i][1] = 0;
+    }
+    for (i = 0; i < 3; ++i) {
+        I.adr_cas_valid[i] = I.adr_mach_valid[i] = I.adr_alt_valid[i] = I.ir_gs_valid[i] = 1;
+        I.ra_ssm[i] = FWS_SSM_NORMAL;
+    }
+    I.hyd_green_psi = I.hyd_yellow_psi = 5000.0f;
+    I.park_brake_set = I.ext_connected = 0; I.ext_contactor_closed[0] = 0;
+    I.gnd_splr_armed = 1; I.autobrake_mode = 6;
+    I.flaps_handle_index = 2; I.flap_angle_deg = 17.0f; I.slat_angle_deg = 20.0f;
+    I.fms_valid = 1; I.v1_kt = 150.0f; I.fms_to_flaps = 2;
+    I.gear_lever_down = I.nose_downlocked = I.main_left_downlocked = I.main_right_downlocked = 1;
+    I.gear_extended_ratio = I.nose_gear_ratio = 1.0f;
+    speed_and_height(0.0f, 0.0f);
+    run(40.0);
+    CHECK(F.out.flight_phase == 2, "engines running, phase %d", F.out.flight_phase);
+    for (i = 0; i < 4; ++i) { I.tla_deg[i] = 45.0f; I.n1_pct[i] = 95.0f; }
+    I.athr_status = I.athr_mode_active = 1;   /* armed: MAN TOGA */
+    run(2.0);
+    speed_and_height(120.0f, 0.0f);
+    CHECK(chimes(3.0) == 0 && F.out.flight_phase == 4, "120 kt, phase %d", F.out.flight_phase);
+    CHECK(!F.master_caution && !F.master_warning, "a take-off run without a light");
+
+    /* The autothrust is lost on the runway: held back until lift-off, light, text and chime alike. */
+    I.athr_status = I.athr_mode_active = 0;
+    CHECK(chimes(4.0) == 0, "no chime while the caution is held back");
+    CHECK(F.out.flight_phase == 4 && !F.master_caution && !presented(220800004u), "A/THR OFF held back in phase %d", F.out.flight_phase);
+    speed_and_height(170.0f, 200.0f);
+    CHECK(chimes(4.0) == 1, "one chime when it appears");
+    CHECK(F.master_caution && presented(220800004u), "A/THR OFF in phase %d", F.out.flight_phase);
+    CHECK(chimes(10.0) == 0, "and no other while it lasts");
+}
+
 int main(void)
 {
     healthy_ground();
@@ -115,11 +173,24 @@ int main(void)
     CHECK(!F.ecl.pub.fws_show_normal_checklists, "normal checklists closed");
     CHECK(V.mode == EWD_WD_MEMOS, "memo view after C/L");
 
+    /* A procedure from the ABN PROC menu ticks the line of the MFD's TAWS FLAP MODE switch. */
+    fws_ecl_set_add(&F.lists.active_abnormal_non_sensed, 270900004u);
+    run(1.0);
+    {
+        const FwsEclProcEntry *p = fws_ecl_map_get(&F.lists.presented_abnormal, 270900004u);
+        CHECK(p && !p->state.items_checked[2], "LDG WITH FLAPS LEVER JAMMED: TAWS FLAP MODE to do");
+        I.taws_flap_off = 1;
+        run(0.2);
+        p = fws_ecl_map_get(&F.lists.presented_abnormal, 270900004u);
+        CHECK(p && p->state.items_checked[2] && !p->state.items_checked[3], "TAWS FLAP MODE done");
+    }
+
     /* Unpowered FWS publishes nothing and resets. */
     fws_update(&F, &I, &C, 0, T, DT);
     fws_ewd_view(&F, &V);
     CHECK(!V.valid, "no view without power");
 
+    test_single_chime();
     printf("test_fws_core: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

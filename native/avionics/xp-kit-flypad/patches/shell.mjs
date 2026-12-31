@@ -28,9 +28,16 @@ export default {
       if (event.keyCode === 13) blurInputField();
     };
     root.addEventListener('keypress', onKeypress);
-    return () => root.removeEventListener('keypress', onKeypress);
+    return () => {
+      root.removeEventListener('keypress', onKeypress);
+      if (lifted.current) dispatch(setOffsetY(0));
+    };
   }, []);
 `],
+      /* a page left with the on-screen keyboard open (power, a hardware button) must not leave the tablet's picture shifted up */
+      ['  const inputRef = useRef<HTMLInputElement>(null);\n', '  const inputRef = useRef<HTMLInputElement>(null);\n  const lifted = useRef(false);\n'],
+      ['          dispatch(setOffsetY(offset));\n', '          lifted.current = true;\n          dispatch(setOffsetY(offset));\n'],
+      ['    setFocused(false);\n    setOSKOpen(false);\n', '    lifted.current = false;\n    setFocused(false);\n    setOSKOpen(false);\n'],
     ],
     [`${EFB}/ToolBar/ToolBar.tsx`]: [
       ["import { TooltipWrapper } from '../UtilComponents/TooltipWrapper';", "import { TooltipWrapper } from '../UtilComponents/TooltipWrapper';\nimport { ownPages } from '@xp/shell';"],

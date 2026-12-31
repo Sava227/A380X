@@ -129,6 +129,7 @@ static XPLMDataRef find_required(const char *name, int *ok) {
     XPLMDataRef r = XPLMFindDataRef(name); if (!r) *ok = 0; return r;
 }
 #include "a380x_adirs_adapter.inc"
+#include "test_hardware_rows.h"
 
 static void command(const char *suffix, XPLMCommandPhase phase) {
     char name[180]; snprintf(name, sizeof(name), "a380x/xp12/adirs/%s", suffix);
@@ -196,6 +197,13 @@ static void test_controls_sources_and_failures(void) {
     assert(published("captain_ir_source") == 0 && published("first_officer_adr_source") == 1);
     ((MockRef *)adirs_sample[2].ias_ref)->value = 222;
     ((MockRef *)adirs_sample[2].altitude_ref)->value = 12000;
+    /* 64 km east of the scenery's reference point, level flight to the east at 200 m/s: X-Plane's local axes show a descent */
+    raw("sim/flightmodel/position/local_x")->value = 63710; raw("sim/flightmodel/position/local_vx")->value = 200;
+    raw("sim/flightmodel/position/local_vy")->value = -2; adirs_update(.05f);
+    assert(fabs(adirs_sample[0].vertical_speed) < .01 && fabs(adirs_vertical_fpm()) < .01);
+    raw("sim/flightmodel/position/local_x")->value = raw("sim/flightmodel/position/local_vx")->value = 0; adirs_update(.05f);
+    assert(fabs(adirs_sample[0].vertical_speed + 393.700788) < .01);
+    raw("sim/flightmodel/position/local_vy")->value = 0; adirs_update(.05f);
     ((MockRef *)adirs_sample[1].baro_ref)->value = 30.02;
     once("captain_ir_toggle"); once("first_officer_adr_toggle");
     assert(refs.side[0].attitude_valid && refs.side[1].air_valid && refs.side[1].ias_value == 222);
@@ -225,7 +233,7 @@ static void test_att_lock_and_hot_reset(void) {
     adirs_update(28); assert(refs.side[0].attitude_valid && !refs.side[0].heading_valid);
     assert(!refs.side[0].vertical_speed_valid);
     assert(adirs_enter_heading(0, 123)); assert(refs.side[0].heading_valid && refs.side[0].heading_value == 123);
-    raw("sim/flightmodel/position/psi")->value = 20; adirs_update(1);
+    raw("sim/flightmodel/position/psi")->value = raw("sim/flightmodel/position/mag_psi")->value = 20; adirs_update(1);
     assert(refs.side[0].heading_value == 143);
     adirs_update(599); assert(published("ir1_heading_reminder"));
     once("ir1_mode_down"); assert(!refs.side[0].navigation_valid);
@@ -233,6 +241,13 @@ static void test_att_lock_and_hot_reset(void) {
     assert(published("ir1_nav_locked") && !refs.side[0].navigation_valid);
     ((MockRef *)refs.on_ground)->value = 0;
     adirs_reset(); assert(!published("ir1_nav_locked") && refs.side[0].navigation_valid);
+    adirs_shutdown();
+}
+/* OFF, NAV and ATT as the direct switch positions have them (a380x_hardware.h). */
+static void press_once(XPLMCommandRef c) { MockCommand *m = c; m->callback(c, xplm_CommandBegin, m->context); m->callback(c, xplm_CommandEnd, m->context); }
+static void test_direct_positions(void) {
+    cold_inputs(); assert(adirs_init());
+    assert(test_hardware_rows(press_once) == 3);
     adirs_shutdown();
 }
 static void test_power_timing_disabled_and_reload(void) {
@@ -291,6 +306,7 @@ int main(int argc, char **argv) {
     }
     test_controls_sources_and_failures();
     test_att_lock_and_hot_reset();
+    test_direct_positions();
     test_power_timing_disabled_and_reload();
     puts("ADIRS adapter: registered controls, cold/hot lifecycle, side routing, failures, power and disabled cleanup passed");
     return 0;

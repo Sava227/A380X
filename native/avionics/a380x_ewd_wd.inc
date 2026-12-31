@@ -275,8 +275,8 @@ static void ewd_ecl_line(const EwdCanvas *p,const FwsWdLine *l,float top,int sel
     if(headline_abn) { ewd_fwc_text(p,x+10,top+0.5f+24,l->text);return; }
     {   /* d.text.substring(0, 39), plain 26 px */
         char raw[FWS_TEXT_MAX];
-        size_t len=strlen(l->text);
-        if(len>39) len=39;
+        size_t len=0,letters=0;   /* letters, not bytes: a fixed space or a degree sign has two */
+        while(l->text[len]&&letters<39) { do ++len; while((l->text[len]&0xC0)==0x80); ++letters; }
         memcpy(raw,l->text,len);raw[len]=0;
         /* strip escapes (EclLineText shows raw text; FBW never puts codes there except headlines) */
         {

@@ -1,14 +1,18 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
+import build_fcu_panel
 from build_fcu_panel import (
     EFB_PANEL_RECT,
     EFIS_BARO_PANEL_RECTS,
     EFIS_UPPER_PANEL_RECTS,
     EFIS_LOWER_PANEL_RECTS,
+    ETACS_CAMERA_RECT,
     EWD_PANEL_RECT,
     FCU_PANEL_RECT,
     FCU_SCREEN_HEIGHT,
@@ -22,6 +26,7 @@ from build_fcu_panel import (
 
 from build_cockpit_controls import (FCU_ANNUNCIATORS, FCU_ANNUNCIATOR_FIRST_CELL,
                                     FCU_LABEL_COLUMNS, FCU_LABEL_ROWS)
+from etacs_camera import EFIS_FOLDERS, PANEL_GROUP, efis_files, panel_errors, write_efis
 
 
 class FcuPanelTests(unittest.TestCase):
@@ -78,6 +83,22 @@ class FcuPanelTests(unittest.TestCase):
             self.assertFalse((root / 'generic/pfd').exists())
             self.assertFalse((root / 'generic/fcu').exists())
 
+    def test_the_panel_below_the_taxi_camera_is_no_picture(self):
+        # Where its camera draws nothing the plugin reads three rows of this, and must not take them for a picture
+        # (a380x_etacs_seen): each of one colour, and not all of them bright.
+        header = (Path(__file__).resolve().parents[1] / 'native/avionics/a380x_etacs.h').read_text(encoding='utf-8')
+        shown = [int(rows) for rows in re.findall(r'^    \{0\., .*, (\d+)\},', header, re.M)]
+        self.assertEqual(shown, [174, 442])
+        left, bottom, right, top = ETACS_CAMERA_RECT
+        with tempfile.TemporaryDirectory() as directory:
+            build_panel_background(Path(directory))
+            with Image.open(Path(directory) / '-PANELS-/Panel.png') as image:
+                for rows in shown:
+                    height = [bottom + (top - bottom - rows) // 2 + rows * (2 * third + 1) // 6 for third in range(3)]
+                    colours = [{image.getpixel((x, PANEL_SIZE[1] - 1 - y))[:3] for x in range(left, right)} for y in height]
+                    self.assertEqual([len(row) for row in colours], [1, 1, 1])
+                    self.assertLessEqual(min(sum(next(iter(row))) for row in colours), 60)
+
     def test_annunciator_cells_are_green_transparent_and_identical_when_lit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -109,6 +130,17 @@ class FcuPanelTests(unittest.TestCase):
                 self.assertNotIn(forbidden, panel)
             self.assertNotIn('GROUP A380 PFD', panel)
             self.assertNotIn('GROUP A380 ND', panel)
+
+    def test_a_build_brings_the_taxi_camera_with_its_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'cockpit_3d'
+            with mock.patch('sys.argv', ['build_fcu_panel.py', '--output', str(output)]), mock.patch('sys.stdout'):
+                build_fcu_panel.main()
+            panel = (output / 'panel_3d.txt').read_text(encoding='ascii')
+            self.assertTrue(panel.endswith('END_GROUP\n' + PANEL_GROUP))
+            self.assertEqual({path.name: path.read_bytes() for path in (output / 'EFIS').iterdir()}, efis_files())
+            write_efis(Path(directory) / 'cockpit/EFIS')            # the full build writes this one, and the plugin's folder
+            self.assertFalse(any(folder in error for error in panel_errors(Path(directory), panel) for folder in EFIS_FOLDERS))
 
 
 if __name__ == '__main__':

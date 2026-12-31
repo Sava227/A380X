@@ -6,14 +6,16 @@
  * same control travel and rates, and the same order of events in a frame: plugins write the orders, then the
  * flight model integrates one frame with them.
  *
- * Multipliers (uncertainty of X-Plane's real derivatives): k_elev, k_ail, k_rud (control power), k_stab (static
- * stability: shifts the CG), k_damp (rate damping).
+ * Multipliers (uncertainty of X-Plane's real derivatives): k_elev, k_ail, k_rud, k_ths (control power), k_damp (rate
+ * damping); the static stability follows the CG.
+ * An engine that is out (dead): its thrust goes within a second and the fan windmills.
  * Body axes: x forward, y right, z down. Angles rad inside, degrees in the interface. */
 #ifndef A380_PLANT_H
 #define A380_PLANT_H
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../a380x_spool.h"
 
 #define PL_PI 3.14159265358979323846
 #define PL_D2R (PL_PI / 180.0)
@@ -40,7 +42,7 @@ typedef struct {
     /* configuration */
     double mass, J_pitch, J_roll, J_yaw;    /* kg, m2 */
     double cg_z_ft, cg_y_ft;
-    double k_elev, k_ail, k_rud, k_damp, k_fus;
+    double k_elev, k_ail, k_rud, k_ths, k_damp, k_fus;
     double ail_v1, ail_v2, ail_rat2;        /* aileron lockout schedule of the aircraft file, kt */
     double elev_rate, ail_rate, rud_rate;   /* deg/s */
     double gnd;                             /* runway elevation, m */
@@ -48,11 +50,19 @@ typedef struct {
     double shear;                           /* 1: logarithmic wind profile below 100 m */
     double turb;                            /* gust intensity, m/s rms */
     double mu_brake;                        /* braking friction 0..0.35 */
+    double grip;                            /* the most side force of a tyre, share of its load: 0.65 dry, 0.3 wet */
     double nose_steer_deg;                  /* nose-wheel angle */
     double flap_deg, slat, gear, spoiler, gnd_spoiler;   /* 0..32 deg, 0..1 */
     double thr[4];                          /* throttle ratio 0..1 (0.04 idle floor applied) */
     double spool_up, spool_dn;              /* s */
     double thrust_max;                      /* N per engine */
+    /* X-Plane's own engine of this aircraft as recorded on 23 Dec (docs/ENGINE_BEHAVIOUR.md: speed within 0.6 % N2 while
+     * it accelerates, 1.3 % while it slows down), behind the metering both throttle writers share: the levers (0) and the
+     * A/THR (1), each with its own, and only the levers know N1 */
+    int recorded_engine, writer;
+    double given[4], fuel[4], n2[4], idle_n2;
+    int dead[4]; double gone[4];            /* failed engines; 0..1: how much of the thrust has gone */
+    A380XSpool spool[2];
     /* orders: ratio -1..1 (+ nose up / right wing down / nose right), stabiliser deg (+ nose up) */
     double o_elev, o_ail, o_rud, ths;
     /* state */
@@ -79,6 +89,7 @@ typedef struct {
 } Plant;
 
 static double pl_clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+static double pl_recorded_thrust(double n2) { double n = pow(n2 / 100, 3.6); return pow(n, 2.84 - 1.04 * n); }
 static double pl_rand(Plant *b) { b->seed = b->seed * 1103515245u + 12345u; return ((b->seed >> 8) & 0x7fffff) / (double)0x7fffff * 2.0 - 1.0; }
 static double pl_tau(double cf) { double t = acos(2.0 * cf - 1.0); return 1.0 - (t - sin(t)) / PL_PI; }
 static double pl_eta(double d) { d = fabs(d); return d < 10 ? 0.85 : d < 30 ? 0.85 - (d - 10) * 0.0125 : 0.60; }
@@ -181,11 +192,11 @@ static void plant_init(Plant *b)
     memset(b, 0, sizeof(*b));
     plant_load(b, 430000, 100000); b->ge = 1;
     b->cg_z_ft = 99.1; b->cg_y_ft = 2.8;
-    b->k_elev = b->k_ail = b->k_rud = b->k_damp = 1.0; b->k_fus = 0.7;
+    b->k_elev = b->k_ail = b->k_rud = b->k_ths = b->k_damp = 1.0; b->k_fus = 0.7;
     b->ail_v1 = 200; b->ail_v2 = 250; b->ail_rat2 = 0;
     b->elev_rate = 60; b->ail_rate = 50; b->rud_rate = 60;
     b->spool_up = 3.0; b->spool_dn = 2.4; b->thrust_max = 72000 * 4.4482;
-    b->seed = 12345u; b->h = 3000; b->shear = 1;
+    b->seed = 12345u; b->h = 3000; b->shear = 1; b->idle_n2 = 70.9; b->grip = 0.65;
     plant_geometry(b);
 }
 
@@ -259,8 +270,12 @@ static void pl_forces(Plant *b, double F[3], double M[3])
         un = Un[0] * s->c[0] + Un[1] * s->c[1] + Un[2] * s->c[2];
         wn = -(Un[0] * s->n[0] + Un[1] * s->n[1] + Un[2] * s->n[2]);
         Vn = sqrt(un * un + wn * wn); if (Vn < 0.1) Vn = 0.1;
+        /* The fin keeps its power at every incidence: in the flight recorded on 2026-12-23 one factor (1.05 +- 0.07) fits from 3 to
+         * 13 deg and from 100 to 230 kt, with up to 5.5 deg of sideslip. Simple sweep theory takes 30 % away at 10 deg. The rudder,
+         * part of it: a take-off steered with the pedals (2026-12-05, 40 to 180 kt) is drawn within 0.6 deg of heading. */
+        if (s->kind == 2) un = sqrt(U[0] * U[0] + U[2] * U[2]) * s->cos_sweep;
         al = atan2(wn, fmax(un, 0.1)) * PL_R2D;
-        if (s->kind == 1) al -= b->ths / s->cos_sweep;
+        if (s->kind == 1) al -= b->k_ths * b->ths / s->cos_sweep;
         slope = s->slope / (1.0 + s->k3d * (1.0 - (s->kind == 2 ? 0.0 : sig))) / pgcap;
         al -= s->alpha0;
         if (s->tau_elev > 0) al -= s->tau_elev * pl_eta(b->de) * b->de * b->k_elev;
@@ -276,6 +291,7 @@ static void pl_forces(Plant *b, double F[3], double M[3])
         if (s->sbrk > 0) { double d2 = fmax(b->spoiler * 0.5, b->gnd_spoiler); cl -= 0.9 * d2; cd += 0.10 * d2; }
         q = 0.5 * rho * Vn * Vn;
         L = q * s->area * cl; D = q * s->area * cd;
+        if (s->kind == 2) L *= (un * un + wn * wn) / (Vn * Vn);
         w2 = atan2(wn, fmax(un, 0.1));
         for (j = 0; j < 3; ++j) f[j] = L * (s->n[j] * cos(w2) + s->c[j] * sin(w2)) - D * Un[j] / Vn;
         if (s->kind == 0) clsum += L * -s->n[2];
@@ -298,7 +314,8 @@ static void pl_forces(Plant *b, double F[3], double M[3])
     {   /* engines */
         static const double ez[4] = {115.8, 89.88, 89.88, 115.8}, ey[4] = {3.0, -2.59, -2.59, 3.0}, ex[4] = {-84.6, -48.93, 48.93, 84.6};
         for (i = 0; i < 4; ++i) {
-            double T = b->fr[i] * b->thrust_max * pow(pl_sigma(b->h), 0.75) * (1.0 - 0.25 * b->mach);
+            double T = (1.0 - b->gone[i]) * b->fr[i] * b->thrust_max * pow(pl_sigma(b->h), 0.75) * (1.0 - 0.25 * b->mach)
+                     - b->gone[i] * 1.7 * b->qbar;      /* 0.25 of the fan's area */
             double r[3] = { -ez[i] * PL_FT - cg[0], ex[i] * PL_FT, -ey[i] * PL_FT - cg[2] };
             F[0] += T;
             M[1] += r[2] * T; M[2] -= r[1] * T;
@@ -336,7 +353,7 @@ static void pl_gear(Plant *b, double F[3], double M[3])
         s = atan2(vs, fabs(vl) + 0.5);
         mu = 0.015 + (i ? b->mu_brake : 0.0);
         fn[0] = -Fz * mu * hx * (vl > 0.05 ? 1 : 0); fn[1] = -Fz * mu * hy * (vl > 0.05 ? 1 : 0);
-        s = pl_clamp(s * 9.0, -0.65, 0.65);
+        s = pl_clamp(s * 5.0, -b->grip, b->grip);     /* per rad, from a take-off steered with the pedals in the simulator (5 Dec): it draws the recorded heading within 0.4 deg */
         fn[0] += Fz * s * hy; fn[1] += -Fz * s * hx;
         fn[2] = -Fz;
         pl_unrot(b, fn, fb);
@@ -355,10 +372,18 @@ static void pl_substep(Plant *b, double dt)
     b->de += pl_clamp(pl_clamp(b->o_elev, -1, 1) * 30.0 - b->de, -b->elev_rate * dt, b->elev_rate * dt);
     b->da += pl_clamp(pl_clamp(b->o_ail, -1, 1) * 25.0 - b->da, -b->ail_rate * dt, b->ail_rate * dt);
     b->dr += pl_clamp(pl_clamp(b->o_rud, -1, 1) * 30.0 - b->dr, -b->rud_rate * dt, b->rud_rate * dt);
-    for (i = 0; i < 4; ++i) {
+    for (i = 0; i < 4 && b->recorded_engine; ++i) {
+        double steady;
+        b->fuel[i] = fmin(b->given[i], b->fuel[i] + dt / 3.665);
+        steady = b->idle_n2 + (100 - b->idle_n2) * b->fuel[i];
+        b->n2[i] += 1.151 * pow(steady / 100, 4.064) * pow(b->n2[i] / 100, -1.946) * (steady - b->n2[i]) * dt;
+        b->fr[i] = pl_recorded_thrust(b->n2[i]);
+    }
+    for (i = 0; i < 4 && !b->recorded_engine; ++i) {
         double t = b->thr[i] <= 0 ? 0.04 : 0.04 + 0.96 * pow(fmin(b->thr[i], 1.0), 1.3);
         b->fr[i] += (t - b->fr[i]) * fmin(dt / (t > b->fr[i] ? b->spool_up : b->spool_dn), 1.0);
     }
+    for (i = 0; i < 4; ++i) b->gone[i] += ((b->dead[i] ? 1.0 : 0.0) - b->gone[i]) * fmin(dt / 0.4, 1.0);
     if (b->turb > 0) {   /* Dryden-like gusts, first order */
         double h = fmax((b->h - b->gnd), 15.0), Lw = fmin(h, 530.0), Lu = fmin(h / pow(0.177 + 0.0027 * h, 1.2), 530.0), n = sqrt(3.0 * 2.0 * dt);
         b->gu += -b->gu * Va / Lu * dt + b->turb * 1.3 * sqrt(Va / Lu) * n * pl_rand(b);
@@ -397,8 +422,16 @@ static void pl_substep(Plant *b, double dt)
 /* One X-Plane frame. */
 static void plant_frame(Plant *b, double dt)
 {
+    const int running[4] = {1, 1, 1, 1};
     int n = (int)ceil(dt / 0.0084), i;
+    float now[4];
+    double n1[4];
     if (n < 1) n = 1;
+    for (i = 0; i < 4; ++i) { now[i] = (float)b->given[i]; n1[i] = 100.0 * pow(b->n2[i] / 100, 3.6); }
+    if (b->recorded_engine) {
+        a380x_spool_step(&b->spool[b->writer], b->thr, now, b->writer ? NULL : n1, running, b->nz, dt, b->given);
+        a380x_spool_release(&b->spool[!b->writer], dt);
+    } else memcpy(b->given, b->thr, sizeof(b->given));
     for (i = 0; i < n; ++i) pl_substep(b, dt / n);
 }
 
@@ -430,6 +463,16 @@ static void plant_trim(Plant *b, double ias_kt, double h_m, double gam_deg, doub
         }
     }
     for (i = 0; i < 4; ++i) b->thr[i] = thr <= 0.04 ? 0.0 : pow((thr - 0.04) / 0.96, 1 / 1.3);
+    if (b->recorded_engine) {
+        double lo = 0, hi = 1;
+        for (it = 0; it < 40; ++it) {
+            const double u = (lo + hi) / 2;
+            if (pl_recorded_thrust(b->idle_n2 + (100 - b->idle_n2) * u) < thr) lo = u; else hi = u;
+        }
+        for (i = 0; i < 4; ++i) { b->thr[i] = b->fuel[i] = lo; b->n2[i] = b->idle_n2 + (100 - b->idle_n2) * lo; }
+        a380x_spool_release(&b->spool[0], 0); a380x_spool_release(&b->spool[1], 0);
+    }
+    memcpy(b->given, b->thr, sizeof(b->given));
     b->alpha = al * PL_R2D;
 }
 

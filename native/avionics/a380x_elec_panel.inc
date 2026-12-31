@@ -2,7 +2,7 @@
  * ELEC + EMER ELEC PWR overhead panel: X-Plane adapter (phase 1).
  *
  * Registers the a380x/xp12/elec/ commands and datarefs listed in
- * tools/elec_panel_contract.py, plays the FBW cockpit click samples at the panel and,
+ * tools/elec_panel_contract.py, plays our computed clicks (tools/build_own_sounds.py) at the panel and,
  * until the A380 electrical network exists, couples the pushbuttons minimally to the
  * stock X-Plane electrical system:
  *   BAT 1 / BAT 2 / ESS BAT / APU BAT -> battery_on[0] / [1] / [2] / [3] when the
@@ -21,6 +21,7 @@
  */
 #include "a380x_elec_panel.h"
 #include "a380x_fmod_doppler.h"   /* positional clicks ride on the aircraft: no Doppler */
+#include "a380x_sound_hold.h"
 
 static A380XElecPanel elec;
 static A380XElecInputs elec_inputs;
@@ -137,7 +138,7 @@ static void elec_load_sounds(void)
 static void elec_free_sounds(void)
 {
     int i;
-    for (i = 0; i < ES_COUNT; ++i) { free(elec_samples[i].data); elec_samples[i].data = NULL; elec_samples[i].bytes = 0; }
+    for (i = 0; i < ES_COUNT; ++i) { a380x_sound_free(elec_samples[i].data, elec_samples[i].data); elec_samples[i].data = NULL; elec_samples[i].bytes = 0; }
 }
 /* World (OpenGL local) position of the panel; 0 when it cannot be placed credibly. */
 static int elec_panel_world(FMOD_VECTOR *out)
@@ -170,13 +171,12 @@ static void elec_play(int sample)
     FMOD_CHANNEL *channel;
     FMOD_VECTOR position, velocity = {0.0f, 0.0f, 0.0f};
     if (sample < 0 || sample >= ES_COUNT || !elec_samples[sample].data) return;
-    channel = XPLMPlayPCMOnBus(elec_samples[sample].data, elec_samples[sample].bytes, FMOD_SOUND_FORMAT_PCM16,
-                               44100, 1, 0, xplm_AudioInterior, NULL, NULL);
+    channel = a380x_sound_play(elec_samples[sample].data, elec_samples[sample].bytes, 44100, 1, 0, NULL, NULL);
     if (!channel) return;
-    a380x_sound_no_doppler(channel);
     /* Sounds start on the next audio refresh, so placing them now is valid. */
     if (elec_panel_world(&position)) {
         XPLMSetAudioPosition(channel, &position, &velocity);
+        a380x_sound_no_doppler(channel);
         XPLMSetAudioFadeDistance(channel, 0.5f, 12.0f);
     }
     XPLMSetAudioVolume(channel, 1.0f);

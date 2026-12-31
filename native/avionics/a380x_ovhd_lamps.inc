@@ -17,7 +17,7 @@
 
 enum {
     OVR_APU_SWITCH, OVR_APU_N1, OVR_APU_BLEED, OVR_ENG_BLEED, OVR_PACK_L, OVR_PACK_R, OVR_ENG_AI,
-    OVR_WING_AI, OVR_WINDOW_HEAT, OVR_FUEL_PUMP, OVR_O2, OVR_BUS_VOLTS,
+    OVR_WING_AI, OVR_FUEL_PUMP, OVR_O2, OVR_BUS_VOLTS,
     OVR_FAIL_APU, OVR_FAIL_APU_FIRE, OVR_FAIL_BLEED_L, OVR_FAIL_BLEED_R,
     OVR_FAIL_INLET1, OVR_FAIL_INLET2, OVR_FAIL_INLET3, OVR_FAIL_INLET4, OVR_FAIL_SURF_HEAT,
     OVR_FAIL_APU_PRESS, OVR_FAIL_HVAC,
@@ -32,7 +32,6 @@ static const char *const ovhd_raw_names[OVR_COUNT] = {
     "sim/cockpit2/bleedair/actuators/pack_right",
     "sim/cockpit2/ice/ice_inlet_heat_on_per_engine",
     "sim/cockpit2/ice/ice_surface_hot_bleed_air_on",
-    "sim/cockpit2/ice/ice_window_heat_on",
     "sim/cockpit2/engine/actuators/fuel_pump_on",
     "sim/cockpit2/oxygen/actuators/o2_valve_on",
     "sim/cockpit2/electrical/bus_volts",
@@ -115,13 +114,8 @@ static void ovhd_read_inputs(void)
     ovhd_in.pack_failed[0] = ovhd_in.pack_failed[1] = ovhd_failed(OVR_FAIL_HVAC);
     ovhd_in.wing_ai = ovhd_rawi(OVR_WING_AI) != 0;
     ovhd_in.wing_ai_failed = ovhd_failed(OVR_FAIL_SURF_HEAT);
-    ovhd_in.window_heat = ovhd_rawi(OVR_WINDOW_HEAT) != 0;
+    ovhd_in.window_heat = ovhd_in.pb[A380X_OVHD_PB_PROBES_WINDOW_HEAT];   /* its own position: a380x_windows.inc */
     ovhd_in.crew_oxy = ovhd_rawi(OVR_O2) != 0;
-    {   /* FIRE TEST pushbutton travel (a380x_cockpit_feedback.inc, registered after this module) */
-        static XPLMDataRef fire_test;
-        if (!fire_test) fire_test = XPLMFindDataRef("a380x/xp12/fire/test_pressed");
-        ovhd_in.fire_test = fire_test && XPLMGetDataf(fire_test) > 0.5f;
-    }
     ovhd_in.network = network;
     ovhd_in.buses = network ? a380x_power.bus : 0u;
     ovhd_in.simple_power = network && eln_simple_lamp_power();

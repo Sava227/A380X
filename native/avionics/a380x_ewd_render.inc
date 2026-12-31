@@ -10,11 +10,12 @@ static const Color EWD_BLACK={0,0,0}, EWD_GREY={79.0f/255.0f,84.0f/255.0f,103.0f
 static const Color EWD_LIGHT_GREY={196.0f/255.0f,198.0f/255.0f,207.0f/255.0f};
 typedef struct { float x,y; } EwdCanvas;
 static float ewd_brightness=1;
+static float ewd_line_scale=1;   /* the display's window (a380x_ewd_window.inc): glLineWidth ignores the scale of the drawing */
 static Color ewd_dim(Color c) {c.r*=ewd_brightness;c.g*=ewd_brightness;c.b*=ewd_brightness;return c;}
 static float ewd_clamp(float value,float low,float high) { return fmaxf(low,fminf(high,value)); }
 static void ewd_line(const EwdCanvas *p,float x1,float y1,float x2,float y2,Color color,float width)
 {
-    glLineWidth(width); line(p->x+x1,p->y+1024-y1,p->x+x2,p->y+1024-y2,ewd_dim(color));
+    glLineWidth(width*ewd_line_scale); line(p->x+x1,p->y+1024-y1,p->x+x2,p->y+1024-y2,ewd_dim(color));
 }
 static void ewd_rect(const EwdCanvas *p,float x,float y,float w,float h,Color color)
 { rectangle(p->x+x,p->y+1024-y-h,p->x+x+w,p->y+1024-y,ewd_dim(color)); }

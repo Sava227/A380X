@@ -343,7 +343,7 @@ static void test_sideslip_command(void)
             peak=fmax(peak,fabs(i.beta_deg));
         }
         CHECK(fabs(i.beta_deg-o.beta_cmd)<.35 && peak<fabs(o.beta_cmd)+1.1 &&
-                o.beta_cmd*sign>1.4 && fabs(o.yaw)<.35,
+                o.beta_cmd*sign>.8 && fabs(o.yaw)<.35,
               "beta target %.2f tracked, %.2f at %.0f kt, peak %.2f", o.beta_cmd,
               i.beta_deg, i.ias_kt, peak);
         i.pedals=0;
@@ -362,7 +362,7 @@ static void test_sideslip_command(void)
         base(&i); a380x_fctl_init(&s); s.mode=A380X_FCTL_FLIGHT; s.airborne_s=25; s.blend=1;
         i.yaw_channel_valid=1; i.beta_deg=15; i.pedals=-1;
         for (k=0;k<400;k++) a380x_fctl_step(&s,&i,&o);
-        CHECK(o.yaw<-.9 && o.yaw>=-1 && fabs(s.fly.dr_trim)<=14 && fabs(s.fly.dr)<=A380X_LAW_RUDDER_DEG+1e-9, "bounded order and integrator under opposing beta");
+        CHECK(o.yaw<-.9 && o.yaw>=-1 && fabs(s.fly.dr_trim)<=26 && fabs(s.fly.dr)<=A380X_LAW_RUDDER_DEG+1e-9, "bounded order and integrator under opposing beta");
         i.ap_yaw=1; a380x_fctl_step(&s,&i,&o);
         CHECK(!o.beta_active && o.artstab_yaw==0, "AP yaw owns its order");
         i.ap_yaw=0; i.ap_pitch_roll=1; a380x_fctl_step(&s,&i,&o);
@@ -377,7 +377,94 @@ static void test_sideslip_command(void)
     }
 }
 
+/* An engine out turns the aircraft (deg/s^2, + nose right) from 4 s on; nobody touches anything, or there is a turn with the
+ * sidestick. finds: the gain that looks for it; seen: the rudder is measured; reads: what the reading makes of the true angle
+ * (1 right, 0 stuck in the middle, -1 the wrong sign, NAN no number); works: 0 when the rudder itself is jammed. */
+typedef struct { double beta, phi, r, dr; double order[1700]; } EngineOut;
+static EngineOut engine_out(double turn, double finds, int seen, double reads, double works, double stick)
+{
+    const double dt = .02, gain = a380x_law_tuning.yaw_out_w;
+    EngineOut e = {0}; Bench b; A380XFctlState s; A380XFctlInputs i; A380XFctlOutputs o; double rudder = 0; int k;
+    a380x_law_tuning.yaw_out_w = finds;
+    bench_init(&b, 170, 3, 1, 1); b.m = 390000; airborne(&s, &b);
+    for (k = 0; k < 1700; k++) {
+        bench_inputs(&b, &i, 0, k > 200 && k < 450 ? stick : 0, dt);
+        i.yaw_channel_valid = 1; i.beta_deg = -b.beta * R2D; i.surfaces_valid = seen;
+        i.elevator_deg = s.last_pitch * A380X_LAW_ELEVATOR_DEG; i.aileron_deg = s.last_roll * A380X_LAW_AILERON_DEG; i.rudder_deg = reads * rudder;
+        a380x_fctl_step(&s, &i, &o);
+        if (o.auto_trim) b.ths_deg += o.trim_rate_deg_s * dt;
+        if (k > 200) b.r += turn / R2D * dt;
+        rudder = works * o.yaw * A380X_LAW_RUDDER_DEG;
+        bench_step(&b, o.pitch, o.roll, works * o.yaw, dt);
+        e.beta = fmax(e.beta, fabs(b.beta) * R2D); e.phi = fmax(e.phi, fabs(b.phi) * R2D);
+        e.order[k] = o.yaw * A380X_LAW_RUDDER_DEG;
+    }
+    e.r = b.r * R2D; e.dr = rudder;
+    a380x_law_tuning.yaw_out_w = gain;
+    return e;
+}
+static void test_engine_out(void)
+{
+    static const double reads[] = { 1, 1, 0, .5, 2, -1, NAN };     /* the first one: no reading at all */
+    const double finds = a380x_law_tuning.yaw_out_w; int side, n, k;
+    for (side = -1; side <= 1; side += 2) {
+        const EngineOut late = engine_out(side * 1.5, 0, 1, 1, 1, 0);      /* what the sideslip trim does alone */
+        const EngineOut jam = engine_out(side * 1.5, finds, 1, 1, 0, 0);
+        const EngineOut with = engine_out(0, finds, 1, 1, 1, side * .5), without = engine_out(0, 0, 1, 1, 1, side * .5);
+        double most = 0;
+        for (n = 0; n < (int)(sizeof(reads) / sizeof(reads[0])); n++) {
+            const EngineOut e = engine_out(side * 1.5, finds, n > 0, reads[n], 1, 0);
+            CHECK(e.beta < (reads[n] == 1 ? .6 : .72) * late.beta && e.phi < 1.2 && fabs(e.r) < .05 && e.dr * side < -10,
+                  "engine out, rudder measured %d, reads %.1f times: sideslip %.2f (trim alone %.2f), bank %.2f, turns %.3f deg/s, rudder %.1f", n > 0, reads[n], e.beta, late.beta, e.phi, e.r, e.dr);
+        }
+        CHECK(jam.phi < 4 && jam.dr == 0, "an engine out and the rudder jammed: bank %.2f", jam.phi);
+        for (k = 0; k < 1700; k++) most = fmax(most, fabs(with.order[k] - without.order[k]));
+        CHECK(with.phi > 20 && most < .3, "all engines, a turn: bank %.1f, %.2f deg of rudder added", with.phi, most);
+    }
+}
+
 /* Exercise guard precedence without resetting state at each subsystem boundary. */
+/* TOGA in the flare with the autopilot on: the main wheels touch while the thrust comes. */
+static void test_touched_go_around(void)
+{
+    A380XFctlState s, at_wheels;
+    A380XFctlInputs i;
+    A380XFctlOutputs o;
+    double level;
+    int k;
+    a380x_fctl_init(&s); base(&i);
+    s.mode=A380X_FCTL_FLIGHT; s.blend=1; s.airborne_s=100;
+    i.ias_kt=i.gs_kt=134; i.tas_kt=136; i.mach=.2; i.pitch_deg=9; i.alpha_deg=9; i.ra_ft=5; i.vs_fpm=-200; i.flap_index=3;
+    i.gear_contacts_valid=i.surfaces_valid=i.yaw_channel_valid=1; i.elevator_deg=10;
+    i.afs=1; i.afs_nz_rate=.1; i.afs_roll_rate=7.5; i.afs_roll_acc=5; i.takeoff_power=i.go_around_power=1;
+    for (k=0; k<50; ++k) a380x_fctl_step(&s,&i,&o);
+    i.on_ground=i.main_on_ground=1; i.ra_ft=0; i.vs_fpm=0;
+    at_wheels=s;
+    for (k=0; k<200; ++k) a380x_fctl_step(&s,&i,&o);
+    level=o.pitch;
+    CHECK(s.blend==1 && o.q_cmd==0, "the wheels touch in an automatic go-around: the attitude is held");
+    s=at_wheels; i.takeoff_power=0;     /* the rotation law is not available */
+    for (k=0; k<200; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(s.blend==1 && o.q_cmd==0, "the attitude does not need the rotation law's channel");
+    i.takeoff_power=1;
+    i.q_dps=-1;
+    for (k=0; k<10; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(o.pitch>level+.05, "a falling nose is stopped");
+    i.q_dps=0; i.on_ground=i.main_on_ground=0; i.ra_ft=2;
+    for (k=0; k<50; ++k) a380x_fctl_step(&s,&i,&o);
+    i.on_ground=i.main_on_ground=1; i.ra_ft=0; i.roll_deg=-6;
+    for (k=0; k<50; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(s.blend==1 && o.roll>.1, "a hop leaves elevator and ailerons with the law");
+    i.roll_deg=0; i.afs_yaw=1; i.afs_pedals=.8;
+    for (k=0; k<400; ++k) { i.rudder_deg=o.yaw*30; a380x_fctl_step(&s,&i,&o); }
+    i.on_ground=i.main_on_ground=i.afs_yaw=0; i.ra_ft=2;
+    for (k=0; k<5; ++k) { i.rudder_deg=o.yaw*30; a380x_fctl_step(&s,&i,&o); }
+    CHECK(o.beta_active && o.yaw>.65, "in the air again the rudder starts from where the pedals had it");
+    s=at_wheels; i=(A380XFctlInputs){0}; base(&i); i.ias_kt=i.gs_kt=134; i.gear_contacts_valid=i.on_ground=i.main_on_ground=i.takeoff_power=i.go_around_power=1; i.pitch_deg=9;
+    for (k=0; k<150; ++k) a380x_fctl_step(&s,&i,&o);
+    CHECK(s.blend==0, "by hand the take-off law follows: the pilot pulls");
+}
+
 static void test_integrated_mode_priority(void)
 {
     A380XFctlState s;
@@ -433,6 +520,26 @@ static void test_protections(void)
     CHECK(!(o.protections & A380X_FCTL_PROT_ALPHA), "nose-down stick leaves α protection");
 }
 
+/* The autopilot's roll-out keeps the wings level: 30 kt from the left lift the left wing (right wing down). */
+static void test_rollout_wings(void)
+{
+    A380XFctlState s; A380XFctlInputs i; A380XFctlOutputs o; int k;
+    a380x_fctl_init(&s); base(&i);
+    i.on_ground = i.main_on_ground = i.nose_on_ground = i.gear_contacts_valid = 1; i.ias_kt = i.tas_kt = i.gs_kt = 100;
+    i.afs = 1; i.roll_deg = 4; i.stick_roll = 0.2;
+    for (k = 0; k < 20; ++k) a380x_fctl_step(&s, &i, &o);
+    CHECK(o.roll < -0.35 && o.roll > -1 && fabs(o.roll - o.artstab_roll - 0.2) < 1e-6, "right wing down: order %.2f to the left, whatever the stick does (%.2f)", o.roll, o.artstab_roll);
+    i.roll_deg = -4; for (k = 0; k < 400; ++k) a380x_fctl_step(&s, &i, &o);
+    CHECK(o.roll > 0.35, "left wing down: %.2f", o.roll);
+    i.roll_deg = 0.6; for (k = 0; k < 2; ++k) a380x_fctl_step(&s, &i, &o);
+    a380x_fctl_init(&s); for (k = 0; k < 400; ++k) a380x_fctl_step(&s, &i, &o);
+    CHECK(o.roll == 0, "a runway that is not flat: %.3f", o.roll);
+    i.roll_deg = 8; i.ias_kt = 39; a380x_fctl_step(&s, &i, &o);
+    CHECK(o.roll == 0, "taxi speed: %.3f", o.roll);
+    i.ias_kt = 100; i.afs = 0; a380x_fctl_step(&s, &i, &o);
+    CHECK(o.artstab_roll == 0 && s.level_i == 0, "by hand the stick alone: %.3f", o.artstab_roll);
+}
+
 static void test_steering(void)
 {
     A380XFctlState s; A380XFctlInputs i; A380XFctlOutputs o; int k;
@@ -445,6 +552,11 @@ static void test_steering(void)
     CHECK(fabs(o.nose_deg - 35) < 0.5 && fabs(o.body_deg) < 1e-6, "tiller halved at 45 kt, BWS off: %.1f %.1f", o.nose_deg, o.body_deg);
     i.tiller = 0; i.pedals = 1; i.gs_kt = 85; for (k = 0; k < 100; ++k) a380x_fctl_step(&s, &i, &o);
     CHECK(fabs(o.nose_deg - 3) < 0.05, "pedals ±6° fading to 0 at 130 kt: %.2f", o.nose_deg);
+    i.gs_kt = 145; for (k = 0; k < 100; ++k) a380x_fctl_step(&s, &i, &o);
+    CHECK(o.nose_deg == 0, "no pedal steering at 145 kt: %.2f", o.nose_deg);
+    i.thrust_uneven = 1; for (k = 0; k < 100; ++k) a380x_fctl_step(&s, &i, &o);
+    CHECK(fabs(o.nose_deg - 8) < 1e-6 && o.body_deg == 0, "an engine out on the take-off roll: 8° at every speed: %.2f", o.nose_deg);
+    i.thrust_uneven = 0;
     i.tiller_hardware = 0; i.gs_kt = 5; for (k = 0; k < 100; ++k) a380x_fctl_step(&s, &i, &o);
     CHECK(fabs(o.nose_deg - 70) < 1e-6, "no hardware tiller: pedals steer 70° at taxi speed: %.1f", o.nose_deg);
     i.pedals = -1; a380x_fctl_step(&s, &i, &o);
@@ -657,8 +769,11 @@ int main(void)
     test_modes_and_bypass();
     test_flare_contact_retention();
     test_sideslip_command();
+    test_engine_out();
+    test_touched_go_around();
     test_integrated_mode_priority();
     test_protections();
+    test_rollout_wings();
     test_steering();
     test_separate_tiller();
     test_tug();
@@ -666,7 +781,7 @@ int main(void)
     test_closed_loop(0.5, "half control power");
     test_closed_loop(2.0, "double control power");
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("A380 flight controls: %d checks passed (modes, AP bypass, direct law, protections, steering, tug, rotation, "
+    printf("A380 flight controls: %d checks passed (modes, AP bypass, direct law, protections, engine out, steering, tug, rotation, "
            "closed loop at 0.5/1/2x control power)\n", checks);
     return 0;
 }

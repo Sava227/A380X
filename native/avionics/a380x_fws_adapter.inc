@@ -7,19 +7,23 @@
  * the electrical, ADIRS, center-right, guidance and FMS adapters.
  */
 #include "a380x_fws.h"
+#include "a380x_tcas.h"
 
 enum {
     FR_N1, FR_N2, FR_EGT, FR_BURNING, FR_STARTER, FR_MIXTURE, FR_OIL_LOW, FR_RED_EGT, FR_RED_N1, FR_RED_N2,
+    FR_OWN_N1, FR_OWN_EGT, FR_OWN_STARTING,   /* the aircraft's own engine readings; X-Plane's without them */
     FR_ENG_AI, FR_WING_AI, FR_BLEED_SOV, FR_MODE_SEL, FR_ENG_FIRE, FR_APU_FIRE, FR_FIRE_PB,
     FR_APU_BLEED, FR_APU_N1, FR_PACK_L, FR_PACK_R, FR_CAB_ALT, FR_CAB_DP,
     FR_ADR_IAS, FR_ADR_MACH, FR_ADR_ALT, FR_GROUNDSPEED, FR_RA_PILOT, FR_RA_COPILOT, FR_RA_FAIL_P, FR_RA_FAIL_C,
     FR_ALT_PILOT, FR_STALL, FR_ON_GROUND_ANY, FR_GEAR_ON_GROUND, FR_GEAR_HANDLE, FR_GEAR_DEPLOY, FR_PARK_BRAKE, FR_NW_STRG_DISC,
     FR_FLAP_HANDLE, FR_FLAP1, FR_SLAT1, FR_FAIL_FLAP, FR_FAIL_SLAT, FR_SPEEDBRAKE, FR_STAB, FR_RUDDER_TRIM,
     FR_YOKE_PITCH, FR_YOKE_ROLL, FR_YOKE_HEADING,
-    FR_FUEL_TANKS, FR_FUEL_TOTAL, FR_FUEL_PUMP, FR_CROSSFEED,
+    FR_FUEL_TANKS, FR_FUEL_TOTAL, FR_FUEL_PUMP,
+    FR_TCAS_ADVISORY,
     FR_HYD_1, FR_HYD_2, FR_HYD_FLUID_1, FR_HYD_FLUID_2, FR_FAIL_HYD_1, FR_FAIL_HYD_2,
     FR_SEAT_BELTS, FR_NO_SMOKING, FR_STROBE, FR_BEACON, FR_O2, FR_EMER_EXIT, FR_DOORS,
     FR_XPDR_MODE, FR_FAIL_XPDR, FR_ICE, FR_TAT, FR_APU_FIRE_PB, FR_PACK_FLOW,
+    FR_OAT, FR_BRAKE_ENERGY,
     FR_COUNT
 };
 static const char *const fwsa_names[FR_COUNT] = {
@@ -28,8 +32,9 @@ static const char *const fwsa_names[FR_COUNT] = {
     "sim/flightmodel2/engines/starter_is_running", "sim/cockpit2/engine/actuators/mixture_ratio",
     "sim/cockpit2/annunciators/oil_pressure_low", "sim/aircraft/limits/red_hi_EGT",
     "sim/aircraft/limits/red_hi_N1", "sim/aircraft/limits/red_hi_N2",
+    "a380x/xp12/engine/n1_percent", "a380x/xp12/engine/egt_c", "a380x/xp12/eng_start/starting",
     "sim/cockpit2/ice/ice_inlet_heat_on_per_engine", "sim/cockpit2/ice/ice_surface_hot_bleed_air_on",
-    "sim/cockpit2/bleedair/actuators/engine_bleed_sov", "sim/cockpit2/engine/actuators/eng_mode_selector",
+    "sim/cockpit2/bleedair/actuators/engine_bleed_sov", "a380x/xp12/eng_start/selector",
     "sim/cockpit2/annunciators/engine_fires", "sim/operation/failures/rel_apu_fire",
     "a380x/xp12/engine/fire_pushbutton",
     "sim/cockpit2/bleedair/actuators/apu_bleed", "a380x/xp12/apu/n_percent",
@@ -52,7 +57,8 @@ static const char *const fwsa_names[FR_COUNT] = {
     "sim/cockpit2/controls/yoke_pitch_ratio", "sim/cockpit2/controls/yoke_roll_ratio",
     "sim/cockpit2/controls/yoke_heading_ratio",
     "sim/flightmodel/weight/m_fuel", "sim/flightmodel/weight/m_fuel_total",
-    "sim/cockpit2/engine/actuators/fuel_pump_on", "sim/cockpit2/annunciators/crossfeed_on",
+    "sim/cockpit2/engine/actuators/fuel_pump_on",
+    "sim/cockpit2/tcas/indicators/tcas_active_advisory",
     "sim/cockpit2/hydraulics/indicators/hydraulic_pressure_1", "sim/cockpit2/hydraulics/indicators/hydraulic_pressure_2",
     "sim/cockpit2/hydraulics/indicators/hydraulic_fluid_ratio_1",
     "sim/cockpit2/hydraulics/indicators/hydraulic_fluid_ratio_2",
@@ -63,12 +69,14 @@ static const char *const fwsa_names[FR_COUNT] = {
     "sim/cockpit2/radios/actuators/transponder_mode", "sim/operation/failures/rel_xpndr",
     "sim/flightmodel/failures/frm_ice", "sim/cockpit2/temperature/outside_air_LE_temp_degc",
     "a380x/xp12/fire/apu_pb", "a380x/xp12/cockpit/pack_flow",
+    "sim/cockpit2/temperature/outside_air_temp_degc", "sim/flightmodel2/gear/brake_absorbed_rat",
 };
 
 /* Pass-through command taps: level while held + a latch so a press inside one frame is not lost. */
 enum {
     FC_CLR, FC_CLR2, FC_RCL, FC_CL, FC_CHECK_LH, FC_CHECK_RH, FC_UP, FC_DOWN, FC_ABN, FC_TO_CONFIG,
-    FC_MW_L, FC_MW_R, FC_MC_L, FC_MC_R, FC_AP_DISC, FC_ATHR_DISC, FC_FIRE_TEST, FC_RCL_LAST, FC_EMER_CANC, FC_COUNT
+    FC_MW_L, FC_MW_R, FC_MC_L, FC_MC_R, FC_AP_DISC, FC_ATHR_DISC, FC_FIRE_TEST, FC_RCL_LAST, FC_EMER_CANC,
+    FC_BRAKES, FC_BRAKES_MAX, FC_COUNT
 };
 static const char *const fwsa_command_names[FC_COUNT] = {
     "a380x/xp12/ecam/sd/clear_left", "a380x/xp12/ecam/sd/clear_right", "a380x/xp12/ecam/sd/recall",
@@ -79,17 +87,23 @@ static const char *const fwsa_command_names[FC_COUNT] = {
     "a380x/xp12/glareshield/master_caution_left", "a380x/xp12/glareshield/master_caution_right",
     "a380x/xp12/fcu/ap_disconnect", "a380x/xp12/fcu/athr_disconnect", "a380x/xp12/fire/test",
     "a380x/xp12/ecam/sd/recall_last", "a380x/xp12/ecam/sd/emergency_cancel",
+    "sim/flight_controls/brakes_regular", "sim/flight_controls/brakes_max",
 };
 
 static struct {
     XPLMDataRef ref[FR_COUNT];
     XPLMCommandRef command[FC_COUNT];
-    unsigned char held[FC_COUNT], latched[FC_COUNT];
+    unsigned char held[FC_COUNT], latched[FC_COUNT], brakes_hot;
     unsigned presses[FC_COUNT];
     double bind_timer, clock, start_wait;
     int ready, active;
+    char departure[8];   /* the airport whose elevation is in departure_ft (NAN = unknown) */
+    float departure_ft, field_ft;   /* field_ft: cabin altitude when the aircraft was last on the ground */
+    double normal_speed[3], brakes_held;   /* clock: last frame without overspeed; until 1 s after a brake button was let go */
+    int park_brake;
     FwsInputs in;
 } fwsa;
+static int fwsa_tcas_ra;   /* a380x_tcas.inc: a resolution advisory is shown (no altitude alert meanwhile) */
 static Fws fwsa_fws;   /* large: static storage */
 
 static int fwsa_command(XPLMCommandRef cmd, XPLMCommandPhase phase, void *refcon)
@@ -102,6 +116,8 @@ static int fwsa_command(XPLMCommandRef cmd, XPLMCommandPhase phase, void *refcon
     return 1;   /* never consume: the owning module handles the command as before */
 }
 static int fwsa_level(int i) { int v = fwsa.held[i] || fwsa.latched[i]; fwsa.latched[i] = 0; return v; }
+/* Nobody told us that a button was let go while the plugin was off. */
+static void fwsa_enable(void) { memset(fwsa.held, 0, sizeof(fwsa.held)); }
 
 static void fwsa_bind(void)
 {
@@ -147,6 +163,21 @@ static int fwsa_vf(int r, float *out, int count)
     } else return 0;
     for (i = 0; i < n; ++i) if (!isfinite(out[i])) out[i] = 0.0f;
     return n >= count;
+}
+
+/* Where the cabin altitude started, for its warning: the elevation of the departure airport, looked up when the flight plan
+ * names another one; without a flight plan the cabin altitude on the ground. */
+static float fwsa_departure_ft(const FwsInputs *in)
+{
+    const A380XFplnPlan *p = fmsa_fpln ? a380x_fpln_plan(fmsa_fpln, A380X_PLAN_ACTIVE) : NULL;
+    const char *icao = p ? p->pri.origin_icao : "";
+    if (strcmp(icao, fwsa.departure)) {
+        const A380XNavAirport *apt = icao[0] ? a380x_nav_airport(fmsa_fpln->nav, icao) : NULL;
+        snprintf(fwsa.departure, sizeof(fwsa.departure), "%s", icao);
+        fwsa.departure_ft = apt ? apt->info.elev_ft : NAN;
+    }
+    if (in->sim_on_ground && in->cabin_alt_valid) fwsa.field_ft = in->cabin_alt_ft;
+    return fwsa.departure[0] && isfinite(fwsa.departure_ft) ? fwsa.departure_ft : fwsa.field_ft;
 }
 
 static void fwsa_read_inputs(FwsInputs *in)
@@ -197,10 +228,11 @@ static void fwsa_read_inputs(FwsInputs *in)
     }
 
     /* ---- ENGINES ---- */
-    if (fwsa_vf(FR_N1, v4, 4)) {
+    if (fwsa_vf(FR_OWN_N1, v4, 4) || fwsa_vf(FR_N1, v4, 4)) {
         float n2[4] = {0}, egt[4] = {0}, burning[4] = {0}, starter[4] = {0}, mixture[4] = {0};
-        in->eng_valid = (unsigned char)(fwsa_vf(FR_N2, n2, 4) && fwsa_vf(FR_EGT, egt, 4) &&
-                                        fwsa_vf(FR_BURNING, burning, 4) && fwsa_vf(FR_STARTER, starter, 4) &&
+        in->eng_valid = (unsigned char)(fwsa_vf(FR_N2, n2, 4) && (fwsa_vf(FR_OWN_EGT, egt, 4) || fwsa_vf(FR_EGT, egt, 4)) &&
+                                        fwsa_vf(FR_BURNING, burning, 4) &&
+                                        (fwsa_vf(FR_OWN_STARTING, starter, 4) || fwsa_vf(FR_STARTER, starter, 4)) &&
                                         fwsa_vf(FR_MIXTURE, mixture, 4));
         for (k = 0; k < 4 && in->eng_valid; ++k) {
             int running = burning[k] > 0.5f && starter[k] < 0.5f;
@@ -222,7 +254,7 @@ static void fwsa_read_inputs(FwsInputs *in)
     if (fwsa_vf(FR_ENG_AI, v4, 4)) for (k = 0; k < 4; ++k) in->eng_anti_ice_on[k] = v4[k] > 0.5f;
     if (fwsa_i(FR_WING_AI, &iv)) in->wing_anti_ice_on = iv != 0;
     if (fwsa_vf(FR_BLEED_SOV, v4, 4)) for (k = 0; k < 4; ++k) in->eng_bleed_pb_auto[k] = v4[k] > 0.5f;
-    if (fwsa_i(FR_MODE_SEL, &iv)) in->eng_mode_selector = (unsigned char)(iv < 0 ? 0 : iv == 0 ? 1 : 2);
+    if (fwsa_i(FR_MODE_SEL, &iv)) in->eng_mode_selector = (unsigned char)(iv < 0 ? 0 : iv > 2 ? 2 : iv);   /* CRANK, NORM, IGN START */
     /* TLA on FBW's scale from the calibrated levers (a380x_ewd_data.inc ewd_lever_tla). */
     if (guidance_inputs.throttle_levers_valid && guidance_inputs.cl_detent_ratio > guidance_inputs.idle_detent_ratio &&
         guidance_inputs.mct_detent_ratio > guidance_inputs.cl_detent_ratio &&
@@ -259,6 +291,7 @@ static void fwsa_read_inputs(FwsInputs *in)
 
     /* ---- APU / BLEED / AIR ---- */
     if (fwsa_i(FR_APU_BLEED, &iv)) in->apu_bleed_pb_on = in->apu_bleed_valve_open = iv != 0;
+    if (swfx.ready) in->apu_bleed_valve_open = (unsigned char)swfx_apu_bleed_open();
     if (fwsa_f(FR_APU_N1, &f)) { in->apu_n_valid = 1; in->apu_n_pct = f; }
     if (fwsa_i(FR_PACK_L, &iv)) in->pack_pb_on[0] = iv != 0;
     if (fwsa_i(FR_PACK_R, &iv)) in->pack_pb_on[1] = iv != 0;
@@ -268,8 +301,9 @@ static void fwsa_read_inputs(FwsInputs *in)
     in->man_cab_alt_mode = ovhd_in.pb[A380X_OVHD_PB_PRESS_MAN_ALT] != 0;
     in->pax_oxy_masks_deployed = ovhd_in.pb[A380X_OVHD_PB_PAX_OXY] != 0;
     {
-        float alt, dp;
-        if (fwsa_f(FR_CAB_ALT, &alt) && fwsa_f(FR_CAB_DP, &dp)) { in->cabin_alt_valid = 1; in->cabin_alt_ft = alt; in->cabin_diff_psi = dp; }
+        float alt = 0.0f, dp = 0.0f;
+        int known = fwsa_f(FR_CAB_ALT, &alt) && fwsa_f(FR_CAB_DP, &dp);
+        if (swfx_cabin(&alt, &dp) || known) { in->cabin_alt_valid = 1; in->cabin_alt_ft = alt; in->cabin_diff_psi = dp; }   /* as the CAB PRESS page */
     }
 
     /* ---- AIR DATA / ADIRS ---- */
@@ -295,6 +329,14 @@ static void fwsa_read_inputs(FwsInputs *in)
             in->ir_gs_kt[k] = gs * 1.94384f;
         }
         in->ir_align_remaining_s = (float)remaining;
+        for (k = 0; k < 3; ++k) {   /* for 1 s: a gust or the jump of a load does not ask for an inspection */
+            if (!adirs_sample[k].overspeed || fwsa.normal_speed[k] > fwsa.clock) fwsa.normal_speed[k] = fwsa.clock;
+            in->adr_overspeed[k] = (unsigned char)(fwsa.clock - fwsa.normal_speed[k] >= 1.0);
+        }
+        /* the switching selectors: 0 = CAPT ON 3, 1 = NORM, 2 = F/O ON 3 */
+        in->air_data_knob = (unsigned char)(adirs.adr_source[0] == 2 ? 0 : adirs.adr_source[1] == 2 ? 2 : 1);
+        in->att_hdg_knob = (unsigned char)(adirs.ir_source[0] == 2 ? 0 : adirs.ir_source[1] == 2 ? 2 : 1);
+        in->true_north_ref = (unsigned char)(guidance.true_heading != 0);
     }
     {
         float ra_p = 0, ra_c = 0;
@@ -331,9 +373,22 @@ static void fwsa_read_inputs(FwsInputs *in)
         in->gear_extended_ratio = sum / 5.0f;
         in->nose_gear_ratio = v10[0];
     }
-    if (fwsa_f(FR_PARK_BRAKE, &f)) in->park_brake_set = f >= 0.99f;
+    /* Key B sets it only partly: 0.1 on counts. X-Plane may move the same value while a brake button is held down, which
+     * is no parking brake: a take-off against the held brakes must not warn. */
+    if (fwsa.held[FC_BRAKES] || fwsa.held[FC_BRAKES_MAX]) fwsa.brakes_held = fwsa.clock + 1.0;
+    else if (fwsa.brakes_held > fwsa.clock + 1.0) fwsa.brakes_held = 0.0;   /* a loaded situation has set the clock back */
+    if (fwsa_f(FR_PARK_BRAKE, &f)) fwsa.park_brake = f > 0.1f && (fwsa.park_brake || fwsa.clock >= fwsa.brakes_held);
+    in->park_brake_set = (unsigned char)fwsa.park_brake;
     if (fwsa_i(FR_NW_STRG_DISC, &iv)) in->nw_steering_disc = iv != 0;   /* the flyPad's pushback tug */
+    in->departure_elev_valid = 1;
+    in->departure_elev_ft = fwsa_departure_ft(in);
     in->brakes_valid = 1;
+    if (fwsa_f(FR_OAT, &f) && fwsa_vf(FR_BRAKE_ENERGY, v10, 5)) {      /* wing and body gears, as on the WHEEL page */
+        double hottest = f;
+        for (k = 1; k < 5; ++k) hottest = fmax(hottest, a380x_brake_temperature(f, v10[k]));
+        fwsa.brakes_hot = (unsigned char)a380x_brakes_hot(fwsa.brakes_hot, hottest);
+        in->brakes_hot = fwsa.brakes_hot;
+    }
     in->antiskid_on = (unsigned char)(center_right.antiskid_on != 0);
     in->autobrake_active = (unsigned char)(center_right.autobrake_active != 0);
     /* BCU armed mode (FBW AUTOBRAKES_ARMED_MODE), not the selector: an unarmable selection springs back. */
@@ -419,13 +474,15 @@ static void fwsa_read_inputs(FwsInputs *in)
             in->landing_elev_valid = (unsigned char)(o->landing_elevation_valid != 0);
             in->landing_elev_ft = (float)o->landing_elevation_ft;
             in->fg_alt_constraint_ft = (float)o->fg_altitude_constraint_ft;
+            in->alt_constraint_is_target = (unsigned char)(guidance.alt_constraint ||
+                guidance.vertical_mode == A380X_B1_CLB || guidance.vertical_mode == A380X_B1_DES);
         }
     }
 
     /* ---- FUEL (feed tanks 1..4 = m_fuel[1..4]) ---- */
     if (fwsa_vf(FR_FUEL_TANKS, v10, 9) && fwsa_f(FR_FUEL_TOTAL, &f)) {
         in->fuel_valid = 1;
-        for (k = 0; k < 4; ++k) in->feed_tank_kg[k] = v10[k + 1];
+        for (k = 0; k < 4; ++k) in->feed_tank_kg[k] = swfx.ready ? swfx.tank_kg[a380x_fuel_feed[k]] : v10[k + 1];
         in->fuel_on_board_kg = f;
     }
     if (fwsa_vf(FR_FUEL_PUMP, v8, 4)) for (k = 0; k < 4; ++k) in->feed_pump_main_on[k] = v8[k] > 0.5f;
@@ -435,7 +492,10 @@ static void fwsa_read_inputs(FwsInputs *in)
         in->feed_pump_stby_fault[k] = ovhd_in.fault[A380X_OVHD_PB_FEED1_STBY + k] != 0;
     }
     in->feed_pump_stby_valid = 1;
-    if (fwsa_i(FR_CROSSFEED, &iv)) for (k = 0; k < 4; ++k) in->crossfeed_open[k] = iv != 0;
+    for (k = 0; k < 4; ++k) in->crossfeed_open[k] = swfx.ready ? swfx.valve[46 + k] > 0.1f : ovhd_in.pb[A380X_OVHD_PB_XFEED1 + k] != 0;
+    in->jettison_in_progress = swfx_s.fuel.jettison;
+    in->outer_tank_transfer = swfx_s.fuel.outer_xfr;
+    in->forward_transfer = swfx_s.fuel.fwd_xfr;
     iv = a380x_efb_refuelling();   /* the flyPad's fuel page; as in FBW the panel is open meanwhile */
     in->refuel_in_progress = iv > 0;
     in->defuel_in_progress = iv < 0;
@@ -487,8 +547,13 @@ static void fwsa_read_inputs(FwsInputs *in)
     }
 
     /* ---- CABIN / LIGHTS / DOORS / SURVEILLANCE ---- */
-    if (fwsa_i(FR_SEAT_BELTS, &iv)) in->seat_belts_on = iv != 0;
-    if (fwsa_i(FR_NO_SMOKING, &iv)) in->no_mobile_on = iv != 0;
+    if (fwsa_i(FR_SEAT_BELTS, &iv)) {                 /* the sign, not the switch: AUTO as in FlyByWire */
+        float n1 = 0.0f;
+        for (k = 0; k < 4; ++k) n1 = fmaxf(n1, in->n1_pct[k]);
+        in->seat_belts_on = (unsigned char)a380x_seat_belt_sign(a380x_sign_position(iv), n1, in->slat_angle_deg,
+                                                                in->main_left_downlocked || in->main_right_downlocked);
+    }
+    if (fwsa_i(FR_NO_SMOKING, &iv)) in->no_mobile_on = iv >= A380X_SIGN_ON;   /* FwsMemos.ts:423: the memo only in ON */
     if (fwsa_i(FR_STROBE, &iv)) in->strobe_off = iv == 0;
     if (fwsa_i(FR_BEACON, &iv)) in->beacon_on = iv != 0;
     if (fwsa_i(FR_O2, &iv)) in->crew_oxy_off = iv == 0;
@@ -498,12 +563,18 @@ static void fwsa_read_inputs(FwsInputs *in)
         in->cargo_fwd_locked = v10[17] <= 0.01f;
         in->cargo_aft_locked = v10[18] <= 0.01f;
     }
+    if (fwsa_i(FR_TCAS_ADVISORY, &iv)) in->tcas_ra_active = iv == 2;
     if (fwsa_i(FR_XPDR_MODE, &iv)) {
         in->xpdr_stby = iv == 1;
         in->xpdr_alt_reporting = (unsigned char)(iv == 3 || iv == 5 || iv == 6 || iv == 7 || in->sim_on_ground);
-        in->tcas_mode = (unsigned char)(iv == 6 ? 1 : iv == 7 ? 2 : iv >= 3 ? 2 : 0);
+        in->tcas_mode = (unsigned char)tcas_ecam_mode(iv, survh_state[SURV_ALT_RPTG], survh_state[SURV_TCAS_LEVEL]);
+        in->tcas_ra_active = (unsigned char)fwsa_tcas_ra;
     }
     if (fwsa_i(FR_FAIL_XPDR, &iv)) in->tcas_fault = iv >= 6;
+    if (in->tcas_mode != 2) in->tcas_ra_active = 0;   /* a resolution advisory needs TA/RA */
+    in->gpws_off = (unsigned char)(survh_state[SURV_GPWS_OFF] != 0);
+    in->taws_flap_off = (unsigned char)(survh_state[SURV_FLAP_OFF] != 0);
+    in->taws_gs_off = (unsigned char)(survh_state[SURV_GS_OFF] != 0);
     {
         float ice, tat;
         if (fwsa_f(FR_ICE, &ice) && fwsa_f(FR_TAT, &tat)) { in->ice_valid = 1; in->ice_ratio = ice; in->tat_c = tat; }
@@ -583,11 +654,22 @@ static int fwsa_init(void)
     return 1;
 }
 
+/* Another airport, a new flight: the autopilot and the autothrust go off with the old one. As if the pilot had taken them off himself (the
+ * autopilot with two presses), or the new flight begins with MASTER WARN and an endless cavalry charge. */
+static void fwsa_new_flight(void)
+{
+    fwsa.presses[FC_AP_DISC] = 2;
+    fwsa.presses[FC_ATHR_DISC] = 1;
+}
 static void fwsa_plane_loaded(void)
 {
     if (!fwsa.ready) return;
     fws_init(&fwsa_fws);
-    fwsa.clock = 0.0;
+    fwsa.clock = fwsa.brakes_held = 0.0;
+    memset(fwsa.normal_speed, 0, sizeof(fwsa.normal_speed));
+    fwsa.departure[0] = 0;
+    fwsa.field_ft = 0.0f;
+    fwsa.park_brake = 0;
 }
 
 static void fwsa_shutdown(void)

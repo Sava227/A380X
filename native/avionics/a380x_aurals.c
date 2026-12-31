@@ -26,13 +26,13 @@ static int voice_priority(int s)
     case AUR_TERRAIN_AHEAD: return 6;
     case AUR_MINIMUM: return 5;
     case AUR_HUNDRED_ABOVE: return 4;
-    case AUR_RETARD: return 3;
-    case AUR_V1: return 1;
+    case AUR_RETARD: case AUR_TRAFFIC: case AUR_AUTOBRAKE_OFF: return 3;
+    case AUR_V1: case AUR_SINK_RATE: case AUR_GLIDESLOPE: case AUR_TOO_LOW_GEAR: case AUR_TOO_LOW_FLAPS: return 1;
     default: return s >= AUR_RA_2500 && s <= AUR_RA_5 ? 2 : 0;
     }
 }
 
-int aurals_is_voice(AurSample s) { return s >= AUR_RA_2500 && s <= AUR_TERRAIN_AHEAD; }
+int aurals_is_voice(AurSample s) { return s >= AUR_RA_2500 && s <= AUR_AUTOBRAKE_OFF; }
 
 unsigned aurals_ra_off(const char *pins)
 {
@@ -87,7 +87,7 @@ static void request_voice(Aurals *a, int s, AurOutputs *out)
     int p = voice_priority(s);
     if (a->seconds[s] <= 0.0) return;
     if (!voice_busy(a)) { start_voice(a, s, out); return; }
-    if (p >= voice_priority(AUR_MINIMUM) && p > voice_priority(a->voice)) {
+    if (p >= voice_priority(AUR_MINIMUM) && p > voice_priority(a->voice) && !a->spoken[a->voice]) {
         if (out->start[a->voice]) out->start[a->voice] = 0;   /* requested this cycle, never started */
         else out->stop_voice = 1;
         start_voice(a, s, out);
@@ -176,56 +176,63 @@ static void retard_callout(Aurals *a, const AurInputs *in, int ra_ok, double ra,
 
 /* GPWS modes 1 and 2, active 10..2450 ft RA airborne. Port of FBW A380 LegacyGpws.ts
  * (fbw-a380x/src/systems/systems-host/Misc/LegacyGpws.ts, GPL-3.0): mode 1 PULL UP when
- * RA <= 1.3 SR - 1940 (SR < 1700 fpm) or 0.4 SR - 410, SR = sink rate > 1000 fpm; mode 2 when the
- * terrain closure rate (RA rate, low-pass 0.5 s) penetrates its envelope for more than 0.2 s (FBW: 5
- * frames). FBW keeps mode 2 off because of an MSFS terrain-height artefact; X-Plane's radio altitude
- * is the real terrain under the aircraft, so it is enabled here. Returns 1 while PULL UP applies. */
+ * RA <= 1.3 SR - 1940 (SR < 1700 fpm) or 0.4 SR - 410, SR = sink rate > 1000 fpm, low-pass 1 s and for 0.3 s (gusts);
+ * mode 2 when the terrain closure rate (RA rate, low-pass 0.5 s) stays in its envelope for 2.5 s. FBW keeps mode 2
+ * off because of an MSFS terrain-height artefact; X-Plane's radio altitude is the real terrain under the
+ * aircraft, so it is enabled here, but as the last line behind the terrain look-ahead (a380x_taws.h) and calm
+ * enough for a normal approach over hills or an embankment before the runway: never with the gear down, below 1250 ft
+ * (the limit of computers that also look ahead), below 775 ft with landing flaps or while an ILS is followed.
+ * Returns 1 while PULL UP applies. */
 static int gpws_update(Aurals *a, const AurInputs *in, int ra_ok, double ra)
 {
     double dt = isfinite(in->dt) && in->dt > 0.0 && in->dt < 1.0 ? in->dt : 0.0;
-    double sink, closure, upper_rate, upper_speed;
+    double sink = isfinite(in->vs_fpm) ? -in->vs_fpm : 0.0, closure, upper_rate;
     int mode1 = 0, boundary = 0;
+    sink = a->gpws_sink += (sink - a->gpws_sink) * (a->gpws_last_ra_valid ? dt : 1.0);
     if (ra_ok && a->gpws_last_ra_valid && dt > 0.0) {
-        double rate = (ra - a->gpws_last_ra) / dt * 60.0;
-        a->gpws_ra_rate += (rate - a->gpws_ra_rate) * fmin(1.0, dt / 0.5);
+        double rate = (ra - a->gpws_last_ra) / (dt * fmax(1.0, in->time_rate)) * 60.0;
+        if (fabs(ra - a->gpws_last_ra) > 500.0) a->gpws_ra_rate = 0.0;   /* put somewhere else */
+        else a->gpws_ra_rate += (rate - a->gpws_ra_rate) * fmin(1.0, dt / 0.5);
     } else if (!ra_ok) a->gpws_ra_rate = 0.0;
     a->gpws_last_ra_valid = ra_ok; a->gpws_last_ra = ra;
-    if (!ra_ok || in->on_ground || in->gpws_inhibit || ra < 10.0 || ra > 2450.0) { a->gpws_mode2_time = 0.0; return 0; }
-    sink = isfinite(in->vs_fpm) ? -in->vs_fpm : 0.0;
+    if (!ra_ok || in->on_ground || in->gpws_inhibit || ra < 10.0 || ra > 2450.0) { a->gpws_mode1_time = a->gpws_mode2_time = 0.0; return 0; }
     if (sink > 1000.0) {
         double pull_up_alt = sink < 1700.0 ? 1.3 * sink - 1940.0 : 0.4 * sink - 410.0;
         mode1 = ra <= pull_up_alt;
     }
     closure = -a->gpws_ra_rate;
     upper_rate = closure < 3500.0 ? 0.7937 * closure - 1557.5 : 0.19166 * closure + 610.0;
-    upper_speed = fmax(1650.0, fmin(2450.0, 8.8888 * (in->cas_valid && isfinite(in->cas_kt) ? in->cas_kt : 0.0) - 305.555));
-    if (closure > 2000.0) {
-        if (!in->landing_flaps) boundary = ra < upper_speed && ra < upper_rate;
+    if (closure > 2000.0 && !in->gear_down) {
+        if (!in->landing_flaps && !in->on_ils) boundary = ra < 1250.0 && ra < upper_rate;
         else boundary = ra < 775.0 && ra < upper_rate && closure < 10000.0;
     }
+    a->gpws_mode1_time = mode1 ? a->gpws_mode1_time + dt : 0.0;
     a->gpws_mode2_time = boundary ? a->gpws_mode2_time + dt : 0.0;
-    return mode1 || a->gpws_mode2_time > 0.2;
+    return a->gpws_mode1_time > 0.3 || a->gpws_mode2_time > 2.5;
 }
 
 void aurals_update(Aurals *a, const AurInputs *in, AurOutputs *out)
 {
     int ra_ok = in->ra_valid && isfinite(in->ra_ft);
     double ra = ra_ok ? in->ra_ft : AUR_FAR;
-    int stall, seatbelt, minimums;
+    int stall, seatbelt, minimums, autobrake_off = in->autobrake_off && !a->prev_autobrake_off;
     memset(out, 0, sizeof(*out));
     if (isfinite(in->dt) && in->dt > 0.0 && in->dt < 1.0) a->clock += in->dt;
     if (!in->powered) {
         /* Unpowered FWS: no aurals; edges are consumed so nothing fires at power-up. */
         a->was_powered = 0; a->powered_for = 0.0;
+        if (voice_busy(a)) out->stop_voice = 1;
         a->voice = a->pending = -1;
         a->retard_active = 0;
         a->port_stall = 0;
-        a->gpws_pull_up = 0; a->gpws_mode2_time = 0.0; a->gpws_last_ra_valid = 0; a->gpws_ra_rate = 0.0;
+        a->gpws_pull_up = 0; a->gpws_mode1_time = a->gpws_mode2_time = 0.0; a->gpws_last_ra_valid = 0; a->gpws_ra_rate = 0.0;
         a->gpws_mode_pull_up = 0; a->taws_caution_active = 0;
         a->prev_v1 = (unsigned char)(in->v1 != 0);
         a->prev_cchord_once = (unsigned char)(in->cchord_once != 0);
         a->prev_reversion = (unsigned char)(in->mode_reversion != 0);
         a->prev_downgrade = (unsigned char)(in->capability_downgrade != 0);
+        a->prev_single_chime = (unsigned char)(in->single_chime != 0);
+        a->prev_autobrake_off = (unsigned char)(in->autobrake_off != 0);
         a->prev_seatbelt = -1;
         a->last_ra = ra;
         a->last_baro = in->baro_valid && isfinite(in->baro_ft) ? in->baro_ft : AUR_FAR;
@@ -269,6 +276,12 @@ void aurals_update(Aurals *a, const AurInputs *in, AurOutputs *out)
     radio_altitude_callouts(a, in, ra_ok, ra, stall || minimums, out);
     retard_callout(a, in, ra_ok, ra, stall, out);
     if (in->v1 && !a->prev_v1 && !stall) request_voice(a, AUR_V1, out);
+    if (in->traffic && !stall) request_voice(a, AUR_TRAFFIC, out);
+    if (autobrake_off && !stall) request_voice(a, AUR_AUTOBRAKE_OFF, out);
+    if (in->too_low_gear && !stall) request_voice(a, AUR_TOO_LOW_GEAR, out);
+    if (in->too_low_flaps && !stall) request_voice(a, AUR_TOO_LOW_FLAPS, out);
+    if (in->sink_rate && !stall) request_voice(a, AUR_SINK_RATE, out);
+    if (in->glideslope && !stall) request_voice(a, AUR_GLIDESLOPE, out);
 
     /* A waiting callout starts when the voice is free, unless it has become stale. */
     if (a->pending >= 0 && !voice_busy(a)) {
@@ -287,9 +300,12 @@ void aurals_update(Aurals *a, const AurInputs *in, AurOutputs *out)
     if (((in->mode_reversion && !a->prev_reversion) || (in->capability_downgrade && !a->prev_downgrade)) &&
         a->seconds[AUR_TRIPLE_CLICK] > 0.0)
         out->start[AUR_TRIPLE_CLICK] = 1;
-    /* FCOM DSC-22-FMS-20-30 TIME MARKER aural option. shortcut: the port has no single-chime recording,
-     * the chime sample stands in for it; replace with a single chime when one is added. */
-    if (in->time_marker && in->powered && a->seconds[AUR_SEATBELT] > 0.0) out->start[AUR_SEATBELT] = 1;
+    /* The single chime: an amber caution of the ECAM, and the FMS TIME MARKER with the aural option (FCOM
+     * DSC-22-FMS-20-30). AUTO BRK OFF has a voice in its place; without that recording it is the chime again, so that
+     * MASTER CAUT never comes without a sound. */
+    if (((in->single_chime && !a->prev_single_chime) || in->time_marker ||
+         (autobrake_off && a->seconds[AUR_AUTOBRAKE_OFF] <= 0.0)) && a->seconds[AUR_SINGLE_CHIME] > 0.0)
+        out->start[AUR_SINGLE_CHIME] = 1;
     if (in->seatbelt_valid) {
         seatbelt = in->seatbelt_sign > 0;
         if (a->prev_seatbelt >= 0 && seatbelt != a->prev_seatbelt && a->powered_for >= 5.0 &&
@@ -302,6 +318,8 @@ void aurals_update(Aurals *a, const AurInputs *in, AurOutputs *out)
     a->prev_cchord_once = (unsigned char)(in->cchord_once != 0);
     a->prev_reversion = (unsigned char)(in->mode_reversion != 0);
     a->prev_downgrade = (unsigned char)(in->capability_downgrade != 0);
+    a->prev_single_chime = (unsigned char)(in->single_chime != 0);
+    a->prev_autobrake_off = (unsigned char)(in->autobrake_off != 0);
     a->last_ra = ra;
     a->last_baro = in->baro_valid && isfinite(in->baro_ft) ? in->baro_ft : AUR_FAR;
 }

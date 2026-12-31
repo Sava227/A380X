@@ -58,7 +58,8 @@ static void setup(void)
     int i,j;
     memset(mock,0,sizeof(mock));
     for (i=0;i<ER_REF_COUNT;++i) {
-        mock[i].present=strncmp(ewd_inputs[i].name,"a380x/",6)!=0 || i==ER_APU_N1;   /* FBW APU N (ELEC) */
+        mock[i].present=strncmp(ewd_inputs[i].name,"a380x/",6)!=0 || i==ER_APU_N1   /* FBW APU N (ELEC) */
+            || i==ER_ENG_SELECTOR;
         mock[i].type=ewd_inputs[i].type;
         mock[i].count=4;
     }
@@ -76,6 +77,7 @@ static void setup(void)
     mock[ER_PRESSURE_ALT].scalar=0.0;
     mock[ER_MACH].scalar=0.0;
     mock[ER_ON_GROUND].scalar=1.0;
+    mock[ER_ENG_SELECTOR].scalar=1;   /* NORM */
     published.flight_phase=1;
     ewd_init();
 }
@@ -151,13 +153,26 @@ int main(void)
     for(i=0;i<4;++i) {mock[ER_BURNING].vi[i]=0;mock[ER_N1].vf[i]=0;}
     ewd_update(0,1);
     for(i=0;i<4;++i) assert(ewd.engine[i].active_valid && !ewd.engine[i].active);
-    mock[ER_ENG_SELECTOR].scalar=1;ewd_update(0,1);
+    /* ENG START selector: 0 CRANK and 1 NORM leave the gauges dark, 2 IGN START wakes them (FBW EWD.tsx:58) */
+    assert(!strcmp(ewd_inputs[ER_ENG_SELECTOR].name,"a380x/xp12/eng_start/selector"));
+    mock[ER_ENG_SELECTOR].scalar=0;ewd_update(0,1);
+    for(i=0;i<4;++i) assert(ewd.engine[i].active_valid && !ewd.engine[i].active);
+    mock[ER_ENG_SELECTOR].scalar=2;ewd_update(0,1);
     for(i=0;i<4;++i) assert(ewd.engine[i].active);
-    mock[ER_ENG_SELECTOR].scalar=0;mock[ER_STARTER].vi[2]=1;
+    /* FADEC GND PWR: that engine's gauges alone, and not with its FIRE pushbutton released */
+    mock[ER_ENG_SELECTOR].scalar=1;mock[ER_FADEC_PB2].present=1;mock[ER_FADEC_PB2].scalar=1;ewd_update(1.1f,1);
+    assert(ewd.engine[1].active && !ewd.engine[0].active && !ewd.engine[2].active && !ewd.engine[3].active);
+    mock[ER_FIRE_PB].present=1;mock[ER_FIRE_PB].vi[1]=1;ewd_update(1.1f,1);
+    assert(!ewd.engine[1].active);
+    mock[ER_FIRE_PB].vi[1]=0;mock[ER_FADEC_PB2].scalar=0;ewd_update(0,1);
+    assert(!ewd.engine[1].active);
+    mock[ER_STARTER].vi[2]=1;
     ewd_update(0,1);
     for(i=0;i<4;++i) assert(ewd.engine[i].active);
     assert(ewd.engine[2].starting && !ewd.engine[2].avail && !ewd.engine[2].running);
     mock[ER_N1].vf[2]=(float)limits.idle_n1+1.0f;ewd_update(0,1);
+    assert(!ewd.engine[2].avail);       /* the starter alone turns it: no igniter, no fire, not available */
+    mock[ER_BURNING].vi[2]=1;ewd_update(0,1);
     assert(ewd.engine[2].avail && ewd.engine[2].avail_valid);
     mock[ER_FIRE].vi[2]=1;ewd_update(0,1);
     assert(ewd.engine[2].active && ewd.engine[2].fire);
@@ -194,6 +209,18 @@ int main(void)
     ewd_update(0,1);
     assert(!ewd.engine[0].thrust_valid);
     assert(ewd.engine[0].idle_n1_valid && ewd.engine[0].idle_n1==20.0f);
+
+    /* The aircraft's own engine readings come first; X-Plane's while they
+     * give nothing. */
+    setup();
+    mock[ER_OWN_N1].present=mock[ER_OWN_EGT].present=mock[ER_OWN_STARTING].present=1;
+    mock[ER_STARTER].vi[1]=1;
+    for(i=0;i<4;++i) {mock[ER_OWN_N1].vf[i]=17.0f+i;mock[ER_OWN_EGT].vf[i]=370.0f+i;mock[ER_OWN_STARTING].vi[i]=i==3;}
+    ewd_update(1.1f,1);
+    for(i=0;i<4;++i) assert(ewd.engine[i].n1==17.0f+i && ewd.engine[i].egt==370.0f+i && ewd.engine[i].starting==(i==3));
+    mock[ER_OWN_N1].count=mock[ER_OWN_EGT].count=mock[ER_OWN_STARTING].count=0;
+    ewd_update(0,1);
+    for(i=0;i<4;++i) assert(ewd.engine[i].n1==50.0f && ewd.engine[i].egt==420.0f && ewd.engine[i].starting==(i==1));
 
     /* Demand data survive degraded THR. Transient visibility requires an
      * independently validated A/THR engagement state. */
@@ -247,11 +274,15 @@ int main(void)
     /* Exact memo wording, APU condition, phase inhibition and caution color. */
     setup();
     mock[ER_APU_RUNNING].scalar=1;mock[ER_APU_N1].scalar=100;
-    mock[ER_APU_BLEED].scalar=1;mock[ER_SEAT_BELTS].scalar=1;
+    mock[ER_APU_BLEED].scalar=1;mock[ER_SEAT_BELTS].scalar=2;
     mock[ER_PARK_BRAKE].scalar=1;mock[ER_EXT_PWR].scalar=1;
     ewd_update(0,1);
     assert(has_line(ewd.memo,ewd.memo_count,"APU BLEED",EWD_COLOR_GREEN));
     assert(has_line(ewd.memo,ewd.memo_count,"SEAT BELTS",EWD_COLOR_GREEN));
+    assert(has_line(ewd.memo,ewd.memo_count,"PARK BRK ON",EWD_COLOR_GREEN));
+    mock[ER_PARK_BRAKE].scalar=0.05f;ewd_update(0,1);
+    assert(!has_line(ewd.memo,ewd.memo_count,"PARK BRK ON",EWD_COLOR_GREEN));
+    mock[ER_PARK_BRAKE].scalar=0.3f;ewd_update(0,1);   /* key B */
     assert(has_line(ewd.memo,ewd.memo_count,"PARK BRK ON",EWD_COLOR_GREEN));
     assert(has_line(ewd.memo,ewd.memo_count,"ELEC EXT PWR",EWD_COLOR_AMBER));
     published.flight_phase=6;ewd_update(0,1);
@@ -260,6 +291,10 @@ int main(void)
     assert(has_line(ewd.memo,ewd.memo_count,"SEAT BELTS",EWD_COLOR_GREEN));
     mock[ER_APU_N1].scalar=50;ewd_update(0,1);
     assert(!has_line(ewd.memo,ewd.memo_count,"APU BLEED",EWD_COLOR_GREEN));
+    for (i=0;i<2;++i) {   /* the switch at OFF, at AUTO: no memo */
+        mock[ER_SEAT_BELTS].scalar=i;ewd_update(0,1);
+        assert(!has_line(ewd.memo,ewd.memo_count,"SEAT BELTS",EWD_COLOR_GREEN));
+    }
 
     /* Red alerts precede cautions; absent/invalid measurements cannot trip. */
     setup();mock[ER_FIRE].vi[3]=1;mock[ER_EGT].vf[0]=950;

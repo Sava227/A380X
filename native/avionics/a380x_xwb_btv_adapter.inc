@@ -12,6 +12,7 @@
  *    messages go to the A380XAFS log only (no recordings shipped); add aurals once there are sounds.
  * Unity-build include of a380x_avionics.c after the FMS, FWS and EFIS airport code.
  */
+#include "a380x_magvar.h"
 #ifndef A380X_XWB_BTV_ADAPTER_INC
 #define A380X_XWB_BTV_ADAPTER_INC
 #include <pthread.h>
@@ -20,7 +21,8 @@
 typedef struct {
     char icao[8];
     int path_count;
-    char (*paths)[EFIS_AIRPORT_PATH_SIZE];
+    AptPath *paths;
+    int in, again;                 /* the rows are this airport's; its header comes once more */
     XwbAirport apt;
 } BtvaJob;
 
@@ -40,7 +42,7 @@ static struct {
     pthread_t thread;
     int busy, done;
     BtvaJob *job;
-    XPLMDataRef lat, lon, gs, elev, hpath, vh, agl, mass, oat, wspd, wdir, tpsi, mpsi, fric, thr, rev;
+    XPLMDataRef lat, lon, gs, elev, vh, agl, mass, oat, wspd, wdir, tpsi, mpsi, fric, rev;
     int bound;
 } btva;
 
@@ -49,36 +51,22 @@ static const char *const btva_say_text[] = {"", "RUNWAY TOO SHORT", "SET MAX REV
                                             "BRAKE MAX BRAKING", "AUTO BRAKE OFF"};
 
 /* Worker: the first scenery pack whose apt.dat has the airport (its own ID, or 1302 icao_code / local_code). */
+static int btva_row(void *who, int header, const char *id, const char *line)
+{
+    BtvaJob *job = (BtvaJob *)who;
+    char key[32], val[16];
+    if (!line) return job->apt.header ? APT_ENOUGH : APT_GO_ON;
+    if (header && !job->in) { job->in = job->again || !strcmp(id, job->icao); job->again = 0; }
+    if (job->in) return xwb_apt_line(&job->apt, line) ? APT_ENOUGH : APT_GO_ON;
+    if (strncmp(line, "1302 ", 5) || sscanf(line, "%*d %31s %15s", key, val) != 2 || (strcmp(key, "icao_code") && strcmp(key, "local_code"))
+        || strcmp(val, job->icao)) return APT_GO_ON;
+    job->again = 1;
+    return APT_AGAIN;
+}
 static void *btva_load(void *arg)
 {
     BtvaJob *job = (BtvaJob *)arg;
-    char line[2048], id[16];
-    int p;
-    for (p = 0; p < job->path_count && !job->apt.header; ++p) {
-        FILE *f = fopen(job->paths[p], "rb");
-        long block = 0, pos = 0;
-        int in = 0, take_next = 0;
-        if (!f) continue;
-        while (fgets(line, sizeof(line), f)) {
-            if (!in) {
-                if (xwb_header_icao(line, id, sizeof(id))) {
-                    block = pos;
-                    in = take_next || !strcmp(id, job->icao);
-                    take_next = 0;
-                } else if (!strncmp(line, "1302 ", 5) && !take_next) {
-                    char key[32], val[16];
-                    if (sscanf(line, "%*d %31s %15s", key, val) == 2 && (!strcmp(key, "icao_code") || !strcmp(key, "local_code"))
-                        && !strcmp(val, job->icao) && !fseek(f, block, SEEK_SET)) {
-                        pos = block; take_next = 1;   /* re-read this airport's block from its header */
-                        continue;
-                    }
-                }
-            }
-            pos += (long)strlen(line);
-            if (in && xwb_apt_line(&job->apt, line)) break;
-        }
-        fclose(f);
-    }
+    apt_walk(job->paths, job->path_count, NULL, btva_row, job);
     if (job->apt.header) snprintf(job->apt.icao, sizeof(job->apt.icao), "%s", job->icao);
     xwb_apt_finish(&job->apt);
     pthread_mutex_lock(&btva_lock);
@@ -93,10 +81,8 @@ static void btva_request(const char *icao)
     if (btva.busy || !icao[0] || !strcmp(icao, btva.apt.icao) || !strcmp(icao, btva.missing) || airport_source.path_count <= 0) return;
     job = (BtvaJob *)calloc(1, sizeof(*job));
     if (!job) return;
-    job->paths = (char (*)[EFIS_AIRPORT_PATH_SIZE])malloc((size_t)airport_source.path_count * EFIS_AIRPORT_PATH_SIZE);
+    job->paths = a380x_airport_files(&job->path_count);
     if (!job->paths) { free(job); return; }
-    memcpy(job->paths, airport_source.paths, (size_t)airport_source.path_count * EFIS_AIRPORT_PATH_SIZE);
-    job->path_count = airport_source.path_count;
     snprintf(job->icao, sizeof(job->icao), "%s", icao);
     btva.done = 0;
     if (pthread_create(&btva.thread, NULL, btva_load, job)) { free(job->paths); free(job); return; }
@@ -147,7 +133,7 @@ static void btva_bind(void)
     btva.lon = XPLMFindDataRef("sim/flightmodel/position/longitude");
     btva.gs = XPLMFindDataRef("sim/flightmodel/position/groundspeed");
     btva.elev = XPLMFindDataRef("sim/flightmodel/position/elevation");
-    btva.hpath = XPLMFindDataRef("sim/flightmodel/position/hpath");
+    /* the track: a380x_magvar.h */
     btva.vh = XPLMFindDataRef("sim/flightmodel/position/vh_ind");
     btva.agl = XPLMFindDataRef("sim/flightmodel/position/y_agl");
     btva.mass = XPLMFindDataRef("sim/flightmodel/weight/m_total");
@@ -157,7 +143,6 @@ static void btva_bind(void)
     btva.tpsi = XPLMFindDataRef("sim/flightmodel/position/true_psi");
     btva.mpsi = XPLMFindDataRef("sim/flightmodel/position/mag_psi");
     btva.fric = XPLMFindDataRef("sim/weather/region/runway_friction");
-    btva.thr = XPLMFindDataRef("sim/cockpit2/engine/actuators/throttle_ratio_all");
     btva.rev = XPLMFindDataRef("sim/flightmodel2/engines/thrust_reverser_deploy_ratio");
     xwb_btv_init(&btva.b);
     btva.last_mode = XWB_OFF;
@@ -241,13 +226,13 @@ static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int autob
         x.lat = btva_get(btva.lat); x.lon = btva_get(btva.lon);
         x.gs = btva_or(btva_get(btva.gs), 0.0);
         x.elev_m = btva_or(btva_get(btva.elev), 0.0);
-        x.track_deg = btva_or(btva_get(btva.hpath), 0.0);
+        x.track_deg = btva_or(a380x_track_here(0), 0.0);
         x.vs_mps = btva_or(btva_get(btva.vh), 0.0);
         x.ra_ft = refs.side[0].radio_altitude_valid && isfinite(ra) ? ra : btva_or(btva_get(btva.agl), 0.0) * 3.28084;
         x.main_gnd = in->main_compressed; x.nose_gnd = in->nose_compressed;
         x.spoiler_deg = in->ground_spoilers_out ? 45.0 : 0.0;
         x.crew_pedal = fmax(in->pedal_left, in->pedal_right);
-        x.thr = btva_or(btva_get(btva.thr), 0.0);
+        x.thr = xpap_max_lever();   /* forward thrust only: a lever pulled to MAX REV must not look like a go-around */
         if (btva.rev) {   /* A380: reversers on the inner engines 2 and 3 */
             float rev[3] = {0, 0, 0};
             XPLMGetDatavf(btva.rev, rev, 0, 3);
@@ -273,11 +258,9 @@ static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int autob
             if (!btva_split_ident(btva.oans_ident, icao, rwy)) {
                 if (!x.main_gnd && plan && plan->pri.dest_icao[0]) snprintf(icao, sizeof(icao), "%s", plan->pri.dest_icao);
                 else {
-                    float la = (float)x.lat, lo = (float)x.lon, alat = NAN, alon = NAN;
-                    char id[256] = {0};
-                    XPLMNavRef ref = XPLMFindNavAid(NULL, NULL, &la, &lo, NULL, xplm_Nav_Airport);
-                    if (ref != XPLM_NAV_NOT_FOUND) XPLMGetNavAidInfo(ref, NULL, &alat, &alon, NULL, NULL, NULL, id, NULL, NULL);
-                    if (id[0] && xwb_dist_m(x.lat, x.lon, alat, alon) < 40000.0) snprintf(icao, sizeof(icao), "%.7s", id);
+                    float nm;
+                    const EfisNdNavPoint *airport = efis_nd_nearest_to(&nd_data, x.lat, x.lon, &nm);
+                    if (airport && nm < 40000.0f / 1852.0f) snprintf(icao, sizeof(icao), "%.7s", airport->id);
                 }
             }
             btva_request(icao);

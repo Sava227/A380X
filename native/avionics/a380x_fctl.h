@@ -25,7 +25,8 @@
  * Direct law (pass-through, manual trim) without IR/ADR data. The AP keeps its own actuator path.
  *
  * Steering: hand wheel (tiller) ±70° (full ≤ 20 kt, 0 at 70 kt), pedals ±6° (full ≤ 40 kt, 0 at
- * 130 kt). Without a hardware tiller the pedals also steer the full ±70° at taxi speeds (≤ 10 kt,
+ * 130 kt; at every speed when an engine fails on the take-off roll). Without a hardware tiller the
+ * pedals also steer the full ±70° at taxi speeds (≤ 10 kt,
  * blended out by 30 kt), unless the pilot separates the tiller from the pedals as on the real aircraft
  * (flyPad setting "Separate Tiller from Rudder Inputs"). Body-wheel steering opposite to the nose gear
  * beyond 20° of nose-wheel angle below 20 kt, up to 15°. The actuators are rate limited (heavy-aircraft
@@ -61,6 +62,7 @@ typedef struct {
     int gear_contacts_valid, main_on_ground, nose_on_ground;
     int go_around_power;           /* thrust intent independent of takeoff actuator ownership */
     int takeoff_power;             /* simulator takeoff-power intent; independent of entered VR */
+    int thrust_uneven;             /* takeoff power, and an engine gives much less than the others */
     int ap_pitch_roll, ap_yaw;     /* an AP flies pitch/roll (own actuator path); AP rudder (ALIGN / ROLL OUT) */
     double ap_pitch, ap_roll;      /* the AP's yoke orders, for a bumpless handover at disconnect */
     double stick_pitch, stick_roll, pedals;   /* pilot, X-Plane yoke ratios: + nose up / right / right */
@@ -127,6 +129,7 @@ typedef struct {
     A380XLawState fly;            /* the flight law; fly.init: it is running */
     double rudder_carry;          /* deg: rudder of the flight law at touchdown, fading on the ground */
     double gear_m;                /* N m: pitching moment of the main gear, filtered */
+    double level_i;               /* roll order that holds the wings level in the autopilot's roll-out, steady part */
     int was_on_ground;
 } A380XFctlState;
 
@@ -180,7 +183,7 @@ static const A380XFctlTuning a380x_fctl_tuning = {
     .gain_max = 2.5,
     .manual = {.nz_rate = 1.0, .flare_nz_rate = 1.2, .flare_w = 2.4, .flare_rate = 5.0, .gamma_k = 0.25, .gamma_g = 0.14, .gamma_rate = 0.15,
                .roll_rate = 15.0, .roll_acc = 9.0, .hold_rate = 5.0, .hold_acc = 4.0, .derotation = 2.0, .derotation_k = 0.35},
-    .yaw = {.beta_clean_deg = 8., .beta_flaps_deg = 10.},
+    .yaw = {.beta_clean_deg = 5., .beta_flaps_deg = 6.},
     /* Rotation response is separate from the airborne law; 3 deg/s is
      * an Airbus normal-rotation reference, not the full-stick mapping. */
     .rotation = {
@@ -191,6 +194,14 @@ static const A380XFctlTuning a380x_fctl_tuning = {
 };
 
 static inline double a380x_fctl_clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+/* The autopilot's roll-out: the wings stay level. In a crosswind the wing on its side lifts by itself between touchdown and
+ * 60 kt when nobody holds it: from 30 kt on the bench aircraft tipped over. Quiet within 0.7 deg, because no runway is flat. */
+static inline double a380x_fctl_wings_level(A380XFctlState *s, double phi, double p, double ias, double dt)
+{
+    const double off = phi > 0.7 ? phi - 0.7 : phi < -0.7 ? phi + 0.7 : 0.0, share = a380x_fctl_clamp((ias - 40.0) / 20.0, 0.0, 1.0);
+    if (dt > 0.0) s->level_i = a380x_fctl_clamp(s->level_i - 0.04 * off * dt, -0.7, 0.7);
+    return share * a380x_fctl_clamp(s->level_i - 0.12 * off - 0.08 * p, -1.0, 1.0);
+}
 static inline double a380x_fctl_finite(double v, double fallback) { return isfinite(v) ? v : fallback; }
 
 /* Sidestick shaping: 3 % deadband, then half linear / half cubic (fine control near neutral). */
@@ -256,12 +267,16 @@ static inline void a380x_fctl_steering(A380XFctlState *s, const A380XFctlInputs 
 {
     double gs = fabs(a380x_fctl_finite(i->gs_kt, 0.0)), dt = i->dt, nose, body = 0.0;
     double tiller_auth = 70.0 * a380x_fctl_clamp((70.0 - gs) / 50.0, 0.0, 1.0);
-    double pedal_auth = 6.0 * a380x_fctl_clamp((130.0 - gs) / 90.0, 0.0, 1.0);
-    /* keyboard / twist-grip pilots: the pedals turn the aircraft at taxi speed */
-    if (!i->tiller_hardware && !i->separate_tiller && !i->afs_yaw)
-        pedal_auth += 64.0 * a380x_fctl_clamp((30.0 - gs) / 20.0, 0.0, 1.0);
+    /* An engine fails on the take-off roll: with the thrust of the aircraft file's engines the rudder alone holds the runway
+     * only from about 155 kt (with the real thrust about 130), so the pedals go on turning the nose wheels. At 8 deg their
+     * tyres hold all the side force they can (measured in the simulator); 6 deg left a light aircraft too little. */
+    double pedal_auth = i->thrust_uneven ? 8.0 : 6.0 * a380x_fctl_clamp((130.0 - gs) / 90.0, 0.0, 1.0);
     nose = a380x_fctl_clamp(a380x_fctl_finite(i->tiller, 0.0), -1.0, 1.0) * tiller_auth
          + a380x_fctl_pedals(i) * pedal_auth;
+    /* Keyboard / twist-grip pilots: the pedals turn the aircraft at taxi speed. Shaped like the sidestick: small
+     * corrections stay small, and a twist grip that does not rest exactly in the middle does not steer. */
+    if (!i->tiller_hardware && !i->separate_tiller && !i->afs_yaw)
+        nose += 64.0 * a380x_fctl_clamp((30.0 - gs) / 20.0, 0.0, 1.0) * a380x_fctl_shape(i->pedals);
     nose = a380x_fctl_clamp(nose, -70.0, 70.0);
     if (!i->on_ground) nose = 0.0;               /* centring in flight */
     s->nose_deg = a380x_fctl_rate(s->nose_deg, nose, 20.0, dt);   /* nose-gear slew, deg/s */
@@ -355,7 +370,7 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
     int full = i->flap_index >= 4, flaps = i->flap_index > 0, prot = 0, afs, normal;
     double nz_max = flaps ? 2.0 : 2.5, nz_min = flaps ? 0.0 : -1.0;
     double theta_max = full ? 25.0 : 30.0, theta_min = -15.0, phi_max = 67.0;
-    double sp, sr, a_prot, a_max, a_floor, ias_pred, mach_pred, c, level, n, k_hs = 0.0, p_dem, pitch, roll, yaw;
+    double sp, sr, a_prot, a_max, a_floor, ias_pred, mach_pred, c, level, n, k_hs = 0.0, p_dem, pitch, roll, yaw, wings = 0.0;
     int rotate, flare_usable, retain_flare;
     A380XLawIn in;
 
@@ -405,16 +420,20 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
         s->ground_s += dt; s->airborne_s = 0;
         if (!retain_flare) {
             /* A landing: the law carries the nose until its gear is down, also after a bounce. */
-            const int nose_up = normal && i->gear_contacts_valid && i->main_on_ground && !i->nose_on_ground && !i->takeoff_power;
+            const int nose_up = normal && i->gear_contacts_valid && i->main_on_ground && !i->nose_on_ground && (afs || !i->takeoff_power);
             if (s->mode != A380X_FCTL_GROUND && s->ground_s > 0.0) s->mode = A380X_FCTL_GROUND;
             if (!nose_up || s->ground_s > 20.0) s->blend = a380x_fctl_rate(s->blend, 0.0, 1.0 / 2.0, dt);
             /* A skip during the takeoff roll goes straight back to the rotation law. */
-            if (dt > 0 && s->flight_s < 5.0 && i->takeoff_power) s->blend = 0.0;
+            if (dt > 0 && s->flight_s < 5.0 && i->takeoff_power && !afs) s->blend = 0.0;
         }
     } else {
         s->airborne_s += dt; s->ground_s = 0;
         if (s->mode == A380X_FCTL_GROUND) s->mode = A380X_FCTL_FLIGHT;
-        if (dt > 0) s->blend = 1.0;
+        if (dt > 0) {
+            /* The law had only a part of the elevator, or the rudder was the pedals': it starts from where they are. */
+            if (s->blend < 1.0 || (s->was_on_ground && i->go_around_power)) memset(&s->fly, 0, sizeof(s->fly));
+            s->blend = 1.0;
+        }
         if (s->mode == A380X_FCTL_FLIGHT && flare_usable && i->ra_ft < 100.0 &&
             i->vs_fpm < 0 && s->airborne_s > 10.0) {
             s->mode = A380X_FCTL_FLARE; s->flare_theta0 = theta; s->flare_t = 0;
@@ -453,11 +472,13 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
         o->rotation_tail_limited = s->rotation_active && target < requested;
     } else if (dt > 0.0 || !normal || i->ap_pitch_roll) s->rotation_active = 0;
 
+    if (afs && i->on_ground && s->mode == A380X_FCTL_GROUND) wings = a380x_fctl_wings_level(s, phi, p, ias, dt); else s->level_i = 0.0;
+
     /* Direct law, the AP's own path, or ground mode: the flight law rests and will start from these orders. */
     if (!normal || i->ap_pitch_roll || s->blend <= 0.0) {
         double hand_pitch = i->ap_pitch_roll ? a380x_fctl_finite(i->ap_pitch, 0.0) :
                             s->rotation_active && rotate ? s->rotation_order : pilot_pitch;
-        double hand_roll = i->ap_pitch_roll ? a380x_fctl_finite(i->ap_roll, 0.0) : pilot_roll;
+        double hand_roll = i->ap_pitch_roll ? a380x_fctl_finite(i->ap_roll, 0.0) : afs ? wings : pilot_roll;
         memset(&s->fly, 0, sizeof(s->fly));
         s->rudder_carry = 0.0;
         s->gamma_hold = s->bank_hold = 0; s->bank_ref = phi; s->gamma_ref = gamma;
@@ -472,6 +493,7 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
         o->active = normal;
         o->rotation_active = s->rotation_active && rotate;
         o->artstab_pitch = o->rotation_active ? hand_pitch - pilot_pitch : 0.0;
+        o->artstab_roll = afs ? hand_roll - pilot_roll : 0.0;
         if (dt > 0.0) { s->last_pitch = hand_pitch; s->last_roll = hand_roll; s->last_yaw = o->yaw; }
         o->q_cmd = o->rotation_active ? s->rotation_q : q;
         o->p_cmd = p; o->nz_cmd = s->nz_f;
@@ -481,6 +503,12 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
     /* ---- the flight law ---- */
     a380x_fctl_law_input(i, dt, &in);
     in.beta = a380x_fctl_clamp(a380x_fctl_finite(i->beta_deg, 0.0), -30.0, 30.0);
+    in.beta_trim = i->yaw_channel_valid && !i->ap_yaw && isfinite(i->beta_deg) && fabs(i->beta_deg) <= 45.0 && ias > 95.0 && !i->on_ground;
+    {   /* The rudder as X-Plane shows it, but never further from the last order than what the ailerons add to it: a reading that
+         * is missing, stuck or of the wrong sign must not turn round what the yaw law learns from it. */
+        const double order = s->last_yaw * A380X_LAW_RUDDER_DEG;
+        in.rudder = i->surfaces_valid ? a380x_fctl_clamp(a380x_fctl_finite(i->rudder_deg, order), order - 3.0, order + 3.0) : order;
+    }
     in.nz = a380x_fctl_finite(i->nz, 1.0);
     in.speed_rate = i->on_ground ? 0.0 : a380x_fctl_clamp(s->trend, -4.0, 4.0) / fmax(ias, 90.0);
     {   /* main gear on the runway: elevator against the moment of its load */
@@ -490,14 +518,15 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
         s->gear_m = i->on_ground ? (i->nose_on_ground ? s->gear_m : a380x_fctl_lag(s->gear_m, arm, 0.15, dt)) : 0.0;
         in.ground = i->on_ground && i->main_on_ground;
         in.gear_deg = a380x_fctl_clamp(s->gear_m / (m * jp) * A380X_FCTL_R2D / in.m.mde, 0.0, 25.0);
-        /* Nose gear down: the elevator goes to neutral with the blend. */
-        in.q_order = i->nose_on_ground ? q : 4.0 * sp - a380x_fctl_clamp(mt->derotation_k * (theta + 1.0), 0.7, mt->derotation);
+        /* Nose gear down: the elevator goes to neutral with the blend. The wheels touch in an automatic go-around: nobody
+         * pulls, so the attitude stays and the aircraft flies again a few knots later. */
+        in.q_order = i->nose_on_ground ? q : afs && i->go_around_power ? 0.0 : 4.0 * sp - a380x_fctl_clamp(mt->derotation_k * (theta + 1.0), 0.7, mt->derotation);
     }
     if (!s->fly.init)
         a380x_law_start(&s->fly, &in,
             i->surfaces_valid ? i->elevator_deg : s->last_pitch * A380X_LAW_ELEVATOR_DEG,
             i->surfaces_valid ? i->aileron_deg : s->last_roll * A380X_LAW_AILERON_DEG,
-            i->surfaces_valid ? i->rudder_deg : s->last_yaw * A380X_LAW_RUDDER_DEG);
+            in.rudder);
     c = cos(theta / A380X_FCTL_R2D) * cos(phi / A380X_FCTL_R2D);
 
     /* ---- protections (normal law, airborne) ---- */
@@ -559,11 +588,12 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
         n += 0.3 * k_hs + 0.03 * fmax(0.0, fmax(ias - vmo - 16.0, (mach - mmo - 0.04) * 600.0));
     if (n >= nz_max || n <= nz_min) prot |= A380X_FCTL_PROT_LOAD;
     n = a380x_fctl_clamp(n, nz_min, nz_max);
-    if (s->prot_alpha && s->mode != A380X_FCTL_FLARE) {
+    if (s->prot_alpha || s->mode == A380X_FCTL_FLARE) {
         /* High-AoA protection: the stick commands α between α prot (released) and α max (full aft). The load factor
          * of that α is the present one plus the lift of the α still missing. */
-        double a_cmd = a_prot + fmax(sp, 0.0) * (a_max - a_prot) + fmin(sp, 0.0) * 4.0;
-        double top = s->nz_f + in.m.nza * (a_cmd - s->alpha_f - 0.5 * s->alpha_dot);
+        const int fl = s->mode == A380X_FCTL_FLARE;     /* in the flare the stick has the whole of it, up to alpha max */
+        double a_cmd = fl ? a_max : a_prot + fmax(sp, 0.0) * (a_max - a_prot) + fmin(sp, 0.0) * 4.0;
+        double top = s->nz_f + (fl ? 2.0 : 1.0) * in.m.nza * (a_cmd - s->alpha_f - 0.5 * s->alpha_dot);
         if (n > top) { n = fmax(top, nz_min); in.n_rate = fmax(in.n_rate, 0.6); }
     }
     in.n_order = n;
@@ -608,14 +638,15 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
             if (fabs(phi) > phi_max - 5.0) prot |= A380X_FCTL_PROT_BANK;
         }
         if (fabs(phi) > phi_max) {
-            p_dem = -(phi > 0 ? 1.0 : -1.0) * fmin(5.0, 0.8 * (fabs(phi) - phi_max));
-            in.bank_mode = 0; prot |= A380X_FCTL_PROT_BANK;
+            /* back at least this fast; the stick may do it faster, and a released stick goes on to 33 deg (or level) */
+            const double back = fmin(5.0, 0.8 * (fabs(phi) - phi_max));
+            p_dem = phi > 0 ? fmin(p_dem, -back) : fmax(p_dem, back);
+            prot |= A380X_FCTL_PROT_BANK;
         }
         in.p_order = p_dem;
     }
 
     /* ---- yaw: the pedals command sideslip; damper and turn coordination stay ---- */
-    in.beta_trim = i->yaw_channel_valid && !i->ap_yaw && isfinite(i->beta_deg) && fabs(i->beta_deg) <= 45.0 && ias > 95.0 && !i->on_ground;
     in.beta_order = in.beta_trim ? (afs ? (i->afs_align ? a380x_fctl_clamp(i->afs_beta, -10.0, 10.0) : 0.0)
                                         : pedals * (flaps ? a380x_fctl_tuning.yaw.beta_flaps_deg : a380x_fctl_tuning.yaw.beta_clean_deg)) : 0.0;
 
@@ -644,11 +675,13 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
 
     /* After the nose gear has touched, back to the direct stick within 2 s. */
     o->pitch = a380x_fctl_clamp((1.0 - s->blend) * (afs ? 0.0 : pilot_pitch) + s->blend * pitch, -1, 1);
-    o->roll = a380x_fctl_clamp((1.0 - s->blend) * (afs ? 0.0 : pilot_roll) + s->blend * roll, -1, 1);
+    o->roll = a380x_fctl_clamp((1.0 - s->blend) * (afs ? wings : pilot_roll) + s->blend * roll, -1, 1);
     o->yaw = a380x_fctl_clamp(yaw, -1, 1);
-    o->artstab_pitch = a380x_fctl_clamp(o->pitch - pilot_pitch, -1.0, 1.0);
-    o->artstab_roll = a380x_fctl_clamp(o->roll - pilot_roll, -1.0, 1.0);
-    o->artstab_yaw = i->ap_yaw ? 0.0 : a380x_fctl_clamp(o->yaw - pilot_yaw, -1.0, 1.0);
+    /* Not limited to +-1: with the stick fully back and a nose-down order (angle-of-attack protection) the difference
+     * is larger. */
+    o->artstab_pitch = o->pitch - pilot_pitch;
+    o->artstab_roll = o->roll - pilot_roll;
+    o->artstab_yaw = i->ap_yaw ? 0.0 : o->yaw - pilot_yaw;
     if (dt > 0.0) { s->last_pitch = o->pitch; s->last_roll = o->roll; s->last_yaw = o->yaw; }
     o->active = o->flying = 1;
     o->afs = afs;

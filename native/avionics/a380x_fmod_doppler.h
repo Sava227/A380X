@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * No Doppler shift for the plugin's own positional sounds (engines, APU, cockpit clicks).
+ * No Doppler shift from FMOD for the plugin's own sounds with a place (engines, APU, cockpit clicks).
  *
- * XPLMSetAudioPosition makes a channel 3D and passes the velocity given to FMOD (set3DAttributes). The sounds sit on
- * the aircraft, so their pitch must not depend on how X-Plane moves the listener with the camera: with a cockpit
- * camera carried at the aircraft's speed and a source given zero velocity, FMOD's Doppler would bend every engine
- * layer by tens of percent on the take-off roll and far more in cruise. The XPLM API has no Doppler switch, but
- * X-Plane's FMOD core library is loaded in the process and exports FMOD_Channel_Set3DDopplerLevel (checked in
- * X-Plane 12.4's libfmod.dylib); the channels XPLMPlayPCMOnBus returns are FMOD channels. Level 0 = no Doppler.
- * When the function is not found (another X-Plane build), nothing happens.
+ * XPLMSetAudioPosition gives a sound a place and a speed. The sounds sit on the aircraft: their pitch must not depend on the
+ * speed FMOD thinks they pass the listener with, and no document says which speed X-Plane reports for the listener. The XPLM
+ * has no switch for it, FMOD has: FMOD_Channel_Set3DDopplerLevel, 0 = none, 1 = as in nature (FMOD's API reference). What
+ * XPLMPlayPCMOnBus returns is an FMOD channel (XPLMSound.h: "the resulting FMOD channel is returned"), and FMOD's C functions
+ * are found by their public names in the library X-Plane has loaded.
+ * A sound without a place does not take the switch: FMOD answers 40, FMOD_ERR_NEEDS3D (measured with a small program that calls
+ * the public functions), and XPLMSound.h says that XPLMSetAudioPosition "will set the sound to 3D if it is not already". So the
+ * call belongs after the first XPLMSetAudioPosition, and who plays a loop looks at the answer and asks again. Until 2026-12-23
+ * it came before, nobody looked, and FMOD's Doppler stayed on.
  */
 #ifndef A380X_FMOD_DOPPLER_H
 #define A380X_FMOD_DOPPLER_H
@@ -21,30 +23,37 @@
 
 typedef int (*A380XFmodDopplerLevelFn)(FMOD_CHANNEL *channel, float level);
 
-/* X-Plane's FMOD_Channel_Set3DDopplerLevel, or NULL (looked up once per translation unit). */
+/* A function of X-Plane's FMOD library by the name FMOD's API reference gives it; NULL when it is not there. */
+static inline void *a380x_fmod_symbol(const char *name)
+{
+    void *symbol = NULL;
+#if IBM
+    static const char *const library[2] = {"fmod.dll", "fmodL.dll"};   /* FMOD's own names: the library, and the one that logs */
+    int i;
+    for (i = 0; i < 2 && !symbol; ++i) {
+        HMODULE module = GetModuleHandleA(library[i]);
+        FARPROC proc = module ? GetProcAddress(module, name) : NULL;
+        if (proc) memcpy(&symbol, &proc, sizeof(symbol));
+    }
+#else
+    symbol = dlsym(RTLD_DEFAULT, name);
+#endif
+    return symbol;
+}
+/* FMOD_Channel_Set3DDopplerLevel, or NULL (looked up once per translation unit). */
 static inline A380XFmodDopplerLevelFn a380x_fmod_doppler_fn(void)
 {
     static int looked;
     static A380XFmodDopplerLevelFn fn;
     if (!looked) {
+        void *symbol = a380x_fmod_symbol("FMOD_Channel_Set3DDopplerLevel");
+        if (symbol) memcpy(&fn, &symbol, sizeof(fn));
         looked = 1;
-#if IBM
-        {
-            HMODULE module = GetModuleHandleA("fmod.dll");
-            FARPROC proc = module ? GetProcAddress(module, "FMOD_Channel_Set3DDopplerLevel") : NULL;
-            if (proc) fn = (A380XFmodDopplerLevelFn)(void (*)(void))proc;
-        }
-#else
-        {
-            void *symbol = dlsym(RTLD_DEFAULT, "FMOD_Channel_Set3DDopplerLevel");
-            if (symbol) memcpy(&fn, &symbol, sizeof(fn));
-        }
-#endif
     }
     return fn;
 }
 
-/* 1 when the channel's Doppler was switched off. */
+/* 1 when the channel's Doppler is off: FMOD took it. */
 static inline int a380x_sound_no_doppler(FMOD_CHANNEL *channel)
 {
     A380XFmodDopplerLevelFn fn = channel ? a380x_fmod_doppler_fn() : NULL;

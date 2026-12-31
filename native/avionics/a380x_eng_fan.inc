@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Exterior fan rotation (a380x_eng_fan.h): takes sim/flightmodel2/engines/prop_disc/override for the four
- * engines and writes prop_rotation_angle_deg, which a380x_fans.obj already animates. Axial airflow into the
+ * engines and writes prop_rotation_angle_deg, which a380x_fans.obj already animates. They turn at the N1 the E/WD
+ * shows (life_n1, a380x_engine_life.inc). Axial airflow into the
  * inlets = ground speed along the heading + the headwind component of the wind at the aircraft.
  * Unity-build include of a380x_avionics.c; fan_release() hands the angles back to X-Plane.
  */
@@ -37,7 +38,7 @@ static void fan_update(float dt)
     if (!plugin_enabled) { fan_release(); return; }
     if (!fan.overridden) { XPLMSetDatavi(fan.refs[FAN_OVERRIDE], on, 0, 4); fan.overridden = 1; }
     if (fan.refs[FAN_PAUSED] && XPLMGetDatai(fan.refs[FAN_PAUSED])) return;
-    XPLMGetDatavf(fan.refs[FAN_N1], n1, 0, 4);
+    if (!life_n1(n1)) XPLMGetDatavf(fan.refs[FAN_N1], n1, 0, 4);   /* the speed on the E/WD, X-Plane's own without it */
     if (fan.refs[FAN_PSI] && fan.refs[FAN_VX] && fan.refs[FAN_VZ]) {
         float psi = XPLMGetDataf(fan.refs[FAN_PSI]) * (float)(M_PI / 180.0);
         air = XPLMGetDataf(fan.refs[FAN_VX]) * sinf(psi) - XPLMGetDataf(fan.refs[FAN_VZ]) * cosf(psi);   /* OGL: -z north */

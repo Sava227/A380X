@@ -291,7 +291,7 @@ static int clock_init(void)
     for (i=0;i<ARRAY_LEN(clock_commands);++i) {
         ClockCommand *item=&clock_commands[i];
         /* XPLM retains commands across aircraft reloads; CreateCommand reuses them. */
-        item->handle=XPLMCreateCommand(item->name,"A380 center-right clock control");
+        item->handle=XPLMCreateCommand(item->name,item->name);
         if (!item->handle) { clock_shutdown(); return 0; }
         XPLMRegisterCommandHandler(item->handle,clock_command_handler,1,item);
     }

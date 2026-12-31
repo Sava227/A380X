@@ -37,7 +37,7 @@ static const A380XPresetStep powerup_on[] = {
     S("ADIRS 3 Nav", STEP, ADIRS_MODE, 2, 1, 1500),
     S("Strobe Auto", STEP, STROBE, 0, 1, 1000),
     S("Nav & Logo Lt On", STEP, NAV_LOGO, 0, 1, 1000),
-    S("SEAT BELTS On", STEP, SEATBELTS, 0, 1, 1000),
+    S("SEAT BELTS On", STEP, SEATBELTS, 0, 2, 1000),
     S("NO SMOKING Auto", STEP, NO_SMOKING, 0, 1, 1000),
     S("EMER EXT Lt Arm", STEP, EMER_EXIT, 0, 1, 1000),
     S("Fuel Pump Feed TK1 Main On", STEP, FUEL_PUMP, 0, 1, 100),
@@ -109,6 +109,7 @@ static const A380XPresetStep powerup_off[] = {
     S("GPU Disconnect", STEP, GPU, 0, 0, 0),
 };
 static const A380XPresetStep pushback_on[] = {
+    S("Await Turnaround", COND, TURNAROUND, 0, 0, 0),      /* port: without ground power and with the beacon on it would stop halfway */
     S("EXT PWR 4 Off", STEP, EXT_PB, 3, 0, 1000),
     S("EXT PWR 1 Off", STEP, EXT_PB, 0, 0, 1000),
     S("EXT PWR 3 Off", STEP, EXT_PB, 2, 0, 1000),

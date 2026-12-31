@@ -8,7 +8,8 @@ in one nd.html (tools/package_xp_kit_cockpit.py package_nd). The JS build worksp
 so - as tools/patch_xp_kit_sd.py does for the SD - this tool makes one anchored, verified insertion
 into the verified page: the repository's layer scripts (LAYERS, in that order: native/avionics/xp-kit-nd/
 terrain-layer.js, fmgc-pwp-layer.js, fmgc-offset-layer.js, btv-layer.js, vd-layer.js, wx-layer.js,
-oans-map-layer.js, oans-xwb-layer.js, chrono-layer.js, fpln-layer.js), each as its own inline <script>, right after the
+oans-map-layer.js, oans-xwb-layer.js, chrono-layer.js, traffic-layer.js, messages-layer.js, fpln-layer.js), each as its own
+inline <script>, right after the
 native-bridge.js block (they wrap that bridge's apply / onUpdate / needsSnapshot; the last one is the outermost). Nothing
 of the FBW bundle or the bridges is changed.
 
@@ -35,9 +36,12 @@ LAYERS = (
     ('oans-map-layer.js', '// A380X-ND-OANS v1'),
     ('oans-xwb-layer.js', '// A380X-ND-OANS-XWB v1'),
     ('chrono-layer.js', '// A380X-ND-CHRONO v1'),
+    ('traffic-layer.js', '// A380X-ND-TRAFFIC v1'),
+    ('messages-layer.js', '// A380X-ND-MESSAGES v1'),
     ('fpln-layer.js', '// A380X-ND-FPLN v1'),   # last: it replaces messages of the bridge and of the layers above
 )
-VERSION = 10   # 2: PWP, 3: + OFFSET (main), 5: + BTV / VD / WX, 6: both, 7: + OANS map, 8: + XWB OANS, 9: + CHRONO, 10: + FPLN
+VERSION = 11   # 2: PWP, 3: + OFFSET (main), 5: + BTV / VD / WX, 6: both, 7: + OANS map, 8: + XWB OANS, 9: + CHRONO, 10: + FPLN,
+               # 11: + TRAFFIC and MESSAGES
 LAYER = LAYER_DIR / LAYERS[0][0]   # the TERRAIN layer (first)
 MARKER = LAYERS[0][1]
 # nd.html of the verified native ND build installed in the aircraft (nd-source-manifest bundle_sha256 e171d9a6...).

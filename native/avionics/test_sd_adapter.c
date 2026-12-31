@@ -13,6 +13,18 @@ static int fwsa_fail_page(void) { return -1; }
 static int fwsa_status_requested(void) { return 0; }
 static int fwsa_status_normal(void) { return 1; }
 static int fwsa_auto_page(void) { return -1; }
+/* The taxi camera (a380x_etacs.inc) on the VIDEO page. */
+static int camera_drawn,camera_new;
+#define SDA_CAMERA_OVERLAY() ((void)++camera_drawn)
+#define SDA_CAMERA_CHANGED() (camera_new&&camera_new--)
+/* The ATC mailbox below the page, as a380x_cpdlc_adapter.inc puts it there; here it takes no touches. */
+#include "a380x_cpdlc_box.h"
+static Cpdlc box_core;
+static CpdBox box_view;
+static void box_draw(MfdDrawList *list) { cpd_box_draw(list,&box_core,&box_view); }
+#define SDA_MAILBOX_DRAW box_draw
+#define SDA_MAILBOX_TOUCH NULL
+#define SDA_MAILBOX_CURSOR NULL
 #include "a380x_sd_adapter.inc"
 
 static float raw[32];
@@ -121,6 +133,57 @@ static void test_automatic_pages(const EwdData *engines)
     auto_selector=1;sda_update(.01f,1,engines);CHECK(sda.page==SD_FUEL);
 }
 
+/* The camera lies over the VIDEO page only, not over a checklist, the abnormal list, another page or a dark screen;
+ * every new picture redraws the screen, also between two reads of the data. */
+static void test_camera(const EwdData *engines)
+{
+    camera_drawn=0;run_command(SDA_PREFIX "engine",xplm_CommandBegin);sda_update(.01f,1,engines);
+    sd_device()->p.drawCallback(NULL);CHECK(!sda_shows_video()&&!camera_drawn);
+    run_command(SDA_PREFIX "video",xplm_CommandBegin);sda_update(.01f,1,engines);
+    sd_device()->p.drawCallback(NULL);CHECK(sda_shows_video()&&camera_drawn==1);
+    int redraws=sd_device()->redraws;
+    for(int i=0;i<10;++i)sda_update(.01f,1,engines);
+    CHECK(sd_device()->redraws==redraws);
+    camera_new=3;for(int i=0;i<10;++i)sda_update(.01f,1,engines);
+    CHECK(sd_device()->redraws==redraws+3);
+    run_command(SDA_PREFIX "checklist",xplm_CommandBegin);sd_device()->p.drawCallback(NULL);CHECK(!sda_shows_video()&&camera_drawn==1);
+    run_command(SDA_PREFIX "checklist",xplm_CommandBegin);CHECK(sda_shows_video());
+    sda.abnormal=1;sd_device()->p.drawCallback(NULL);CHECK(!sda_shows_video()&&camera_drawn==1);sda.abnormal=0;
+    for(int i=0;i<40;++i)run_command(SDA_PREFIX "brightness_down",xplm_CommandBegin);
+    sda_update(.01f,1,engines);
+    sd_device()->p.drawCallback(NULL);CHECK(!sda_shows_video()&&camera_drawn==1);
+    run_command(SDA_PREFIX "brightness_up",xplm_CommandBegin);sda_update(.01f,1,engines);CHECK(sda_shows_video());
+    run_command(SDA_PREFIX "engine",xplm_CommandBegin);sda_update(.01f,1,engines);CHECK(!sda_shows_video());
+}
+/* place of a text in a list, -1 when it is not there or a later black face hides it */
+static int text_seen(const MfdDrawList *l,const char *words)
+{
+    int at=-1;
+    for(uint32_t i=0;i<l->cmd_count;++i) {
+        const MfdCmd *c=&l->cmds[i];
+        if(c->kind==MFD_CMD_TEXT && c->count==strlen(words) && !memcmp(l->text+c->first,words,c->count))at=(int)i;
+        else if(at>=0 && c->kind==MFD_CMD_FILL_RECT && l->cmds[at].a[0]>=c->a[0] && l->cmds[at].a[0]<c->a[0]+c->a[2] && l->cmds[at].a[1]>c->a[1] && l->cmds[at].a[1]<c->a[1]+c->a[3])at=-1;
+    }
+    return at;
+}
+/* The mailbox lies below every page and over the live one; a native checklist page has the screen for itself. */
+static void test_mailbox(const EwdData *engines)
+{
+    cpd_init(&box_core);cpd_box_init(&box_view);
+    run_command(SDA_PREFIX "engine",xplm_CommandBegin);sda.feedback[0]=0;sda.force=1;sda_update(.01f,1,engines);
+    CHECK(text_seen(&sda.list,"ENGINE")>=0&&text_seen(&sda.list,"NO ACTIVE ATC")>=0);
+    CHECK(text_seen(&sda.overlay,"NO ACTIVE ATC")>=0&&text_seen(&sda.overlay,"ENGINE")<0);
+    int redraws=sd_device()->redraws;
+    for(int i=0;i<100;++i)sda_update(.05f,1,engines);
+    CHECK(sd_device()->redraws==redraws);                 /* an empty mailbox costs no picture */
+    run_command(SDA_PREFIX "checklist",xplm_CommandBegin);sda.force=1;sda_update(.01f,1,engines);
+    CHECK(sda.checklist&&text_seen(&sda.list,"NO ACTIVE ATC")<0&&text_seen(&sda.list,"MANUAL ACKNOWLEDGEMENT - UP / DOWN / CHECK")>=0&&text_seen(&sda.overlay,"NO ACTIVE ATC")<0);
+    run_command(SDA_PREFIX "checklist",xplm_CommandBegin);
+    snprintf(sda.feedback,sizeof sda.feedback,"%s","T.O CONFIG: FULL FWS NOT AVAILABLE");sda.force=1;sda_update(.01f,1,engines);
+    CHECK(text_seen(&sda.list,sda.feedback)>=0&&text_seen(&sda.overlay,sda.feedback)>=0);      /* not behind the mailbox */
+    sda.feedback[0]=0;sda.force=1;sda_update(.01f,1,engines);
+}
+
 int main(int argc,char **argv)
 {
     EwdData engines={0};
@@ -140,6 +203,7 @@ int main(int argc,char **argv)
     sda_update(.25f,1,&engines);
     CHECK(sda.bound&&sda.powered&&sda.page==SD_ENGINE);
     test_eng_button(&engines);
+    test_mailbox(&engines);
     sda.select_count=0;sda.force=1;sda_update(.01f,1,&engines);
     CHECK(!sda.data.engine[0].n2.valid); /* Missing data cannot become a live zero. */
     int redraws=sd_device()->redraws;
@@ -193,7 +257,8 @@ int main(int argc,char **argv)
     CHECK(sda.brightness==0&&!sda.powered&&sda.list.cmd_count==1&&raw[18]==0);
     run_command(SDA_PREFIX "brightness_up",xplm_CommandBegin);sda_update(.01f,1,&engines);
     CHECK(sda.powered&&fabsf(sda.brightness-.05f)<.0001f);
-    run_command(SDA_PREFIX "popup",xplm_CommandBegin);CHECK(sd_device()->popup);
+    int placed=mock_set_geometry;       /* it opens as large as the other screens, not over the whole simulator */
+    run_command(SDA_PREFIX "popup",xplm_CommandBegin);CHECK(sd_device()->popup&&mock_set_geometry==placed+1);
     sda_disable();CHECK(!sda.powered&&!sd_device()->popup);
     int disabled_page=sda.page;plugin_enabled=0;run_command(SDA_PREFIX "apu",xplm_CommandBegin);CHECK(sda.page==disabled_page);
     plugin_enabled=1;
@@ -203,6 +268,7 @@ int main(int argc,char **argv)
     sda_shutdown();CHECK(!sd_device()&&active_commands()==0&&mock_menus==0);
     CHECK(sda_init());sda_update(.25f,1,&engines);CHECK(sda.page==SD_ENGINE);
     sd_device()->p.drawCallback(NULL);CHECK(sda.draw_count==1);
+    test_camera(&engines);
     sda_shutdown();
     if(g_fail){printf("test_sd_adapter: %d of %d checks FAILED\n",g_fail,g_checks);return 1;}
     printf("test_sd_adapter: %d checks OK\n",g_checks);return 0;

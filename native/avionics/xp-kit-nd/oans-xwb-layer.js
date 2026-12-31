@@ -3,14 +3,15 @@
 // runways / qfu_labels / labels / draw_marks and the NDUI overlay + MAP DATA / LANDING / ARPT SEL / STATUS panel),
 // drawn over the FlyByWire ND page while the EFIS range is ZOOM. Loaded after native-bridge.js and btv-layer.js.
 //  - Units are XWB's ND units (300 x 380), 2.56 px each, centred vertically in the 768 x 1024 page.
-//  - Map geometry: the airport worker's "xwb" block (tools/nd_airport_preview.py xwb_geometry, a port of build_geo),
-//    buildings from its OpenStreetMap features. World paths are built once per airport (Path2D) and drawn through
-//    the view transform each frame.
+//  - Map geometry: the "xwb" block of the airport's reader (airport-reader.js on the Mac, tools/nd_airport_preview.py
+//    xwb_geometry on Windows, a port of build_geo), buildings from its OpenStreetMap features; on the Mac they come later,
+//    when Python has them. World paths are built once per airport (Path2D) and drawn through the view transform each frame.
 //  - BTV: state.nav.btv (a380x_xpkit_nd_data.inc: core mode, runway end, exits as runway s/d paths, ROW lines);
 //    runway / exit / stop distance / LDG PERF CODE go back as the a380x-nd-btv message (runway "EGLL27R/<code>").
 //  - Pointer: the bridge's DOM mouse events on this canvas (press, drag = PLAN pan, tap, double tap = context menu).
+//  - The two lines at the lower edge (TCAS, the FM's message) come from messages-layer.js, which also draws RWY AHEAD.
 //  shortcut: no keyboard (the KCCU keys reach the MFD only) - ARPT SEL and BTV STOP DISTANCE pick from lists; no
-//    traffic, chrono, GPS PRIMARY / TA ONLY boxes, runway-ahead advisory or taxi route; add them with their data.
+//    chrono or taxi route; add them with their data. No traffic: none in ZOOM (FlyByWire's CanvasMap.tsx).
 (() => {
   const base = window.__a380xTrial, nd = window.__a380Nd;
   if (!base || !nd) return;
@@ -39,12 +40,16 @@
   // ---- view state (XWB new_view + NDUI) ----
   const V = { panel: false, tab: 'ARPT', amode: 'ICAO', kind: 'RWY', dd: null, free: null, planAcft: false, planKey: '',
     showApt: null, manual: null, asel: null, msel: null, ctx: null, marks: {}, rdisp: null, rdT: 0, panelAuto: false,
-    msg: '', msgT: 0, lastTap: null, press: null, mx: null, my: null, hover: false };
+    msg: '', msgT: 0, lastTap: null, press: null, mx: null, my: null, hover: false, crew: [] };
   const sel = { runway: '', exit: '', manual: 0, cond: 0 };
   // revision: inputs / loads / messages (redraw); shot: drawn frames (snapshot)
   let canvas = null, ctx = null, dpr = 1, revision = 0, shot = 0, captured = 0, drawn = '', hits = [], C = null;
-  let apt = null, aptIcao = '', loading = '', failed = {}, clearSeen = null, panelSeen = null, bus = null;
+  let apt = null, aptIcao = '', loading = '', failed = {}, waits = '', offered = null, clearSeen = null, panelSeen = null, bus = null;
   const catalogue = {};   // icao -> {name, iata, city, lat, lon} once loaded
+  // Why there is no map: the first word of what the reader says (docs/AIRPORT_MAP_READER.md)
+  const WHY = { missing: 'NOT IN THE SCENERY', runway: 'NO RUNWAY IN THE SCENERY', broken: 'SCENERY CANNOT BE READ', large: 'TOO LARGE TO READ',
+    slow: 'READING TOOK TOO LONG' };
+  const why = (icao) => WHY[failed[icao].message.split(':')[0]] || 'MAP READER FAILED';
   const message = (t) => { V.msg = t; V.msgT = performance.now(); revision++; };
   const sendBtv = () => post({ type: 'a380x-nd-btv', side, runway: (sel.runway + (sel.cond ? '/' + sel.cond : '')).slice(0, 15),
     exit: sel.exit, lat: 0, lon: 0, manual: sel.manual });
@@ -87,50 +92,115 @@
     G.pave = path(x.polys.filter((p) => !p[0]).flatMap((p) => p.slice(1)), true);
     G.standAreas = path(x.stand_areas, true);
     G.nStandAreas = x.stand_areas.length;
-    G.standLbls = x.stand_lbls.map(([sx, sy, text]) => ({ x: sx, y: sy, text }));
+    G.standLbls = x.stand_lbls.map(([sx, sy, text]) => ({ x: sx, y: sy, text })).filter((l) => shown(l.text));
     for (const k of ['cl', 'dy', 'ws', 'wd', 'hold']) G[k] = path(x[k], false);
     G.nCl = x.cl.length;
     G.edges = x.edges.map(([x1, y1, x2, y2, rwy, name, w]) => ({ x1, y1, x2, y2, rwy: !!rwy, name, w, len: Math.hypot(x2 - x1, y2 - y1) }));
     G.twNet = path(G.edges.filter((e) => !e.rwy).map((e) => [e.x1, e.y1, e.x2, e.y2]), false);
-    G.lbl = G.edges.filter((e) => !e.rwy && e.name && e.name !== '--').sort((a, b) => b.len - a.len);
+    G.lbl = G.edges.filter((e) => !e.rwy && e.name !== '--' && shown(e.name)).sort((a, b) => b.len - a.len);
     G.vac = x.vac.map(([vx, vy, ux, uy, name]) => ({ x: vx, y: vy, ux, uy, name }));
     G.apronTw = new Map();
     for (const [x1, y1, x2, y2, w] of x.apron_tw) {
       if (!G.apronTw.has(w)) G.apronTw.set(w, new Path2D());
       G.apronTw.get(w).moveTo(x1, y1); G.apronTw.get(w).lineTo(x2, y2);
     }
-    const blds = data.metric?.verticalpolygonalstructure?.features || [];
-    const ring = (f) => (f.geometry?.coordinates?.[0] || []).flat();
-    G.terms = path(blds.filter((f) => f.properties?.plysttyp === 1).map(ring), true);
-    G.bldg = path(blds.filter((f) => f.properties?.plysttyp !== 1).map(ring), true);
-    G.nTerms = blds.filter((f) => f.properties?.plysttyp === 1).length; G.nBldg = blds.length - G.nTerms;
+    putBuildings(G, data.metric?.verticalpolygonalstructure?.features || []);
+    if (Array.isArray(data.around)) {   // the Mac's reader: the buildings have another one
+      G.bldText = 'READING';
+      post({ type: 'a380x-airport-buildings', icao, where: [G.origin.lat, G.origin.lon, ...data.around] });
+    }
     return G;
   }
-  function load(icao) {
-    if (!icao || icao === aptIcao || icao === loading || (failed[icao] && performance.now() - failed[icao] < 30000)) return;
+  function putBuildings(G, list) {
+    const ring = (f) => (f.geometry?.coordinates?.[0] || []).flat(), terminals = list.filter((f) => f.properties?.plysttyp === 1);
+    G.terms = path(terminals.map(ring), true);
+    G.bldg = path(list.filter((f) => f.properties?.plysttyp !== 1).map(ring), true);
+    G.bldText = list.length ? `OSM ${terminals.length} TERM ${list.length - terminals.length} BLDG` : 'NONE';
+  }
+  nd.airportBuildings = (icao, list) => {   // list null: this Mac has no Python
+    if (apt?.icao !== icao) return;
+    putBuildings(apt, list || []);
+    if (!list) apt.bldText = 'NONE (NEEDS PYTHON 3)';
+    revision++;
+  };
+  // The maps come straight from the display helper. The bridge's own nd.airport keeps every answer for the rest of the flight:
+  // up to 10 MB with each large airport, and also the Windows helper's no ({problem}), so that nothing would read it again.
+  const maps = new Map(), asked = new Map(), bridgeResult = nd.airportResult;
+  let lastId = Math.floor(Math.random() * 1e9);   // a page that was here before asked with other numbers
+  function ask(icao) {   // the last four airports are kept, both maps of one airport share one question
+    if (!/^[A-Z0-9_-]{2,16}$/.test(icao)) return Promise.reject(new Error('Invalid airport identifier'));
+    const map = maps.get(icao) || new Promise((resolve, reject) => {
+      asked.set(++lastId, { resolve, reject });
+      post({ type: 'a380x-airport', id: lastId, icao });
+    });
+    maps.delete(icao); maps.set(icao, map);
+    if (maps.size > 4) maps.delete(maps.keys().next().value);
+    return map;
+  }
+  nd.airportResult = (id, error, data) => {
+    const own = asked.get(id), no = error || data?.problem;
+    if (!own) { bridgeResult.call(nd, id, error, data); return; }
+    asked.delete(id);
+    if (no) own.reject(new Error(no)); else own.resolve(data);
+  };
+  // An airport that could not be read is not read again by itself: it would fail again, and every try costs the computer
+  // time. The page tells why, DISPLAY AIRPORT tries again, the log gets one line.
+  const read = (icao) => (failed[icao] ? Promise.reject(failed[icao]) : ask(icao).catch((error) => { throw fail(icao, error); }));
+  function fail(icao, error) {
+    maps.delete(icao);
+    if (!failed[icao]) {
+      failed[icao] = error instanceof Error ? error : new Error(String(error));
+      post({ type: 'a380x-error', text: 'Airport map ' + icao + ': ' + failed[icao].message.replace(/^\w+: /, '') });
+    }
+    return failed[icao];
+  }
+  // FlyByWire's own map below asks here. It cannot take a no: it goes on waiting, and onUpdate frees it.
+  nd.airport = (icao) => read(icao).catch(() => { waits = icao; return new Promise(() => {}); });
+  function load(icao, again) {
+    if (again) delete failed[icao];
+    if (!icao || icao === aptIcao || icao === loading || failed[icao]) return;
     loading = icao; revision++;
-    nd.airport(icao).then((data) => {
+    read(icao).then((data) => {
       const cat = data.catalogue || {};
       catalogue[icao] = { name: cat.name, iata: cat.iata, city: cat.city, lat: cat.coordinates?.lat, lon: cat.coordinates?.lon };
       if (loading !== icao) return;
       apt = prepare(icao, data); aptIcao = icao; loading = ''; V.ui = null; revision++;
-    }).catch((error) => { if (loading === icao) loading = ''; failed[icao] = performance.now(); message('ARPT ' + icao + ' NOT AVAIL'); console.warn('OANS', icao, error); });
+    }).catch((error) => {
+      fail(icao, error);
+      if (loading === icao) loading = '';
+      revision++;
+      if (aptIcao && V.manual?.icao === icao) { V.manual = V.showApt = null; message(icao + ': ' + why(icao)); }   // the map that was there comes back
+    });
   }
 
   // ---- drawing primitives (XWB DL), in ND units ----
+  // The display font has capitals, figures and some signs; any other letter would be a gap. Names from the scenery are drawn in
+  // capitals without accents. The names themselves stay as they are: the plugin knows the exits by them.
+  const DRAWN = /^[ "%&'()*+,\-./0-9:;<=>@A-Z[\]_|°]*$/, OTHER = /[^ "%&'()*+,\-./0-9:;<=>@A-Z[\]_|°]/g, spelled = new Map();
+  const SPELL = { Ø: 'O', Æ: 'AE', Œ: 'OE', Ł: 'L', Đ: 'D', Ð: 'D', Þ: 'TH', Ħ: 'H', Ŧ: 'T', '–': '-', '—': '-', '‐': '-', '‑': '-', '~': '-',
+    '’': "'", '‘': "'", 'ʻ': "'", '´': "'", '`': "'", '\\': '/', '{': '(', '}': ')', '\u00a0': ' ' };
+  function shown(name) {
+    const s = String(name);
+    if (DRAWN.test(s)) return s;
+    if (!spelled.has(s)) {
+      if (spelled.size > 5000) spelled.clear();
+      spelled.set(s, s.toUpperCase().normalize('NFD').replace(OTHER, (c) => SPELL[c] ?? '').replace(/^[ /]+|[ /]+$/g, ''));
+    }
+    return spelled.get(s);
+  }
   const font = (cap) => (cap / CAP_EM).toFixed(2) + 'px Ecam';
-  const tw = (s, cap = TXT.cap) => { ctx.font = font(cap); return ctx.measureText(s).width; };
-  function text(x, y, col, s, cap = TXT.cap) { ctx.font = font(cap); ctx.fillStyle = col; ctx.fillText(s, x, y + (FONT_H + cap) / 2); }
+  const tw = (s, cap = TXT.cap) => { ctx.font = font(cap); return ctx.measureText(shown(s)).width; };
+  function text(x, y, col, s, cap = TXT.cap) { ctx.font = font(cap); ctx.fillStyle = col; ctx.fillText(shown(s), x, y + (FONT_H + cap) / 2); }
   function txtb(x, b, col, s, cap = TXT.cap, right = false) {
     const w = tw(s, cap);
     if (right) x -= w;
-    ctx.fillStyle = col; ctx.fillText(s, x, b);
+    ctx.fillStyle = col; ctx.fillText(shown(s), x, b);
     return x + w;
   }
   const keyText = (r, col, s, cap = TXT.cap) => text((r[0] + r[2]) / 2 - tw(s, cap) / 2, (r[1] + r[3]) / 2 - FONT_H / 2, col, s, cap);
   function textRot(x, y, a, col, s, cap = TXT.cap) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.font = font(cap); ctx.fillStyle = col; ctx.textAlign = 'center';
-    ctx.fillText(s, 0, cap / 2); ctx.restore();
+    ctx.fillText(shown(s), 0, cap / 2); ctx.restore();
   }
   function line(x1, y1, x2, y2, col, th) { ctx.strokeStyle = col; ctx.lineWidth = th; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
   const rectf = (x0, y0, x1, y1, col) => { ctx.fillStyle = col; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); };
@@ -160,7 +230,7 @@
   function own(state) {
     const nav = state.nav || {}, v = state.values || {}, ad = (n) => v['a380x/xp12/adirs/' + n], ir = side + 1;
     const mag = ad(`ir${ir}_heading_deg`), magVar = nav.magVar || 0;
-    return { lat: nav.lat, lon: nav.lon, ok: !!state.ok && !!nav.positionValid, mag: fin(mag) ? mag : 0, psi: (fin(mag) ? mag : 0) + magVar,
+    return { lat: nav.lat, lon: nav.lon, ok: !!state.ok && !!nav.positionValid, mag: fin(mag) ? mag + (state.numbers?.['L:A32NX_PUSH_TRUE_REF'] ? magVar : 0) : 0, psi: (fin(mag) ? mag : 0) + magVar,
       gs: ad(`ir${ir}_ground_speed_knots`), tas: nav.tas, windDir: nav.windDir, windSpeed: nav.windSpeed, magVar };
   }
   function btvState(state) {   // XWB S: landing runway end on the displayed airport, exits, target
@@ -580,7 +650,7 @@
   const segsEnd = (segs) => segs.reduce((x, s) => (s[2] ?? x) + tw(s[0]), UI_COL);
   const drawSegs = (segs, b) => segs.reduce((x, s) => txtb(s[2] ?? x, b, s[1], s[0]), UI_COL);
   function aptTexts(G) {
-    const city = (G.city || G.name || G.icao).toUpperCase().slice(0, 24);
+    const city = shown([G.city, G.name].find((n) => n && shown(n)) || G.icao).slice(0, 24);
     return [city, G.icao + (G.iata ? '   ' + G.iata.toUpperCase() : '')];
   }
   function header(na) {
@@ -594,7 +664,7 @@
     if (C.hdr?.length) C.hdr.forEach((segs, i) => { const b = HDR[i + 1]; rectf(0, b - 10.3, segsEnd(segs) + 1.5, b + 2.3, MC.bg); drawSegs(segs, b); });
     else {
       const b = HDR[1], ok = fin(A.windDir) && fin(A.windSpeed) && A.tas > 60;
-      const wd = ok ? (Math.round(A.windDir - A.magVar) % 360 + 360) % 360 : 0, wsp = ok ? Math.round(A.windSpeed) : 0;
+      const wd = ok ? Math.round(A.windDir) % 360 : 0, wsp = ok ? Math.round(A.windSpeed) : 0;
       rectf(0, b - 10.3, ok ? Math.max(46, 33 + tw(String(wsp)) + 1) : 46, b + 2.3, MC.bg);
       if (ok) { txtb(3.9, b, MC.green, String(wd).padStart(3, '0')); txtb(33, b, MC.green, String(wsp)); }
       else for (const [x0, x1] of [[4, 8.2], [10.5, 14.7], [16.9, 21.1], [32.7, 36.9], [39.2, 43.4]]) rectf(x0, 15.25, x1, 16.45, MC.green);
@@ -610,7 +680,14 @@
         txtb(150 - tw(l1) / 2, 22.4, MC.white, l1); txtb(150 - tw(l2) / 2, 31.4, MC.white, l2);
       }
     }
-    if (V.msg && performance.now() - V.msgT < 4000) {   // XWB message(): the last action, briefly
+    const act = V.msg && performance.now() - V.msgT < 4000;
+    V.crew.forEach((l, i) => {   // FlyByWire's two boxes: TCAS, below it the FM's message
+      if (!l || (i && act)) return;
+      const y = lay()[3 - i], r = [N.t_x1, y, N.t_x2, y + N.msg_h];
+      rectf(...r, MC.bg); rect(...r, MC.grey, 0.7);
+      text(150 - tw(l[0]) / 2, y + (N.msg_h - FONT_H) / 2, MC[l[1]], l[0]);
+    });
+    if (act) {   // XWB message(): the last action, briefly
       const w = tw(V.msg), [, , ylo] = lay();
       rectf(150 - w / 2 - 4, ylo, 150 + w / 2 + 4, ylo + N.msg_h, MC.bg); rect(150 - w / 2 - 4, ylo, 150 + w / 2 + 4, ylo + N.msg_h, MC.ffw, 0.6);
       text(150 - w / 2, ylo + (N.msg_h - FONT_H) / 2, MC.white, V.msg);
@@ -725,7 +802,7 @@
   }
   function tabArpt() {
     const y0 = PANEL_Y + 15, A = C.A, lk = C.S.locked, nav = C.nav;
-    if (!V.asel && aptIcao) V.asel = aptIcao;
+    if (!V.asel) V.asel = aptIcao || (failed[C.want] ? C.want : null);
     const s = V.asel, fr = [4, y0 + 3, 84, y0 + 15];
     const openList = () => {
       const seen = new Set(), items = [];
@@ -745,16 +822,17 @@
       const m = catalogue[s] || {}, near = (nav.airports || []).find((a) => a.idarpt === s), lat = m.lat ?? near?.coordinates?.lat, lon = m.lon ?? near?.coordinates?.lon;
       [(m.city || m.name || '').toUpperCase().slice(0, 22), s + (m.iata ? '  ' + m.iata : ''), latlon(lat, lon)].forEach((l, i) => txtb(151 - tw(l) / 2, y0 + 10.5 + i * 9.5, inFpln(s) ? MC.green : MC.label, l));
       if (lk) txtb(151 - tw(LOCK_MSG) / 2, y0 + 41, MC.amber, LOCK_MSG);
+      else if (failed[s]) txtb(151 - tw(why(s), TXT.small) / 2, y0 + 41, MC.amber, why(s), TXT.small);
       else if (fin(lat) && fin(A.lat) && dist(A.lat, A.lon, lat, lon) > 15 * NM && C.mode !== 'plan') txtb(151 - tw('SET PLAN MODE') / 2, y0 + 41, MC.white, 'SET PLAN MODE');
     }
-    button([90, y0 + 49.5, 212, y0 + 61.5], 'DISPLAY AIRPORT', !!s && !lk, () => { V.manual = { icao: s, nearest: nav.airport }; V.showApt = s; if (s !== aptIcao) message('OANS ' + s); load(s); });
+    button([90, y0 + 49.5, 212, y0 + 61.5], 'DISPLAY AIRPORT', !!s && !lk, () => { V.manual = { icao: s, nearest: nav.airport }; V.showApt = s; if (s !== aptIcao) message('OANS ' + s); load(s, true); });
     line(218, y0 + 3, 218, VH - 3, MC.key_frame, 0.8);
     txtb(260 - tw('FMS AIRPORTS', TXT.small) / 2, y0 + 8.5, MC.white, 'FMS AIRPORTS', TXT.small);
     [[C.fms.from, 'ORIGIN'], [C.fms.dest, 'DEST'], [C.fms.altn, 'ALTN']].forEach(([icao, t], i) =>
       button([224, y0 + 10.5 + i * 12.5, 296, y0 + 21.5 + i * 12.5], icao || t, !!icao && !lk, () => { V.asel = icao; V.dd = null; load2(icao); }, icao && s === icao ? MC.label : MC.green));
   }
   // ARPT SEL info needs the airport's name / IATA / city: read it (worker, cached) without displaying it
-  const load2 = (icao) => { if (!catalogue[icao] && /^[A-Z0-9]{3,7}$/.test(icao)) nd.airport(icao).then((d) => { const c = d.catalogue || {}; catalogue[icao] = { name: c.name, iata: c.iata, city: c.city, lat: c.coordinates?.lat, lon: c.coordinates?.lon }; revision++; }).catch(() => {}); };
+  const load2 = (icao) => { if (!catalogue[icao] && /^[A-Z0-9]{3,7}$/.test(icao)) read(icao).then((d) => { const c = d.catalogue || {}; catalogue[icao] = { name: c.name, iata: c.iata, city: c.city, lat: c.coordinates?.lat, lon: c.coordinates?.lon }; revision++; }).catch(() => { revision++; }); };
   function mdItems(kind) {
     const G = C.G;
     if (!G) return [];
@@ -817,14 +895,15 @@
     const src = (G?.src.match(/([^/\\]+)[/\\]Earth nav data/) || [])[1] || G?.src || '';
     const lines = [
       ['DATABASE', 'X-PLANE APT.DAT'],
-      ['MAP DATA', G ? (src === 'Global Airports' ? 'X-PLANE GLOBAL AIRPORTS' : src.toUpperCase().slice(0, 30)) : 'NO AIRPORT'],
+      G || !failed[C.want] ? ['MAP DATA', G ? (src === 'Global Airports' ? 'X-PLANE GLOBAL AIRPORTS' : src.toUpperCase().slice(0, 30)) : 'NO AIRPORT']
+        : ['MAP DATA', C.want + ': ' + why(C.want), MC.amber],
       ['TAXI NET', G && G.nNodes ? G.nNodes + ' NODES' : 'NONE'],
-      ['BUILDINGS', G && G.nTerms + G.nBldg ? `OSM ${G.nTerms} TERM ${G.nBldg} BLDG` : 'NONE'],
+      ['BUILDINGS', G ? G.bldText : 'NONE'],
       ['BTV', 'A380X BCU  RWY ' + C.S.cond],
       ['EFIS', `${C.mode.toUpperCase()}${C.btv ? ' (BTV)' : ''}  ${fmt(C.rng)}NM  FMS ${C.fms.dest ? 'OK' : '-'}`],
       ['LDG CALC', E ? `RWY ${E.id} LDA ${Math.round(E.len - E.disp)}M  ${C.S.cond}` : 'NO RUNWAY'],
     ];
-    lines.forEach(([k, v], i) => { const b = y0 + 9 + i * 8.1; txtb(6, b, MC.white, k, TXT.small); txtb(64, b, MC.green, v, TXT.small); });
+    lines.forEach(([k, v, col], i) => { const b = y0 + 9 + i * 8.1; txtb(6, b, MC.white, k, TXT.small); txtb(64, b, col || MC.green, v, TXT.small); });
     txtb(6, y0 + 9 + lines.length * 8.1, MC.grey, 'PROJECT XWB OANS  (C) OPENSTREETMAP CONTRIBUTORS', TXT.small);
   }
   function ctxOpen(mx, my, head = []) {
@@ -932,7 +1011,28 @@
     }
   }
 
+  // The nearest airport; when that has no runway (a heliport, a seaplane base) the nearest of the others within 20 NM
+  function nearest(nav, A) {
+    const none = (icao) => failed[icao]?.message.startsWith('runway');
+    if (!none(nav.airport) || !A.ok) return nav.airport;
+    let best = nav.airport, least = 20 * NM;
+    for (const { idarpt, coordinates: at } of nav.airports || []) {
+      const d = none(idarpt) ? Infinity : dist(A.lat, A.lon, at?.lat, at?.lon);
+      if (d < least) { best = idarpt; least = d; }
+    }
+    return best;
+  }
+
   // ---- frame ----
+  // The map is opaque and covers the whole page. FlyByWire's own airport map below it (four canvases of several thousand
+  // pixels) would still be painted into every picture, so the covered page is not painted meanwhile. Only once the map
+  // is filled: if it fails before, FlyByWire's map stays in view.
+  let covered = false;
+  function cover(on) {
+    if (covered === on) return;
+    covered = on;
+    for (const e of document.body.children) if (e !== canvas) e.style.visibility = on ? 'hidden' : '';
+  }
   function attach() {
     if (canvas?.isConnected) return true;
     const host = document.getElementById('ND_CONTENT') || document.body;
@@ -951,7 +1051,7 @@
   function frame(state) {
     const nav = state.nav || {}, ctl = nav.controls?.[side] || {};
     const show = !!state.ok && ctl.range === 0 && ctl.powered !== false && (state.values?.['a380x/xp12/du/' + (side ? 'first_officer' : 'captain') + '_nd'] ?? 1) > 0;
-    if (!show) { if (canvas && canvas.style.display !== 'none') { canvas.style.display = 'none'; shot++; } return; }
+    if (!show) { if (canvas && canvas.style.display !== 'none') { canvas.style.display = 'none'; cover(false); shot++; } return; }
     if (!attach()) return;
     if (canvas.style.display === 'none') { canvas.style.display = ''; drawn = ''; }
     const b = nav.btv || {};
@@ -961,27 +1061,36 @@
     panelSeen = pv;
     // airport: DISPLAY AIRPORT (until the nearest airport changes), else the nearest, else the FMS destination in flight
     if (V.manual && V.manual.nearest !== nav.airport) V.manual = null;
-    const want = V.manual?.icao || nav.airport || (b.air ? nav.fms?.dest : '') || aptIcao;
+    const A = own(state), want = V.manual?.icao || nearest(nav, A) || (b.air ? nav.fms?.dest : '') || aptIcao;
     load(want);
-    const A = own(state), S = btvState(state);
-    const stamp = JSON.stringify([aptIcao, loading, A.lat?.toFixed(7), A.lon?.toFixed(7), A.psi.toFixed(1), Math.round(A.gs || 0), Math.round(A.tas || 0),
+    const S = btvState(state);
+    V.crew = window.__a380NdMessages?.lines(state) || [];
+    const stamp = JSON.stringify([aptIcao, want, loading, A.ok, A.lat?.toFixed(7), A.lon?.toFixed(7), A.psi.toFixed(1), A.mag.toFixed(1), Math.round(A.gs || 0), Math.round(A.tas || 0),
       Math.round(A.windDir || 0), Math.round(A.windSpeed || 0), ctl.mode, ctl.zoom, b, nav.fms, V.panel, V.tab, V.amode, V.kind, V.free, V.planAcft,
-      V.asel, V.msel?.t, !!V.dd, V.dd?.scroll, !!V.ctx, V.mx, V.my, V.msg && performance.now() - V.msgT < 4000, revision, sel]);
+      V.asel, V.msel?.t, !!V.dd, V.dd?.scroll, !!V.ctx, V.mx, V.my, V.msg && performance.now() - V.msgT < 4000, revision, sel, V.crew]);
     if (stamp === drawn && !(V.rdisp && V.rdisp !== RANGES[clamp(ctl.zoom | 0, 0, 4)])) return;
     drawn = stamp; shot++;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = MC.bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    cover(true);
     screenT();
     ctx.textAlign = 'left';
     const fms = { from: nav.fms?.from || '', dest: nav.fms?.dest || '', altn: nav.fms?.altn || '' };
     if (!apt || aptIcao !== want || !A.ok) {   // XWB NDUI.noapt
-      C = { A, S, G: null, fms, nav, hit: [], placed: [], mode: ctl.mode === 3 ? 'arc' : ctl.mode === 4 ? 'plan' : 'rose', rng: RANGES[clamp(ctl.zoom | 0, 0, 4)], hdr: [] };
+      C = { A, S, G: null, want, fms, nav, hit: [], placed: [], mode: ctl.mode === 3 ? 'arc' : ctl.mode === 4 ? 'plan' : 'rose', rng: RANGES[clamp(ctl.zoom | 0, 0, 4)], hdr: [] };
       mask();
       header(true);
       const na = !A.ok ? 'MAP NOT AVAIL' : null;
       if (na || loading) { const t = na || 'ARPT MAP LOADING'; text(VW / 2 - tw(t) / 2, VH / 2 - FONT_H / 2, na ? MC.red : MC.white, t); }
       else {
         text(VW / 2 - tw('OANS') / 2, 120, MC.white, 'OANS'); text(VW / 2 - tw('NO AIRPORT DISPLAYED') / 2, 138, MC.white, 'NO AIRPORT DISPLAYED');
+        if (failed[want]) {
+          [want + ' MAP NOT AVAIL', why(want)].forEach((t, i) => text(VW / 2 - tw(t) / 2, 160 + 12 * i, MC.amber, t));
+          if (!/^(missing|runway|large)/.test(failed[want].message)) {
+            if (offered !== failed[want]) { offered = failed[want]; V.asel = want; }   // the key is for this airport, until another one is chosen
+            if (V.asel === want) text(VW / 2 - tw('DISPLAY AIRPORT TRIES AGAIN') / 2, 190, MC.white, 'DISPLAY AIRPORT TRIES AGAIN');
+          }
+        }
         if (!V.panelAuto) { V.panel = true; V.tab = 'ARPT'; V.panelAuto = true; }
       }
       if (!na) { if (V.panel) panel(true); else toggleKey([267.4, 357.5, 288.3, 374.7], true, () => { V.panel = true; }); ddDraw(); ctxDraw(); }
@@ -989,7 +1098,7 @@
       return;
     }
     C = view(state, A, S);
-    C.fms = fms; C.nav = nav;
+    C.fms = fms; C.nav = nav; C.want = want;
     surfaces();
     C.hdr = headerLines();
     C.placed.push([0, 0, 84, HDR[0] + 2.3]);
@@ -1020,6 +1129,10 @@
   const onUpdate = nd.onUpdate;
   nd.onUpdate = function (b, owner) {
     const result = onUpdate.call(this, b, owner);
+    // FlyByWire's map (it has the runway advisory) waits for an airport that failed: free for the next one when another is
+    // the nearest, or once more the same one when that was read after all
+    const below = waits && (waits !== base.state?.nav?.airport || !failed[waits]) ? owner?.oansRef?.instance : null;
+    if (below) { const icao = failed[waits] ? '' : waits; waits = ''; below.loadAirportMap(icao); }
     if (owner?.bus && bus !== owner.bus) { bus = owner.bus; bus.on?.('oans_center_on_acft', () => { V.free = null; V.planAcft = true; revision++; }); }
     try { frame(base.state || {}); } catch (error) { console.error('OANS XWB', error); }
     return result;

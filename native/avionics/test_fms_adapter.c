@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "XPLMNavigation.h"
+#include "../afs/a380x_afs_wire.h"
 #include "a380x_adirs.h"
 #include "a380x_avionics_core.h"
 #include "a380x_efb.h"
@@ -34,13 +35,14 @@ typedef struct { const char *name; double v[4]; } Raw;
 static Raw raw[] = {
     {"sim/time/zulu_time_sec", {43200}},
     {"sim/flightmodel/position/latitude", {50.033}}, {"sim/flightmodel/position/longitude", {8.570}},
-    {"sim/flightmodel/position/magnetic_variation", {-4}}, {"sim/flightmodel/position/true_airspeed", {0}},
+    {"sim/flightmodel/position/mag_psi", {4}}, {"sim/flightmodel/position/psi", {0}}, {"sim/flightmodel/position/true_airspeed", {0}},
     {"sim/flightmodel/position/true_psi", {0}}, {"sim/flightmodel/position/hpath", {0}},
     {"sim/flightmodel/failures/onground_any", {1}},
     {"sim/weather/aircraft/temperature_ambient_deg_c", {15}}, {"sim/weather/aircraft/barometer_current_pas", {101325}},
     {"sim/flightmodel/weight/m_total", {400000}}, {"sim/flightmodel/weight/m_fuel_total", {100000}},
     {"sim/cockpit2/engine/indicators/N2_percent", {0}}, {"sim/flightmodel2/engines/starter_is_running", {0}},
     {"sim/cockpit2/radios/actuators/gps_power", {1}},
+    {"sim/cockpit2/radios/actuators/transponder_mode", {1}}, {"sim/operation/failures/rel_xpndr", {0}},
 };
 static Raw *raw_of(const char *name)
 {
@@ -66,7 +68,16 @@ int XPLMGetDatavi(XPLMDataRef ref, int *out, int at, int n)
     return i;
 }
 int XPLMGetDatab(XPLMDataRef ref, void *out, int at, int n) { (void)ref; (void)out; (void)at; (void)n; return 0; }
-void XPLMSetDatai(XPLMDataRef ref, int v) { (void)ref; (void)v; }
+/* The transponder keeps what it is told, or its own idea of it (at once or a frame later); everything else stays as the test set it. */
+static struct { int writes, at_most, late; } xpdr = {0, 7, 0};
+void XPLMSetDatai(XPLMDataRef ref, int v)
+{
+    const char *name = ((MockRef *)ref)->name;
+    if (strcmp(name, "sim/cockpit2/radios/actuators/transponder_mode")) return;
+    ++xpdr.writes;
+    set(name, v > xpdr.at_most && !xpdr.late ? 3 : v);
+    if (v > xpdr.at_most && xpdr.late) xpdr.late = 2;
+}
 void XPLMSetDataf(XPLMDataRef ref, float v) { (void)ref; (void)v; }
 void XPLMSetDatavi(XPLMDataRef ref, int *in, int at, int n) { (void)ref; (void)in; (void)at; (void)n; }
 void XPLMCommandBegin(XPLMCommandRef c) { (void)c; }
@@ -98,7 +109,7 @@ void XPLMGetNavAidInfo(XPLMNavRef ref, XPLMNavType *type, float *lat, float *lon
     snprintf(id, 32, "%s", nav_airports[ref].icao);
     snprintf(name, 256, "%s", nav_airports[ref].name);
 }
-float XPLMGetMagneticVariation(double lat, double lon) { (void)lat; return lon < 0 ? -4.25f : 4.0f; }
+float XPLMGetMagneticVariation(double lat, double lon) { (void)lat; return lon < -100 ? 13.0f : lon < 0 ? -4.25f : 4.0f; }
 
 /* ---- What a380x_avionics.c provides before the FMS adapter ------------------------------------ */
 
@@ -116,6 +127,8 @@ static A380XAdirsState adirs;
 static A380XAdirsInputs adirs_inputs;
 static float throttle_values[4], n1_values[4], ground_speed_knots;
 static void (*fcu_command_observer)(A380XFcuCommand command);
+static struct { int which, count; double value; } fcu_typed;
+static void fcu_set_value(int which, double target) { fcu_typed.which = which; fcu_typed.value = target; ++fcu_typed.count; }   /* a380x_fcu_adapter.inc */
 static int afsl_active(void) { return 0; }
 static void afs_log(const char *format, ...) { (void)format; }
 void a380x_guidance_command(A380XGuidanceState *state, const A380XGuidanceInputs *inputs, A380XFcuCommand command, double amount)
@@ -146,6 +159,10 @@ static void setting(const char *key, const char *value)
     assert(0);
 }
 
+#include "a380x_mfd_page_atccom.h"
+static A380XDatisAnswer atis_answer;
+static void atis_taken(const A380XDatisAnswer *a) { atis_answer = *a; a380x_mfd_atccom_deliver(a); }
+#define a380x_mfd_atccom_deliver atis_taken
 #include "a380x_fms_adapter.inc"
 static int perf_gw_cg(double *pct) { *pct = 36.0; return 1; }
 
@@ -527,7 +544,7 @@ static void fly_before(double nm, double from_lat, double from_lon, double lat, 
     set("sim/flightmodel/position/latitude", at_lat);
     set("sim/flightmodel/position/longitude", at_lon);
     set("sim/flightmodel/position/hpath", track);
-    set("sim/flightmodel/position/true_psi", track);
+    set("sim/flightmodel/position/true_psi", track); set("sim/flightmodel/position/mag_psi", track + 4); set("sim/flightmodel/position/psi", track);   /* 4 degrees west */
     refs.side[0].altitude_value = 35000;
     guidance_inputs.pressure_altitude_ft = 35000;
 }
@@ -682,6 +699,21 @@ static void late_step(double before_tod_nm)
     run(3.0, 1);
 }
 
+/* X-Plane begins a new flight with the same aircraft and does not load it again */
+static void test_new_flight(void)
+{
+    step_flight(37000, 60, "ENABLED");
+    fmsa_new_flight(); run(10.0, 1);
+    CHECK(a380x_fms_phase(&fmsa_fms) == A380X_FMS_PHASE_CRUISE && active_plan()->pri.count > 1);        /* in the air it goes on */
+    set("sim/flightmodel/failures/onground_any", 1); ground_speed_knots = 0;
+    fmsa_new_flight(); run(10.0, 1);                                                                      /* on a runway, engines running */
+    CHECK(a380x_fms_phase(&fmsa_fms) == A380X_FMS_PHASE_PREFLIGHT && !a380x_fms_uplink_refusal());
+    plan_route();                                                                                        /* a plan that waits for its take-off stays */
+    fmsa_new_flight(); run(10.0, 1);
+    CHECK(a380x_fms_phase(&fmsa_fms) == A380X_FMS_PHASE_PREFLIGHT && active_plan()->pri.count > 1);
+    set("sim/flightmodel/failures/onground_any", 0); ground_speed_knots = 486;
+}
+
 static void test_steps(void)
 {
     static const struct { int lateral, vertical; } selected[] = {
@@ -813,6 +845,7 @@ static void test_steps(void)
     CHECK(fmsa_hk_delete_cruise_steps(fmsa_fpln) == 1 && steps_left() == 0);
     for (i = 0; i < fmsa_fpln->plan[A380X_PLAN_TEMPORARY].pri.count; ++i) CHECK(!fmsa_fpln->plan[A380X_PLAN_TEMPORARY].pri.el[i].cruise_step.valid);
     setting("AUTO_STEP_CLIMB", NULL);
+    test_new_flight();
     guidance.lateral_mode = A380X_C1_NONE;
     guidance.vertical_mode = A380X_B1_NONE;
 }
@@ -869,6 +902,152 @@ static void test_history_winds(void)
 }
 
 #ifndef A380X_FMS_FIXTURE_ONLY   /* test_xpkit_nd_data.c uses the mock X-Plane above */
+/* ---- FCU values typed on the MFD's FCU BKUP page ---------------------------------------------------- */
+
+static void test_fcu_typed(void)
+{
+    static const struct { unsigned cmd; int window; double value; } t[] = {
+        {A380X_FCUB_C_SET_SPEED, A380X_AFS_SET_SPEED, 285}, {A380X_FCUB_C_SET_MACH, A380X_AFS_SET_MACH, 0.84},
+        {A380X_FCUB_C_SET_HEADING, A380X_AFS_SET_HEADING, 270}, {A380X_FCUB_C_SET_ALTITUDE, A380X_AFS_SET_ALTITUDE, 12300},
+        {A380X_FCUB_C_SET_VS, A380X_AFS_SET_VS, -700}, {A380X_FCUB_C_SET_FPA, A380X_AFS_SET_FPA, -3},
+    };
+    int i;
+    fcu_typed.count = 0;
+    for (i = 0; i < ARRAY_LEN(t); ++i) {
+        fmsa_sys_command(NULL, MFD_CAPT, t[i].cmd, t[i].value);
+        CHECK(fcu_typed.count == i + 1 && fcu_typed.which == t[i].window);
+        NEAR(fcu_typed.value, t[i].value, 1e-9);
+    }
+}
+
+/* ---- X-Plane's transponder and ours ------------------------------------------------------------------ */
+
+static int xpdr_mode(void) { return (int)raw_of("sim/cockpit2/radios/actuators/transponder_mode")->v[0]; }
+static void xpdr_outside(int mode) { set("sim/cockpit2/radios/actuators/transponder_mode", mode); }
+static void xpdr_run(double seconds, int powered, int on_ground)
+{
+    int n = (int)(seconds / 0.05 + 0.5);
+    while (n-- > 0) {
+        mock_clock += 0.05f;
+        if (xpdr.late == 2) { xpdr.late = 1; xpdr_outside(3); }     /* X-Plane's own idea of it, a frame later */
+        survh_update(powered, on_ground);
+    }
+}
+/* X-Plane's mode, our three selections, and how often we have written since the last look. */
+static int xpdr_is(int mode, int on, int altitude, int tcas, int writes)
+{
+    int same = xpdr_mode() == mode && survh_state[SURV_XPDR_AUTO] == on && survh_state[SURV_ALT_RPTG] == altitude
+        && survh_state[SURV_TCAS_LEVEL] == tcas && xpdr.writes == writes;
+    if (!same) printf("mode %d auto %d altitude %d tcas %d writes %d\n", xpdr_mode(), survh_state[SURV_XPDR_AUTO],
+                      survh_state[SURV_ALT_RPTG], survh_state[SURV_TCAS_LEVEL], xpdr.writes);
+    xpdr.writes = 0;
+    return same;
+}
+
+/* A client that knows one number and writes it every second, whatever happens. */
+static void xpdr_client(int number, int seconds, int on_ground)
+{
+    while (seconds-- > 0) { xpdr_outside(number); xpdr_run(1.0, 1, on_ground); }
+}
+
+static void test_transponder(void)
+{
+    static const int turning[] = {6, 3, 2, 1};
+    int i;
+    xpdr.writes = 0;
+    xpdr_outside(1);
+    survh_defaults(0);
+    xpdr_run(0.5, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    xpdr_outside(3);                                             /* X-Plane sets its panel up for the flight */
+    xpdr_run(1.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    xpdr_run(3.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 0));
+    xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 1));          /* lift-off, touchdown */
+    xpdr_run(1.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    /* standby from a pilot client stays standby through the lift-off, on every screen */
+    xpdr_outside(1);
+    xpdr_run(0.2, 1, 1); CHECK(xpdr_is(1, 1, 1, 2, 0));
+    xpdr_run(0.3, 1, 1); CHECK(xpdr_is(1, 0, 1, 2, 0));
+    CHECK(XPLMGetDatai(XPLMFindDataRef("a380x/xp12/surv/xpdr_auto")) == 0);
+    xpdr_run(5.0, 1, 0); CHECK(xpdr_is(1, 0, 1, 2, 0));
+    xpdr_run(5.0, 1, 1); CHECK(xpdr_is(1, 0, 1, 2, 0));
+    /* its "mode C" on the ground: on, X-Plane's value untouched, and in the air what the cockpit has selected */
+    xpdr_outside(3);
+    xpdr_run(5.0, 1, 1); CHECK(xpdr_is(3, 1, 1, 2, 0));
+    xpdr_run(5.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 1));
+    /* the same in the air */
+    xpdr_outside(0); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(0, 0, 1, 2, 0));
+    xpdr_outside(3); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 1));
+    /* one that insists on its number is given in to, but that is no new wish: our selectors stay */
+    xpdr_outside(3); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(3, 1, 1, 2, 0));
+    xpdr_outside(3); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(3, 1, 1, 2, 0));
+    xpdr_run(1.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    for (i = 2; i <= 5; ++i) if (i != 4) {                      /* on, mode C, ground */
+        xpdr_client(i, 10, 1); CHECK(xpdr_is(i, 1, 1, 2, 0));
+        xpdr_client(i, 30, 0); CHECK(xpdr.writes <= 2); xpdr.writes = 0; CHECK(xpdr_is(i, 1, 1, 2, 0));
+        xpdr_client(i, 10, 1); CHECK(xpdr_is(i, 1, 1, 2, 1));
+        xpdr_run(1.0, 1, 0); xpdr.writes = 0; CHECK(xpdr_is(7, 1, 1, 2, 0));     /* the client is gone */
+        xpdr_run(1.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    }
+    xpdr_client(3, 5, 0); xpdr.writes = 0;                      /* standby in the cockpit, then its "mode C" again: on, as selected */
+    survh_set(SURV_XPDR_AUTO, 0); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(1, 0, 1, 2, 1));
+    xpdr_outside(3); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 1));
+    /* a panel with all positions */
+    xpdr_outside(6); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(6, 1, 1, 1, 0));
+    xpdr_outside(2); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(2, 1, 0, 0, 0));
+    xpdr_outside(7); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 0));
+    xpdr_outside(3); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(3, 1, 1, 0, 0));
+    xpdr_outside(2); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(2, 1, 0, 0, 0));
+    xpdr_run(1.0, 1, 1); CHECK(xpdr_is(5, 1, 0, 0, 1));          /* and at touchdown and lift-off what was chosen last */
+    xpdr_run(1.0, 1, 0); CHECK(xpdr_is(2, 1, 0, 0, 1));
+    xpdr_outside(7); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 0));
+    /* turned through the positions in between: only the last one was meant */
+    for (i = 0; i < ARRAY_LEN(turning); ++i) { xpdr_outside(turning[i]); xpdr_run(0.15, 1, 0); }
+    xpdr_run(1.0, 1, 0); CHECK(xpdr_is(1, 0, 1, 2, 0));
+    xpdr_outside(7); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 0));
+    xpdr_outside(4); xpdr_run(2.0, 1, 0); CHECK(xpdr_is(4, 1, 1, 2, 0));   /* its test function */
+    xpdr_outside(7); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 0));
+    /* our own selectors as before: once, at once */
+    survh_set(SURV_XPDR_AUTO, 0); xpdr_run(0.05, 1, 0); CHECK(xpdr_is(1, 0, 1, 2, 1));
+    xpdr_run(2.0, 1, 0); CHECK(xpdr_is(1, 0, 1, 2, 0));
+    survh_set(SURV_XPDR_AUTO, 1); survh_set(SURV_TCAS_LEVEL, 1); xpdr_run(0.05, 1, 0); CHECK(xpdr_is(6, 1, 1, 1, 1));
+    survh_set(SURV_TCAS_LEVEL, 2); xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 1));
+    /* no power, or a failed transponder: whatever X-Plane does with its own then, the selection comes back with the power */
+    xpdr_run(0.05, 0, 0); CHECK(xpdr_is(0, 1, 1, 2, 1));
+    xpdr_outside(1); xpdr_run(5.0, 0, 0); CHECK(xpdr_is(1, 1, 1, 2, 0));
+    xpdr_outside(3); xpdr_run(5.0, 0, 0); CHECK(xpdr_is(3, 1, 1, 2, 0));    /* long after our last write */
+    xpdr_outside(1); xpdr_run(5.0, 0, 0); CHECK(xpdr_is(1, 1, 1, 2, 0));
+    xpdr_run(1.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 1));
+    set("sim/operation/failures/rel_xpndr", 6); xpdr_run(2.0, 1, 0); CHECK(xpdr_is(0, 1, 1, 2, 1));
+    set("sim/operation/failures/rel_xpndr", 0); xpdr_run(2.0, 1, 0); CHECK(xpdr_is(7, 1, 1, 2, 1));
+    xpdr_run(0.05, 0, 1); xpdr_run(2.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 2));
+    /* an X-Plane that knows no TA/RA: written once, its answer is no wish, now or a frame later */
+    xpdr.at_most = 5;
+    xpdr_run(5.0, 1, 0); CHECK(xpdr_is(3, 1, 1, 2, 1));
+    xpdr_run(5.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    xpdr.late = 1;
+    xpdr_run(5.0, 1, 0); CHECK(xpdr_is(3, 1, 1, 2, 1));
+    xpdr.at_most = 7; xpdr.late = 0;
+    /* the next flight: X-Plane's own start position is no wish, and ours goes out again */
+    xpdr_run(1.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    survh_new_flight(); xpdr_run(0.1, 1, 1); xpdr_outside(1); xpdr_run(5.0, 1, 1); CHECK(xpdr_is(5, 1, 1, 2, 1));
+    xpdr_outside(1); xpdr_run(1.0, 1, 1); CHECK(xpdr_is(1, 0, 1, 2, 0));
+    survh_defaults(1); xpdr_run(5.0, 1, 1); CHECK(survh_state[SURV_XPDR_AUTO] == 0 && xpdr_mode() == 1);   /* cold and dark */
+    survh_defaults(fmsa_cold_and_dark);
+}
+
+/* An ATIS tells the wind against magnetic north, as the runways have their numbers and the PERF APPR page wants it; X-Plane counts it from true north. */
+static float atis_wind;
+static int atis_weather(double lat, double lon, double m, XPLMWeatherInfo_t *w)
+{ (void)lat; (void)lon; (void)m; w->wind_dir_alt = atis_wind; w->wind_spd_alt = 10.0f; w->pressure_sl = 101325.0f; w->visibility = 10000.0f; return 1; }
+static void test_atis(void)
+{
+    sys_weather_at = atis_weather;
+    atis_wind = 280; atis_build(1, "KORD", A380X_ATIS_ARR); CHECK(strstr(atis_answer.text, "WIND 284 DEG 19 KT"));   /* 4.25 west */
+    atis_wind = 2; atis_build(2, "EDDF", A380X_ATIS_DEP); CHECK(strstr(atis_answer.text, "DEP RWY 36") && strstr(atis_answer.text, "WIND 358 DEG 19 KT"));   /* 4 east */
+    atis_wind = 4; atis_build(3, "EDDF", A380X_ATIS_DEP); CHECK(strstr(atis_answer.text, "WIND 360 DEG 19 KT"));
+    sys_weather_at = NULL;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { printf("usage: test_fms_adapter <work folder> [X-Plane root]\n"); return 2; }
@@ -889,6 +1068,9 @@ int main(int argc, char **argv)
     test_route();
     test_steps();
     test_history_winds();
+    test_fcu_typed();
+    test_transponder();
+    test_atis();
     fms_stop();
     CHECK(active_refs() == 0);
     CHECK(!a380x_fms_airport_text("EDDF", (char[200]){""}, 200));

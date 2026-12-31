@@ -56,7 +56,7 @@ class Lamp:
 # Generic lamp rules (a380x_cockpit_feedback.inc cfb_lamp_rule): lit when the condition holds or ANN LT
 # is in TEST, with DC power; 0.3 with ANN LT DIM (FBW: (code || ANN TEST) && powered, DIM 0.1-0.3).
 #   efis:<side>:<field>   EFIS option key (a380x_efis.h field), FBW INDICATOR_CODE ..._LIGHT_ON
-#   eng_fire:<n>          ENG MASTER FIRE: X-Plane engine fire annunciator
+#   eng_fire:<n>          ENG MASTER FIRE: X-Plane engine fire annunciator, and the FIRE TEST
 #   eng_fault:<n>         ENG MASTER FAULT: start aborted (a380x_eng_start.inc) or X-Plane engine failure
 #   door_open             CKPT DOOR OPEN: cockpit door not locked
 #   test                  ANN LT TEST only (no system behind the legend here)
@@ -508,7 +508,7 @@ FIRE_TEST_COMMAND = PREFIX + "fire/test"   # held: FWS fire test (a380x_fws_adap
 
 def _fire():
     # ENG / APU FIRE pushbuttons (released = 1, a380x/xp12/engine/fire_pushbutton[0..3] for the ECAM) under
-    # their guards.
+    # their guards. Their red light is a380x/xp12/fire/lamp/<unit> (tools/switch_effects.py, docs/SWITCH_EFFECTS.md).
     rows = []
     for unit in FIRE_PUSHBUTTONS:
         key = unit.lower()
@@ -561,26 +561,26 @@ def _guards_and_breakers():
     return rows
 
 
-# overhead knobs and switches without a system behind them here (state and motion only):
-# (FBW node / clip, key, kind, label, positions or step, start)
+# overhead knobs and switches, state and motion only; what the air, pressure and lighting ones do: docs/SWITCH_EFFECTS.md
+# (FBW node / clip, key, kind, label as printed on the panel, positions or step, start)
 OVERHEAD_KNOBS = (
-    ("KNOB_OVHD_AIRCOND_PACKFLOW", "pack_flow", "rotary", "PACK FLOW - LO / NORM / HI", 1 / 3, 1 / 3),
+    ("KNOB_OVHD_AIRCOND_PACKFLOW", "pack_flow", "rotary", "AIR FLOW - MAN / LO / NORM / HI", 1 / 3, 2 / 3),
     ("KNOB_OVHD_AIRCOND_COCKPIT", "cockpit_temp", "rotary", "CKPT temperature", 0.05, 0.5),
-    ("KNOB_OVHD_AIRCOND_FWDCABIN", "fwd_cabin_temp", "rotary", "FWD CABIN temperature", 0.05, 0.5),
-    ("KNOB_OVHD_AIRCOND_BULK", "bulk_temp", "rotary", "BULK CARGO temperature", 0.05, 0.5),
+    ("KNOB_OVHD_AIRCOND_FWDCABIN", "fwd_cabin_temp", "rotary", "CABIN temperature", 0.05, 0.5),
+    ("KNOB_OVHD_AIRCOND_BULK", "bulk_temp", "rotary", "BULK CARGO temperature", 0.05, 3 / 7),
     ("KNOB_OVHD_AIRCOND_FWDCARGO", "fwd_cargo_temp", "rotary", "FWD CARGO temperature", 0.05, 0.5),
-    ("KNOB_OVHD_CABINPRESS_LDGELEV", "ldg_elev", "rotary", "LDG ELEV - AUTO / manual", 0.05, 0.0),
-    ("SWITCH_OVHD_CABINPRESS_MANVSCTL", "man_vs_ctl", "rotary", "MAN V/S CTL", 1 / 3, 0.0),
+    ("KNOB_OVHD_CABINPRESS_LDGELEV", "ldg_elev", "endless", "CABIN ALT TRGT", 0.05, 0.0),
+    ("SWITCH_OVHD_CABINPRESS_MANVSCTL", "man_vs_ctl", "endless", "CABIN V/S TRGT", 0.05, 0.0),
     ("KNOB_OVHD_READINGLTL", "reading_light_left", "rotary", "CAPT READING LT", 0.1, 0.0),
     ("KNOB_OVHD_READINGLTR", "reading_light_right", "rotary", "F/O READING LT", 0.1, 0.0),
-    ("KNOB_OVHD_AIRCOND_XBLEED", "xbleed", "selector", "X BLEED - SHUT / AUTO / OPEN", 3, 1),
+    ("KNOB_OVHD_AIRCOND_XBLEED", "xbleed", "selector", "X BLEED - CLOSE / AUTO / OPEN", 3, 1),
     ("SWITCH_OVHD_EXTLT_RWY", "rwy_turn_off", "switch", "RWY TURN OFF", 2, 0),
     ("SWITCH_OVHD_EXTLT_WING", "wing_lt", "switch", "WING", 2, 0),
     ("SWITCH_OVHD_EXTLT_LOGO", "logo_lt", "switch", "LOGO", 3, 0),
     ("SWITCH_OVHD_INTLT_STORM", "storm_lt", "switch", "STORM", 2, 0),
     ("SWITCH_OVHD_INTLT_EMEREXIT", "emer_exit_lt", "switch", "EMER EXIT LT - OFF / ARM / ON", 3, 1),
     ("SWITCH_OVHD_INTLT_STBYCOMPAS", "stby_compass_lt", "switch", "STBY COMPASS", 3, 0),
-    ("SWITCH_OVHD_EVAC_CAPT", "evac_capt", "switch", "EVAC CAPT / CAPT & PURS", 3, 0),
+    ("SWITCH_OVHD_EVAC_CAPT", "evac_capt", "switch", "EVAC CAPT / CAPT & PURS", 2, 0),
     ("SWITCH_OVHD_ELT_SELECTOR", "elt", "switch", "ELT - TEST / ARM / ON", 3, 1),
     ("LIGHTING_Knob_Panel", "pedestal_panel_lt", "rotary", "INTEG LT - panel legends", 0.05, 1.0),
     ("LIGHTING_Knob_Glareshield", "pedestal_glareshield_lt", "rotary", "MAIN PNL FLOOD LT", 0.05, 0.0),
@@ -595,9 +595,9 @@ def _overhead_knobs():
     p = PREFIX + "cockpit/"
     rows = []
     for node, key, kind, label, size, start in OVERHEAD_KNOBS:
-        if kind == "rotary":
-            rows.append(Control(f"knob_{key}", kind, node, node, p + key, label=label, step=size, initial=start,
-                                group="overhead_knobs"))
+        if kind in ("rotary", "endless"):
+            rows.append(Control(f"knob_{key}", "rotary", node, node, p + key, label=label, step=size, initial=start,
+                                wrap=kind == "endless", group="overhead_knobs"))
         else:
             rows.append(Control(f"knob_{key}", kind, node, node, p + key, label=label, positions=size, default=start,
                                 group="overhead_knobs"))
@@ -734,6 +734,7 @@ def module_datarefs() -> set[str]:
 
 
 FIRE_PUSHBUTTON_DATAREF = PREFIX + "engine/fire_pushbutton"   # int[4], ENG 1..4 released
+EVAC_HORN_DATAREF = PREFIX + "cockpit/evac_horn"               # EVAC COMMAND is ON and EVAC HORN SHUT OFF was not pressed since
 
 
 def published_datarefs() -> tuple[str, ...]:
@@ -744,7 +745,7 @@ def published_datarefs() -> tuple[str, ...]:
             out.append(c.dataref)
         out += [lamp.dataref for lamp in c.lamps]
     out += [c.commands[0] for c in CONTROLS if c.kind == "press" and c.latch >= 0]   # latched position
-    out += [*WIPER_DATAREFS, FIRE_PUSHBUTTON_DATAREF]
+    out += [*WIPER_DATAREFS, FIRE_PUSHBUTTON_DATAREF, EVAC_HORN_DATAREF]
     return tuple(d for d in dict.fromkeys(out) if d not in others)
 
 

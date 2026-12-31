@@ -37,7 +37,7 @@ typedef enum {
     A380X_PI_STROBE,        /* 0 OFF, 1 AUTO, 2 ON */
     A380X_PI_NAV_LOGO,
     A380X_PI_BEACON,
-    A380X_PI_SEATBELTS,
+    A380X_PI_SEATBELTS,     /* 0 OFF, 1 AUTO, 2 ON */
     A380X_PI_NO_SMOKING,    /* 0 OFF, 1 AUTO, 2 ON */
     A380X_PI_FUEL_PUMP,     /* index 0..3: feed tank n main pump */
     A380X_PI_FUEL_PB,       /* the other fuel pumps, index A380XPresetFuelPb */
@@ -61,6 +61,7 @@ typedef enum {
     A380X_PI_TRANSPONDER,   /* 0 standby, 1 auto/on */
     A380X_PI_ENG_MODE_SEL,  /* ENG START selector: 0 CRANK, 1 NORM, 2 IGN START */
     A380X_PI_TO_CONFIG,     /* ECP T.O CONFIG held (1) / released (0) */
+    A380X_PI_TURNAROUND,    /* read-only: the turnaround at one press (docs/TURNAROUND.md) is not over */
     A380X_PI_COUNT
 } A380XPresetItem;
 

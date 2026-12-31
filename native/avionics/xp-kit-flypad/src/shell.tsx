@@ -3,16 +3,18 @@
  * the commands a380x/xp12/efb/page/... that open a page. patches/shell.mjs puts them into FlyByWire's Efb and ToolBar. */
 import React, { useEffect } from 'react';
 import { useHistory } from 'react-router-dom';
-import { DoorOpen, MegaphoneFill } from 'react-bootstrap-icons';
+import { DoorOpen, FileEarmarkBarGraph, MegaphoneFill } from 'react-bootstrap-icons';
 import { getFrame, onFrame } from './bridge';
 import { Announcements } from './pages/Announcements';
 import { Doors } from './pages/Doors';
+import { FlightReport } from './pages/FlightReport';
 
 export interface OwnPage { path: string; title: string; Icon: typeof DoorOpen; component: React.FC }
 /** The titles are texts of src/pages (patches/pages.mjs). */
 export const ownPages: OwnPage[] = [
   { path: '/doors', title: 'XP.Doors.Title', Icon: DoorOpen, component: Doors },
   { path: '/announcements', title: 'XP.Announcements.Title', Icon: MegaphoneFill, component: Announcements },
+  { path: '/report', title: 'XP.Report.Title', Icon: FileEarmarkBarGraph, component: FlightReport },
 ];
 
 /* frame.fp.nav = [count, page] of the last page command, in the order of its page names */

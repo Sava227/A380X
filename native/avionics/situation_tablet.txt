@@ -1,0 +1,68 @@
+# What a situation file keeps of a380x_efb.c with its .inc files: flyPad, ground services, ISCS window (docs/SITUATIONS.md).
+# S saved, N not saved and why; read by tools/build_situation_table.py.
+S fp_cabin
+S fp_services
+S fp_shared
+S fp_cabin_own
+S fp_payload_limited
+S fp_fuel_begun
+S slide_armed
+S emergency_ops
+S checklist_bits
+S refuel_active
+S refuel_rate
+S fuel_target_kg
+S load_applied_kg
+S fp_tod_paused       # "Pause at T/D" has done its work in this flight
+S fp_service_open     # saved with fp_services: no order is given twice
+S fp_gpu_was          # the same
+S fp_beacon_was       # the same
+N commands          handles of X-Plane
+N command_count     handles of X-Plane
+N *names            texts
+N active_page       the page shown
+N powered           read every frame
+N metric_units      a setting
+N automatic_checklists  a setting
+N battery_*         the tablet's own battery
+N brightness        a setting
+N target_*          a calculator on the old page
+N selected_*        the page shown
+N native_available  read every frame
+N status_message    text for the pilot
+N note_*            text for the pilot
+N efb_av,efb_host_*,efb_in_window,efb_window_*,efb_key_taken,efb_sniffer_registered,efb_want_*   drawing, windows, keys
+N efb_actions_*,efb_change_serial,efb_epoch,efb_part_count,efb_touch_count,efb_fallback_clock,efb_web_update().*   the tablet's connection
+N efb_ann,efb_gpws_*,efb_sound_load,efb_sound_load_valid   sounds, and their settings
+N efb_nav_*         the page shown
+N efb_preset_seen_* edges of a running preset
+N efb_mass().*      text buffers
+N fp_names_wait     runtime
+N fp_store*         the flyPad's settings: they have their own file
+N fp_fuel_unsaved   settings file
+N fp_simbrief_id    settings
+N fp_align_*        a setting and a timer
+N fp_expedite       a setting
+N fp_note*          text for the pilot
+N fp_livery*        read again
+N fp_fuel_book      the fuel kept between flights: it has its own file
+N fp_fuel_wait      runtime
+N fp_tod_ap         edge: would pause the simulation in the middle of a load (a380x_efb_situation_hold sets it to 0)
+N fp_tod_wait       runtime
+N fp_flight_s       X-Plane's flight time as last read
+N fp_version        text
+N fp_push           pushback: the tug is gone after a load
+N fp_blob*          downloads of the page
+N tablets           the pages' connection
+N refuel_seen_kg    runtime
+N refuel_time       runtime
+N iscs_*            the old window's page
+N jetway,jetway_lock   jet bridges: they stand as at the start of a flight, and what is called is saved with fp_services
+N turn              the turnaround at one press: what it has called is saved with fp_services, its button goes on with the rest
+# ---- inside functions
+N a380x_efb_init().descriptions     texts
+N fp_sim_rate().last                edge
+N a380x_efb_frame_json().told       said once in the log
+N ta_mass().*                       text buffers
+N fp_request().text                 text buffer
+N a380x_sound_lost  the samples X-Plane has at the moment

@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Two sections for "Important Information" on FlyByWire's Dashboard (patches/ourpages.mjs): the alignment of the three
- * IRs with Quick Align, and the doors that are still open when the beacon is on. */
+ * Three sections for "Important Information" on FlyByWire's Dashboard (patches/ourpages.mjs, patches/report.mjs): the alignment of
+ * the three IRs with Quick Align, the doors that are still open when the beacon is on, and the landing after a flight. */
 import React from 'react';
 import { t } from '@efb/Localization/translation';
 import { RemindersSection } from '@efb/Dashboard/Widgets/Reminders/RemindersSection';
 import { Frame, post } from '@xp/bridge';
 import { COCKPIT_DOOR, DOORS } from '@xp/vars';
 import { doorState } from './Doors';
+import { landingLine } from './FlightReport';
 import { useFrame } from './useFrame';
 
 const PLAIN = 'border-theme-accent bg-theme-accent text-theme-text';
@@ -83,6 +84,21 @@ export const DoorsReminder: React.FC = () => {
           {`${t('XP.Doors.BeaconOn')}: `}
           <span className="font-bold text-current">{open.join(', ')}</span>
         </p>
+      </div>
+    </RemindersSection>
+  );
+};
+
+export const LandingReminder: React.FC = () => {
+  const landing = useFrame((f) => ((f.report?.state ?? 0) > 2 ? f.report.f as any[] : null));
+  if (!landing) return null;
+  const { rating, look, line } = landingLine(landing);
+
+  return (
+    <RemindersSection title={t('XP.Report.LastLandingTitle')} pageLinkPath="/report/this-flight">
+      <div className="flex flex-row items-center justify-between rounded-md bg-theme-accent px-4 py-2">
+        <p className={`font-bold ${look}`}>{rating}</p>
+        <p>{line}</p>
       </div>
     </RemindersSection>
   );

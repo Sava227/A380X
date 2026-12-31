@@ -1,12 +1,35 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * The turnaround plan: ways, timing, doors. With --dump: the poses as text for the layout check. */
+ * The turnaround plan: ways, timing, doors, vehicles that pass each other. With --dump: the poses as text for the layout check. */
 #include "a380x_ground_model.h"
+#include "upper_bridge.h"
 #include <stdio.h>
 #include <string.h>
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 #define NEAR(a, b, e) (fabs((a) - (b)) <= (e))
 static double lift_of(const GsVehicle *v) { return v->sill[0] != 0.0 ? v->sill[1] - v->below + 4.591 - 0.01342 * (v->sill[2] - 4.877) : 0.0; }
+/* All vehicles of one set of places, seconds after each service was called and released (< 0: not yet): the nearest two of them. Chocks and cones only count
+ * against vehicles; a train is one vehicle */
+static double nearest(int place, const double *called, const double *gone, double t0, double t1, int *wa, int *wb)
+{
+    double best = 9.0, t;
+    for (t = t0; t <= t1; t += 0.1) {
+        UbShape s[GS_VEHICLES];
+        int there[GS_VEHICLES], i, j;
+        for (i = 0; i < GS_VEHICLES; ++i) {
+            const GsVehicle *v = &gs_vehicles[i];
+            const GsType *y = &gs_types[v->type];
+            const GsService *q = &gs_services[v->service];
+            GsView w;
+            there[i] = y->front > 0.0 && gs_in_use(v, place) && t > called[v->service] && t < gone[v->service] + q->out_s &&
+                       gs_view(v, gs_limit((t - called[v->service]) / q->in_s, 0.0, 1.0), gs_limit((t - gone[v->service]) / q->out_s, 0.0, 1.0), &w);
+            if (there[i]) ub_box(s + i, w.pose.x, w.pose.z, w.pose.a, -y->rear, y->front, -y->left, y->right, 0.0, y->high, v->trail > 0.0 || v->type == GV_TRACTOR ? UT_RAIL : UT_WALL);
+        }
+        for (i = 0; i < GS_VEHICLES; ++i) for (j = i + 1; there[i] && j < GS_VEHICLES; ++j)
+            if (there[j] && !(s[i].tag == UT_RAIL && s[j].tag == UT_RAIL) && !ub_apart(s + i, s + j, best)) { double g = ub_plan_gap(s + i, s + j, best); if (g < best) { best = g; *wa = i; *wb = j; } }
+    }
+    return best;
+}
 int main(int argc, char **argv)
 {
     int i, k;
@@ -74,15 +97,55 @@ int main(int argc, char **argv)
     {
         double in[GS_SERVICES] = {0}, out[GS_SERVICES] = {0};
         GsView w;
-        CHECK(gs_tug_free(in, out));
+        CHECK(gs_tug_free(in, out) && gs_tug_may_come(in, 0) && gs_tug_may_come(in, 1));
         in[GS_GPU] = 1.0; CHECK(!gs_tug_free(in, out)); out[GS_GPU] = GS_GPU_CLEAR; CHECK(gs_tug_free(in, out));
         in[GS_ASU] = 0.5; CHECK(!gs_tug_free(in, out)); in[GS_ASU] = 1.0; out[GS_ASU] = GS_ASU_CLEAR; CHECK(gs_tug_free(in, out));
         for (i = 0; i < GS_VEHICLES; ++i) {      /* 9 m = the tug's front corner from the nose gear, 2 m beside the unit's axle */
             if (gs_vehicles[i].type == GV_GPU) CHECK(gs_view(&gs_vehicles[i], 1.0, GS_GPU_CLEAR, &w) && hypot(w.pose.x, w.pose.z - 30.24) > 11.0);
-            if (gs_vehicles[i].type == GV_ASU) CHECK(gs_view(&gs_vehicles[i], 1.0, GS_ASU_CLEAR, &w) && w.driving && w.pose.x > 8.5);
+            if (gs_vehicles[i].type == GV_ASU) CHECK(gs_view(&gs_vehicles[i], 1.0, GS_ASU_CLEAR, &w) && (gs_vehicles[i].place == GS_USUAL ? w.driving && w.pose.x > 8.5 : hypot(w.pose.x + 1.18, w.pose.z - 30.24) > 9.5));
+        }
+        for (i = 0; i < GS_SERVICES; ++i) {      /* beside bridges it lets those leave first that drive where it comes */
+            in[i] = 0.1;
+            CHECK(gs_tug_may_come(in, 0) && gs_tug_may_come(in, 1) == !(i == GS_BAGS || i == GS_CATER || i == GS_ACU));
+            in[i] = 0.0;
+        }
+    }
+    /* called together, released together, and what comes then: nobody drives through anybody, at the usual places and beside bridges */
+    {
+        const double never = 1e6;
+        double worst = 9.0;
+        for (k = 0; k < 2; ++k) {
+            double called[GS_SERVICES], gone[GS_SERVICES], g;
+            int a = 0, b = 0, step;
+            for (step = 0; step < 5; ++step) {
+                for (i = 0; i < GS_SERVICES; ++i) { called[i] = step ? -100.0 : 0.0; gone[i] = step && i != GS_CHOCKS ? 0.0 : never; }
+                called[GS_CHOCKS] = -100.0; called[GS_TUG] = gone[GS_TUG] = never;
+                if (k) called[GS_STAIRS] = never;                                                /* no room for them beside bridges */
+                if (step >= 2) { gone[GS_GPU] = gone[GS_ASU] = never; called[GS_CHOCKS] = never; called[GS_TUG] = k ? gs_services[GS_CATER].out_s : 0.0; }      /* they may start an engine */
+                if (step == 4) gone[GS_TUG] = 0.0;                                                /* it is sent away again while they stay */
+                if (step == 3) gone[GS_GPU] = gone[GS_ASU] = 0.0;                                /* it holds the aircraft, they leave */
+                if (step >= 3) { called[GS_TUG] = -100.0; called[GS_BAGS] = called[GS_CATER] = called[GS_ACU] = called[GS_FUEL] = called[GS_WATER] = called[GS_STAIRS] = never; }
+                g = nearest(k, called, gone, 0.0, step == 2 ? 80.0 : 52.0, &a, &b);
+                CHECK(g > 0.05);                                                                /* as near as they stand beside each other at the aircraft */
+                if (g <= 0.05) fprintf(stderr, "    places %d, step %d: %s (%d) and %s (%d), %.2f m\n", k, step, gs_types[gs_vehicles[a].type].object, a, gs_types[gs_vehicles[b].type].object, b, g);
+                worst = fmin(worst, g);
+            }
+        }
+        if (argc > 1) printf("nearest %.2f m\n", worst);
+    }
+    /* the numbers of a380x/xp12/ground/place have two bits for each row of a service */
+    {
+        int rows[GS_SERVICES] = {0};
+        for (i = 0; i < GS_VEHICLES; ++i) ++rows[gs_vehicles[i].service];
+        for (i = 0; i < GS_SERVICES; ++i) CHECK(rows[i] <= 15);
+        CHECK(gs_seen(1 | GS_UNSEEN << 5, 2) == GS_UNSEEN && gs_seen(1 | GS_UNSEEN << 5, 1) == GS_DRIVES && gs_seen(1 | GS_APPEARS << 1, 0) == GS_APPEARS);
+        for (k = 0; k < 2; ++k) for (i = GS_STAIRS; i < GS_SERVICES; ++i) {                          /* no service without a vehicle, in both sets */
+            int n = 0, j;
+            for (j = 0; j < GS_VEHICLES; ++j) n += gs_vehicles[j].service == i && gs_in_use(&gs_vehicles[j], k);
+            CHECK(n > 0);
         }
     }
     if (failures) return 1;
-    printf("ground model: %d vehicles, ways without jumps, times and doors passed\n", GS_VEHICLES);
+    printf("ground model: %d vehicles, ways without jumps, times, doors and how they pass each other passed\n", GS_VEHICLES);
     return 0;
 }

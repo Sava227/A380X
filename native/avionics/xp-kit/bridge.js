@@ -61,15 +61,18 @@
     const selectedAdr = ad(`${side === 1 ? 'captain' : 'first_officer'}_adr_source`);
     set('L:A32NX_ATT_HDG_SWITCHING_KNOB', selectedIr === 2 ? side === 1 ? 0 : 2 : 1);
     set('L:A32NX_AIR_DATA_SWITCHING_KNOB', selectedAdr === 2 ? side === 1 ? 0 : 2 : 1);
+    // TRUE on the FCU: FlyByWire's PFD writes TRUE beside a scale that stays magnetic, so it gets true angles (its ND turns over itself)
+    const north = state.numbers?.['L:A32NX_PUSH_TRUE_REF'] ? state.nav?.magVar ?? 0 : 0;
     for (let unit = 1; unit <= 3; unit++) {
       const ir = `L:A32NX_ADIRS_IR_${unit}_`;
       const adr = `L:A32NX_ADIRS_ADR_${unit}_`;
       for (const [out, input, validity] of [
         ['PITCH', 'pitch_deg', 'attitude_valid'], ['ROLL', 'roll_deg', 'attitude_valid'],
-        ['HEADING', 'heading_deg', 'heading_valid'], ['TRACK', 'track_deg', 'nav_valid'],
         ['VERTICAL_SPEED', 'vertical_speed_fpm', 'nav_valid'], ['GROUND_SPEED', 'ground_speed_knots', 'nav_valid'],
         ['FLIGHT_PATH_ANGLE', 'flight_path_deg', 'nav_valid'],
       ]) arinc(ir + out, ad(`ir${unit}_${input}`), valid(`ir${unit}_${validity}`));
+      for (const [out, input, validity] of [['HEADING', 'heading_deg', 'heading_valid'], ['TRACK', 'track_deg', 'nav_valid']])
+        arinc(ir + out, (ad(`ir${unit}_${input}`) + north + 360) % 360, valid(`ir${unit}_${validity}`));
       arinc(ir + 'DRIFT_ANGLE', ad(`ir${unit}_track_deg`) - ad(`ir${unit}_heading_deg`), valid(`ir${unit}_nav_valid`));
       for (const [out, input] of [
         ['COMPUTED_AIRSPEED', 'ias_knots'], ['BARO_CORRECTED_ALTITUDE_1', 'altitude_ft'],

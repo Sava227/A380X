@@ -156,6 +156,8 @@ class CockpitDrawOrderTests(unittest.TestCase):
                     index = attached.index(MFD)
                     # Same internal flags and transform as the dark faces (spec 08 section 10.3).
                     self.assertIn(f"P _obja/{index}/_obj_flags 13\n", text)
+                    # "hi-res" (bit 4) only with small lettering (texture_sets.py).
+                    self.assertIn(f"P _obja/{attached.index('interior/cabin/cabin.obj')}/_obj_flags 9\n", text)
                     self.assertIn(f"P _obja/{index}/_v10_is_internal 1\n", text)
                     self.assertRegex(text, rf"P _obja/{index}/_v10_att_psi_ref 180(\.0+)?\n")
                     self.assertRegex(text, rf"P _obja/{index}/_v10_att_z_acf_prt_ref 115\.108(0+)?\n")

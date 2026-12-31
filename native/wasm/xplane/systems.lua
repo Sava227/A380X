@@ -40,6 +40,11 @@ end
 -- ---------------------------------------------------------------- cockpit -> FlyByWire L:vars
 local P = "a380x/xp12/ovhd/pb/"
 local E = "a380x/xp12/elec/pb/"
+-- temperature knobs: 0..1 in our cockpit, 0..300 (cabin 0..400, both ends PURS SEL) in FlyByWire's
+local function knob(name, scale, last_value)
+  local v = get("a380x/xp12/cockpit/" .. name)
+  return v and math.max(0, math.min(last_value, v * scale))
+end
 local mirror = {
   -- ELEC
   { "A32NX_OVHD_ELEC_BAT_1_PB_IS_AUTO",   function() return get(E .. "bat1") end },
@@ -69,6 +74,10 @@ local mirror = {
   { "A32NX_KNOB_OVHD_AIRCOND_PACKFLOW_Position", function()   -- integers only (0 MAN, 1 LO, 2 NORM, 3 HI)
       local v = get("a380x/xp12/cockpit/pack_flow"); if v == nil then return nil end
       return math.max(0, math.min(3, math.floor(v * 3 + 0.5))) end },
+  { "A32NX_OVHD_COND_CKPT_SELECTOR_KNOB", function() return knob("cockpit_temp", 300, 300) end },
+  { "A32NX_OVHD_COND_CABIN_SELECTOR_KNOB", function() return knob("fwd_cabin_temp", 400, 400) end },
+  { "A32NX_OVHD_CARGO_AIR_FWD_SELECTOR_KNOB", function() return knob("fwd_cargo_temp", 300, 300) end },
+  { "A32NX_OVHD_CARGO_AIR_BULK_SELECTOR_KNOB", function() return knob("bulk_temp", 350, 300) end },
   { "A32NX_OVHD_COND_HOT_AIR_1_PB_IS_ON", function() return get(P .. "hot_air1") end },
   { "A32NX_OVHD_COND_HOT_AIR_2_PB_IS_ON", function() return get(P .. "hot_air2") end },
   { "A32NX_OVHD_COND_RAM_AIR_PB_IS_ON", function() return get(P .. "ram_air") end },
@@ -79,7 +88,12 @@ local mirror = {
   { "A32NX_OVHD_VENT_AIR_EXTRACT_PB_IS_ON", function() return get(P .. "cab_air_extract") end },
   { "A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO", function() local v = get(P .. "press_man_alt"); return v and 1 - on(v) end },
   { "A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO", function() local v = get(P .. "press_man_vs"); return v and 1 - on(v) end },
+  -- what the TRGT knobs ask for in MAN (a380x_switch_effects.inc: they start at what the cabin has)
+  { "A32NX_OVHD_PRESS_MAN_ALTITUDE_KNOB", function() return get("a380x/xp12/air/cabin_alt_target_ft") end },
+  { "A32NX_OVHD_PRESS_MAN_VS_CTL_KNOB", function() return get("a380x/xp12/air/cabin_vs_target_fpm") end },
   { "A32NX_OVHD_PRESS_DITCHING_PB_IS_ON", function() return get(P .. "ditching") end },
+  -- FIRE pushbuttons, 1 = released: bleed air, generator and hydraulic fire valve of the engine; the APU stops
+  { "A32NX_FIRE_BUTTON_APU", function() local v = get("a380x/xp12/fire/apu_pb"); return v and (v > 0.5 and 1 or 0) end },
   -- ENG (cockpit-only in v2024.1, kept for the displays)
   { "A32NX_ENGMANSTARTALTN_TOGGLE", function() return get(P .. "man_start_altn") end },
   -- PRIM / SEC
@@ -103,6 +117,7 @@ for n = 1, 4 do
   mirror[#mirror + 1] = { "A32NX_OVHD_HYD_ENG_" .. n .. "AB_PUMP_DISC_PB_IS_AUTO", function() local v = get(P .. "hyd_eng" .. n .. "_disc"); return v and 1 - on(v) end }
   mirror[#mirror + 1] = { "A32NX_ENGMANSTART" .. n .. "_TOGGLE", function() return get(P .. "man_start" .. n) end }
   mirror[#mirror + 1] = { "A32NX_OVHD_FADEC_" .. n, function() return get(P .. "fadec" .. n) end }
+  mirror[#mirror + 1] = { "A32NX_FIRE_BUTTON_ENG" .. n, function() local v = get("a380x/xp12/engine/fire_pushbutton", n - 1); return v and on(v) end }
 end
 for _, s in ipairs({ "g", "y" }) do
   for _, ab in ipairs({ "a", "b" }) do
@@ -116,6 +131,20 @@ for n = 1, 3 do
   -- IR / ADR pushbuttons: on unless latched OFF (the lamp dataref reads 0 unpowered, the latch is what counts)
   mirror[#mirror + 1] = { "A32NX_OVHD_ADIRS_IR_" .. n .. "_PB_IS_ON", function() local v = get("a380x/xp12/adirs/ir" .. n .. "_off"); return v and 1 - on(v) end }
   mirror[#mirror + 1] = { "A32NX_OVHD_ADIRS_ADR_" .. n .. "_PB_IS_ON", function() local v = get("a380x/xp12/adirs/adr" .. n .. "_off"); return v and 1 - on(v) end }
+end
+
+-- X BLEED: FlyByWire's valves only move in AUTO (v2024.1.0); CLOSE and OPEN hold them where they are. When the pilot
+-- turns the selector there, one frame of AUTO with ENG 1 BLEED off opens them, with nothing to feed closes them.
+local xbleed_was = 1
+local function xbleed_inputs()
+  local v = get("a380x/xp12/cockpit/xbleed"); if v == nil then return end
+  v = math.floor(v + 0.5)
+  if v ~= xbleed_was and v ~= 1 then
+    lvar("A32NX_KNOB_OVHD_AIRCOND_XBLEED_Position", 1)
+    for n = 1, 4 do lvar("A32NX_OVHD_PNEU_ENG_" .. n .. "_BLEED_PB_IS_AUTO", (v == 2 and n == 1) and 0 or 1) end
+    if v == 0 then lvar("A32NX_OVHD_PNEU_APU_BLEED_PB_IS_ON", 0) end
+  end
+  xbleed_was = v
 end
 
 -- ---------------------------------------------------------------- the FCU (fcu.js's L:vars; A380XAvionics is the FCU)
@@ -145,10 +174,11 @@ local function fuel_inputs()
     if main ~= nil then pump(2 * n - 1, main) end
     local stby = get(P .. "feed" .. n .. "_stby")
     if stby ~= nil then pump(2 * n, stby) elseif main ~= nil then pump(2 * n, main) end
-    -- ENG MASTER: the engine's LP valve (Valve.n)
+    -- ENG MASTER and the FIRE pushbutton: the engine's LP valve (Valve.n)
     local m = get("sim/cockpit2/engine/actuators/mixture_ratio", n - 1)
     if m ~= nil then
-      on_change("lp" .. n, m >= 0.5 and 1 or 0, function(s) fbw.event(s == 1 and "FUELSYSTEM_VALVE_OPEN" or "FUELSYSTEM_VALVE_CLOSE", n) end)
+      local fire = on(get("a380x/xp12/engine/fire_pushbutton", n - 1))
+      on_change("lp" .. n, (m >= 0.5 and fire == 0) and 1 or 0, function(s) fbw.event(s == 1 and "FUELSYSTEM_VALVE_OPEN" or "FUELSYSTEM_VALVE_CLOSE", n) end)
     end
     -- X FEED n: Valve.45+n
     local x = get(P .. "xfeed" .. n)
@@ -172,17 +202,20 @@ local function xp_tanks()
   return m
 end
 -- A jump (fuel loaded) reads to FlyByWire's FADEC as a refuel from its flyPad (instant rate); otherwise it takes it
--- for "UI tampering" (> 661 lb/s) and puts its previous quantities back every frame.
+-- for "UI tampering" (> 661 lb/s) and puts its previous quantities back every frame. The same word starts the
+-- refuelling of its systems, which fills up to FUEL_DESIRED: what was loaded, or the fuel of the start comes back.
 local refuel_frames = 0
 local function fbw_from_xp(m)
   local q = { m[5], m[1], 0.5 * m[0], math.max(0, m[2] - FEED23), math.min(m[2], FEED23),
               math.min(m[3], FEED23), math.max(0, m[3] - FEED23), 0.5 * m[0], m[4], m[6], m[7] }
-  local jump = 0
+  local jump, total = 0, 0
   for n = 1, 11 do
     local before = (sim.get("FUELSYSTEM TANK QUANTITY", n) or 0) * FUEL_KG_M3
     jump = math.max(jump, math.abs(q[n] - before))
     sim.set("FUELSYSTEM TANK QUANTITY", q[n] / FUEL_KG_M3, n)
+    total = total + q[n]
   end
+  fbw.set("A32NX_FUEL_DESIRED", total)
   if jump > 5 then refuel_frames = 3 end
 end
 local function refuel_flag()
@@ -199,8 +232,24 @@ local function xp_from_fbw()
   for n = 1, 11 do q[n] = (sim.get("FUELSYSTEM TANK QUANTITY", n) or 0) * FUEL_KG_M3 end
   return { [0] = q[3] + q[8], q[2], q[4] + q[5], q[6] + q[7], q[9], q[1], q[10], q[11] }
 end
+-- What the pilot moves himself with the transfer pushbuttons in MAN, EMER OUTR TK XFR and JETTISON (kg/s a tank,
+-- a380x_fuel_panel.h): FlyByWire's fuel system has no logic for them.
+local function pilot_transfers(dt)
+  for n = 1, 11 do
+    local flow = get("a380x/xp12/fuel/transfer_kgs", n - 1)
+    if flow and flow ~= 0 then
+      sim.set("FUELSYSTEM TANK QUANTITY", math.max(0, (sim.get("FUELSYSTEM TANK QUANTITY", n) or 0) + flow * dt / FUEL_KG_M3), n)
+    end
+  end
+end
+-- FlyByWire's own split of X-Plane's tanks, for the FUEL page and the panel's logic
+local function publish_tanks()
+  if not has("a380x/xp12/fuel/fbw_tank_kg") then return end
+  for n = 1, 11 do xp.set("a380x/xp12/fuel/fbw_tank_kg", (sim.get("FUELSYSTEM TANK QUANTITY", n) or 0) * FUEL_KG_M3, n - 1) end
+end
 local fuel_written = nil
-local function fuel_outputs()
+local fuel_quiet = 60   -- s since the last change from outside: one line in Log.txt for one refuelling
+local function fuel_outputs(dt)
   local m = xp_tanks()
   if not owns("fuel") then
     fbw_from_xp(m)
@@ -208,13 +257,22 @@ local function fuel_outputs()
     return
   end
   if fuel_written then
-    -- someone else changed X-Plane's fuel since our last write (more than X-Plane's own burn of one frame)
-    local outside = 0
+    -- someone else changed X-Plane's fuel since our last write: more than X-Plane's own burn of one frame, and with
+    -- all engines off any step of a slow refuelling (0.02 kg: the rounding of X-Plane's numbers)
+    local outside, own = 0, 0.02
+    for n = 0, 3 do if on(xp.get("sim/flightmodel2/engines/engine_is_burning_fuel", n)) == 1 then own = 50 end end
     for k = 0, 7 do outside = math.max(outside, math.abs(m[k] - fuel_written[k])) end
-    if outside > 50 then fbw_from_xp(m); log("fuel: X-Plane's tanks changed from outside: FlyByWire takes them") end
+    fuel_quiet = fuel_quiet + dt
+    if outside > own then
+      fbw_from_xp(m)
+      if fuel_quiet > 10 then log("fuel: X-Plane's tanks changed from outside: FlyByWire takes them") end
+      fuel_quiet = 0
+    end
   else
     fbw_from_xp(m)   -- take-over: X-Plane's fuel load
   end
+  pilot_transfers(dt)
+  publish_tanks()
   local w = xp_from_fbw()
   for k = 0, 7 do xp.set("sim/flightmodel/weight/m_fuel", w[k], k) end
   fuel_written = w
@@ -290,6 +348,46 @@ local function apu_inputs()
   end
 end
 
+-- ---------------------------------------------------------------- the air outside after a jump in height
+-- FlyByWire's cabin needs its time. Put from the gate to 35,000 feet in one moment (a saved flight that is loaded, another place on
+-- X-Plane's map), it lost its air through the outflow valves, which are open on the ground, and stood at 28,000 feet: a red warning
+-- for ten minutes. So after such a jump the modules get the pressure that a cabin has at this height until their valves have closed,
+-- and then it falls to the real one: fast at first, slower the nearer the cabin comes to what it bears (its safety valves open at
+-- 9 psi), but it never stands still, because the cabin settles for the height it hears of.
+-- Put from the air onto the ground, its pressure control went on cruising and pumped the cabin up on the runway (0.6 psi after four
+-- minutes in Johannesburg, and rising): the ground counts for it only after a descent of half a minute, or of a whole one when it was
+-- climbing. So it gets the last 500 feet of an approach. Heights and speeds on the displays come from elsewhere.
+local JUMP, HOP, LATE = 3000, 300, 3                     -- Pa in one frame: 900 feet up, 80 feet down; s until pressure and wheels agree
+local CLOSING, FALL, CREEP, BEARS = 12, 2500, 25, 8.8    -- s, Pa/s at most and at least, psi
+local LAST, LANDING = 2000, 65                           -- Pa, s
+local outside, given, closing, hanging
+local aloft = LATE                                       -- s since it was in the air
+local function cabin_at(pa) local p = pa / 100; return 100 * (658.85 + 0.5463 * p - 0.0002 * p * p) end   -- FlyByWire's own, for a flight that begins in the air (cabin_air.rs)
+local function air_outside(dt)
+  local pa, ground = get("sim/weather/aircraft/barometer_current_pas"), on(get("sim/flightmodel/failures/onground_any")) == 1
+  if not pa or not (pa > 5000) then return end
+  local rise = pa - (outside or pa)
+  outside = pa
+  if rise < -JUMP and cabin_at(pa) > pa then given, closing, hanging = cabin_at(pa), CLOSING, nil
+  elseif rise > HOP and aloft < LATE then hanging = LATE end
+  if hanging then
+    hanging = hanging - dt
+    if ground then given, closing, hanging = pa - LAST, nil, nil elseif hanging <= 0 then hanging = nil end
+  end
+  if given and closing then
+    local psi = fbw.get("A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE")
+    if not psi or psi ~= psi then psi = 0 end
+    if closing > 0 then closing = closing - dt
+    else given = given - dt * math.max(CREEP, math.min(FALL, 1500 * (BEARS - psi))) end   -- the reading comes 2 s late: no faster
+    if given <= pa or ground and closing < CLOSING - LATE then given = nil end
+  elseif given then
+    given = given + dt * LAST / LANDING
+    if given >= pa or not ground then given = nil end
+  end
+  aloft = ground and aloft + dt or 0
+  sim.set("A380X AIR OUTSIDE", given or pa)      -- simvars.lua, AMBIENT PRESSURE
+end
+
 -- ---------------------------------------------------------------- the frame
 local function inputs(dt)
   recheck = recheck + dt
@@ -298,10 +396,12 @@ local function inputs(dt)
     for d, p in pairs(present) do if not p then present[d] = nil end end
   end
   for _, m in ipairs(mirror) do lvar(m[1], m[2]()) end
+  xbleed_inputs()
   fcu()
   fuel_inputs()
   brake_inputs()
   apu_inputs()
+  air_outside(dt)
   refuel_flag()
   -- ENG START selector also as the L:var the cockpit knob writes (displays)
   local sel = get("a380x/xp12/eng_start/selector")
@@ -311,7 +411,7 @@ end
 local function outputs(dt)
   engine_outputs()
   brake_outputs()
-  fuel_outputs()
+  fuel_outputs(dt)
   trim_outputs()
 end
 

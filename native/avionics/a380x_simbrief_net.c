@@ -21,7 +21,7 @@
 #define SB_MAX_BYTES (24u * 1024u * 1024u)
 #define WEB_HOST "api.flybywiresim.com"   /* FlyByWire's public API: METAR / TAF / ATIS / controllers, on the pilot's request */
 #define WEB_MAX_BYTES (1024u * 1024u)
-#define WEB_SLOTS 2
+#define WEB_SLOTS 3
 
 typedef struct { char *data; size_t len, cap, max; } Buf;
 
@@ -199,6 +199,9 @@ static int http_get(const char *host, const char *path, Buf *b, long *status, ch
     curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 45L);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+#if defined(__APPLE__)
+    curl_easy_setopt(h, CURLOPT_QUICK_EXIT, 1L);   /* the end does not wait for a dead name server (why only here: a380x_acars_net.c) */
+#endif
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, curl_write);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, b);
     curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);

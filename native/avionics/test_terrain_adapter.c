@@ -64,7 +64,7 @@ static void efis_sync_side(int side) { ++mock_syncs[side ? 1 : 0]; }   /* EFIS C
 /* ---- mock XPLM: datarefs, probes, local coordinates --------------------------------------------- */
 static double sim_time, probe_cost_s = 5e-6;
 static int probe_calls, probe_enabled = 1, registered_refs;
-static float vs_fpm, mock_gs_mps, mock_hpath;
+static float vs_fpm, mock_gs_mps, mock_hpath, mock_north = 0;    /* the local axes point north, no variation */
 static double mock_elevation_m;
 static int mock_onground;
 static double wall(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
@@ -118,10 +118,10 @@ XPLMProbeResult XPLMProbeTerrainXYZ(XPLMProbeRef probe, float x, float y, float 
 }
 XPLMDataRef XPLMFindDataRef(const char *name)
 {
-    if (!strcmp(name, "sim/flightmodel/position/vh_ind_fpm")) return (XPLMDataRef)&vs_fpm;
     if (!strcmp(name, "sim/flightmodel/position/elevation")) return (XPLMDataRef)&mock_elevation_m;
     if (!strcmp(name, "sim/flightmodel/position/groundspeed")) return (XPLMDataRef)&mock_gs_mps;
     if (!strcmp(name, "sim/flightmodel/position/hpath")) return (XPLMDataRef)&mock_hpath;
+    if (!strncmp(name, "sim/flightmodel/position/", 25) && strstr(name, "psi")) return (XPLMDataRef)&mock_north;
     if (!strcmp(name, "sim/flightmodel/failures/onground_any")) return (XPLMDataRef)&mock_onground;
     return NULL;
 }
@@ -235,6 +235,7 @@ static void glVertex2f(float x, float y)
 static void glEnd(void) { assert(quad_n == 0); }
 
 /* ---- production sources -------------------------------------------------------------------------- */
+static double adirs_vertical_fpm(void) { return vs_fpm; }     /* a380x_adirs_adapter.inc */
 #include "a380x_terrain_adapter.inc"
 #include "a380x_ewd_font.inc"
 #include "a380x_terrain_render.inc"
@@ -249,6 +250,8 @@ static void xpkit_append(XpKitJson *j, const char *format, ...)
     va_end(args);
     if (n < 0 || (size_t)n >= sizeof(j->data) - j->size) j->failed = 1; else j->size += (size_t)n;
 }
+static unsigned gpws_texts;
+static unsigned aurals_gpws_word(void) { return gpws_texts; }   /* a380x_aurals.inc */
 #include "a380x_xpkit_terrain.inc"
 
 /* ---- scenarios ------------------------------------------------------------------------------------ */

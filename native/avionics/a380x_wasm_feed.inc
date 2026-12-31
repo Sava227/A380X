@@ -46,6 +46,10 @@ static void wasm_fms_feed(void)
     if (fmsa_initialized) {
         double thr_red = fmsa_perf(A380X_FMS_F_THR_RED), acc = fmsa_perf(A380X_FMS_F_ACC);
         double ga_thr_red = fmsa_perf(A380X_FMS_F_GA_THR_RED), ga_acc = fmsa_perf(A380X_FMS_F_GA_ACC);
+        const A380XFmsOutputs *o = a380x_fms_outputs(&fmsa_fms);
+        const int elevation = f->valid && o->landing_elevation_valid && isfinite(o->landing_elevation_ft);
+        /* where its cabin pressure goes to in the descent; without it that is sea level, too much pressure for a high airport */
+        wasm_send_lvar("A32NX_FM1_LANDING_ELEVATION", wasm_arinc(elevation ? o->landing_elevation_ft : 0.0, elevation));
         wasm_send_lvar("A32NX_FM1_THR_RED_ALT", wasm_arinc(thr_red, thr_red > 0.0));
         wasm_send_lvar("A32NX_FM1_ACC_ALT", wasm_arinc(acc, acc > 0.0));
         wasm_send_lvar("A32NX_FM1_MISSED_THR_RED_ALT", wasm_arinc(ga_thr_red, ga_thr_red > 0.0));

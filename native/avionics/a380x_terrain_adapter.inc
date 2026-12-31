@@ -22,6 +22,7 @@
  *     native PFD and the FBW PFD's EGPWS discrete word (a380x_xpkit_terrain.inc).
  * Diagnostics (read-only): a380x/xp12/terrain/... (probe cost, frame time, coverage, pointer, TAWS).
  */
+#include "a380x_magvar.h"
 #include "a380x_elec_power.h"
 #include "a380x_terrain.h"
 #include "a380x_taws.h"
@@ -37,7 +38,6 @@ static XPLMAvionicsID terrain_nd_device(int side);
 
 static struct {
     XPLMProbeRef probe;
-    XPLMDataRef vs_fpm;
     TerrLevel *levels[TERRAIN_LEVELS];
     int active[2], taws_sys, terr_off, failed;
     /* runway cut-off */
@@ -53,7 +53,7 @@ static struct {
     float airport_nm;
     double airport_probe_at;
     /* TAWS look-ahead */
-    XPLMDataRef elevation_m, groundspeed, hpath, onground;
+    XPLMDataRef elevation_m, groundspeed, onground;
     TawsState taws;
     TerrThreat taws_shown[TAWS_THREATS];
     int taws_shown_count, taws_alert, taws_was_ground, taws_caution_out, taws_warning_out, taws_phase_out, taws_inhibit_out;
@@ -245,8 +245,8 @@ static void terrain_taws_update(double now, int available, const TerrLevel *L)
     in.lat = nd_data.lat; in.lon = nd_data.lon;
     in.alt_ft = terrain.elevation_m ? (float)(XPLMGetDatad(terrain.elevation_m) * 3.280839895) : nd_data.altitude_ft;
     in.gs_kt = terrain.groundspeed ? XPLMGetDataf(terrain.groundspeed) * 1.94384449f : NAN;
-    in.track_true = terrain.hpath ? XPLMGetDataf(terrain.hpath) : NAN;
-    in.vs_fpm = terrain.vs_fpm ? XPLMGetDataf(terrain.vs_fpm) : 0.0f;
+    in.track_true = a380x_track_here(0);
+    in.vs_fpm = (float)adirs_vertical_fpm();
     in.ra_valid = refs.side[0].radio_altitude_valid; in.ra_ft = refs.side[0].radio_altitude_value;
     in.on_ground = on_ground;
     in.since_takeoff_s = now - terrain.takeoff_at;
@@ -300,7 +300,7 @@ static void terrain_update(void)
     memset(&ac, 0, sizeof(ac));
     ac.lat = nd_data.lat; ac.lon = nd_data.lon;
     ac.heading_true = nd_data.true_heading; ac.altitude_ft = nd_data.altitude_ft;
-    ac.vs_fpm = terrain.vs_fpm ? XPLMGetDataf(terrain.vs_fpm) : 0.0f;
+    ac.vs_fpm = (float)adirs_vertical_fpm();
     ac.gear_down = gear_values[0] >= 0.99f;
     taws = terrain_taws_available();
     /* The TAWS level first: never evicted by an ND range change in this frame, probed first. */
@@ -380,10 +380,9 @@ static void terrain_init(void)
     int k;
     memset(&terrain, 0, sizeof(terrain));
     terrain.probe = XPLMCreateProbe(xplm_ProbeY);
-    terrain.vs_fpm = XPLMFindDataRef("sim/flightmodel/position/vh_ind_fpm");
     terrain.elevation_m = XPLMFindDataRef("sim/flightmodel/position/elevation");
     terrain.groundspeed = XPLMFindDataRef("sim/flightmodel/position/groundspeed");
-    terrain.hpath = XPLMFindDataRef("sim/flightmodel/position/hpath");
+    /* the track: a380x_magvar.h */
     terrain.onground = XPLMFindDataRef("sim/flightmodel/failures/onground_any");
     terrain.cutoff_ft = -500.0f; terrain.cutoff_at = -1e9;
     taws_init(&terrain.taws);

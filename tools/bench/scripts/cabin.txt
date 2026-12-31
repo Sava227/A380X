@@ -1,0 +1,102 @@
+# The cabin pressure of FlyByWire's modules (needs A380XWasm) after every jump X-Plane can make: into cruise, the aircraft loaded
+# again up there, back to a runway, from one airport to another. Half an hour in the simulator, 3 to 5 minutes by the clock. A real
+# A380 has 5,000 to 7,000 feet in the cabin at 35,000 feet and at most 8.9 psi; the red warning comes at 9,550 feet, the one for a
+# pressure left on the ground at 0.072 psi.
+include ready.txt
+
+say Standing with running engines in Munich, 1500 feet
+air 1013 15
+draw_every 5
+track 2
+watch a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS sim/weather/aircraft/barometer_current_pas a380x/fbw/L/A32NX_PRESS_MAN_OUTFLOW_VALVE_1_OPEN_PERCENTAGE a380x/xp12/glareshield/master_warning
+wait 90
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 1300 1650 the cabin is at the height of the field
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.07 0.07 nothing presses on the doors
+
+say A flight begins at 35000 feet
+place 100 33500 265 clean
+include cabin_cruise.txt
+wait 45
+show alt a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 3000 9500 no cabin altitude warning in the first minute
+wait 240
+show alt a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 5000 7600 a normal cabin after five minutes
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE 7.5 8.95 a normal difference of pressure after five minutes
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS -350 350 it hardly changes any more
+
+say The aircraft is loaded again at 35000 feet
+again
+wait 3
+hands fly 3 0
+wait 25
+include cabin_cruise.txt
+wait 30
+show alt a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 3000 9500 no cabin altitude warning in the first minute
+wait 240
+show alt a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 5000 7600 a normal cabin after five minutes
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE 7.5 8.95 a normal difference of pressure after five minutes
+
+say From cruise back to a runway, a high one: Johannesburg, 5600 feet
+levers 0
+hands off
+runway FAOR 03L
+stand 100 0
+set sim/flightmodel/controls/parkbrake 1
+new_flight
+wait 240
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 5300 5800 the cabin is at the height of the field
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.07 0.07 nothing presses on the doors
+
+say Another airport on the ground, from Johannesburg to Singapore, 20 feet
+runway WSSS 02L
+stand 100 0
+new_flight
+wait 30
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE -200 250 the cabin is at the height of the field
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.07 0.07 nothing presses on the doors
+
+say Another airport on the ground, from Singapore to La Paz, 13300 feet
+runway SLLP 10
+stand 100 0
+new_flight
+wait 30
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 13000 13600 the cabin is at the height of the field
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.07 0.07 nothing presses on the doors
+
+say A flight begins at 41000 feet, over Munich
+runway EDDM 26L
+stand 100 0
+new_flight
+wait 90
+place 100 39500 250 clean
+include cabin_cruise.txt
+wait 45
+show alt a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 3000 9500 no cabin altitude warning in the first minute
+wait 300
+show alt a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 6900 8100 a normal cabin after six minutes
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE 8 8.95 a normal difference of pressure after six minutes
+
+say Out of a climb back to the runway in Munich
+place 10 3000 230 clean
+include cabin_cruise.txt
+hands fly 8 0
+levers 35
+wait 40
+levers 0
+hands off
+stand 100 0
+set sim/flightmodel/controls/parkbrake 1
+new_flight
+wait 240
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 1300 1650 the cabin is at the height of the field
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.07 0.07 nothing presses on the doors
+expect crashes 0 0

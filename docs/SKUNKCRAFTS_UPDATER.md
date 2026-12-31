@@ -1,6 +1,9 @@
 # SkunkCrafts Updater feed
 
-The A380X XP12 port publishes an **experimental development feed** compatible
+**Do not use it at the moment.** The feed (branch `skunkcrafts`) holds the version of 29 October 2026 and has not been
+updated since: Check/Repair would put that old version back. Update the aircraft with the A380X Installer (button Update).
+
+The A380X XP12 port has an **experimental development feed** compatible
 with SkunkCrafts Updater 4.x and the established 3.x depot protocol. It is not
 a stable flight-validated release.
 
@@ -29,13 +32,14 @@ stores.
 
 `tools/build_skunkcrafts_depot.py` generates sorted, reproducible CRC32 and
 size manifests from the hydrated package bytes. It rejects symlinks, unsafe or
-case-colliding paths, and Git LFS pointer files.
+case-colliding paths, Git LFS pointer files, and a private aircraft (one with
+FlyByWire's sound pack or systems host in it).
 
 The feed uses CRC `-1` (install if absent, then never overwrite) for:
 
-- `A380X-XP12_prefs.txt`
+- `A380X-XP12_prefs.txt`, `A380X-XP12_NoCabin_prefs.txt`
 - `fcu-calibration.ini`
-- `X-Camera_A380X-XP12.csv`
+- `X-Camera_A380X-XP12.csv`, `X-Camera_A380X-XP12_NoCabin.csv`
 
 Hidden files, AppleDouble metadata, backup directories, `build/`, runtime
 smoke results, native build reports, and source animation inventories are not

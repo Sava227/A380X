@@ -1,0 +1,25 @@
+# A flight that begins in the air, ten miles before the runway, for --running air: everything has to be ready at once, and what
+# needs the ground to get ready, like the inertial references, would be missing for the whole flight.
+say The flight begins in the air
+runway EDDM 26L
+draw_every 4
+hands fly 3 0
+wait 5
+expect a380x/xp12/fbw/normal_law 1 1 the flight law is on
+expect a380x/xp12/adirs/ir1_nav_valid 1 1 the inertial reference of the captain is aligned (heading, map, autopilot)
+expect a380x/xp12/adirs/ir2_nav_valid 1 1 the one of the first officer too
+expect a380x/xp12/elec/bus/ac1_powered 1 1 the generators feed the buses
+expect n1_1 21 60 engine 1 runs
+expect sim/flightmodel2/gear/deploy_ratio[0] 0 0.01 the landing gear stays in, as X-Plane left it
+expect sim/flightmodel/controls/parkbrake 0 0.01 the parking brake stays off
+levers 25
+hands off
+wait 3
+switch a380x/afs/debug/ap1 1 a380x/xp12/fcu/ap1_toggle
+wait 12
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is on
+expect bank -8 8 the wings are level
+expect ias 150 260 a safe speed
+real_time 8   # the pages of the displays start by the clock
+picture in_the_air_screens screens
+expect crashes 0 0 it never crashed

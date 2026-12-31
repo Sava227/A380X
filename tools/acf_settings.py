@@ -22,7 +22,7 @@ SETTINGS = {
     'acf/_board_1/2': '20.446000000',
     'acf/_board_2/0': '-11.742000000',                     # jet bridge 2 at the sill of M2L (was 1.23 m too low)
     'acf/_board_2/1': '3.284000000',
-    'acf/_board_2/2': '53.920000000',
+    'acf/_board_2/2': '51.950000000',
     'acf/_dock_door_selection/7': '2',                     # bridge 2 belongs to M2L, not M1R
     # Engines: 15 to 95 % thrust in about 2.8 s instead of 4.6 s, the slow start stays; flat rated above ISA; rolling.
     'acf/_spool_time_compressor_jet': '2.000000000',

@@ -16,6 +16,7 @@ static struct {
     A380XEngWobble model;
     XPLMDataRef refs[EW_REFS], out_pitch, out_yaw;
     double node_v[A380X_EW_ENGINES], p_prev, p_dot;
+    float settle;                                           /* seconds until the aircraft stands still on its new place */
     int primed;
 } ew;
 
@@ -32,11 +33,21 @@ static int ew_get(const float *src, float *values, int offset, int max)
 static int ew_get_pitch(void *ref, float *values, int offset, int max) { (void)ref; return ew_get(ew.model.pitch_deg, values, offset, max); }
 static int ew_get_yaw(void *ref, float *values, int offset, int max) { (void)ref; return ew_get(ew.model.yaw_deg, values, offset, max); }
 
+/* Another flight, or the plugin is switched off: the engines hang straight. Being put on the runway is no bump. */
+static void ew_new_flight(void)
+{
+    memset(&ew.model, 0, sizeof(ew.model));
+    ew.p_dot = 0.;
+    ew.primed = 0;
+    ew.settle = 3.f;
+}
+
 static void ew_init(void)
 {
     static const char *const names[EW_REFS] = {"sim/flightmodel/forces/g_nrml", "sim/flightmodel/forces/g_side",
                                                "sim/flightmodel/position/P", "sim/time/paused"};
     memset(&ew, 0, sizeof(ew));
+    ew_new_flight();
     for (int r = 0; r < EW_REFS; ++r) ew.refs[r] = XPLMFindDataRef(names[r]);
     ew.out_pitch = XPLMRegisterDataAccessor("a380x/xp12/eng/wobble_pitch_deg", xplmType_FloatArray, 0, NULL, NULL,
                                             NULL, NULL, NULL, NULL, NULL, NULL, ew_get_pitch, NULL, NULL, NULL, NULL, NULL);
@@ -51,6 +62,8 @@ static void ew_update(float dt)
     if (!(dt > 0.f) || XPLMGetDatai(ew.refs[EW_PAUSED])) return;
     double nz = XPLMGetDataf(ew.refs[EW_G]), ny = XPLMGetDataf(ew.refs[EW_G_SIDE]);
     double p = XPLMGetDataf(ew.refs[EW_P]) * M_PI / 180.;
+    if (!isfinite(nz + ny + p)) return;                     /* one such value in p_dot would hold the engines still for good */
+    if (ew.settle > 0.f) { ew.settle -= dt; return; }
     if (!ew.primed) {                                       /* first frame: no derivative yet */
         for (int i = 0; i < A380X_EW_ENGINES; ++i) ew.node_v[i] = wf.model.wing[ew_wing[i]].n[ew_node[i]].speed;
         ew.p_prev = p;

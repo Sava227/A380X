@@ -5,7 +5,9 @@
  * holes and Bezier handles; runway coordinates and width are not synthesized.
  */
 #include <ctype.h>
+#include <stdlib.h>
 #include "a380x_efis_airport.h"
+#include "a380x_apt_dat.h"
 static EfisAirport efis_airport;
 typedef struct {
     char target[16], accepted[16], current[16];
@@ -124,9 +126,9 @@ static int efis_airport_parse_line(const char *line)
 /* Only packs that have an Earth nav data/apt.dat take a slot (libraries, ortho and mesh do not), and the default
  * airports are always added: with 200+ packs, *GLOBAL_AIRPORTS* used to fall past the end (no LKPR for BTV/OANS). */
 #define EFIS_AIRPORT_PATHS 512
-#define EFIS_AIRPORT_PATH_SIZE 1024
+#define EFIS_AIRPORT_PATH_SIZE sizeof(AptPath)
 static struct {
-    char paths[EFIS_AIRPORT_PATHS][EFIS_AIRPORT_PATH_SIZE];
+    AptPath paths[EFIS_AIRPORT_PATHS];
     int path_count, path_index, long_line;
     FILE *file;
     long offset, airport_offset;
@@ -155,6 +157,13 @@ static void efis_airport_add_path(const char *root, const char *pack)
     fclose(probe);
     snprintf(airport_source.paths[airport_source.path_count++], EFIS_AIRPORT_PATH_SIZE, "%s", path);
 }
+AptPath *a380x_airport_files(int *count)
+{
+    AptPath *copy = airport_source.path_count > 0 ? (AptPath *)malloc((size_t)airport_source.path_count * sizeof(AptPath)) : NULL;
+    *count = copy ? airport_source.path_count : 0;
+    if (copy) memcpy(copy, airport_source.paths, (size_t)*count * sizeof(AptPath));
+    return copy;
+}
 static void efis_airport_shutdown(void)
 {
     if (airport_source.file) fclose(airport_source.file);
@@ -168,10 +177,6 @@ static void efis_airport_init(void)
     int global_seen = 0, count = 0;
     memset(&airport_source, 0, sizeof(airport_source));
     memset(&efis_airport, 0, sizeof(efis_airport));
-#if APL
-    /* The SDK otherwise returns legacy HFS colon paths on macOS. */
-    XPLMEnableFeature("XPLM_USE_NATIVE_PATHS", 1);
-#endif
     XPLMGetSystemPath(root);
     snprintf(ini, sizeof(ini), "%sCustom Scenery/scenery_packs.ini", root);
     file = fopen(ini, "rb");
@@ -261,18 +266,15 @@ static void efis_airport_update(float dt)
     if (!(efis[0].zoom || efis[1].zoom) || !nd_data.position_valid) return;
     airport_source.timer += fmaxf(0, dt);
     if (airport_source.timer >= 2.0f) {
-        float lat = (float)nd_data.lat, lon = (float)nd_data.lon;
-        float airport_lat = NAN, airport_lon = NAN, x, y;
-        char id[256] = {0};
-        XPLMNavRef ref = XPLMFindNavAid(NULL, NULL, &lat, &lon, NULL, xplm_Nav_Airport);
+        float nm;
+        const EfisNdNavPoint *airport = efis_nd_nearest_to(&nd_data, nd_data.lat, nd_data.lon, &nm);
         airport_source.timer = 0;
-        if (ref != XPLM_NAV_NOT_FOUND) XPLMGetNavAidInfo(ref, NULL, &airport_lat, &airport_lon, NULL, NULL, NULL, id, NULL, NULL);
-        if (!id[0] || !efis_nd_project(nd_data.lat, nd_data.lon, airport_lat, airport_lon, 0, &x, &y) || hypotf(x,y) > 5.0f) {
+        if (!airport || nm > 5.0f) {
             efis_airport_shutdown(); memset(&efis_airport, 0, sizeof(efis_airport)); return;
         }
-        if (strcmp(efis_airport.id, id)) {
-            efis_airport_shutdown(); efis_airport_parser_begin(id);
-            efis_airport.lat = airport_lat; efis_airport.lon = airport_lon;
+        if (strcmp(efis_airport.id, airport->id)) {
+            efis_airport_shutdown(); efis_airport_parser_begin(airport->id);
+            efis_airport.lat = airport->lat; efis_airport.lon = airport->lon;
             airport_source.path_index = 0;
         }
     }

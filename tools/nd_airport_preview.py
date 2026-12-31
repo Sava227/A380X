@@ -1,17 +1,24 @@
-"""Read-only X-Plane apt.dat geometry for the ND/OANS browser review.
+"""Read-only X-Plane apt.dat geometry for the ND/OANS airport map (docs/AIRPORT_MAP_READER.md).
 
 This is NOT a licensed AMDB or a source of declared operational distances.
 Coordinates and pavement outlines are real scenery data; runway lengths are
 geometric. No buildings, taxi clearances or BTV stopping predictions are invented.
 
+Two readers make the same map: this one on Windows (with the Python that comes with the aircraft) and
+native/avionics/xp-kit-nd/airport-reader.js on the Mac. WHAT CHANGES HERE CHANGES THERE: the build compares both, value by
+value (native/avionics/test_airport_reader.py). So only operations that give the same bits everywhere: no math.dist,
+math.hypot, ** or sum() of fractions, which differ between Python versions.
+
 Record definitions: https://developer.x-plane.com/article/airport-data-apt-dat-12-00-file-format-specification/
 """
+import contextlib
 import hashlib
 import math
+import os
 import re
 from pathlib import Path
 
-XP = Path('/Users/sava/Library/Application Support/Steam/steamapps/common/X-Plane 12')
+XP = Path.home() / 'Library/Application Support/Steam/steamapps/common/X-Plane 12'
 R = 6371000
 # In projected airport metres, rather than a fixed count that facets long curves
 # and oversamples short ones. Even a malformed source span has a bounded cost.
@@ -23,9 +30,56 @@ VERTEX_EPSILON_M = .001
 LINE_LAYERS = (({1, 7, 51, 57, 60}, 'taxiwayguidanceline', 16),
                ({2, 8, 9, 52, 58, 59}, 'taxiwayintersectionmarking', 17),
                ({4, 5, 6, 54, 55, 56}, 'taxiwayholdingposition', 18))
-TAXI_CENTRELINE_CODES = frozenset(LINE_LAYERS[0][0])
 APRON_WORDS = ('apron', 'ramp', 'gate', 'stand', 'park', 'cargo')   # XWB: a pavement named so is apron
 LANE_WIDTH_M = {'a': 7.5, 'b': 10.5, 'c': 15, 'd': 18, 'e': 23, 'f': 25}   # XWB, by ICAO class of the ATC edge
+# Outside of these limits a row has a wrong number in it. X-Plane 12.4: runways up to 11.9 km, 2.8 km wide (a dirt field).
+RUNWAY_LENGTH_M, RUNWAY_WIDTH_M, BLAST_PAD_M = (10, 20000), 3000, 400
+DATUM_MAX_M = 5000   # 195 airports of X-Plane 12.4 give a reference point up to half the world away from their runways
+AROUND_MAX_M = 25000   # a parking place with a wrong number is no reason to ask for the buildings of half the world
+BLANKS = ' \t\r\n\v\f'
+NUMBER = re.compile(r'[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+RECORD = re.compile(r'[0-9]{1,4}')
+NODES, CURVES, CLOSING, ENDING = (frozenset(c.split()) for c in ('111 112 113 114 115 116', '112 114 116', '113 114', '115 116'))
+# The first two characters of the rows that tell which airport comes: only these are looked at while X-Plane's 380 MB pass by.
+# str.split takes more than BLANKS for a blank.
+HEADS = frozenset(['1', '16', '17', '99', '13', '10'] + [a for b in map(chr, range(256)) if b.isspace() for a in ('1' + b, *(b + chr(c) for c in range(256)))])
+
+
+class AirportProblem(Exception):
+    """Why there is no map; reason: 'missing' (no scenery has the airport), 'runway' (a heliport or a seaplane base) or 'broken'."""
+    def __init__(self, reason, text):
+        super().__init__(text)
+        self.reason = reason
+
+
+def number(text):
+    """A number of the scenery; None for anything else: one broken row must not take the whole map away."""
+    value = float(text) if NUMBER.fullmatch(text) else math.inf
+    return value if math.isfinite(value) else None
+
+
+def place(fields):
+    """(lat, lon) of two fields, None when they are not a place on the earth. Behind the date line X-Plane goes on to 180.01."""
+    values = [number(f) for f in fields]
+    return tuple(values) if len(values) == 2 and None not in values and abs(values[0]) <= 90 and abs(values[1]) <= 360 else None
+
+
+def distance(a, b):
+    dx, dy = a[0] - b[0], a[1] - b[1]
+    return math.sqrt(dx * dx + dy * dy)
+
+
+def runway(f):
+    """What the map needs of a row 100; None when it cannot be a runway."""
+    a, b, width = place(f[9:11]), place(f[18:20]), number(f[1]) if len(f) > 1 else None
+    if not a or not b or not width or not 0 < width <= RUNWAY_WIDTH_M:
+        return None
+    length = distance(project(*b, a), (0, 0))
+    if not RUNWAY_LENGTH_M[0] <= length <= RUNWAY_LENGTH_M[1]:
+        return None
+    more = lambda k: (number(f[k]) if len(f) > k else None) or 0.0
+    return {'width': width, 'ends': [{'id': f[k], 'at': at, 'displaced': more(k+3) if 0 <= more(k+3) < length else 0.0,
+                                      'blast': max(0.0, min(more(k+4), BLAST_PAD_M)), 'marking': int(more(k+5))} for k, at in ((8, a), (17, b))]}
 
 
 def inside(point, ring):
@@ -36,11 +90,21 @@ def inside(point, ring):
     return result
 
 
+def inside_any(point, areas):
+    """areas: [(box, ring)]; the box first, because an airport has thousands of taxiway pieces and large aprons."""
+    return any(b[0] <= point[0] <= b[2] and b[1] <= point[1] <= b[3] and inside(point, ring) for b, ring in areas)
+
+
+def boxed(ring):
+    xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+    return (min(xs), min(ys), max(xs), max(ys)), ring
+
+
 def runway_markings(a, b, width, ends):
     """White runway paint (AMDB runwaymarking polygons) from the row 100 marking codes, ICAO/EASA layout:
     side stripes, centreline dashes, threshold bars, aiming points and touchdown-zone bars.
     shortcut: no designator numbers or displaced-threshold arrows, the OANS labels name the runway ends."""
-    length = math.dist(a, b)
+    length = distance(a, b)
     u = [(b[0]-a[0])/length, (b[1]-a[1])/length]
     n = [-u[1], u[0]]
 
@@ -93,58 +157,108 @@ def project(lat, lon, origin):
 
 def unproject(x, y, origin):
     lat0, lon0 = map(math.radians, origin)
-    rho = math.hypot(x, y)
+    rho = math.sqrt(x * x + y * y)
     if rho < 1e-8:
         return [origin[1], origin[0]]
     c = rho / R
-    lat = math.asin(math.cos(c) * math.sin(lat0) + y * math.sin(c) * math.cos(lat0) / rho)
+    lat = math.asin(min(1, max(-1, math.cos(c) * math.sin(lat0) + y * math.sin(c) * math.cos(lat0) / rho)))
     lon = lon0 + math.atan2(x * math.sin(c), rho * math.cos(lat0) * math.cos(c) - y * math.sin(lat0) * math.sin(c))
     return [math.degrees(lon), math.degrees(lat)]
 
 
+# ---- the scenery: native/avionics/a380x_airport_block.h does the same for the Mac ----------------------------------
+def decoded(raw):
+    """Text of the scenery: UTF-8, or Latin-1 as older files have it. Line by line, some files have both."""
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return raw.decode('latin-1')
+
+
 def scenery_sources(root=XP):
+    """Where every scenery pack that is switched on would have its apt.dat, in X-Plane's order; the last one is X-Plane's own."""
+    try:
+        packs = [line[13:].strip(BLANKS) for line in map(decoded, (root / 'Custom Scenery/scenery_packs.ini').read_bytes().splitlines())
+                 if line.startswith('SCENERY_PACK ')]
+    except OSError:
+        packs = []
     sources = []
-    ini = root / 'Custom Scenery/scenery_packs.ini'
-    if ini.exists():
-        for line in ini.read_text().splitlines():
-            if line.startswith('SCENERY_PACK '):
-                pack = line[len('SCENERY_PACK '):].strip()
-                source = (root / ('Global Scenery/Global Airports' if pack == '*GLOBAL_AIRPORTS*' else pack)
-                          / 'Earth nav data/apt.dat')
-                if source.is_file() and source not in sources:
-                    sources.append(source)
-    fallback = root / 'Global Scenery/Global Airports/Earth nav data/apt.dat'
-    if fallback.is_file() and fallback not in sources:
-        sources.append(fallback)
+    for pack in packs + ['*GLOBAL_AIRPORTS*']:
+        source = root / ('Global Scenery/Global Airports' if pack == '*GLOBAL_AIRPORTS*' else pack) / 'Earth nav data/apt.dat'
+        if source not in sources:
+            sources.append(source)
     return sources
 
 
-def airport_blocks(path, wanted):
-    block, identifiers = [], set()
-    with path.open(errors='replace') as file:
+def airports_in(path):
+    """Every airport of an apt.dat, one after the other: (fields of its first row, codes of its rows 1302, its rows as read).
+    A file of 380 MB passes by and is never held."""
+    head, codes, block = None, {}, []
+    with path.open(encoding='latin-1') as file:   # every byte is a character here, what needs it is decoded() later
         for line in file:
-            fields = line.split()
-            if not fields or fields[0].startswith('#'):
-                continue
-            if fields[0] in ('1', '16', '17', '99'):
-                matched = wanted.intersection(identifiers)
-                for code in matched:
-                    yield code, block
-                block = []
-                identifiers = {fields[4]} if len(fields) > 4 else set()
-            if fields[0] == '1302' and len(fields) > 2 and fields[1] in ('icao_code', 'local_code'):
-                identifiers.add(fields[2])
-            block.append(line.rstrip())
-    for code in wanted.intersection(identifiers):
-        yield code, block
+            if line[:2] in HEADS and (f := line.split()):
+                if f[0] in ('1', '16', '17', '99'):
+                    if head:
+                        yield head, codes, block
+                    head, codes, block = f if len(f) > 4 and f[0] != '99' else None, {}, []
+                elif f[0] == '1302' and len(f) > 2:
+                    codes.setdefault(f[1], f[2])
+            if head:
+                block.append(line)
+    if head:
+        yield head, codes, block
 
 
+def rank(code, head, codes):
+    """How well an airport fits a code, 5 best, 0 not at all. In X-Plane 12.4 two airports share 54 codes: a Dutch heliport has the
+    local code YPAD and comes before Adelaide, and a closed airport often keeps the ICAO code of the new one."""
+    if codes.get('icao_code') == code:
+        return 3 if len(head) > 5 and head[5].startswith('[X]') else 5 if head[4] == code else 4
+    return 2 if head[4] == code else int(codes.get('local_code') == code)
+
+
+def find_airport(code, sources):
+    """(its rows, its file) from the first scenery pack that has the airport with a runway. A pack that only shares a local code
+    comes after all others; a pack with the airport's name and no runway (a heliport, a set of vehicles) is passed over."""
+    second, known, unread = None, False, False
+    for path in sources:
+        best, found = 0, None
+        try:
+            for head, codes, block in airports_in(path):
+                fits = rank(code, head, codes)
+                known = known or fits > 0
+                if fits > best and any(f[:1] == ['100'] and runway(f) for f in map(str.split, block)):
+                    best, found = fits, (block, path)
+                    if best == 5:
+                        break
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError):   # most packs have no airports
+            pass
+        except OSError:
+            unread = True
+        if best > 1:
+            return clean(found[0]), path
+        second = second or found
+    if second:
+        return clean(second[0]), second[1]
+    if known:
+        raise AirportProblem('runway', 'no runway in the scenery')
+    raise AirportProblem('broken' if unread else 'missing', 'the scenery cannot be read' if unread else 'in no scenery pack')
+
+
+def clean(block):
+    """The rows without comments, empty ones and blanks at their ends."""
+    rows = [line.strip(BLANKS) for line in block]
+    return [line if line.isascii() else decoded(line.encode('latin-1')) for line in rows if line and line[0] != '#']
+
+
+# ---- curves ---------------------------------------------------------------------------------------------------------
 def _distance_to_segment_squared(point, first, last):
     dx, dy = last[0] - first[0], last[1] - first[1]
     length_squared = dx * dx + dy * dy
     t = (max(0, min(1, ((point[0] - first[0]) * dx + (point[1] - first[1]) * dy) / length_squared))
          if length_squared else 0)
-    return (point[0] - first[0] - t * dx) ** 2 + (point[1] - first[1] - t * dy) ** 2
+    ex, ey = point[0] - first[0] - t * dx, point[1] - first[1] - t * dy
+    return ex * ex + ey * ey
 
 
 def _curve_endpoints(first, control1, control2, last, tolerance_m, max_depth):
@@ -181,7 +295,7 @@ def flatten(nodes, origin, closed, *, tolerance_m=CURVE_TOLERANCE_M, max_depth=C
     controls = [project(*node[2:], origin) if len(node) == 4 else point for node, point in zip(nodes, projected)]
 
     def append(point):
-        if not result or math.dist(result[-1], point) >= VERTEX_EPSILON_M:
+        if not result or distance(result[-1], point) >= VERTEX_EPSILON_M:
             result.append(point)
 
     limit = len(nodes) if closed else len(nodes) - 1
@@ -191,7 +305,7 @@ def flatten(nodes, origin, closed, *, tolerance_m=CURVE_TOLERANCE_M, max_depth=C
         a, b = projected[i], projected[next_i]
         # WED encodes split handles as colocated nodes. A span with only
         # one curved endpoint is a zero-length connector, not a real loop.
-        if math.dist(a,b) < VERTEX_EPSILON_M and (len(first) != 4 or len(last) != 4):
+        if distance(a, b) < VERTEX_EPSILON_M and (len(first) != 4 or len(last) != 4):
             continue
         append(a)
         if len(first) == 4 or len(last) == 4:
@@ -201,7 +315,7 @@ def flatten(nodes, origin, closed, *, tolerance_m=CURVE_TOLERANCE_M, max_depth=C
         else:
             append(b)
     if result and closed:
-        if math.dist(result[-1], result[0]) < VERTEX_EPSILON_M:
+        if distance(result[-1], result[0]) < VERTEX_EPSILON_M:
             result[-1] = result[0]
         else:
             result.append(result[0])
@@ -211,16 +325,83 @@ def flatten(nodes, origin, closed, *, tolerance_m=CURVE_TOLERANCE_M, max_depth=C
     return result
 
 
+def shapes(rows, origin):
+    """(pavements, paint) of the rows 110 and 120 with their nodes: [(name, rings in metres)] and [(name, nodes, line and light
+    types of each node, closed)]. A node without a place is left out, but its row still ends the ring; a pavement whose outline is
+    nothing goes away with its holes, or the first hole would become pavement."""
+    pavements, paint, kind, name, nodes, codes, rings = [], [], None, '', [], [], []
+    for f in rows + [['99']]:
+        if f[0] not in NODES:
+            if kind == '110' and rings and len(rings[0]) >= 4:
+                pavements.append((name, [ring for ring in rings if len(ring) >= 4]))
+            kind, name = f[0] if f[0] in ('110', '120') else None, ' '.join(f[4 if f[0] == '110' else 1:])
+            nodes, codes, rings = [], [], []
+        elif kind:
+            curved, at = f[0] in CURVES, place(f[1:3])
+            if at:
+                nodes.append(at + ((place(f[3:5]) or ()) if curved else ()))
+                codes.append([int(v) for v in f[5 if curved else 3:] if RECORD.fullmatch(v)])
+            if f[0] in CLOSING or f[0] in ENDING:
+                if kind == '110' and f[0] in CLOSING:
+                    rings.append(flatten(nodes, origin, True))
+                elif kind == '120' and len(nodes) >= 2:
+                    paint.append((name, nodes, codes, f[0] in CLOSING))
+                nodes, codes = [], []
+                if kind == '120' and f[0] in ENDING:   # what follows an open line belongs to none
+                    kind = None
+    return pavements, paint
+
+
+def chains(nodes, closed, kinds, origin, pieces):
+    """The pieces of a painted line that have the same kind after each other, joined: [(kind, points)]. pieces: the pieces in
+    metres, kept for the second map."""
+    result, last = [], None
+    for i in range(len(nodes) if closed else len(nodes) - 1):
+        if kinds[i]:
+            if i not in pieces:
+                pieces[i] = flatten([nodes[i], nodes[(i + 1) % len(nodes)]], origin, False)
+            if kinds[i] != last:
+                result.append((kinds[i], []))
+            points = result[-1][1]
+            points.extend(pieces[i][1:] if points else pieces[i])
+        last = kinds[i]
+    return [chain for chain in result if len(chain[1]) >= 2]
+
+
+def stands_of(rows, origin):
+    """The parking places, rows 1300 with the size and airlines of their row 1301."""
+    stands, last = [], None
+    for f in rows:
+        if f[0] == '1300':
+            at, heading = place(f[1:3]), number(f[3]) if len(f) > 3 else None
+            last = None
+            if at and heading is not None:
+                x, y = project(*at, origin)
+                last = {'name': ' '.join(f[6:]), 'lat': at[0], 'lon': at[1], 'heading': heading, 'x': x, 'y': y,
+                        'cls': f[5] if len(f) > 5 else '', 'cat': None}
+                stands.append(last)
+        elif f[0] == '1301' and last and len(f) >= 2 and f[1][0].isalpha():
+            last['cat'] = f[1][0].upper()
+    return stands
+
+
+# ---- the two maps ---------------------------------------------------------------------------------------------------
 def convert(code, lines, source):
-    header = lines[0].split(maxsplit=5)
-    metadata = {f[1]: ' '.join(f[2:]) for line in lines if (f := line.split()) and f[0] == '1302' and len(f) > 2}
-    runways = [f for line in lines if (f := line.split()) and f[0] == '100']
+    """Both maps of one airport out of its rows: FlyByWire's AMDB features and Project XWB's drawing data."""
+    rows = [f for line in lines if (f := line.split()) and RECORD.fullmatch(f[0])]
+    about = {f[1]: ' '.join(f[2:]) for f in rows if f[0] == '1302' and len(f) > 2}
+    runways = [r for f in rows if f[0] == '100' and (r := runway(f))]
     if not runways:
-        raise ValueError(f'{code}: no paved-runway coordinates')
-    origin = (float(metadata.get('datum_lat', runways[0][9])), float(metadata.get('datum_lon', runways[0][10])))
-    catalogue = {'idarpt': code, 'iata': metadata.get('iata_code'), 'name': header[5] if len(header) > 5 else code,
-                 'coordinates': {'lat': origin[0], 'lon': origin[1]}, 'elev': float(header[1]) * .3048,
-                 'city': metadata.get('city')}
+        raise AirportProblem('runway', 'no runway in the scenery')
+    ends = [end for r in runways for end in r['ends']]
+    origin = place((about.get('datum_lat', ''), about.get('datum_lon', '')))
+    if not origin or all(distance(project(*end['at'], origin), (0, 0)) > DATUM_MAX_M for end in ends):
+        origin = ends[0]['at']
+    for end in ends:
+        end['xy'] = project(*end['at'], origin)
+    catalogue = {'idarpt': code, 'iata': about.get('iata_code'), 'name': ' '.join(rows[0][5:]) or code,
+                 'coordinates': {'lat': origin[0], 'lon': origin[1]}, 'elev': (number(''.join(rows[0][1:2])) or 0) * .3048,
+                 'city': about.get('city')}
     features, identifier = {}, 0
 
     def add(layer, kind, geometry, **properties):
@@ -231,137 +412,85 @@ def convert(code, lines, source):
 
     add('aerodromereferencepoint', 26, {'type': 'Point', 'coordinates': [0, 0]},
         ident=code, name=catalogue['name'], iata=catalogue['iata'] or '')
-    runway_info, runway_lines = [], []
-    for f in runways:
-        a, b = project(float(f[9]), float(f[10]), origin), project(float(f[18]), float(f[19]), origin)
-        length, width = math.dist(a, b), float(f[1])
-        if length < 10:
-            continue
+    for r in runways:
+        (one, two), width = r['ends'], r['width']
+        a, b = one['xy'], two['xy']
+        length = distance(a, b)
         nx, ny = -(b[1]-a[1])/length*width/2, (b[0]-a[0])/length*width/2
         ring = [[a[0]+nx,a[1]+ny], [b[0]+nx,b[1]+ny], [b[0]-nx,b[1]-ny], [a[0]-nx,a[1]-ny]]
         heading = math.degrees(math.atan2(b[0]-a[0], b[1]-a[1])) % 360
-        pair = f[8]+'.'+f[17]
+        r['pair'] = pair = one['id']+'.'+two['id']
         add('runwayelement', 0, {'type':'Polygon','coordinates':[ring+[ring[0]]]}, idrwy=pair)
         add('taxiwayshoulder', 15, {'type':'Polygon','coordinates':[ring+[ring[0]]]})   # drawn as the brown edge
-        for marking in runway_markings(a, b, width, ((float(f[11]), int(f[13])), (float(f[20]), int(f[22])))):
+        for marking in runway_markings(a, b, width, ((one['displaced'], one['marking']), (two['displaced'], two['marking']))):
             add('runwaymarking', 3, {'type':'Polygon','coordinates':[marking]}, idrwy=pair)
         add('paintedcenterline', 4, {'type':'LineString','coordinates':[a,b]}, idrwy=pair,
             midpoint={'type':'Point','coordinates':[(a[0]+b[0])/2,(a[1]+b[1])/2]})
-        for name, point, bearing, displacement in ((f[8], a, heading, float(f[11])), (f[17], b, (heading+180)%360, float(f[20]))):
-            direction = 1 if name == f[8] else -1
-            threshold = [point[i] + direction*(b[i]-a[i])/length*displacement for i in (0,1)]
-            add('runwaythreshold', 2, {'type':'Point','coordinates':threshold}, idthr=name, lda=round(length-displacement),
+        for end, bearing, direction in ((one, heading, 1), (two, (heading+180)%360, -1)):
+            threshold = [end['xy'][i] + direction*(b[i]-a[i])/length*end['displaced'] for i in (0,1)]
+            add('runwaythreshold', 2, {'type':'Point','coordinates':threshold}, idthr=end['id'], lda=round(length-end['displaced']),
                 tora=round(length), brngtrue=bearing, brngmag=bearing)
-        runway_info.append({'name': f[8]+'/'+f[17], 'length_m': round(length), 'width_m': width})
-        runway_lines.append((a, b, width, pair))
-    kind, nodes, rings, styles, source_name = None, [], [], [], ''
-    pavements = []
-
-    def flush():
-        if kind == 110 and rings:
-            pavements.append((source_name, rings.copy()))
-
-    stands = []
-    for line in lines[1:]:
-        f = line.split()
-        if not f or f[0].startswith('#'):
-            continue
-        record = int(f[0])
-        if record not in range(111,117):
-            flush(); kind, nodes, rings, styles, source_name = None, [], [], [], ''
-        if record in (110,120):
-            kind = record
-            source_name = ' '.join(f[4:] if record == 110 else f[1:])
-        elif 111 <= record <= 116 and kind:
-            curved = record in (112,114,116)
-            nodes.append(tuple(float(v) for v in f[1:5 if curved else 3]))
-            styles.append({int(v) for v in f[5 if curved else 3:]})
-            if record in (113,114,115,116):
-                closed = record in (113,114)
-                if kind == 110 and closed:
-                    points = flatten(nodes, origin, True)
-                    if len(points) >= 4:
-                        rings.append(points)
-                elif kind == 120 and len(nodes) >= 2:
-                    # Only the LINE_LAYERS paint codes; a chain keeps one class and one code set.
-                    chain, chain_codes, chain_layer = [], frozenset(), None
-
-                    def flush_chain():
-                        if len(chain) >= 2:
-                            add(chain_layer[1], chain_layer[2], {'type':'LineString','coordinates':chain.copy()},
-                                source_kind='xplane_painted_centerline', source_line_codes=sorted(chain_codes), source_name=source_name)
-
-                    for i in range(len(nodes) if closed else len(nodes)-1):
-                        layer = next((item for item in LINE_LAYERS if styles[i] & item[0]), None)
-                        codes = styles[i] & layer[0] if layer else None
-                        if codes:
-                            if chain and codes != chain_codes:
-                                flush_chain()
-                                chain = []
-                            chain_layer = layer
-                            if chain and codes != chain_codes:
-                                flush_chain()
-                                chain = []
-                            segment = flatten([nodes[i],nodes[(i+1)%len(nodes)]],origin,False)
-                            if segment:
-                                chain.extend(segment[1:] if chain else segment)
-                                chain_codes = codes
-                        elif chain:
-                            flush_chain()
-                            chain = []
-                    flush_chain()
-                nodes, styles = [], []
-                if not closed:
-                    kind = None
-        elif record == 1300 and len(f) >= 7:
-            lat, lon, heading = map(float, f[1:4])
-            name = ' '.join(f[6:])
-            add('parkingstandlocation', 23, {'type':'Point','coordinates':project(lat,lon,origin)}, idstd=name)
-            stands.append({'name':name,'lat':lat,'lon':lon,'heading':heading})
-    flush()
+    pavements, paint = shapes(rows, origin)
+    pieces = [{} for _ in paint]
+    for (name, nodes, codes, closed), kept in zip(paint, pieces):
+        # Only the LINE_LAYERS paint codes; a chain keeps one class and one code set.
+        kinds = [next(((k, tuple(sorted(set(c) & layer[0]))) for k, layer in enumerate(LINE_LAYERS) if layer[0].intersection(c)), None) for c in codes]
+        for (layer, line_codes), points in chains(nodes, closed, kinds, origin, kept):
+            add(LINE_LAYERS[layer][1], LINE_LAYERS[layer][2], {'type':'LineString','coordinates':points},
+                source_kind='xplane_painted_centerline', source_line_codes=list(line_codes), source_name=name)
+    stands = stands_of(rows, origin)
+    for s in stands:
+        if s['name']:
+            add('parkingstandlocation', 23, {'type':'Point','coordinates':[s['x'],s['y']]}, idstd=s['name'])
     # XWB, as the A350 OANS: apron dark, taxiways light with a brown shoulder. Apron = a pavement whose name says
     # so or that holds a parking stand.
-    stand_points = [project(s['lat'], s['lon'], origin) for s in stands]
-    aprons = []
-    for name, pavement in pavements:
-        outer = pavement[0]
-        xs, ys = [p[0] for p in outer], [p[1] for p in outer]
-        box = (min(xs), min(ys), max(xs), max(ys))
-        apron = any(word in name.lower() for word in APRON_WORDS) or any(
-            box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3] and inside(p, outer) for p in stand_points)
-        geometry = {'type':'Polygon','coordinates':pavement}
-        if apron:
-            add('apronelement', 21, geometry, source_name=name)
-            aprons.append((box, outer))
+    areas = []   # (name, rings, is it an apron)
+    for name, rings in pavements:
+        outer = [boxed(rings[0])]
+        areas.append((name, rings, any(word in name.lower() for word in APRON_WORDS) or any(inside_any((s['x'], s['y']), outer) for s in stands)))
+        if areas[-1][2]:
+            add('apronelement', 21, {'type':'Polygon','coordinates':rings}, source_name=name)
         else:
-            add('taxiwayelement', 14, geometry, source_name=name)
-            add('taxiwayshoulder', 15, geometry)   # drawn as the brown edge under all pavement
+            add('taxiwayelement', 14, {'type':'Polygon','coordinates':rings}, source_name=name)
+            add('taxiwayshoulder', 15, {'type':'Polygon','coordinates':rings})   # drawn as the brown edge under all pavement
+    aprons = [boxed(rings[0]) for _, rings, apron in areas if apron]
     # Scenery ATC taxi-edge geometry is useful where painted centrelines are
     # absent or use unknown styles. It is background geometry, NOT a clearance
     # or an assertion that a taxiway is suitable for the A380's wingspan.
     # With painted centrelines the edges only carry the taxiway names (a line taxiway element has no fill).
     painted = 'taxiwayguidanceline' in features
-    taxi_nodes = {f[4]: project(float(f[1]),float(f[2]),origin)
-                  for line in lines if (f := line.split()) and f[0] == '1201' and len(f) >= 5}
-    on_apron = lambda p: any(b[0] <= p[0] <= b[2] and b[1] <= p[1] <= b[3] and inside(p, ring) for b, ring in aprons)
-    for line in lines:
-        f = line.split()
-        if len(f) >= 5 and f[0] == '1202' and f[4].startswith('taxiway') and f[1] in taxi_nodes and f[2] in taxi_nodes:
-            p, q = taxi_nodes[f[1]], taxi_nodes[f[2]]
-            add(*(('taxiwayelement',14) if painted else ('taxiwayguidanceline',16)),{'type':'LineString','coordinates':[p,q]},
-                idlin=' '.join(f[5:]), source_kind='xplane_atc_taxi_edge')
-            middle, length = [(p[0]+q[0])/2, (p[1]+q[1])/2], math.dist(p, q)
-            if aprons and length > .1 and on_apron(middle):
-                # XWB: taxi lanes over the dark apron in the light taxiway grey, extended by half a width at each end
-                half = LANE_WIDTH_M.get(f[4][8:9].lower(), 18)/2
-                ux, uy = (q[0]-p[0])/length*half, (q[1]-p[1])/length*half
-                lane = [[p[0]-ux-uy, p[1]-uy+ux], [q[0]+ux-uy, q[1]+uy+ux], [q[0]+ux+uy, q[1]+uy-ux], [p[0]-ux+uy, p[1]-uy-ux]]
-                add('taxiwayelement', 14, {'type':'Polygon','coordinates':[lane+[lane[0]]]}, source_kind='xplane_apron_taxi_lane')
-    for name, coordinates, pair in runway_exits(lines, taxi_nodes, runway_lines):
+    taxi_nodes = {f[4]: project(*at, origin) for f in rows if f[0] == '1201' and len(f) >= 5 and (at := place(f[1:3]))}
+    edges = [{'a': f[1], 'b': f[2], 'p': taxi_nodes[f[1]], 'q': taxi_nodes[f[2]], 'kind': f[4], 'name': ' '.join(f[5:]),
+              'w': LANE_WIDTH_M.get(f[4][8:9].lower(), 18)}
+             for f in rows if f[0] == '1202' and len(f) >= 5 and f[1] in taxi_nodes and f[2] in taxi_nodes]
+    taxiways = [e for e in edges if e['kind'].startswith('taxiway')]
+    for e in taxiways:
+        p, q = e['p'], e['q']
+        add(*(('taxiwayelement',14) if painted else ('taxiwayguidanceline',16)),{'type':'LineString','coordinates':[p,q]},
+            idlin=e['name'], source_kind='xplane_atc_taxi_edge')
+        length = distance(p, q)
+        if length > .1 and inside_any(((p[0]+q[0])/2, (p[1]+q[1])/2), aprons):
+            # XWB: taxi lanes over the dark apron in the light taxiway grey, extended by half a width at each end
+            half = e['w']/2
+            ux, uy = (q[0]-p[0])/length*half, (q[1]-p[1])/length*half
+            lane = [[p[0]-ux-uy, p[1]-uy+ux], [q[0]+ux-uy, q[1]+uy+ux], [q[0]+ux+uy, q[1]+uy-ux], [p[0]-ux+uy, p[1]-uy-ux]]
+            add('taxiwayelement', 14, {'type':'Polygon','coordinates':[lane+[lane[0]]]}, source_kind='xplane_apron_taxi_lane')
+    for name, coordinates, pair in runway_exits(taxiways, taxi_nodes, runways):
         add('runwayexitline', 19, {'type':'LineString','coordinates':coordinates}, idlin=name, idrwy=pair,
             source_kind='xplane_atc_taxi_network')
-    return {'catalogue': catalogue, 'origin': origin, 'features': features, 'runways': runway_info, 'xwb': xwb_geometry(lines, origin),
-            'stands': stands, 'source': str(source), 'source_block_sha256': hashlib.sha256('\n'.join(lines).encode()).hexdigest(),
+    # The surroundings (south, west, north, east) in which add_buildings asks for buildings.
+    corners = [unproject(*p, origin) for layer in ('aerodromereferencepoint', 'runwaythreshold', 'parkingstandlocation', 'runwayelement')
+               for f in features.get(layer, {'features': []})['features'] for p in
+               (f['geometry']['coordinates'][0] if layer == 'runwayelement' else [f['geometry']['coordinates']])
+               if distance(p, (0, 0)) <= AROUND_MAX_M]
+    return {'catalogue': catalogue, 'origin': origin, 'features': features,
+            'runways': [{'name': r['ends'][0]['id']+'/'+r['ends'][1]['id'], 'length_m': round(distance(r['ends'][0]['xy'], r['ends'][1]['xy'])),
+                         'width_m': r['width']} for r in runways],
+            'xwb': xwb_geometry(runways, areas, aprons, list(zip(paint, pieces)), taxi_nodes, edges, stands, origin),
+            'around': [min(c[1] for c in corners) - .005, min(c[0] for c in corners) - .007,
+                       max(c[1] for c in corners) + .005, max(c[0] for c in corners) + .007],
+            'stands': [{k: s[k] for k in ('name', 'lat', 'lon', 'heading')} for s in stands],
+            'source': str(source), 'source_block_sha256': hashlib.sha256('\n'.join(lines).encode()).hexdigest(),
             'limitations': ['Scenery geometry, not operational AMDB', 'Runway exits come from the scenery ATC taxi network', 'Runway distances are geometric, not declared distances',
                             'Magnetic variation is zero in the preview fixture', 'Buildings come from OpenStreetMap when online (add_buildings)',
                             'ATC taxi edges are background geometry, not clearances or wingspan approvals; curved ATC edges are drawn straight']}
@@ -373,47 +502,45 @@ EXIT_RUNWAY_MARGIN_M = 3.0 # a taxi node within half the runway width plus this 
 EXIT_MIN_SPACING_M = 30.0
 
 
-def _on_runway(point, runway_lines):
+def _on_runway(point, runways):
     """Index of the runway the projected point lies on, else None."""
-    for index, (a, b, width, _) in enumerate(runway_lines):
-        dx, dy = b[0]-a[0], b[1]-a[1]
-        length = math.hypot(dx, dy)
+    for index, r in enumerate(runways):
+        a, b = r['ends'][0]['xy'], r['ends'][1]['xy']
+        dx, dy, length = b[0]-a[0], b[1]-a[1], distance(b, a)
         t = ((point[0]-a[0])*dx + (point[1]-a[1])*dy) / length
         lateral = abs((point[0]-a[0])*dy - (point[1]-a[1])*dx) / length
-        if -EXIT_RUNWAY_MARGIN_M <= t <= length + EXIT_RUNWAY_MARGIN_M and lateral <= width/2 + EXIT_RUNWAY_MARGIN_M:
+        if -EXIT_RUNWAY_MARGIN_M <= t <= length + EXIT_RUNWAY_MARGIN_M and lateral <= r['width']/2 + EXIT_RUNWAY_MARGIN_M:
             return index
     return None
 
 
-def runway_exits(lines, taxi_nodes, runway_lines):
+def runway_exits(taxiways, taxi_nodes, runways):
     """Runway exit lines (AMDB feature 19) for FlyByWire's OANS brake-to-vacate exit selection, from the scenery's ATC
     taxi network: every taxiway edge leaving a runway node for a node off the runways, followed outward along the
     straightest taxiway continuation for EXIT_LENGTH_M. Named after the first named edge; unnamed exits are left out
     (the OANS selects an exit by its label). Scenery geometry, not a declared exit or a wingspan approval."""
     adjacency = {}
-    for line in lines:
-        f = line.split()
-        if len(f) >= 5 and f[0] == '1202' and f[4].startswith('taxiway') and f[1] in taxi_nodes and f[2] in taxi_nodes and f[1] != f[2]:
-            name = ' '.join(f[5:])
-            adjacency.setdefault(f[1], []).append((f[2], name))
-            adjacency.setdefault(f[2], []).append((f[1], name))
-    on_runway = {node: _on_runway(point, runway_lines) for node, point in taxi_nodes.items()}
+    for e in taxiways:
+        if e['a'] != e['b']:
+            adjacency.setdefault(e['a'], []).append((e['b'], e['name']))
+            adjacency.setdefault(e['b'], []).append((e['a'], e['name']))
+    on_runway = {node: _on_runway(taxi_nodes[node], runways) for node in adjacency}
     exits, starts = [], []
     for start in sorted(adjacency):
-        runway = on_runway[start]
-        if runway is None:
+        on = on_runway[start]
+        if on is None:
             continue
         for first, first_name in adjacency[start]:
             if on_runway[first] is not None:
                 continue
             path, names, previous, node = [taxi_nodes[start], taxi_nodes[first]], [first_name], start, first
-            length = math.dist(path[0], path[1])
+            length = distance(path[0], path[1])
             for _ in range(EXIT_MAX_EDGES - 1):
                 if length >= EXIT_LENGTH_M:
                     break
                 heading = math.atan2(path[-1][1]-path[-2][1], path[-1][0]-path[-2][0])
                 best = None
-                for nxt, name in adjacency.get(node, []):
+                for nxt, name in adjacency[node]:
                     if nxt == previous or on_runway[nxt] is not None:
                         continue
                     p = taxi_nodes[nxt]
@@ -424,16 +551,15 @@ def runway_exits(lines, taxi_nodes, runway_lines):
                     break
                 previous, node = node, best[1]
                 path.append(taxi_nodes[node]); names.append(best[2])
-                length += math.dist(path[-2], path[-1])
-            name = next((n for n in names if n.strip()), '').strip().upper()
+                length += distance(path[-2], path[-1])
+            name = next((n for n in names if n), '').upper()
             if not name or len(name) > 8:
                 continue
-            if any(n == name and r == runway and math.dist(p, path[0]) < EXIT_MIN_SPACING_M for n, r, p in starts):
+            if any(n == name and r == on and distance(p, path[0]) < EXIT_MIN_SPACING_M for n, r, p in starts):
                 continue
-            starts.append((name, runway, path[0]))
-            exits.append((name, [list(p) for p in path], runway_lines[runway][3]))
+            starts.append((name, on, path[0]))
+            exits.append((name, path, runways[on]['pair']))
     return exits
-
 
 
 # ---- Project XWB (MIT) build_geo, for the ND OANS map layer (native/avionics/xp-kit-nd/oans-xwb-layer.js) ----------
@@ -441,10 +567,35 @@ XWB_LINE_CLASS = {**dict.fromkeys((1, 7, 51, 57, 60), 'cl'), **dict.fromkeys((2,
                   20: 'ws', 21: 'ws', 22: 'wd', **dict.fromkeys((4, 5, 6, 54, 55, 56), 'hold')}
 XWB_LIGHT_CLASS = {101: 'cl', 105: 'cl', 107: 'cl', 108: 'cl', 103: 'hold', 104: 'hold'}
 XWB_STAND_CAT = {'A': (15, 15), 'B': (24, 22), 'C': (36, 40), 'D': (52, 56), 'E': (65, 72), 'F': (80, 75)}
+SQUARE_M, SQUARES_MAX = 100, 400
+LEAD_IN_M = 60   # places on one axis so close to each other share their lead-in line (the positions A, B, C of one stand)
+
+
+class Squares:
+    """Things by the squares of 100 m they touch: a stand looks at its neighbourhood, not at the whole airport. What touches
+    very many (a taxiway of some km, a node with a wrong number) is near to everything."""
+    def __init__(self):
+        self.squares, self.everywhere = {}, []
+
+    @staticmethod
+    def touched(x0, y0, x1, y1):
+        c0, c1, r0, r1 = (math.floor(v / SQUARE_M) for v in (min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)))
+        return None if (c1-c0+1) * (r1-r0+1) > SQUARES_MAX else [(c, r) for c in range(c0, c1+1) for r in range(r0, r1+1)]
+
+    def add(self, thing, x0, y0, x1, y1):
+        squares = self.touched(x0, y0, x1, y1)
+        if squares is None:
+            self.everywhere.append(thing)
+        for square in squares or ():
+            self.squares.setdefault(square, []).append(thing)
+
+    def near(self, x0, y0, x1, y1):
+        """Maybe a thing more than once: it touches several squares."""
+        return self.everywhere + [thing for square in self.touched(x0, y0, x1, y1) for thing in self.squares.get(square, ())]
 
 
 def _flat(points):
-    return [round(v, 1) for p in points for v in p[:2]]
+    return [round(v, 1) for p in points for v in p]
 
 
 def _hull(points):
@@ -468,8 +619,7 @@ def _boxes_overlap(a, b):
     """XWB box_axes_overlap: separating axes of two 4-corner boxes, both shrunk by 1.5 m."""
     for q in (a, b):
         for e in (0, 1):
-            ux, uy = q[e+1][0]-q[e][0], q[e+1][1]-q[e][1]
-            length = math.hypot(ux, uy)
+            ux, uy, length = q[e+1][0]-q[e][0], q[e+1][1]-q[e][1], distance(q[e+1], q[e])
             if length > 0:
                 ux, uy = ux/length, uy/length
                 pa = [p[0]*ux + p[1]*uy for p in a]
@@ -479,113 +629,52 @@ def _boxes_overlap(a, b):
     return True
 
 
-def xwb_geometry(lines, origin):
+def xwb_geometry(runways, areas, aprons, paint, taxi_nodes, edges, stands, origin):
     """The map geometry Project XWB's build_geo makes from an apt.dat block, in metres east / north of origin:
     runways (ends, displaced thresholds, blast pads), pavement rings (apron or taxiway), painted lines by class
     (cl taxi centreline, dy dashed yellow, ws / wd white solid / dashed, hold), the ATC taxi network (edges, vacate
     points), stand areas (merged boxes by ICAO category), stand labels (MARS groups) and straight stand lead-in lines."""
-    W = lambda lat, lon: project(lat, lon, origin)
-    rwys, pavements, stands, taxi_nodes, edges = [], [], [], {}, []
-    classes = {'cl': [], 'dy': [], 'ws': [], 'wd': [], 'hold': []}
-    records = [f for line in lines[1:] if (f := line.split()) and f[0].isdigit()]
-    def codes(f):
-        return [int(v) for v in f[5 if f[0] in ('112', '114', '116') else 3:] if v.isdigit()]
-    has_paint = False
-    kind = None
-    for f in records:
-        record = int(f[0])
-        if record in (110, 120, 130):
-            kind = record
-        elif not 111 <= record <= 116:
-            kind = None
-        elif kind == 120 and any(XWB_LINE_CLASS.get(c) == 'cl' for c in codes(f) if c < 100):
-            has_paint = True
-            break
-    kind, nodes, styles, rings, name = None, [], [], [], ''
-
-    def finish():
-        if kind == 110 and rings:
-            pavements.append((name, rings.copy()))
-    for f in records:
-        record = int(f[0])
-        if record not in range(111, 117):
-            finish()
-            kind, nodes, styles, rings = None, [], [], []
-        if record == 100 and len(f) >= 22:
-            rwys.append({'w': float(f[1]), 'id1': f[8], 'id2': f[17],
-                         **dict(zip(('x1', 'y1'), (round(v, 2) for v in W(float(f[9]), float(f[10]))))),
-                         **dict(zip(('x2', 'y2'), (round(v, 2) for v in W(float(f[18]), float(f[19]))))),
-                         'disp1': float(f[11]), 'disp2': float(f[20]),
-                         'blast1': min(float(f[12]), 400), 'blast2': min(float(f[21]), 400)})
-        elif record in (110, 120):
-            kind, name = record, ' '.join(f[4:] if record == 110 else f[1:])
-        elif 111 <= record <= 116 and kind:
-            curved = record in (112, 114, 116)
-            nodes.append(tuple(float(v) for v in f[1:5 if curved else 3]))
-            c = codes(f)
-            styles.append((next((v for v in c if v < 100), None), next((v for v in c if v >= 100), None)))
-            if record >= 113:
-                closed = record in (113, 114)
-                if kind == 110 and closed:
-                    ring = flatten(nodes, origin, True)
-                    if len(ring) >= 4:
-                        rings.append(ring)
-                elif kind == 120 and len(nodes) >= 2:
-                    current, chain = None, []
-                    for i in range(len(nodes) if closed else len(nodes)-1):
-                        lt, light = styles[i]
-                        cls = XWB_LINE_CLASS.get(lt) if has_paint else XWB_LINE_CLASS.get(lt) or XWB_LIGHT_CLASS.get(light)
-                        if cls != current:
-                            if current and len(chain) >= 2:
-                                classes[current].append(chain)
-                            current, chain = cls, []
-                        if cls:
-                            segment = flatten([nodes[i], nodes[(i+1) % len(nodes)]], origin, False)
-                            chain.extend(segment[1:] if chain else segment)
-                    if current and len(chain) >= 2:
-                        classes[current].append(chain)
-                nodes, styles = [], []
-                if not closed:
-                    kind = None
-        elif record == 1201 and len(f) >= 5:
-            taxi_nodes[f[4]] = W(float(f[1]), float(f[2]))
-        elif record == 1202 and len(f) >= 5 and f[1] in taxi_nodes and f[2] in taxi_nodes:
-            a, b = taxi_nodes[f[1]], taxi_nodes[f[2]]
-            edges.append({'a': f[1], 'b': f[2], 'x1': a[0], 'y1': a[1], 'x2': b[0], 'y2': b[1], 'rwy': f[4] == 'runway',
-                          'name': ' '.join(f[5:]).strip(), 'w': LANE_WIDTH_M.get(f[4][8:9].lower(), 18), 'len': math.dist(a, b)})
-        elif record == 1300 and len(f) >= 4:
-            stands.append({'lat': float(f[1]), 'lon': float(f[2]), 'hdg': float(f[3]), 'cls': f[5] if len(f) > 5 else '',
-                           'name': ' '.join(f[6:]), 'cat': None})
-        elif record == 1301 and len(f) >= 2 and stands and f[1][:1].isalpha():
-            stands[-1]['cat'] = f[1][0].upper()
-    finish()
-    if not rwys:
-        raise ValueError('no paved runways')
+    rwys = []
+    for r in runways:
+        one, two = r['ends']
+        rwys.append({'w': r['width'], 'id1': one['id'], 'id2': two['id'], 'x1': round(one['xy'][0], 2), 'y1': round(one['xy'][1], 2),
+                     'x2': round(two['xy'][0], 2), 'y2': round(two['xy'][1], 2), 'disp1': one['displaced'], 'disp2': two['displaced'],
+                     'blast1': one['blast'], 'blast2': two['blast']})
     xs = [r[k] for r in rwys for k in ('x1', 'x2')]
     ys = [r[k] for r in rwys for k in ('y1', 'y2')]
-    named = lambda e: not e['rwy'] and e['name'] not in ('', '--')
+    classes = {'cl': [], 'dy': [], 'ws': [], 'wd': [], 'hold': []}
+    first = lambda codes, light: next((c for c in codes if (c >= 100) == light), None)
+    has_paint = any(XWB_LINE_CLASS.get(c) == 'cl' for (_, _, codes, _), _ in paint for one in codes for c in one)
+    for (_, nodes, codes, closed), pieces in paint:
+        kinds = [XWB_LINE_CLASS.get(first(c, False)) or (None if has_paint else XWB_LIGHT_CLASS.get(first(c, True))) for c in codes]
+        for kind, points in chains(nodes, closed, kinds, origin, pieces):
+            classes[kind].append(points)
+    roads = [e for e in edges if e['kind'] != 'runway']
 
     # taxi centrelines: none painted (fewer than 50 points) -> the taxi network
-    if sum(len(c) for c in classes['cl']) < 50:
-        classes['cl'] += [[[e['x1'], e['y1']], [e['x2'], e['y2']]] for e in edges if not e['rwy']]
-        no_paint = True
-    else:
-        no_paint = False
+    no_paint = sum(len(c) for c in classes['cl']) < 50
+    net = Squares()   # (from, to, is it paint)
+    for c in classes['cl']:
+        for a, b in zip(c, c[1:]):
+            net.add((a, b, not no_paint), a[0], a[1], b[0], b[1])
+    for e in roads:
+        net.add((e['p'], e['q'], False), *e['p'], *e['q'])
+    if no_paint:
+        classes['cl'] += [[e['p'], e['q']] for e in roads]
     # vacate points: named edges with exactly one end on a runway node
-    on_rwy = {n for e in edges if e['rwy'] for n in (e['a'], e['b'])}
+    on_rwy = {n for e in edges if e['kind'] == 'runway' for n in (e['a'], e['b'])}
     vac = []
-    for e in edges:
-        if named(e) and (e['a'] in on_rwy) != (e['b'] in on_rwy):
-            p, q = (taxi_nodes[e['a']], taxi_nodes[e['b']]) if e['a'] in on_rwy else (taxi_nodes[e['b']], taxi_nodes[e['a']])
-            length = math.dist(p, q)
-            if length >= 1 and not any(v[4] == e['name'] and math.dist(v[:2], p) < 30 for v in vac):
-                vac.append([p[0], p[1], (q[0]-p[0])/length, (q[1]-p[1])/length, e['name']])
+    for e in roads:
+        if e['name'] not in ('', '--') and (e['a'] in on_rwy) != (e['b'] in on_rwy):
+            p, q = (e['p'], e['q']) if e['a'] in on_rwy else (e['q'], e['p'])
+            length = distance(p, q)
+            if length >= 1 and not any(v[4] == e['name'] and distance(v, p) < 30 for v in vac):
+                vac.append((p[0], p[1], (q[0]-p[0])/length, (q[1]-p[1])/length, e['name']))
 
     # stands (build_geo "Parkpositionen")
-    st = []
+    st, places = [], Squares()
     for s in stands:
-        x, y = W(s['lat'], s['lon'])
-        h = math.radians(s['hdg'])
+        h = math.radians(s['heading'])
         fx, fy = math.sin(h), math.cos(h)
         cat = s['cat'] if s['cat'] in XWB_STAND_CAT else (
             'E' if 'heavy' in s['cls'] else 'C' if 'jets' in s['cls'] else 'B' if 'props' in s['cls'] or 'turbo' in s['cls']
@@ -593,16 +682,23 @@ def xwb_geometry(lines, origin):
         span, length = XWB_STAND_CAT[cat]
         name = s['name'].upper()
         base = re.match(r'^(.*\d)[A-Z]$', name)
-        st.append({'x': x, 'y': y, 'fx': fx, 'fy': fy, 'rx': fy, 'ry': -fx, 'name': s['name'], 'span': span, 'len': length,
-                   'base': base.group(1) if base else name})
-    segments = [(c[k], c[k+1]) for c in classes['cl'] for k in range(len(c)-1)] + \
-               [((e['x1'], e['y1']), (e['x2'], e['y2'])) for e in edges if not e['rwy']]
+        places.add(len(st), s['x'], s['y'], s['x'], s['y'])
+        st.append({'x': s['x'], 'y': s['y'], 'fx': fx, 'fy': fy, 'rx': fy, 'ry': -fx, 'name': s['name'], 'span': span, 'len': length,
+                   'base': base.group(1) if base else name, 'lead': False})
+
+    def around(i, m):   # the other stands less than m metres away: (index, stand, distance squared)
+        a = st[i]
+        for j in places.near(a['x']-m, a['y']-m, a['x']+m, a['y']+m):
+            dx, dy = a['x']-st[j]['x'], a['y']-st[j]['y']
+            if j != i and dx*dx + dy*dy < m*m:
+                yield j, st[j], dx*dx + dy*dy
 
     def ray_hit(px, py, dx, dy, tmin, tmax):
         best = None
-        for a, b in segments:
-            sx, sy = b[0]-a[0], b[1]-a[1]
-            den, sl = dx*sy - dy*sx, math.hypot(sx, sy)
+        x0, y0, x1, y1 = px + dx*tmin, py + dy*tmin, px + dx*tmax, py + dy*tmax
+        for a, b, _ in net.near(min(x0, x1) - 1, min(y0, y1) - 1, max(x0, x1) + 1, max(y0, y1) + 1):
+            sx, sy, sl = b[0]-a[0], b[1]-a[1], distance(b, a)
+            den = dx*sy - dy*sx
             if sl > .1 and abs(den) > .35*sl:
                 qx, qy = a[0]-px, a[1]-py
                 t, u = (qx*sy - qy*sx)/den, (qx*dy - qy*dx)/den
@@ -617,10 +713,9 @@ def xwb_geometry(lines, origin):
             i = parent[i]
         return i
     for i, a in enumerate(st):
-        for j in range(i+1, len(st)):
-            b = st[j]
-            limit, d2 = .45*max(a['span'], b['span']) + 3, (a['x']-b['x'])**2 + (a['y']-b['y'])**2
-            if d2 < limit*limit or (a['base'] and a['base'] == b['base'] and d2 < 3600):
+        for j, b, d2 in around(i, LEAD_IN_M):
+            limit = .45*max(a['span'], b['span']) + 3
+            if d2 < limit*limit or (a['base'] and a['base'] == b['base']):
                 parent[find(i)] = find(j)
     mars = [find(i) for i in range(len(st))]
     for s in st:   # tail to the taxi lane behind the stand
@@ -628,8 +723,8 @@ def xwb_geometry(lines, origin):
         s['tail'] = max(18, min(s['len'] + 3, s['hit'] - 7)) if s['hit'] is not None else s['len'] + 3
         s['hw'] = s['span']/2 + 2
     for i, a in enumerate(st):   # no overlap with the neighbours
-        for j, b in enumerate(st):
-            if j != i and mars[j] != mars[i] and (a['x']-b['x'])**2 + (a['y']-b['y'])**2 < 40000:
+        for j, b, _ in around(i, 200):
+            if mars[j] != mars[i]:
                 for k in (0, .5, 1):
                     qx, qy = b['x'] - b['fx']*b['tail']*k - a['x'], b['y'] - b['fy']*b['tail']*k - a['y']
                     along = -(qx*a['fx'] + qy*a['fy'])
@@ -641,53 +736,46 @@ def xwb_geometry(lines, origin):
         nx, ny, tx, ty = s['x'] + fx*3, s['y'] + fy*3, s['x'] - fx*s['tail'], s['y'] - fy*s['tail']
         s['box'] = [(nx + rx*hw, ny + ry*hw), (nx - rx*hw, ny - ry*hw), (tx - rx*hw, ty - ry*hw), (tx + rx*hw, ty + ry*hw)]
     for i, a in enumerate(st):
-        for j in range(i+1, len(st)):
-            b = st[j]
-            if find(i) != find(j) and (a['x']-b['x'])**2 + (a['y']-b['y'])**2 < 25600 and _boxes_overlap(a['box'], b['box']):
+        for j, b, _ in around(i, 160):
+            if j > i and find(i) != find(j) and _boxes_overlap(a['box'], b['box']):
                 parent[find(i)] = find(j)
-    groups = {}
+    groups, labels = {}, {}
     for i, s in enumerate(st):
         groups.setdefault(find(i), []).extend(s['box'])
-    stand_areas = [_flat(h) for h in (_hull(g) for g in groups.values()) if len(h) >= 3]
-    labels = {}
-    for i, s in enumerate(st):
         labels.setdefault(mars[i], []).append(s)
+    stand_areas = [_flat(h) for h in (_hull(g) for g in groups.values()) if len(h) >= 3]
     stand_lbls = []
     for group in labels.values():
         names = sorted((s['name'] for s in group if s['name'] and 'ramp start' not in s['name'].lower()), key=lambda n: (len(n), n))
         if names:
-            back = [min(s['tail']*.3, 18) for s in group]
-            stand_lbls.append([round(sum(s['x'] - s['fx']*b for s, b in zip(group, back))/len(group), 1),
-                               round(sum(s['y'] - s['fy']*b for s, b in zip(group, back))/len(group), 1), '_'.join(names)])
-    made = []   # straight lead-in lines where no painted line reaches the stand
-    painted = [] if no_paint else list(classes['cl'])
-    for s in st:
-        if any((p[0]-s['x'])**2 + (p[1]-s['y'])**2 < 225 for c in painted for p in c) or any(
-                abs((s['x']-m['x'])*m['rx'] + (s['y']-m['y'])*m['ry']) < 4 and s['fx']*m['fx'] + s['fy']*m['fy'] > .99 for m in made):
+            x = y = 0.0
+            for s in group:
+                back = min(s['tail']*.3, 18)
+                x, y = x + (s['x'] - s['fx']*back), y + (s['y'] - s['fy']*back)
+            stand_lbls.append([round(x/len(group), 1), round(y/len(group), 1), '_'.join(names)])
+    for i, s in enumerate(st):   # straight lead-in lines where no painted line reaches the stand
+        x, y = s['x'], s['y']
+        reached = any(painted and ((p[0]-x)*(p[0]-x) + (p[1]-y)*(p[1]-y) < 225 or (q[0]-x)*(q[0]-x) + (q[1]-y)*(q[1]-y) < 225)
+                      for p, q, painted in net.near(x-15, y-15, x+15, y+15))
+        if reached or any(m['lead'] and abs((x-m['x'])*m['rx'] + (y-m['y'])*m['ry']) < 4 and s['fx']*m['fx'] + s['fy']*m['fy'] > .99
+                          for _, m, _ in around(i, LEAD_IN_M)):
             continue
-        length = s['hit'] if s['hit'] is not None and s['hit'] <= s['len'] + 45 else s['tail']
-        classes['cl'].append([[s['x'], s['y']], [s['x'] - s['fx']*length, s['y'] - s['fy']*length]])
-        made.append(s)
+        length = s['hit'] if s['hit'] is not None else s['tail']
+        classes['cl'].append([[x, y], [x - s['fx']*length, y - s['fy']*length]])
+        s['lead'] = True
 
-    polys = []
-    stand_points = [(s['x'], s['y']) for s in st]
-    for name, rings in pavements:
-        outer = rings[0]
-        apron = any(w in name.lower() for w in APRON_WORDS) or any(inside(p, outer) for p in stand_points)
-        polys.append([int(apron)] + [_flat(r) for r in rings])
-    aprons = [p[1] for p in polys if p[0]]
-    def on_apron(x, y):
-        return any(inside((x, y), [ring[k:k+2] for k in range(0, len(ring), 2)]) for ring in aprons)
-    apron_tw = [[round(e['x1'], 1), round(e['y1'], 1), round(e['x2'], 1), round(e['y2'], 1), e['w']] for e in edges
-                if aprons and not e['rwy'] and (on_apron((e['x1']+e['x2'])/2, (e['y1']+e['y2'])/2) or on_apron(e['x1'], e['y1']) or on_apron(e['x2'], e['y2']))]
-    return {'rwys': rwys, 'polys': polys, **{k: [_flat(c) for c in v] for k, v in classes.items()},
-            'edges': [[round(e['x1'], 1), round(e['y1'], 1), round(e['x2'], 1), round(e['y2'], 1), int(e['rwy']), e['name'], e['w']] for e in edges],
+    def on_apron(e):
+        return any(inside_any(p, aprons) for p in (((e['p'][0]+e['q'][0])/2, (e['p'][1]+e['q'][1])/2), e['p'], e['q']))
+    ends = lambda e: _flat((e['p'], e['q']))
+    return {'rwys': rwys, 'polys': [[int(apron)] + [_flat(r) for r in rings] for _, rings, apron in areas],
+            **{k: [_flat(c) for c in v] for k, v in classes.items()},
+            'edges': [ends(e) + [int(e['kind'] == 'runway'), e['name'], e['w']] for e in edges],
             'vac': [[round(x, 1), round(y, 1), round(ux, 3), round(uy, 3), n] for x, y, ux, uy, n in vac],
-            'stand_areas': stand_areas, 'stand_lbls': stand_lbls, 'apron_tw': apron_tw,
+            'stand_areas': stand_areas, 'stand_lbls': stand_lbls, 'apron_tw': [ends(e) + [e['w']] for e in roads if on_apron(e)],
             'cx': (min(xs) + max(xs))/2, 'cy': (min(ys) + max(ys))/2, 'extent': max(max(xs) - min(xs), max(ys) - min(ys), 1500),
             'n_nodes': len(taxi_nodes)}
 
-# OpenStreetMap buildings (ODbL, (c) OpenStreetMap contributors), queried as Project XWB 2.18.0 (MIT) does.
+# ---- OpenStreetMap buildings (ODbL, (c) OpenStreetMap contributors), queried as Project XWB 2.18.0 (MIT) does ----
 OVERPASS_URLS = ('https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
                  'https://overpass.kumi.systems/api/interpreter')
 OSM_SKIP = {'no', 'storage_tank', 'roof', 'ruins', 'construction', 'carport', 'shed', 'container', 'tank', 'silo'}
@@ -741,61 +829,56 @@ def osm_buildings(code, box, fetch=_overpass):
     return result
 
 
-def add_buildings(airport, cache_dir, fetch=_overpass):
-    """Add OSM buildings (verticalpolygonalstructure: terminals plysttyp 1, others 4) to a converted airport, from
-    cache_dir/<ICAO>.json or fetched once and cached there. Offline: no buildings, nothing cached, asked again next time."""
+def buildings_of(code, origin, around, cache_dir, fetch=_overpass, first=1):
+    """The OSM buildings of an airport as features in metres (verticalpolygonalstructure: terminals plysttyp 1, others 4), from
+    cache_dir/<ICAO>.json or fetched once and cached there. None offline: nothing cached, asked again next time."""
     import json
-    code, origin = airport['catalogue']['idarpt'], airport['origin']
     cache = Path(cache_dir) / (code + '.json')
     try:
         buildings = json.loads(cache.read_text())['buildings']
     except (OSError, ValueError, KeyError):
-        points = [p for collection in airport['features'].values() for f in collection['features']
-                  if f['geometry']['type'] == 'Point' for p in [f['geometry']['coordinates']]] + \
-                 [p for f in airport['features'].get('runwayelement', {'features': []})['features'] for p in f['geometry']['coordinates'][0]]
-        lons_lats = [unproject(x, y, origin) for x, y in points]
-        box = (min(p[1] for p in lons_lats) - .005, min(p[0] for p in lons_lats) - .007,
-               max(p[1] for p in lons_lats) + .005, max(p[0] for p in lons_lats) + .007)
-        buildings = osm_buildings(code, box, fetch)
+        buildings = osm_buildings(code, tuple(around), fetch)
         if buildings is None:
-            return 0
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        temporary = cache.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'source': 'OpenStreetMap (ODbL)', 'buildings': buildings}))
-        temporary.replace(cache)
-    identifier = max(f['properties']['id'] for c in airport['features'].values() for f in c['features'])
-    collection = airport['features'].setdefault('verticalpolygonalstructure', {'type': 'FeatureCollection', 'features': []})
+            return None
+        temporary = cache.with_suffix(f'.{os.getpid()}.tmp')   # on Windows each ND has its own reader
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps({'source': 'OpenStreetMap (ODbL)', 'buildings': buildings}))
+            temporary.replace(cache)
+        except OSError:   # a full disk, no permission: shown all the same, and asked for again next time
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+    features = []
     for building in buildings:
         ring = [project(lat, lon, origin) for lat, lon in building['ring']]
-        area = abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:]))) / 2
-        if area < 150:   # XWB: sheds and kiosks are noise on the map
-            continue
-        identifier += 1
-        collection['features'].append({'type': 'Feature', 'geometry': {'type': 'Polygon', 'coordinates': [ring]},
-                                       'properties': {'feattype': 27, 'id': identifier, 'plysttyp': 1 if building['terminal'] else 4}})
-    return len(collection['features'])
+        if abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:]))) / 2 >= 150:   # XWB: sheds and kiosks are noise on the map
+            features.append({'type': 'Feature', 'geometry': {'type': 'Polygon', 'coordinates': [ring]},
+                             'properties': {'feattype': 27, 'id': first + len(features), 'plysttyp': 1 if building['terminal'] else 4}})
+    return features
+
+
+def add_buildings(airport, cache_dir, fetch=_overpass):
+    """Buildings into the features of a converted airport; how many."""
+    last = max(f['properties']['id'] for c in airport['features'].values() for f in c['features'])
+    features = buildings_of(airport['catalogue']['idarpt'], airport['origin'], airport['around'], cache_dir, fetch, last + 1)
+    if features is None:
+        return 0
+    airport['features']['verticalpolygonalstructure'] = {'type': 'FeatureCollection', 'features': features}
+    return len(features)
 
 
 def load_airports(wanted=('UAAA', 'EGLL'), root=XP):
-    airports, pending = {}, set(wanted)
-    for source in scenery_sources(root):
-        for code, lines in airport_blocks(source, pending):
-            airports[code] = convert(code, lines, source)
-            pending.discard(code)
-            if not pending:
-                return airports
-        if not pending:
-            break
-    if pending:
-        raise FileNotFoundError('Airport geometry missing: ' + ', '.join(sorted(pending)))
-    return airports
+    sources = scenery_sources(root)
+    return {code: convert(code, *find_airport(code, sources)) for code in wanted}
 
 
-def amdb(airport, projection):
+def amdb(airport, projection, layers=None):
+    """The features in metres, or in degrees (EPSG:4326); layers: only these."""
+    features = {k: v for k, v in airport['features'].items() if layers is None or k in layers}
     if projection != 'EPSG:4326':
-        return airport['features']
+        return features
     import copy
-    data = copy.deepcopy(airport['features'])
+    data = copy.deepcopy(features)
     def walk(coords):
         if isinstance(coords[0], (float,int)):
             return unproject(*coords,airport['origin'])

@@ -145,7 +145,7 @@ FMOD_CHANNEL *XPLMPlayPCMOnBus(void *buffer, uint32_t size, FMOD_SOUND_FORMAT fo
                                int loop, XPLMAudioBus bus, XPLMPCMComplete_f callback, void *refcon)
 {
     assert(buffer && size > 1000 && format == FMOD_SOUND_FORMAT_PCM16 && rate == 44100 && channels == 1 && !loop);
-    assert(bus == xplm_AudioInterior && !callback && !refcon);
+    assert(bus == xplm_AudioInterior && callback && refcon);
     ++plays; last_sample = buffer; return (FMOD_CHANNEL *)&fake_channel;
 }
 FMOD_RESULT XPLMSetAudioPosition(FMOD_CHANNEL *channel, FMOD_VECTOR *position, FMOD_VECTOR *velocity)
@@ -158,6 +158,7 @@ FMOD_RESULT XPLMSetAudioFadeDistance(FMOD_CHANNEL *channel, float min_distance, 
     assert(channel && min_distance > 0.0f && max_distance > min_distance); return FMOD_OK;
 }
 FMOD_RESULT XPLMSetAudioVolume(FMOD_CHANNEL *channel, float volume) { assert(channel && volume > 0.0f); return FMOD_OK; }
+FMOD_RESULT XPLMStopAudio(FMOD_CHANNEL *channel) { (void)channel; return FMOD_OK; }
 
 #include "a380x_elec_panel.inc"
 

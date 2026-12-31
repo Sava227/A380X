@@ -10,6 +10,8 @@
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
 #include "XPLMPlanes.h"
+#include "../a380x_version.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +25,7 @@
 #endif
 #endif
 
+#include "../avionics/a380x_live_refs.h"
 #include "../avionics/a380x_wasm_link.h"
 
 #define PREFIX "a380x/xp12/trim/"
@@ -112,15 +115,19 @@ static struct {
     TrimState state;
     TrimInputs inputs;
     int enabled, owned, initialized, law, draws;
+    char shown[8]; int shown_powered; float shown_at;   /* the display's picture asked for last */
     char aircraft_root[2048];
 } plugin;
 
 static void slash(char *s) { for(;*s;s++) if(*s=='\\')*s='/'; }
+/* small and capital letters are the same: some unpackers change them, and the disks do not mind */
+static int same_name(const char *a,const char *b) { for(;*a && tolower((unsigned char)*a)==tolower((unsigned char)*b);a++,b++){} return *a==*b; }
 static int owned_aircraft(void)
 {
     char name[256]={0},path[2048]={0};
     XPLMGetNthAircraftModel(0,name,path); slash(path);
-    return !strcmp(name,"A380X-XP12.acf") &&
+    /* the second one is the same aircraft without its cabin (tools/make_no_cabin_acf.py) */
+    return (same_name(name,"A380X-XP12.acf") || same_name(name,"A380X-XP12_NoCabin.acf")) &&
         !strncmp(path,plugin.aircraft_root,strlen(plugin.aircraft_root));
 }
 static float rawf(int i) { return XPLMGetDataf(plugin.raw[i]); }
@@ -231,9 +238,11 @@ static void draw_display(void *refcon)
     ++plugin.draws;
 #ifndef A380X_TRIM_TEST
     char label[8]; int i; float x,width=0;
+    GLboolean cull=glIsEnabled(GL_CULL_FACE);
     XPLMSetGraphicsState(0,0,0,0,1,0,0);
     glClearColor(.008f,.007f,.003f,1);glClear(GL_COLOR_BUFFER_BIT);
     if(!plugin.enabled || !plugin.owned || !plugin.inputs.powered)return;
+    glDisable(GL_CULL_FACE);   /* X-Plane comes with clockwise fronts and hides the others: our figures run the other way round */
     trim_format_rudder(trim_rudder_degrees(&plugin.inputs),label);
     glColor4f(.94f,.58f,.035f,1);
     digit(label[0],15);
@@ -243,12 +252,25 @@ static void draw_display(void *refcon)
         if(label[i]=='.'){rect(x-5,23,7,7);x+=13;}
         else {digit(label[i],x);x+=label[i]==' '?35:64;}
     }
+    if(cull)glEnable(GL_CULL_FACE);
 #endif
 }
 static float display_brightness(float rheostat,float ambient,float bus,void *refcon)
 {
     (void)rheostat;(void)ambient;(void)bus;(void)refcon;
     return plugin.enabled && plugin.inputs.powered?1:0;
+}
+/* The display is drawn again when its text or its power changes, and once a second in any case (a screen X-Plane has emptied). */
+static void update_display(void)
+{
+    char label[8]={0};
+    int powered=plugin.inputs.powered!=0;
+    float now=XPLMGetElapsedTime();
+    if(!plugin.device)return;
+    if(powered)trim_format_rudder(trim_rudder_degrees(&plugin.inputs),label);
+    if(powered==plugin.shown_powered && !strcmp(label,plugin.shown) && now>=plugin.shown_at && now-plugin.shown_at<1.0f)return;
+    plugin.shown_powered=powered;plugin.shown_at=now;memcpy(plugin.shown,label,sizeof(label));
+    XPLMAvionicsNeedsDrawing(plugin.device);
 }
 static float flight_loop(float elapsed,float since_loop,int counter,void *refcon)
 {
@@ -260,7 +282,7 @@ static float flight_loop(float elapsed,float since_loop,int counter,void *refcon
     if(plugin.state.write_pitch && !wasm_pitch_trim())XPLMSetDataf(plugin.raw[PITCH],(float)plugin.state.pitch);
     if(plugin.state.write_rudder)XPLMSetDataf(plugin.raw[RUDDER],(float)plugin.state.rudder);
     plugin.inputs.pitch=rawf(PITCH);plugin.inputs.rudder=rawf(RUDDER);
-    if(plugin.device)XPLMAvionicsNeedsDrawing(plugin.device);
+    update_display();
     return -1;
 }
 
@@ -301,7 +323,8 @@ PLUGIN_API int XPluginStart(char *name,char *signature,char *description)
     int i;char path[2048]={0},*at,refname[160];
     memset(&plugin,0,sizeof(plugin));trim_init(&plugin.state);
     strcpy(name,"A380X Trim Panel");strcpy(signature,"org.a380x.xp12.trim.v1");
-    strcpy(description,"Aircraft-local pitch/rudder trim controls, spring animations and RTPI");
+    strcpy(description,"Aircraft-local pitch/rudder trim controls, spring animations and RTPI.");
+    a380x_version_start("A380XTrim",description,XPLMDebugString);
     XPLMEnableFeature("XPLM_USE_NATIVE_PATHS",1);
     XPLMGetPluginInfo(XPLMGetMyID(),NULL,path,NULL,NULL);slash(path);
     at=strstr(path,"/plugins/A380XTrim/");

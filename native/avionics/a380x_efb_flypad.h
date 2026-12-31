@@ -138,22 +138,30 @@ static void fp_move_cargo(FpCabin *c)
         return;
     }
 }
-/* step_s: 0 instant, 0.5 fast, 5 real; doors: bit n = boarding door n is open. 1 = the load changed. */
+/* step_s: 0 instant, 0.5 fast, 5 real; doors: bit n = boarding door n is open, and who has to wait. 1 = the load changed. */
+#define FP_NO_PAX (1u << 8)
+#define FP_NO_CARGO (1u << 9)
 static int fp_cabin_step(FpCabin *c, double dt, double step_s, unsigned doors)
 {
+    const int pax = !(doors & FP_NO_PAX), cargo = !(doors & FP_NO_CARGO);
     int guard, i, changed = 0;
     if (!c->boarding) return 0;
     if (fp_cabin_done(c)) { c->boarding = 0; c->wait = 0.0; return 0; }
-    if (step_s <= 0.0) { fp_cabin_finish(c); return 1; }
+    if (step_s <= 0.0) {
+        if (pax && cargo) { fp_cabin_finish(c); return 1; }
+        if (pax) { changed = !fp_seats_done(c); memcpy(c->seat, c->want, sizeof(c->seat)); }
+        if (cargo) { changed = memcmp(c->hold, c->hold_want, sizeof(c->hold)) != 0; memcpy(c->hold, c->hold_want, sizeof(c->hold)); }
+        return changed;
+    }
     if (!(dt > 0.0)) return 0;
     c->wait += dt;
     for (guard = 0; c->wait >= step_s && guard < 64; ++guard) {
         c->wait -= step_s;
-        if (!fp_seats_done(c)) {
+        if (pax && !fp_seats_done(c)) {
             if (!(doors & ((1u << FP_BOARD_DOORS) - 1u))) fp_board_one(c, fp_board_order[FP_BOARD_DOORS]);
             else for (i = 0; i < FP_BOARD_DOORS; ++i) if (doors & 1u << i) fp_board_one(c, fp_board_order[i]);
         }
-        fp_move_cargo(c);
+        if (cargo) fp_move_cargo(c);
         changed = 1;
     }
     if (c->wait > step_s) c->wait = 0.0;
@@ -220,7 +228,7 @@ static unsigned fp_services_step(FpServices *s, double dt)
     int i;
     for (i = 0; i < GS_SERVICES; ++i) {
         const GsService *g = &gs_services[i];
-        if (s->on[i] && s->in[i] >= 1.0 && s->out[i] <= 0.0) continue;
+        if (i == GS_JETWAY || (s->on[i] && s->in[i] >= 1.0 && s->out[i] <= 0.0)) continue;      /* the jet bridges take the time they need: a380x_jetway.inc */
         if (s->on[i]) {
             if (s->out[i] > 0.0) s->out[i] = fmax(0.0, s->out[i] - dt / g->out_s);
             else s->in[i] = fmin(1.0, s->in[i] + dt / g->in_s);

@@ -1,0 +1,457 @@
+# What a situation file keeps of A380XAvionics (docs/SITUATIONS.md). First a380x_avionics.c with its .inc files, at the end the
+# other files. S saved, - field left out, N not saved and why; S? and -? the same for something that may be missing; read by
+# tools/build_situation_table.py.
+# Three rules: what was last written to X-Plane is saved with X-Plane's own values, so nothing looks "changed from
+# outside" after a load; what the plugin has borrowed from X-Plane (overrides, brake decelerations) stays as it is now;
+# a key that is held is never saved.
+# ---- FMS
+S fmsa_fms
+- A380XFms.nav
+- A380XFms.fpln
+S fmsa_fpln
+- A380XFlightPlans.nav
+- A380XFlightPlans.scratch
+- A380XFlightPlans.work
+S fmsa_fmgc
+S fmsa_nav_seq
+S sys_atc_queue
+S fmsa_step
+S fmsa_ctl
+S fmsa_rta_active
+S fmsa_rta_mach
+S fmsa_rta_error_s
+S fmsa_rta_missed
+S fmsa_cold_and_dark
+S fmsa_eo_spd_msg
+S fmsa_msg_hold
+S fmsa_msg_disco
+S fmsa_msg_exit
+S fmsa_msg_rta_timer
+S fmsa_msg_rta_mach
+S fmsa_epu_at_loss
+S fmsa_irs_only_s
+S fmsa_rnp_pilot
+S lsat
+S guidance
+S phase_state
+# ---- systems
+S adirs
+- A380XAdirsUnitState.ir_pressed
+- A380XAdirsUnitState.adr_pressed
+- A380XAdirsUnitState.ir_press_ratio
+- A380XAdirsUnitState.adr_press_ratio
+S eln.st
+S eln.apu
+S eln.mode
+S eln.bat_selector
+S eln.nose
+S eln.nose_taxi
+S eln.strobe
+S eln.strobe_lit
+S eln.selftest_s
+S eln.rat_out
+S eln.preset_expedited
+S eln.preset_last
+S eln.fire_test_done
+S eln.fail
+S elec.normal key a380x_elec_controls[%d].id
+S elec.cover key a380x_elec_cover_ids[%d]
+S elec.cover_target key a380x_elec_cover_ids[%d]
+S elec.cover_unlatched key a380x_elec_cover_ids[%d]
+S elec.ext_on
+S elec.drive_disc
+S elec.rat_requested
+S elec_io.ext_connected
+S elec_io.fault_input
+S hyda.model
+S hyda.ground_cart
+S hyda.air_cart
+S hyda.depress
+S hyda.flight_parity
+S hyda.fail_edp
+S hyda.fail_emp
+S hyda.fail_emp_ovht
+S hyda.fail_rsvr_ovht
+S hyda.fail_leak
+S hyda.fail_air_leak
+S thr.core
+- A380XThrust.disc_pressed
+- A380XThrust.disc_held_s
+- A380XDetentLever.dragging
+S flp.core
+S flp.written
+S flp.synced
+- A380XFlapsLever.dragging
+S spb.core
+S spb.written
+S spb.synced
+S spb.xp_ratio
+- A380XSpeedbrakeLever.dragging
+S fctl.core
+S fctl.laws_on
+S fctl.steer_on
+S tot
+S lgg.panel
+S center_right
+- CenterRightState.decel_owned
+- CenterRightState.original_decels
+- CenterRightState.abs_initial
+- CenterRightState.brake_add_owned
+- CenterRightState.brake_add_value
+- CenterRightState.reinflate_owns_pump
+- CenterRightState.reinflate_pressed
+- CenterRightState.rto_pressed
+- CenterRightState.lever_owned
+S fwsa_fws
+- FwsSignals.scratch_refs
+- FwsSignals.scratch_checked
+S fwsa.clock
+S fwsa.active
+S fwsa.start_wait
+S? fwsa.normal_speed        # moments of fwsa.clock
+S? fwsa.brakes_held         # the same
+S? fwsa.park_brake
+S? fwsa.field_ft            # cabin altitude at the last field, for the landing elevation
+S? fwsa.brakes_hot          # goes out 10 degrees below the temperature it comes on at
+S sdd.fuel_used_kg
+S sdd.was_starting
+S sdd.zone_c
+S sdd.zone_valid
+S sdd.hyd_switch
+S perf.from_flypad
+S ewd_flex_latch
+# ---- cockpit
+S glare
+- GlareState.ptt
+- GlareState.takeover_held
+- GlareState.clear_warning_pending
+- GlareState.clear_caution_pending
+- GlareState.atc_pending    # the ATC MSG light belongs to the messages of now: a file has none
+- GlareState.atc_urgent
+- GlareState.atc_age
+- GlareState.atc_rang
+- GlareState.atc_lit
+S clock_state
+- ClockState.chr_held
+- ClockState.rst_held
+- ClockState.date_held
+S cockpit_door.position
+S cockpit_door.locked
+S efis
+S efis_boundary
+S efis_previous_loc_active
+S efis_flypad.unit_state
+S efis_flypad.unit_wait
+S lighting key lighting[%d].name
+- LightingChannel.up_name
+- LightingChannel.down_name
+S du_channels key du_channels[%d].name
+- DuChannel.up_name
+- DuChannel.down_name
+S isis_states
+- IsisState.menu_held
+- IsisState.plus_held
+- IsisState.minus_held
+S rmpa.unit
+- A380XRmp.clr_down
+- A380XRmp.clr_held
+S rmpa.radios
+S rmpa.volume
+S rmpa.rx
+S rmpa.last_khz
+S rmpa.last_xpdr
+S? rmpa.last_tx
+S? rmpa.last_rx
+S? rmpa.last_vol
+S? rmpa.shared              # what X-Plane's audio panel had last: a difference would be a switch turned by somebody
+-? shared.since
+S cfb.position key cfb_position_rows[%d].dataref
+S cfb.toggle key cfb_toggle_rows[%d].dataref
+S cfb.rotary key cfb_rotary_rows[%d].dataref
+S cfb.latch key cfb_latch_rows[%d].dataref
+S cfb.fms_seen
+S? cfb.horn_shut         # the horn of an EVAC COMMAND that is still on was silenced: it must not start again
+S ovhd_in.pb key a380x_ovhd_pbs[%d].id
+S ovhd_in.fault key a380x_ovhd_pbs[%d].id
+S ovhd.ann_lt
+S survh_state key survh_refs[%d].name
+S survh_last_mode
+S survh_last_filter
+S? survh_mode_known         # the same for its transponder
+S? survh_mode_now
+S? survh_mode_answer
+S? survh_mode_theirs
+S mfda_kccu_kbd_on
+S mfda_kccu_ccd_on
+S sda.page
+S sda.manual
+S sda.more
+S sda.all
+S sda.all_elapsed
+S sda.picked
+S sda.fail_page
+S sda.sts_prev
+S sda.sts_prev_manual
+S sda.sts_timer
+S sda.brightness
+S sda.ewd_brightness
+S sda.checklist_bits
+S sda.cleared
+S sda.cancelled
+S sda_auto_page
+S sda_page_before
+S sda_apu_avail_s
+S btva.oans_ident
+S btva.oans_exit
+S btva.oans_exit_lat
+S btva.oans_exit_lon
+S btva.oans_manual_m
+S btva.oans_cond
+S atis_mem
+# ---- members that are not saved, of the structures saved in parts
+N eln.ready         the plugin's own life
+N eln.active        the plugin's own life
+N eln.since_load,eln.spawn_checks   run from the new flight: every frame of a load sets them (sit_guard)
+N fmsa_new_place    the same
+N eln.default_spawn a setting
+N eln.ctl           made every frame from the panel
+N eln.in            read every frame
+N eln.selftest_saved   the flyPad's settings as last read
+N eln.settings      the flyPad's settings as last read
+N eln.written_starter  not used
+N eln.avionics_logged  log
+N eln.rat_stow_request a key
+N eln.light_*       X-Plane's lights that we have switched off: borrowed
+N eln.fbw_main_*    set to 0 after a load: FlyByWire's network has to come up first
+N eln.lamp_supply_simple  made every frame
+N eln.preset        a preset that runs ends at a load (a380x_preset_cancel)
+N eln.preset_text   text
+N eln.*_held        keys
+N eln.strobe_settle frames after a new flight: X-Plane sets its lights
+N eln.strobe_replay edge of a replay
+N elec.held         keys
+N elec.press        keys on their way, with the session's time in them
+N elec.cover_opened edge
+N elec.cover_closed edge
+N elec_io.external_logic the plugin's own life
+N elec_io.seen_*    X-Plane's switches as they are now: read after a load (sit_seen)
+N elec_io.battery_slots  read every frame
+N elec_io.lamp_*    made every frame
+N elec_io.network_* made every frame
+N elec_io.sound_variant sounds
+N elec_io.ready     the plugin's own life
+N elec_io.drag*     mouse
+N hyda.ready        the plugin's own life
+N hyda.reseed       set to 0 after a load
+N hyda.prev_*       set to 0 (prev_valid) after a load
+N hyda.door_prev    see prev_valid
+N hyda.service      a key
+N hyda.reset_held   keys
+N hyda.vars         table
+N hyda.pub_count    table
+N hyda.native_bridge a setting
+N hyda.refill       a key
+N hyda.psi,hyda.aux_psi,hyda.acc_psi,hyda.level_l,hyda.nominal_l,hyda.air_psi,hyda.fluid_c,hyda.section_psi,hyda.sys_sw,hyda.level_low,hyda.air_low,hyda.ovht,hyda.emp_*,hyda.section_sw,hyda.edp_*,hyda.clutch,hyda.disc_fault,hyda.fire_valve   made every frame from hyda.model
+N thr.in,thr.engine_command,thr.replay,thr.ready,thr.bind_timer   read or made every frame
+N thr.disc_*,thr.key_*   keys
+N thr.click,thr.clicks_played   sounds
+N thr.lease         X-Plane's throttle override: borrowed
+N flp.ready,flp.replay,flp.layout_ok,flp.detents,flp.dn_count,flp.flap_dn,flp.adoptions   read every frame, table, counter
+N spb.in,spb.ready,spb.replay,spb.after_replay,spb.on_ground,spb.wheel,spb.adoptions,spb.logged,spb.log_*   read every frame, counters, log
+N spb.click,spb.clicks_played   sounds
+N spb.auto_*        X-Plane's own setting: borrowed
+N fctl.in,fctl.out,fctl.ready,fctl.tug,fctl.motion,fctl.channel_free,fctl.last_*,fctl.was_rotating   read or made every frame
+N fctl.gears_known,fctl.nose,fctl.body,fctl.body_count,fctl.main_gears,fctl.main_gear_count,fctl.file_law   of the aircraft file
+N fctl.own_*,fctl.saved_*   X-Plane's overrides and settings: borrowed
+N fctl.frame_s,fctl.fast_told   time acceleration that is too fast for the frame rate: measured anew
+N fctl.tail_*       tail_history is set to 0 after a load
+N fctl.asked*,fctl.held,fctl.was,fctl.put,fctl.was_free,fctl.miss_s,fctl.follow_s,fctl.park_s,fctl.rest_*,fctl.way*,fctl.wheel_*   how the orders reach X-Plane: proved again; asked_valid is set to 0 after a load
+N fctl.tiller_*     keys
+N fctl.separate_tiller,fctl.setting_*   the flyPad's settings as last read
+N lgg.lever         taken again from the panel
+N lgg.stock_handled handles
+N lgg.refused       counter
+N lgg.ready         the plugin's own life
+N fwsa.held,fwsa.latched,fwsa.presses   keys
+N fwsa.in,fwsa.bind_timer,fwsa.ready   read every frame, runtime
+N fwsa.departure,fwsa.departure_ft     the airport's elevation: looked up again
+N sdd.started       runtime
+N sdd.last_sim_time runtime
+N sdd.next_refind   runtime
+N perf.ready,perf.valid,perf.wb   made every frame
+N cockpit_door.handlers_registered handles
+N rmpa.initialized,rmpa.bound,rmpa.refs,rmpa.ref_count,rmpa.commands,rmpa.command_count,rmpa.now   handles, runtime
+N rmpa.shown,rmpa.shown_at   drawing
+N rmpa.lit,rmpa.lit_since    the moments after the power comes: as at a start
+N survh_mode_quiet,survh_mode_since,survh_mode_wrote   moments of X-Plane's clock
+N cfb.initialized   the plugin's own life
+N cfb.now           runtime
+N cfb.press         keys on their way
+N cfb.wiper         wipers on their way
+N cfb.fire_toggle   table: row numbers of this version
+N cfb.rule_arg      table: row numbers of this version
+N cfb.horn_key      table: row number of this version
+N ovhd_in.apu_*,ovhd_in.eng_*,ovhd_in.pack*,ovhd_in.wing_*,ovhd_in.window_heat,ovhd_in.feed_pump,ovhd_in.crew_oxy,ovhd_in.sys_*,ovhd_in.buses,ovhd_in.network,ovhd_in.legacy_power,ovhd_in.simple_power,ovhd_in.ann_lt   read or made every frame
+N ovhd_in.supply_mode   a setting
+N ovhd.ready,ovhd.ann_pushed,ovhd.lit_count,ovhd.switch_ratio   made every frame
+N efis_flypad.settings,efis_flypad.sync,efis_flypad.unit   the flyPad's settings as last read
+N sda.initialized,sda.powered,sda.bound,sda.draw_count,sda.select_count,sda.force,sda.action_count,sda.last_action,sda.since_*,sda.hash,sda.data,sda.list,sda.overlay,sda.eng_motion,sda.menu_item,sda.feedback,sda.warnings   drawing, handles, made every frame
+N sda.checklist,sda.abnormal,sda.cursor,sda.checklist_group   the old pages for the time without the warning system
+N btva.apt,btva.timer,btva.now,btva.s,btva.v,btva.on_ground,btva.last_msg,btva.missing,btva.busy,btva.done,btva.bound,btva.fms_dest,btva.cond_max   the airport map: read again
+N btva.b,btva.last_mode   the brake-to-vacate computer: xwb_btv_init() after a load, armed again from the knob
+N btva.clear_generation   counts orders to the map page
+# ---- not saved
+N *_refs            handles of X-Plane
+N *_ref_count       handles of X-Plane
+N *_commands        handles of X-Plane
+N *_command_count   handles of X-Plane
+N *_outputs         handles and values published every frame
+N refs              handles of X-Plane
+N *_inputs          read every frame
+N published         made every frame
+N pfd_guidance      made every frame
+N fms_feed          made every frame
+N gear_values       read every frame
+N n1_values         read every frame
+N throttle_values   read every frame
+N flap_value        read every frame
+N ground_*          read every frame
+N display_native_pfd_nd  a setting
+N plugin_enabled    the plugin's own life
+N adirs_sample      read every frame
+N adirs_window_*    a window of X-Plane
+N adirs_quick_status  answer to the last quick alignment
+N afsf              the flight plan as sent to A380XAFS: sent again
+N afsl              the link to A380XAFS
+N aur               sounds: re-armed after a load (aurals_reset)
+N autoland_loc      looked up again
+N efis_press        a key on its way
+N efis_options_off  a message of a few seconds: gone after a load
+N efis_motion_clock runtime
+N efis_airport      airport map: read again
+N airport_*         airport map: read again
+N nd_*              made every frame
+N eln_intercepts    handles of X-Plane
+N eln_left_out      counts names without a place, for the log
+N elec_samples      sounds
+N a380x_power       made every frame
+N a380x_ff          sounds
+N a380x_hyd_view    made every frame
+N a380x_law_tuning  gains
+N fan               turning of the fans
+N ew                shaking of the engines
+N ewd               made every frame
+N ewd_*             drawing, handles
+N fbs*              sounds: re-armed after a load (fbs_reset_state)
+N fcu               borrowed overrides of X-Plane
+N fcu_*             drawing, handles, knobs on their way
+N afs_*             log and status of the autopilot link
+N fctl_link         made every frame
+N frec              flight recorder
+N fmsa_nav_*        navigation data
+N fmsa_aircraft     read every frame
+N fmsa_in           read every frame
+N fmsa_initialized  the plugin's own life
+N fmsa_fpln_timer   runtime
+N fmsa_xplane_root  path
+N fmsa_settings_rev the flyPad's settings as last read
+N fmsa_fmgc_in      read every frame
+N fmsa_pred_*       predictions: made again
+N fmsa_leg_pred     predictions: made again
+N fmsa_nd_pwp*      predictions: made again
+N fmsa_hist_prev_alt  wind history: next level
+N fmsa_time_marker_pulse  edge
+N gb                drawing
+N glare_*           sounds
+N isis_units        handles, drawing
+N isis_lists        drawing
+N isis_options      a setting
+N isis              read every frame
+N mfda_*            the drawn pages; each side's page address is saved as text
+N mfd_*             drawing
+N atis_queue        requests on their way
+N sys_fpln_env      pointers
+N ndf_line_scale    drawing
+N flaps_feed        made every frame
+N speedbrake_feed   made every frame
+N pfd_*             drawing, made every frame
+N text_*            drawing
+N rmpa_list         drawing
+N sdd_*             handles
+N sbu_*             SimBrief requests on their way
+N terrain*          terrain display
+N tor               take-off report
+N wd                values of FlyByWire's modules as last read
+N wasm_owns         read every frame
+N wf                wing flex
+N wxr               weather radar picture
+N xpap*             link to another plugin
+N xpkit_*           displays
+N btva_lock         lock
+N engs              starter keys on their way: engs_release() after a load
+# ---- datalink: the connection and its messages belong to a service of now. A file would bring back a dialogue which the other side
+# does not know; the load of one is a new flight and ends it (cpda_plane_loaded)
+N cpda,cpda_*       connection, messages, requests on their way, settings with their own file
+N a380x_acars_net.c:*               the network's thread
+N a380x_cpdlc_box.c:rows            work area
+N a380x_mfd_page_cpdlc.c:typed      what is being typed for the service of now
+# ---- comfort and pictures
+N etacs,etacs_*     taxi camera: pictures, handles, a setting of the flyPad (its pushbutton is saved with efis)
+N hsh               head shake: moves the view as it is now, a setting of the flyPad
+N cop               co-pilot callouts: a setting of the flyPad; what he has called belongs to the take-off or landing of now
+N tcal              calibration of the throttle: a setting with its own file
+N texset            the installed textures
+N screen_rate       how often the screens are drawn: a setting and made every frame
+N fpst              frame rate test: loading a situation ends it
+N win               window glass: a setting of the flyPad; the heat has its pushbutton (ovhd_in.pb)
+N hid               which parts of the cabin are drawn: made for every picture
+N elk               veil and marks of the turning fans: made from their speed
+N engsnd,a380x_fc   engine sounds of now, handles
+N ndl               lines of the displays: made again
+N tcasa,tcas_read_list().*,fwsa_tcas_ra   the aircraft around: found and tracked again
+N life              temperatures of the engines: without a past they are as after a long run (a380x_engine_life.h)
+N thr.spool         begins with the thrust that the engines have (../afs/a380x_spool.h)
+N hwk,engs_own_command                    keys of hardware
+N a380x_sound_lost  the samples X-Plane has at the moment
+N a380x_magvar  X-Plane's handles, and which side its call counts as positive
+N hwp,afsl_fcu  hardware panels: X-Plane's dials are compared again
+N chk,chk_*().*     check of the aircraft: a report of now
+N crash,cm_*        what was running when X-Plane stopped: a file of its own
+# ---- what the switches of the AIR, CABIN PRESS, CARGO, FUEL and FIRE panels do
+S? swfx_s
+S? swfx.knob_was            # a difference would be a knob that somebody turned
+S? swfx.knobs_valid
+N swfx.*,ovhd_in.lit   made again from swfx_s, handles, borrowed from X-Plane
+# ---- flight report: what it has measured in this flight, not the logbook
+S? frpa.r
+N frpa.*,frp_book_read().line   logbook with its own file, runways: read again
+# ---- inside functions
+N center_right_update().starting    the first seconds after the aircraft was loaded
+N center_right_update().written     value last written to X-Plane
+N btva_autobrake_inputs().last,btva_autobrake_inputs().at   edge and clock
+N a380x_fmod_doppler_fn().looked    function lookup
+N wasm_send_failures().*            what FlyByWire's modules were told last: told again
+N spb_to_fbw().last_*               value last sent
+N update_guidance().cap             log
+N fctl_update().*                   values last sent, timers
+N sda_update().cds_state   edge of the display unit
+N terr_spiral().*                   table
+# ---- other files of the plugin: a table cannot reach them, what is saved of them has a name in a380x_situation.inc
+N a380x_failures.c:flr              failures: saved by their numbers (failure/<id>)
+N a380x_mfd_page_position.c:pos_desel   saved by name (deselected/0..5)
+N a380x_mfd_page_position.c:pos_fix     saved by name (monitor/...)
+N a380x_mfd_page_fpln_rev.c:fprev_ett_s saved by name (ett)
+N a380x_mfd_page_position.c:pos_host_valid,a380x_mfd_page_atccom.c:atc_host_valid,a380x_mfd_page_fpln.c:fpln_env   handles
+N a380x_mfd_page_atccom.c:atc_blocks,a380x_mfd_page_atccom.c:atc_stations   D-ATIS and stations: asked again
+N a380x_mfd_page_atccom.c:atc_city,a380x_mfd_page_atccom.c:atc_city_seen    edge of the flight plan
+N a380x_mfd_page_atccom.c:atc_stamp,a380x_mfd_page_atccom.c:atc_next_id     numbers of this session's requests
+N a380x_mfd_page_atccom.c:atc_now,a380x_mfd_page_atccom.c:atc_utc           clock
+N a380x_mfd_page_fcubkup.c:fcub_held    keys
+N a380x_mfd_page_fpln.c:fpln_rev        what was being revised: the page is opened anew
+N a380x_mfd_page_fpln_rev.c:fprev_dup   the open list of equal names
+N a380x_mfd_page_*.c:*().*              work areas of the drawn page
+N a380x_mfd_page_data.c:g_legacy_layout a setting
+N a380x_mfd.c:g_pages,a380x_mfd.c:g_page_count   table of the pages
+N a380x_fws.c:*().*,a380x_fms_fpln.c:*().*       work areas
+N a380x_simbrief_net.c:*            requests on their way, in a thread of their own
+N a380x_efb_charts.c:*              the pilot's charts, read in a thread of their own

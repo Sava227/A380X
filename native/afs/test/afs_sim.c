@@ -47,6 +47,8 @@ typedef struct {
     double joy_p, joy_r, joy_y;
     double vdot;              /* m/s2 inertial rate of the air-path speed (gusts excluded) */
     double beta;              /* rad sideslip: heading = air-path direction psi + beta (rudder, airborne) */
+    int dead;                 /* bit 0-3: this engine has failed */
+    double brakes;            /* speed brakes 0..1 */
 } Ac;
 
 static double isa_T(double h_ft) { double h = h_ft * AFS_FT; return h < 11000.0 ? 288.15 - 0.0065 * h : 216.65; }
@@ -86,7 +88,7 @@ static void ac_step(Ac *ac, double dt)
     double vn, ve, vu, sp, dnz, nz_cmd, pc, v_prev = ac->V;
     int i;
     for (i = 0; i < 4; ++i) {
-        double target = ac->thr_use[i] <= 0.0 ? 0.04 : 0.04 + 0.96 * pow(fmin(ac->thr_use[i], 1.0), 1.3);
+        double target = ac->dead >> i & 1 ? 0.0 : ac->thr_use[i] <= 0.0 ? 0.04 : 0.04 + 0.96 * pow(fmin(ac->thr_use[i], 1.0), 1.3);
         double tau = target > ac->fr[i] ? ac->spool_tau : ac->spool_tau * 0.8;
         ac->fr[i] += (target - ac->fr[i]) * fmin(dt / tau, 1.0);
         T += ac->fr[i] * T0_N / 4.0 * pow(sig, 0.75) * (1.0 - 0.25 * M);
@@ -133,7 +135,7 @@ static void ac_step(Ac *ac, double dt)
         ac->phi = afs_clamp(ac->phi + ac->p * dt, -67.0 * AFS_D2R, 67.0 * AFS_D2R);
         CL = W * ac->nz / fmax(q * S_WING, 1.0);
         ac->alpha = (CL - cl0(ac)) / 5.5 * AFS_R2D;
-        CD = 0.017 + 0.03 * ac->flaps + 0.015 * ac->gear + 0.045 * CL * CL;
+        CD = 0.017 + 0.03 * ac->flaps + 0.015 * ac->gear + 0.03 * ac->brakes + 0.045 * CL * CL;
         D = q * S_WING * CD;
         ac->V += ((T - D) / ac->mass - AFS_G * sin(ac->gam)) * dt;
         ac->gam += AFS_G / ac->V * (ac->nz * cos(ac->phi) - cos(ac->gam)) * dt;
@@ -206,9 +208,14 @@ typedef struct {
     int pilot_follows_fd;
     /* metrics */
     int thr_reversals; double last_dthr, last_thr;
+    double wall;                /* s: the wall clock runs ahead of the simulated time by this much */
+    struct { int dead, dark[2], taken, law_out, eng_off, no_loc, no_gs; double bank, pitch, ias; } f;   /* faults and readings; 0: as flown */
 } World;
 
 static World W;
+
+/* sentences for the pilot since they were last looked at; `bad`: one that is cut off or shouts */
+static struct { int count; char text[16][AFS_NOTE_LEN], bad[AFS_NOTE_LEN]; } N;
 
 static AfsLeg *add_leg(int type, const char *id, double x, double y)
 {
@@ -309,7 +316,7 @@ static void sense(double dt)
     s->tla_valid = 1;
     s->lever_thr_valid = 1;
     for (i = 0; i < 4; ++i) {
-        s->eng_running[i] = 1;
+        s->eng_running[i] = !(ac->dead >> i & 1);
         s->tla[i] = ac->tla[i];
         s->lever_thr[i] = detent_thr(ac->tla[i]);
         s->thr_use[i] = ac->thr_use[i];
@@ -317,6 +324,17 @@ static void sense(double dt)
     ils_sense(&W.ils, s);
     s->joy_valid = 1;
     s->joy_pitch = ac->joy_p; s->joy_roll = ac->joy_r; s->joy_yaw = ac->joy_y;
+    s->powered = !W.f.dead;
+    s->ap_dark[0] = W.f.dark[0]; s->ap_dark[1] = W.f.dark[1];
+    s->controls_taken = W.f.taken;
+    s->law_present = W.f.law_out;
+    if (W.f.bank != 0.0) s->roll = W.f.bank;
+    if (W.f.pitch != 0.0) s->pitch = W.f.pitch;
+    if (W.f.ias > 0.0) s->ias = W.f.ias;
+    for (i = 0; i < 4; ++i) if (W.f.eng_off & 1 << i) s->eng_running[i] = 0;
+    if (W.f.no_loc) s->loc_valid = 0;
+    if (W.f.no_gs) s->gs_valid = 0;
+    W.afs.wall = W.t + W.wall;
 }
 
 static void set_levers(double tla) { int i; for (i = 0; i < 4; ++i) W.ac.tla[i] = tla; }
@@ -328,6 +346,11 @@ static void flush_log(void)
     char lines[AFS_LOG_MAX][160];
     int n = afs_take_log(&W.afs, lines, AFS_LOG_MAX), i;
     if (g_verbose) for (i = 0; i < n; ++i) printf("    [%s %7.1f] %s\n", g_scn, W.t, lines[i]);
+    while (N.count < 16 && afs_take_note(&W.afs, N.text[N.count])) {
+        const char *t = N.text[N.count++];
+        n = (int)strlen(t);
+        if (n < 20 || n > AFS_NOTE_LEN - 2 || t[n - 1] != '.' || strchr(t, '!') || strstr(t, "nan")) snprintf(N.bad, sizeof(N.bad), "%s", t);
+    }
 }
 
 static void step(double dt)
@@ -988,6 +1011,44 @@ static void scn_selected(void)
     }
 }
 
+/* A fast descent with the speed brakes out is caught thousands of feet above the altitude. When the brakes go in, the aircraft gets
+ * faster on that path until the autopilot leaves at VMO + 6 and it falls through. The speed limit flattens the path to the altitude;
+ * it never turns it away from the altitude. in_ft: the brakes go in so far above it, 0: as soon as it is caught. */
+static int captured(void) { return W.afs.vert == AFS_VERT_ALT_CPT; }
+static void scn_fast_capture(double from, double to, double ias, double in_ft, const char *name)
+{
+    double most = 0, lowest = 1e9, highest = -1e9, wrong = 0, off = 0;
+    int i, ok, was_on;
+    g_scn = "CPT";
+    world_init();
+    place(0, 0, from, ias, 90, 0);
+    W.ac.mass = 420000.0;
+    add_leg(A380X_AFS_LEG_IF, "A", 0, 0); add_leg(A380X_AFS_LEG_TF, "B", 300, 0); finish_plan(); W.p.active = 1;
+    set_levers(AFS_TLA_CL);
+    for (i = 0; i < 4; ++i) { W.ac.thr_use[i] = 0.55; W.ac.fr[i] = 0.04 + 0.96 * pow(0.55, 1.3); }
+    step(0.05);
+    W.afs.spd_managed = 0; W.afs.sel_spd = ias; W.afs.fcu_alt = from;
+    ev(AFS_EV_AP1, 0); ev(AFS_EV_ATHR, 0); ev(AFS_EV_ALT_HOLD, 0);
+    W.afs.sel_hdg = 90; ev(AFS_EV_HDG_PULL, 0);
+    for (i = 0; i < 100; ++i) step(0.05);
+    W.afs.fcu_alt = to; W.ac.brakes = to < from;
+    ev(AFS_EV_ALT_PULL, 0);
+    ok = run_until(900.0, captured);
+    was_on = W.afs.ap1;
+    printf("  %s: caught at %.0f ft with %.0f kt and %.0f ft/min\n", name, W.ac.h, W.s.ias, W.s.vs);
+    for (i = 0; i < 12000; ++i) {
+        const double before = W.ac.h;
+        if (in_ft <= 0.0 || W.ac.h < to + in_ft) W.ac.brakes = fmax(W.ac.brakes - 0.05 / 4.0, 0.0);     /* four seconds */
+        step(0.05);
+        most = fmax(most, W.s.ias); lowest = fmin(lowest, W.ac.h); highest = fmax(highest, W.ac.h);
+        if (W.afs.vert == AFS_VERT_ALT_CPT && (to - from) * (W.ac.h - before) < 0) wrong += 0.05;
+        if (!W.afs.ap1) off = 1;
+    }
+    CHECK(ok && was_on && !off && fabs(W.ac.h - to) < 30.0, "%s: AP1 %s, levels at %.0f ft (%.0f), most %.0f kt", name, off || !was_on ? "went off" : "stays on", W.ac.h, to, most);
+    CHECK(to < from ? lowest > to - 60.0 : highest < to + 60.0, "%s: never beyond the altitude (%.0f to %.0f ft)", name, lowest, highest);
+    CHECK(wrong < 3.0, "%s: never away from it (%.1f s)", name, wrong);
+}
+
 /* ---------------------------------------------------------------------------------------------- */
 /* Scenario 3b: the state wire through an automatic landing (what the FMA shows) and a hop            */
 /* ---------------------------------------------------------------------------------------------- */
@@ -1081,22 +1142,139 @@ static void scn_cruise_turns(void)
     CHECK(seen == 0x1c && worst[2] < 0.25 && worst[3] < 0.25 && worst[4] < 0.25, "turns: legs %x, %.2f, %.2f, %.2f nm", seen, worst[2], worst[3], worst[4]);
 }
 
+/* ---------------------------------------------------------------------------------------------- */
+/* Scenario 7: what the autopilot does differently with an engine out. This aircraft does not yaw:*/
+/* flight_bench.c flies the failures.                                                             */
+/* ---------------------------------------------------------------------------------------------- */
+static void scn_engine_out(void)
+{
+    static const double rotate[3] = { 136, 151, 171 };    /* kt: V2 is 150 */
+    AfsGains *g = &W.afs.g;
+    double failed_at, want, bank;
+    int i, k, two;
+    g_scn = "EO";
+    printf("[7] An engine out: SRS speed, levers left at TOGA, bank limit, a bank that cannot be held\n");
+    for (k = 0; k < 3; ++k) {
+        world_init();
+        place(0, 0, 0, 0, 90, 1);
+        W.ac.mass = 420000.0; W.ac.flaps = 0.4; W.ac.gear = 1;
+        W.p.v2 = 150; W.p.vls = 135; W.p.thr_red_valid = 1; W.p.thr_red_alt = 1500; W.p.acc_valid = 1; W.p.acc_alt = 1500; W.p.cruise_alt = 35000;
+        for (i = 0; i < 20; ++i) step(0.05);
+        W.afs.fcu_alt = 10000;
+        set_levers(AFS_TLA_TOGA);
+        while (W.t < 120.0 && W.ac.on_ground) { if (W.s.ias > rotate[k]) W.ac.stick_p = 0.35; step(0.05); }
+        W.ac.dead = 1; failed_at = W.s.ias; want = 150.0 + afs_clamp(failed_at - 150.0, 0.0, 15.0);
+        for (i = 0; i < 120; ++i) step(0.05);
+        ev(AFS_EV_AP1, 0);
+        for (i = 0; i < 300; ++i) step(0.05);
+        CHECK(W.afs.ap1 && W.afs.vert == AFS_VERT_SRS && fabs(W.afs.speed_target - want) < 1.5, "engine 1 fails at %.0f kt (V2 150): SRS flies %.0f kt, %s",
+              failed_at, W.afs.speed_target, afs_vert_name(W.afs.vert));
+    }
+    /* the levers stay at TOGA past the acceleration altitude, the gear is still down */
+    for (i = 0; i < 6000 && !W.afs.acc_done; ++i) step(0.05);
+    for (i = 0; i < 400; ++i) step(0.05);
+    CHECK(W.afs.acc_done && !W.afs.go_around && W.afs.vert != AFS_VERT_SRS_GA, "levers left at TOGA: not a go-around (%s / %s)", afs_lat_name(W.afs.lat), afs_vert_name(W.afs.vert));
+    set_levers(AFS_TLA_CL); for (i = 0; i < 20; ++i) step(0.05);
+    set_levers(AFS_TLA_TOGA); for (i = 0; i < 20; ++i) step(0.05);
+    CHECK(W.afs.go_around && W.afs.vert == AFS_VERT_SRS_GA, "levers to TOGA again: a go-around (%s / %s)", afs_lat_name(W.afs.lat), afs_vert_name(W.afs.vert));
+    /* bank limit: 15 deg when slow */
+    {
+        AfsSensors s = W.s; AfsPlan p = W.p;
+        double slow, fast, clean, none, four;
+        p.vls = 135; p.gd = 200; s.flap_handle = 0.4;
+        s.ias = 145; slow = afs_bank_limit(&s, &p, g); s.ias = 152; fast = afs_bank_limit(&s, &p, g);
+        s.flap_handle = 0; s.ias = 190; clean = afs_bank_limit(&s, &p, g);
+        s.flap_handle = 0.4; s.ias = 200; p.vls = 0; none = afs_bank_limit(&s, &p, g);
+        s.eng_running[0] = 1; s.ias = 145; p.vls = 135; for (i = 0; i < 4; ++i) s.thr_use[i] = 0.9;
+        four = afs_bank_limit(&s, &p, g);
+        CHECK(slow == 15.0 && fast == g->bank_max && clean == 15.0 && none == 15.0 && four == g->bank_max,
+              "bank limit with an engine out: %.0f slow, %.0f fast, %.0f clean below green dot, %.0f without a VLS; on four engines %.0f", slow, fast, clean, none, four);
+    }
+    /* A bank that is not reached: with an engine out the autopilot gives up while the bank is small, on four engines it goes on. */
+    for (two = 1; two >= 0; --two) {
+        double off_at = -1.0, t0;
+        world_init();
+        place(0, 0, 5000, 150, 90, 0);
+        W.ac.mass = 420000.0; W.ac.flaps = 0.4;
+        W.p.vls = 140; set_levers(AFS_TLA_CL);
+        for (k = 0; k < 4; ++k) { W.ac.thr_use[k] = 0.6; W.ac.fr[k] = 0.5; }
+        W.ac.dead = two ? 3 : 0;
+        step(0.05);
+        W.afs.fcu_alt = 5000;
+        ev(AFS_EV_AP1, 0); ev(AFS_EV_ALT_HOLD, 0);
+        W.afs.sel_hdg = 180; ev(AFS_EV_HDG_PULL, 0);
+        for (t0 = W.t, bank = 0.0, i = 0; i < 160 && off_at < 0.0; ++i) {
+            W.ac.phi = -8.0 * AFS_D2R; W.ac.p = 0.0;
+            step(0.05);
+            bank = fmax(bank, W.afs.bank_cmd);
+            if (!W.afs.ap1) off_at = W.t - t0;
+        }
+        CHECK(two ? off_at > 3.0 && off_at < 8.0 && W.afs.ap_disc_warn : off_at < 0.0, "8 deg to the wrong side with %.0f deg ordered, %d engines out: autopilot off after %.1f s", bank, 2 * two, off_at);
+    }
+}
+
+/* TOGA just above the runway and the wheels touch. The go-around goes on: SRS / GA TRK and the autopilots stay. Levers back to idle: the pilot
+ * stays on the runway, the autopilots go off (his stick counts at once) and the go-around modes with them. */
+static void scn_go_around_touch(int stay)
+{
+    double dt = 0.05, t_ga = -1.0, t_td = -1.0;
+    int i, up = 0, lost = 0, off = 0;
+    g_scn = "GA touch";
+    printf("[3c] TOGA at 3 ft, the wheels touch, %s\n", stay ? "levers to idle: a landing after all" : "the go-around goes on");
+    world_init(); build_arrival(); W.p.active = 8; place(12, 0, 3000, 170, 270, 0);
+    W.ac.mass = 380000.0; W.ac.flaps = 0.7; W.ac.gear = 1; set_levers(AFS_TLA_CL);
+    { int k; for (k = 0; k < 4; ++k) { W.ac.thr_use[k] = 0.4; W.ac.fr[k] = 0.4; } }
+    fm_descent_speeds(); step(dt); W.afs.fcu_alt = 3000;
+    ev(AFS_EV_AP1, 0); ev(AFS_EV_ATHR, 0); ev(AFS_EV_ALT_HOLD, 0); ev(AFS_EV_APPR, 0); ev(AFS_EV_AP2, 0);
+    for (i = 0; i < 12000 && !(t_td >= 0.0 && W.t > t_td + 8.0); ++i) {
+        fm_descent_speeds();
+        if (afs_gc_dist_nm(W.ac.lat, W.ac.lon, LAT0, LON0) < 7.0) W.ac.flaps = 1.0;
+        if (t_ga < 0.0 && W.afs.retard) set_levers(0.0);
+        if (t_ga < 0.0 && !W.s.on_ground && W.afs.flare && W.s.ra < 3.0) { set_levers(AFS_TLA_TOGA); t_ga = W.t; }
+        if (t_ga >= 0.0 && t_td < 0.0 && W.t > t_ga + 0.5) { W.ac.on_ground = 1; W.ac.h = W.ac.gnd; W.ac.gam = 0.0; t_td = W.t; }
+        if (t_td >= 0.0 && stay && W.t > t_td + 1.0) set_levers(0.0);
+        if (t_td >= 0.0 && !stay && !up && W.t > t_td + 1.0) { W.ac.on_ground = 0; W.ac.h = W.ac.gnd + 1.0; W.ac.gam = 2.0 * AFS_D2R; up = 1; }
+        step(dt);
+        if (t_td >= 0.0 && W.afs.vert != AFS_VERT_SRS_GA) lost = 1;
+        if (t_td >= 0.0 && !off && !W.afs.ap1 && !W.afs.ap2) { off = 1; if (stay) CHECK(W.t < t_td + 1.3, "the autopilots go off with the levers (%.2f s after the touch)", W.t - t_td); }
+    }
+    CHECK(t_td >= 0.0, "TOGA just above the runway, then the wheels touch");
+    if (stay) CHECK(off && lost && W.afs.landed && !W.afs.go_around && W.afs.ap_disc_warn, "given up: AP off %d, modes cleared %d, landed %d, warning %d", off, lost, W.afs.landed, W.afs.ap_disc_warn);
+    else CHECK(!off && !lost && W.afs.go_around, "goes on: AP off %d, SRS lost %d", off, lost);
+}
+#include "afs_notes.h"
+
 int main(int argc, char **argv)
 {
     int i;
     for (i = 1; i < argc; ++i) if (!strcmp(argv[i], "-v")) g_verbose = 1;
     srand(1234);
     scn_departure();
+    N.count = 0;             /* its plan ends in the air */
     scn_athr();
+    silent("speed hold, climbs, descents");
     scn_arrival(0);
+    silent("arrival, automatic landing, roll-out");
     scn_arrival(1);
+    silent("go-around and hold");
     scn_protections();
+    N.count = 0;             /* notes_ap() has them one by one */
     scn_selected();
+    printf("[6b] An altitude caught in a fast descent, and then the speed brakes go in\n");
+    scn_fast_capture(29000, 13000, 325, 2500, "FL290 to 13000 ft at 325 kt, brakes in 2500 ft above");
+    scn_fast_capture(24000, 10000, 335, 4000, "FL240 to 10000 ft at 335 kt, brakes in 4000 ft above");
+    scn_fast_capture(24000, 10000, 310, 0, "FL240 to 10000 ft at 310 kt, brakes in when caught");
     scn_cruise_turns();
+    silent("selected modes and NAV in cruise");
     scn_rotation_bounce();   /* last: the gust scenarios depend on the random sequence */
     scn_landing_wire(HOP_NORMAL);
     scn_landing_wire(HOP_TAKEOFF_IN_CL);
+    silent("take-off, a bounce at the landing");
     scn_landing_wire(HOP_SLOW);
+    scn_engine_out();
+    scn_go_around_touch(0);
+    scn_go_around_touch(1);
+    scn_notes();
     printf("\n%d checks passed, %d failed\n", g_pass, g_fail);
     return g_fail;
 }

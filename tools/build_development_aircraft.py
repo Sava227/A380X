@@ -22,7 +22,9 @@ from aileron_visual_provider import (DATAREFS as AILERON_VISUAL_DATAREFS,
                                      HYDRAULIC_DATAREFS, package_provider)
 from avionics_provider import package_avionics_provider
 from avionics_panel_layout import MFD_DEVICE_IDS, PANEL_SIZE
+from etacs_camera import ACF_VALUES as ETACS_ACF_VALUES, efis_files as etacs_efis_files, write_efis as write_etacs_efis
 from cockpit_draw_order import order_cockpit_attachments, reorder_acf_attachments
+from texture_sets import HIRES, may_be_hires
 
 
 FT_PER_M = 3.280839895013123
@@ -205,6 +207,10 @@ def build_replacements() -> dict[str, str]:
     set_value(r, "acf/_pe_xyz_copilot/0", 1.74)
     set_value(r, "acf/_pe_xyz_copilot/1", 10.50)
     set_value(r, "acf/_pe_xyz_copilot/2", 10.10)
+
+    # The taxi camera's instrument starts with its belly view (docs/TAXI_CAMERA.md).
+    for key, value in ETACS_ACF_VALUES.items():
+        set_value(r, key, value)
 
     # Source control travel limits. The experimental FBW script remains off by default.
     for surface in ("ailn1", "ailn2", "elev1", "elev2"):
@@ -444,8 +450,11 @@ def transform_acf(
                             psi=180.0,
                             # The stock 747 cockpit used flags 13 for an
                             # internal cockpit object; keep the same X-Plane
-                            # visibility class for the converted FBW shell.
-                            obj_flags=13,
+                            # visibility class for the converted FBW shell, but
+                            # its "hi-res" bit only where there is small
+                            # lettering (texture_sets.py): X-Plane can never
+                            # lower the textures of such an object.
+                            obj_flags=9 | (HIRES if may_be_hires(object_path) else 0),
                             is_internal=True,
                         )
                     )
@@ -867,6 +876,9 @@ def write_empty_2d_panel(output: Path) -> None:
     A zero-geometry cockpit marker alone does not suppress the generic 2-D
     artwork in X-Plane 12.4.3. Supply a transparent custom panel as well.
     This is a blank engine-control texture, not cockpit artwork.
+
+    X-Plane looks for the files of an EFIS instrument here as well as in cockpit_3d,
+    so the taxi camera's are written to both folders.
     """
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
@@ -877,6 +889,7 @@ def write_empty_2d_panel(output: Path) -> None:
     panel = output / 'cockpit' / '-PANELS-' / 'Panel.png'
     panel.parent.mkdir(parents=True, exist_ok=True)
     panel.write_bytes(png)
+    write_etacs_efis(output / 'cockpit' / 'EFIS')
 
 
 def main() -> None:
@@ -1016,6 +1029,7 @@ def main() -> None:
             args.fcu_panel_assets / 'fcu_labels.png',
             args.fcu_panel_assets / 'fcu_labels_LIT.png',
             panel_definition,
+            *(args.fcu_panel_assets / 'EFIS' / name for name in etacs_efis_files()),
         )
         missing_panel_assets = [path for path in required_panel_assets if not path.is_file()]
         if missing_panel_assets:
@@ -1275,6 +1289,8 @@ def main() -> None:
         report["avionics_provider"] = package_avionics_provider(
             output, Path(__file__).resolve().parents[1]
         )
+        # Our own aircraft for the taxi camera's pictures (tools/etacs_overlay.py): pictures only, no part of the contract.
+        copy_tree_files(Path(__file__).resolve().parents[1] / "native/avionics/etacs", output / "plugins/A380XAvionics/etacs")
     elif "avionics_provider" in existing_manifest:
         report["avionics_provider"] = existing_manifest["avionics_provider"]
     if not args.refresh_group:
@@ -1285,60 +1301,8 @@ def main() -> None:
     if args.fmod_snd is not None and args.fmod_bank_dir is not None:
         copy_fmod_package(args.fmod_snd, args.fmod_bank_dir, fmod_banks, output)
     (output / "build-manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    (output / "README.txt").write_text(
-        "A380X XP12 development build\n\n"
-        "This is an independent, non-commercial conversion from the pinned "
-        "FlyByWire A380X source. It contains an early X-Plane aerodynamic model "
-        "and converted exterior, passenger cabin with seats, and 3-D cockpit OBJ assets. It is not a validated simulation of "
-        "the real A380; the first FBW-derived display and state-machine slice is included, but the complete avionics stack is not yet ported.\n\n"
-        "Use the 3-D cockpit command-look view; check Keyboard settings for its assigned shortcut. The physical FCU retains "
-        "its authored panel and legends, with live selected speed, heading, altitude, and vertical-speed values in its four display windows "
-        "driven by transitional X-Plane autopilot datarefs. Both pilot-side PFD and ND pairs are drawn by the aircraft-local "
-        "A380X FBW Avionics plugin. It ports the pinned FlyByWire FMA priority and flight-phase primitives and consumes only raw "
-        "sensor, engine, electrical and failure inputs at the simulator boundary; it does not consume X-Plane EFIS, moving-map, "
-        "flight-director, VNAV or autopilot mode status. The NDs intentionally show a partial compass/track presentation until the "
-        "FBW FMGC, FMS and navigation database are ported. Both MFDs are X-Plane 12.1+ plugin cockpit devices drawn and "
-        "touched through the same plugin, and both KCCUs (keys, scroll wheel, cursor-select button, trackball pop-up and "
-        "KBD/CCD switches) send aircraft-local commands to the MFD on their own side; the SD and the other system screens "
-        "stay powered-off geometry. Two hundred ninety-two configured FCU, EFIS, DU, glare-shield, overhead, pedestal, KCCU, "
-        "throttle-quadrant, and passenger-door controls plus 34 flyPad touch regions have "
-        "native-command, command-knob, toggle, or drag-axis development targets and labeled mouse tooltips; the remaining controls are not interactive. "
-        "The passenger seats and suites are static geometry, and their seatback screens are static powered-off faces. "
-        "The transparent custom panel removes X-Plane's generic 2-D artwork. The former native-EFIS FlyWithLua display window is not packaged. "
-        "The same native plugin draws a shared, touch-enabled flyPad surface onto both authored tablets. It uses the pinned MSFS flyPad theme, status bar, icon toolbar, page tabs, and card-based Dashboard layout, and preserves the FlyByWire page model, A380 limits, cabin/checklist "
-        "data, tablet battery timing and TOD formulas while adapting payload, fuel, ground services, radios, failures and presets to native "
-        "X-Plane datarefs and commands. The former Lua EFB is no longer packaged because its command namespace would conflict.\n\n"
-        "Development warning: structural validation is not visual or flight acceptance. "
-        "The October 4 horizontal-tail correction passed offline placement checks. A short "
-        "native X-Plane check confirms tail placement and rightward cockpit view movement. "
-        "The tail-v3 update corrects one-based skin joint indices and moves all four complete "
-        "elevator panels using the pilot pitch input as a visual fallback. Trim follows the "
-        "actual stabilizer-degree output with source-calibrated angles and a positive-leading-edge-up "
-        "convention. Offline movement, seam, and neutral-geometry checks pass; native animation "
-        "acceptance and independent FBW actuator behavior remain unverified.\n\n"
-        "The subsequent model update restores six FBW cockpit wall/window/sideboard materials "
-        "and gives rigid and blended wing pieces a common neutral skin pose. These updates "
-        "passed offline geometry, texture and preview checks but await a native recheck. "
-        "The later flap/aileron update corrects the optimized wing joint palette and moves "
-        "all six main flap panels as complete rigid skins. Exported flap geometry stays within "
-        "32 mm of the source at all 41 authored poses; this is an approximation, not exact skinning. "
-        "Roll direction and neutral return were checked offline. The spoiler update moves "
-        "all sixteen panel skins, restores five left linkage animations and uses eight native "
-        "speedbrake/combined-roll channels with clamped travel. Exported spoiler motion stays "
-        "within 14 mm of sampled source poses. It is a shared-channel approximation: exact FBW "
-        "flap-dependent spoiler scheduling and ground-deployment logic are not implemented. "
-        "Native animation acceptance, independent aileron droop and the remaining cockpit system displays remain unfinished.\n\n"
-        "The aileron-dance variant uses six custom visual outputs with source-based "
-        "2.5x differential travel and a 350 ms middle-panel delay in the air. It requires "
-        "the separate FlyWithLua visual driver: see INSTALL_AILERON_VISUALS.txt when present. "
-        "These animations do not enable or change the flight-control law; no arbitrary "
-        "oscillation, full normal law, load alleviation or independent hydraulics are implemented.\n\n"
-        "The optional FlyWithLua control-law script starts disabled. The former native-EFIS, flyPad, "
-        "and stock-guidance FCU Lua windows are source-only and are not packaged. The physical FCU "
-        "selected-value controls remain a transitional simulator-I/O surface until the FBW flight-guidance computers are translated. See "
-        "build-manifest.json and the licenses directory for build provenance.\n",
-        encoding="utf-8",
-    )
+    # The first text a pilot reads (tools/test_aircraft_readme.py checks what it names)
+    shutil.copy2(Path(__file__).resolve().parents[1] / "docs/aircraft/README.txt", output / "README.txt")
 
     print(json.dumps({"output": str(output), **report}, indent=2))
 

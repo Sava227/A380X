@@ -19,6 +19,7 @@
  * Unity-build include of a380x_avionics.c after a380x_mfd_adapter.inc (mfda_av) and
  * a380x_fms_adapter.inc (fmsa_fms). Statics: isis_.
  */
+#include "a380x_monitor.h"
 #include "a380x_elec_power.h"
 #include "a380x_avionics_popup.h"
 #include "a380x_isis.h"
@@ -61,8 +62,8 @@ static const char *const isis_raw_names[ISIS_RAW_COUNT] = {
     "sim/cockpit2/gauges/indicators/airspeed_kts_stby",
     "sim/cockpit2/gauges/indicators/altitude_ft_stby",
     "sim/cockpit2/gauges/actuators/barometer_setting_in_hg_stby",
-    "sim/flightmodel/position/theta",
-    "sim/flightmodel/position/phi",
+    "sim/flightmodel/position/true_theta",
+    "sim/flightmodel/position/true_phi",
     "sim/flightmodel/misc/machno",
     "sim/flightmodel/forces/g_side",
     "sim/cockpit2/electrical/bus_volts",
@@ -218,7 +219,7 @@ static void isis_device_draw(void *refcon)
     glClear(GL_COLOR_BUFFER_BIT);                      /* X-Plane does not clear device FBOs */
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);  /* keep alpha = 1: the screen never blends */
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    if (plugin_enabled && isis.initialized) isis_gl_draw(&isis_lists[u->index]);
+    if (plugin_enabled && isis.initialized) { gb_scope_begin(); isis_gl_draw(&isis_lists[u->index]); gb_scope_end(); }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glColor4f(1, 1, 1, 1);
     if (cull) glEnable(GL_CULL_FACE);
@@ -242,6 +243,7 @@ static void isis_popup_toggle(IsisUnit *u)
     mfda_av.get_geometry(u->device, &l, &t, &r, &b);
     XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
     if (!u->popup_placed && !(r - l >= 100 && t - b >= 100 && l >= sl && r <= sr && b >= sb && t <= st)) {
+        a380x_monitor_bounds(&sl, &st, &sr, &sb);
         size = (int)((float)(st - sb) * 0.42f);
         l = sl + 60 + u->index * (size + 20);
         mfda_av.set_geometry(u->device, l, st - 80, l + size, st - 80 - size);
@@ -453,7 +455,7 @@ static void isis_adapter_update(float dt)
         }
         u->bound = u->device && mfda_av.loaded && mfda_av.is_bound(u->device);
         u->since_build += isfinite(dt) && dt > 0.0f ? dt : 0.0f;
-        if (!u->force && u->since_build < ISIS_REDRAW_INTERVAL) continue;
+        if (!u->force && u->since_build < (screen_away(u->device) ? (float)SCREEN_AWAY_PERIOD : ISIS_REDRAW_INTERVAL)) continue;
         u->since_build = 0.0f;
         isis_build(&isis_lists[unit], s, &u->inputs);
         hash = isis_list_hash(&isis_lists[unit]);

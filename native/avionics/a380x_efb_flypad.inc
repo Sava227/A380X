@@ -251,12 +251,13 @@ static void fp_cabin_follow(double live_kg)
     load_applied_kg = (float)live_kg;
     fp_cabin_own = 0;
 }
+static unsigned turn_doors(unsigned open);  /* a380x_turnaround.inc: who may use them, and what still has to wait */
 static unsigned fp_boarding_doors(void)
 {
     unsigned open = 0;
     int i;
     for (i = 0; i < FP_BOARD_DOORS; ++i) if (efb_door_ratio(fp_board_door[i]) > 0.995f) open |= 1u << i;
-    return open;
+    return turn_doors(open);
 }
 /* 1 = somebody the plan names is still missing (or still has to leave): the purser's answer about the boarding */
 static int fp_boarding_open(void)
@@ -274,7 +275,7 @@ static void fp_board(int start)
     }
     fp_cabin.boarding = 1;
     fp_cabin.wait = 0.0;
-    if (fp_boarding_step_s() <= 0.0 && fp_cabin_step(&fp_cabin, 0.0, 0.0, 0)) fp_payload_write();
+    if (fp_boarding_step_s() <= 0.0 && fp_cabin_step(&fp_cabin, 0.0, 0.0, fp_boarding_doors())) fp_payload_write();
 }
 static void fp_refuel(int start)
 {
@@ -424,16 +425,24 @@ static void fp_service_doors(int i, int open)
 }
 /* X-Plane's ground air valve: open while the air starter unit stands at the aircraft (a380x_eng_start.inc reads it) */
 static void fp_ground_air(int on) { if (fp_refs[FPR_GROUND_AIR]) XPLMSetDatai(fp_refs[FPR_GROUND_AIR], on); }
+static void jetway_order(int come);         /* a380x_jetway.inc */
+static void jetway_update(double real, double sim);
+static void jetway_reset(void);
+static int jetway_tug_may_come(void);
+static int jetway_before_stairs(void);
+static void turn_update(double dt);         /* a380x_turnaround.inc */
+static void turn_reset(void);
 static void fp_service(int i, int on)
 {
+    if (i == GS_JETWAY) { jetway_order(on); return; }
     if (on && !fp_standing()) { set_refusal("Ground services need the aircraft parked on the ground"); return; }
     if (on && fp_push.stage) { set_refusal("The pushback tug is here: release it before calling ground services"); return; }
-    if (on && (i == GS_JETWAY || i == GS_STAIRS) && fp_service_stage(&fp_services, i == GS_JETWAY ? GS_STAIRS : GS_JETWAY) != FP_SVC_AWAY) {
-        set_refusal(i == GS_JETWAY ? "The stairs stand at the doors: send them away first" : "The jet bridge is at the door: detach it first");
+    if (on && i == GS_STAIRS && fp_service_stage(&fp_services, GS_JETWAY) != FP_SVC_AWAY) {
+        set_refusal(fp_services.on[GS_JETWAY] ? "The jet bridge takes this door: detach it first" : "The jet bridge is still leaving: call the stairs when it is away");
         return;
     }
+    if (on && i == GS_STAIRS && jetway_before_stairs()) { set_refusal("No room for the stairs at this stand: call the jet bridges"); return; }
     if (!fp_service_set(&fp_services, i, on)) return;
-    if (i == GS_JETWAY) run_command("sim/ground_ops/jetway");      /* X-Plane's own: it is part of the airport */
     if (!on && i == GS_GPU && gpu_connected()) gpu_toggle();
     if (!on && i == GS_ASU) fp_ground_air(0);
     if (!on && i == GS_FUEL && refuel_active) { refuel_active = 0; set_notice("Refuelling stopped: the fuel truck leaves"); }
@@ -468,14 +477,14 @@ static void fp_services_update(double dt)
         memset(&fp_services, 0, sizeof(fp_services)); fp_service_open = 0;
         return;
     }
-    if (!fp_standing()) fp_services_release(0);
+    if (!fp_standing()) fp_services_release(1u << GS_JETWAY);      /* the jet bridges have rules of their own */
     else if (beacon && !fp_beacon_was) fp_services_release(1u << GS_JETWAY | 1u << GS_GPU | 1u << GS_ASU);   /* the stand is cleared; power and air may start an engine */
     fp_beacon_was = beacon;
     arrived = fp_services_step(&fp_services, dt);
     fp_gpu_follow(arrived);
     if (arrived & 1u << GS_ASU) fp_ground_air(1);
     fp_services.in[GS_CHOCKS] = fp_services.on[GS_CHOCKS] = fp_chocked();
-    for (i = 0; i < GS_PAGE_SERVICES; ++i)      /* the aircraft rolls: its doors close at once */
+    for (i = GS_STAIRS; i < GS_PAGE_SERVICES; ++i)      /* the aircraft rolls: its doors close at once */
         fp_service_doors(i, fp_standing() && (fp_services.on[i] || fp_service_open >> i & 1u) &&     /* a service that leaves opens no door again */
                             gs_doors_open(&gs_services[i], fp_services.on[i], fp_services.in[i], fp_services.out[i]));
     if (arrived) efb_changed();
@@ -490,7 +499,7 @@ static void fp_push_stage(int stage, double wait)
     fp_push.quiet = 0.0;
     fp_push.move.speed = fp_push.move.steer_deg = 0.0;
     if (stage != 2) fp_push.straight = 0;
-    fp_service_set(&fp_services, GS_TUG, stage == 1 || stage == 2);
+    fp_service_set(&fp_services, GS_TUG, stage == 2 || (stage == 1 && jetway_tug_may_come()));
     efb_changed();
 }
 /* X-Plane's own pushback or BetterPushback moves the aircraft: two tugs would fight each other. */
@@ -529,6 +538,7 @@ static void fp_push_update(double dt)
     if (!on_ground()) { fp_push_stage(0, 0.0); fp_push.enabled = 0; return; }
     if (fp_push.stage == 1) {          /* attached when it is at the nose gear and the others are gone */
         int i, away = fp_service_stage(&fp_services, GS_TUG) == FP_SVC_THERE;
+        if (!fp_services.on[GS_TUG] && jetway_tug_may_come()) fp_service_set(&fp_services, GS_TUG, 1);
         for (i = 0; i < GS_PAGE_SERVICES; ++i) if (i != GS_GPU && i != GS_ASU && fp_services.in[i] > 0.0) away = 0;
         if (away) fp_push_stage(2, 0.0);
         return;
@@ -539,7 +549,7 @@ static void fp_push_update(double dt)
     /* nobody at the tablet that commands the tug: it stops */
     fp_push.quiet = tablets[0].web_live || tablets[1].web_live ? 0.0 : fp_push.quiet + dt;
     if (fp_push.quiet > 2.0 && fp_push.spd && !fp_push.straight) { fp_push.spd = 0; efb_changed(); }
-    brake = refs.parking_brake && get_float(refs.parking_brake) > 0.5f;
+    brake = parking_brake_set();
     /* ground power and the air starter stand within reach of its front: they leave before it moves or turns */
     hold = !gs_tug_free(fp_services.in, fp_services.out);
     if (hold && fp_push.spd && !brake && !fp_push.release && (fp_services.on[GS_GPU] || fp_services.on[GS_ASU])) {
@@ -567,7 +577,7 @@ static void fp_ground_key(int key)
     case FP_KEY_JETWAY: fp_service(GS_JETWAY, !fp_services.on[GS_JETWAY]); break;
     case FP_KEY_SERVICES:          /* stairs (not beside a jet bridge), cargo, catering and fuel: all come or all go */
         for (i = GS_STAIRS; i <= GS_FUEL; ++i) any |= fp_services.on[i];
-        for (i = GS_STAIRS; i <= GS_FUEL; ++i) if (any || i != GS_STAIRS || !fp_services.on[GS_JETWAY]) fp_service(i, !any);
+        for (i = GS_STAIRS; i <= GS_FUEL; ++i) if (any || i != GS_STAIRS || !(fp_services.on[GS_JETWAY] || jetway_before_stairs())) fp_service(i, !any);
         break;
     case FP_KEY_PUSH:              /* the tug comes and pushes straight back until it is stopped */
         fp_push_system(1);
@@ -740,7 +750,10 @@ static int fp_variable(int tablet, const char *name, double value)
     } else if (!strcmp(name, "lightload")) fp_lights_load(v);
     else if (!strcmp(name, "lightsave")) { if (v < 1 || v > 8) return 0; fp_lights_save(v); }
     else if (!strcmp(name, "parkbrk")) {
-        if (refs.parking_brake && (get_float(refs.parking_brake) > 0.5f) != (v != 0)) run_command("sim/flight_controls/brakes_toggle_max");
+        if (refs.parking_brake && (parking_brake_set() != (v != 0) || (v && get_float(refs.parking_brake) < 0.9f))) {   /* the handle itself, as the brake key does: also from "partly set" */
+            run_command(v ? "sim/flight_controls/park_brake_set" : "sim/flight_controls/park_brake_release");
+            XPLMSetDataf(refs.parking_brake, v ? 1.0f : 0.0f);
+        }
     } else if (!strcmp(name, "pushsys")) fp_push_system(v);
     else if (!strcmp(name, "pushstate")) { if (v > 3) return 0; fp_push_call(v); }
     else if (!strcmp(name, "pushhdg")) { if (v > 200) return 0; fp_push.straight = 0; fp_push.hdg = fp_push.stage == 2 ? v - 100 : 0; }
@@ -750,7 +763,7 @@ static int fp_variable(int tablet, const char *name, double value)
         fp_push.straight = 0;
         fp_push.spd = fp_push.stage == 2 ? v - 100 : 0;
         if (!fp_push.spd) fp_push.brake_said = 0;
-        else if (!was && !fp_push.brake_said && refs.parking_brake && get_float(refs.parking_brake) > 0.5f) {
+        else if (!was && !fp_push.brake_said && parking_brake_set()) {
             set_refusal("Release the parking brake: the tug cannot move the aircraft");
             fp_push.brake_said = 1;
         }
@@ -831,7 +844,8 @@ static void fp_note_take(int tablet)
 {
     if (note_serial == fp_note_seen) return;
     fp_note_seen = note_serial;
-    snprintf(fp_note_text, sizeof(fp_note_text), "%s", status_message);
+    snprintf(fp_note_text, sizeof(fp_note_text), "%s", note_text);
+    note_text[0] = 0;
     fp_note_tablet = tablet;
     fp_note_kind = note_refusal;
     ++fp_note;
@@ -1169,10 +1183,12 @@ static void fp_update(float dt)
     fp_names_update();
     fp_flight_update();
     if (!fp_replay()) {          /* the recorded flight moves, not the one that is being loaded */
+        turn_update(sim_dt);     /* first: what ends it also ends boarding and refuelling, with one message */
         fp_boarding_update(sim_dt);
         fp_services_update(sim_dt);
         fp_push_update(sim_dt);
     }
+    jetway_update(dt, sim_dt);
     fp_pause_update(dt);
     fp_align_update(dt);
     fp_brightness_update();
@@ -1190,6 +1206,8 @@ static void fp_reset_ground(void)
     memset(&fp_push, 0, sizeof(fp_push));
     fp_tod_paused = fp_tod_ap = fp_payload_limited = fp_gpu_was = 0;
     fp_service_open = 0;
+    jetway_reset();
+    turn_reset();
     fp_beacon_was = refs.beacon && XPLMGetDatai(refs.beacon) != 0;
     fp_tod_wait = 0.0;
     fp_livery_index = -2;
@@ -1227,6 +1245,7 @@ static void fp_init(void)
     memset(&fp_fuel_book, 0, sizeof(fp_fuel_book));
     if (fp_prefs_path("fuel.prf", path, sizeof(path)) && (f = fopen(path, "r"))) { fp_fuel_read(&fp_fuel_book, f); fclose(f); }
     fp_note_seen = note_serial;
+    note_text[0] = 0;
     fp_note = 0;
     fp_cabin_own = 0;
     load_applied_kg = -1;

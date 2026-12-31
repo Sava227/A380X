@@ -18,6 +18,7 @@
  *   rotary   knobs without logic of their own and the seat / armrest adjusters: float 0..1, commands _up /
  *            _down (or hooked ones) step it, eased at 1/travel per second; `wrap` turns endlessly.
  *   wipers   WIPER selector 0 OFF / 1 SLOW / 2 FAST sweeps the blade (0 parked .. 1 and back); OFF parks it.
+ *   horn     a380x/xp12/cockpit/evac_horn: 1 while EVAC COMMAND is ON, until EVAC HORN SHUT OFF is pressed (the sound pack listens).
  *   latches  FBW_Push_Toggle keys without a system here (DOOR LOCKING SYS, GND HF DATALINK): int position
  *            toggled by the key's command.
  *   rules    generic lamps (cfb_lamp_rules: EFIS option bars, ENG MASTER FIRE / FAULT, CKPT DOOR, TMR
@@ -30,6 +31,7 @@
 #include "a380x_control_motion.h"
 #include "a380x_elec_power.h"
 #include "a380x_cockpit_feedback_table.h"
+#include "a380x_windows.h"
 
 #define CFB_PRESS_COUNT ((int)ARRAY_LEN(cfb_press_rows))
 #define CFB_POSITION_COUNT ((int)ARRAY_LEN(cfb_position_rows))
@@ -77,8 +79,8 @@ typedef struct {
 } CfbRotary;
 
 typedef struct {
-    int selector_index, direction;
-    float sweep;
+    int selector_index;
+    float turn, sweep;           /* a380x_wiper */
     XPLMDataRef ref;
 } CfbWiper;
 
@@ -97,7 +99,8 @@ static struct {
     int rule_arg[CFB_LAMP_RULES];   /* EFIS field / press row / latch row the rule reads */
     XPLMCommandRef surv_commands[CFB_SURV_COUNT];
     XPLMDataRef surv_lamp_refs[CFB_SURV_COUNT], ecam_lamp_refs[CFB_ECAM_LAMPS];
-    XPLMDataRef surv_refs[CFB_SURV_REFS], fms_knob;
+    XPLMDataRef surv_refs[CFB_SURV_REFS], fms_knob, horn_ref;
+    int horn_key, horn_shut;        /* row of EVAC HORN SHUT OFF; pressed since EVAC COMMAND came on */
 } cfb;
 
 static int cfb_index(const char *suffix)
@@ -292,6 +295,12 @@ static int cfb_fire_get(XPLMDataRef ref, int *out, int offset, int count)
     return count;
 }
 
+static int cfb_horn_get(void *refcon)
+{
+    (void)refcon;
+    return ovhd_in.pb[A380X_OVHD_PB_EVAC_COMMAND] && !cfb.horn_shut && cfb_lamp_power();
+}
+
 /* ------------------------------------------------------------------ rotaries */
 
 static float cfb_rotary_get(void *refcon) { return ((CfbRotary *)refcon)->value; }
@@ -334,17 +343,9 @@ static void cfb_wiper_update(float dt)
     for (int i = 0; i < CFB_WIPERS; ++i) {
         CfbWiper *w = &cfb.wiper[i];
         int mode = w->selector_index >= 0 ? cfb.position[w->selector_index].position : 0;
-        float rate = mode == 2 ? 2.0f : mode == 1 ? 1.2f : 0.0f;   /* strokes per second (FAST / SLOW) */
         if (!plugin_enabled || !a380x_power_any(i == 0 ? A380X_ELN_BIT(A380X_ELN_AC1) | A380X_ELN_BIT(A380X_ELN_AC_ESS)
-                                                       : A380X_ELN_BIT(A380X_ELN_AC2), 1)) rate = 0.0f;   /* F/O: not on the RAT */
-        if (rate <= 0.0f) {                         /* OFF: finish the stroke back to the park position */
-            if (w->sweep > 0.0f) { w->direction = -1; rate = 1.2f; }
-            else { w->sweep = 0.0f; w->direction = 1; continue; }
-        }
-        if (w->direction == 0) w->direction = 1;
-        w->sweep += (float)w->direction * rate * dt;
-        if (w->sweep >= 1.0f) { w->sweep = 1.0f; w->direction = -1; }
-        if (w->sweep <= 0.0f) { w->sweep = 0.0f; w->direction = 1; }
+                                                       : A380X_ELN_BIT(A380X_ELN_AC2), 1)) mode = 0;     /* F/O: not on the RAT */
+        w->sweep = a380x_wiper(&w->turn, mode, dt);
     }
 }
 
@@ -369,6 +370,7 @@ static int cfb_rule_condition(int i)
         return arg >= 0 && r->index >= 0 && r->index < 2 &&
                *(const int *)((const char *)&efis[r->index] + efis_fields[arg].offset) != 0;
     case CFB_RULE_ENG_FIRE:
+        if (arg >= 0 && cfb.press[arg].value > 0.5f) return 1;                  /* FIRE TEST */
         if (!cfb.engine_fires) cfb.engine_fires = XPLMFindDataRef("sim/cockpit/warnings/annunciators/engine_fires");
         if (cfb.engine_fires) XPLMGetDatavi(cfb.engine_fires, v, 0, 8);
         return r->index >= 0 && r->index < 8 && v[r->index] != 0;
@@ -403,8 +405,9 @@ static int cfb_rule_target(const CfbLampRuleRow *r)
     if (r->rule == CFB_RULE_EFIS) {
         for (int k = 0; k < (int)ARRAY_LEN(efis_fields); ++k)
             if (!efis_fields[k].floating && !strcmp(efis_fields[k].name, r->arg)) return k;
-    } else if (r->rule == CFB_RULE_PRESSED) {
-        for (int k = 0; k < CFB_PRESS_COUNT; ++k) if (!strcmp(cfb_press_rows[k].dataref, r->arg)) return k;
+    } else if (r->rule == CFB_RULE_PRESSED || r->rule == CFB_RULE_ENG_FIRE) {
+        const char *press = r->rule == CFB_RULE_PRESSED ? r->arg : "a380x/xp12/fire/test_pressed";
+        for (int k = 0; k < CFB_PRESS_COUNT; ++k) if (!strcmp(cfb_press_rows[k].dataref, press)) return k;
     } else if (r->rule == CFB_RULE_LATCH_OFF || r->rule == CFB_RULE_LATCH_ON) {
         for (int k = 0; k < CFB_LATCH_COUNT; ++k) if (!strcmp(cfb_latch_rows[k].dataref, r->arg)) return k;
     }
@@ -446,6 +449,7 @@ static void cfb_shutdown(void)
     for (int i = 0; i < CFB_WIPERS; ++i)
         if (cfb.wiper[i].ref) XPLMUnregisterDataAccessor(cfb.wiper[i].ref);
     if (cfb.fire_ref) XPLMUnregisterDataAccessor(cfb.fire_ref);
+    if (cfb.horn_ref) XPLMUnregisterDataAccessor(cfb.horn_ref);
     for (int i = 0; i < CFB_LATCH_COUNT; ++i) {
         if (cfb.latch_commands[i])
             XPLMUnregisterCommandHandler(cfb.latch_commands[i], cfb_latch_command, 0, (void *)(intptr_t)i);
@@ -542,7 +546,6 @@ static int cfb_init(void)
         const char *sel = cfb_wiper_selectors[i];
         CfbWiper *w = &cfb.wiper[i];
         w->selector_index = cfb_index(sel + strlen("a380x/xp12/"));
-        w->direction = 1;
         w->ref = cfb_float_ref(cfb_wiper_sweeps[i], cfb_wiper_get, w);
         if (!w->ref) { cfb_shutdown(); return 0; }
     }
@@ -571,6 +574,10 @@ static int cfb_init(void)
         cfb.fire_ref = XPLMRegisterDataAccessor("a380x/xp12/engine/fire_pushbutton", xplmType_IntArray, 0, NULL,
                                                 NULL, NULL, NULL, NULL, NULL, cfb_fire_get, NULL, NULL, NULL,
                                                 NULL, NULL, NULL, NULL);
+    for (int i = 0; i < CFB_PRESS_COUNT; ++i) if (!strcmp(cfb_press_rows[i].dataref, "a380x/xp12/cockpit/evac_horn_off_pressed")) cfb.horn_key = i;
+    if (!XPLMFindDataRef("a380x/xp12/cockpit/evac_horn"))
+        cfb.horn_ref = XPLMRegisterDataAccessor("a380x/xp12/cockpit/evac_horn", xplmType_Int, 0, cfb_horn_get, NULL, NULL, NULL, NULL, NULL,
+                                                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     cfb.fms_seen = -1;
     cfb.initialized = 1;
     snprintf(name, sizeof(name), "A380X cockpit feedback: %d keys, %d selectors/switches, %d toggles, %d knobs, "
@@ -592,6 +599,8 @@ static void cfb_update(void)
         a380x_press_update(&cfb.press[i].press, now, dt);
         cfb.press[i].value = cfb.press[i].press.position;
     }
+    if (!ovhd_in.pb[A380X_OVHD_PB_EVAC_COMMAND]) cfb.horn_shut = 0;
+    else if (cfb.press[cfb.horn_key].value > 0.5f) cfb.horn_shut = 1;
     if (dt < 0.0f || dt > 0.5f) dt = 0.0f;        /* paused, or the first frame after a stall */
     for (int i = 0; i < CFB_TOGGLE_COUNT; ++i) {
         CfbToggle *g = &cfb.toggle[i];
@@ -605,7 +614,7 @@ static void cfb_update(void)
         if (r->value < r->target) r->value = fminf(r->target, r->value + step);
         else if (r->value > r->target) r->value = fmaxf(r->target, r->value - step);
     }
-    cfb_wiper_update(dt);
+    cfb_wiper_update(eln_rawi(ENR_PAUSED) ? 0.0f : dt);      /* this clock goes on in a pause, the blades do not */
     {
         int fms = cfb_index("switching/fms");
         if (!cfb.fms_knob) cfb.fms_knob = XPLMFindDataRef("a380x/xp12/fms/switching_knob");
@@ -627,6 +636,6 @@ static void cfb_reset(void)
     }
     for (int i = 0; i < CFB_TOGGLE_COUNT; ++i) cfb.toggle[i].value = cfb.toggle[i].target = cfb_toggle_rows[i].initial;
     for (int i = 0; i < CFB_ROTARY_COUNT; ++i) cfb.rotary[i].value = cfb.rotary[i].target = cfb_rotary_rows[i].initial;
-    for (int i = 0; i < CFB_WIPERS; ++i) { cfb.wiper[i].sweep = 0.0f; cfb.wiper[i].direction = 1; }
+    for (int i = 0; i < CFB_WIPERS; ++i) cfb.wiper[i].turn = cfb.wiper[i].sweep = 0.0f;
     for (int i = 0; i < CFB_LATCH_COUNT; ++i) cfb.latch[i] = cfb_latch_rows[i].initial;
 }

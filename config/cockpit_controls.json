@@ -370,7 +370,7 @@
   {
     "node": "PUSH_EFIS_CS_WX",
     "command": "a380x/xp12/efis/captain/wx_toggle",
-    "label": "CAPT WX - weather radar INOP",
+    "label": "CAPT WX - weather radar",
     "command_cursor": "button"
   },
   {
@@ -452,7 +452,7 @@
   {
     "node": "PUSH_EFIS_FO_WX",
     "command": "a380x/xp12/efis/first_officer/wx_toggle",
-    "label": "FO WX - weather radar INOP",
+    "label": "FO WX - weather radar",
     "command_cursor": "button"
   },
   {
@@ -611,7 +611,7 @@
   {
     "node": "PUSH_OVHD_PROBESWINDOW",
     "command": "sim/ice/window_heat_tog",
-    "label": "PROBES/WINDOW HEAT - native window-heat toggle",
+    "label": "PROBE & WINDOW HEAT - AUTO / ON",
     "command_cursor": "button"
   },
   {
@@ -692,8 +692,12 @@
   },
   {
     "node": "SWITCH_OVHD_EXTLT_STROBE",
-    "command": "sim/lights/strobe_lights_toggle",
-    "label": "STROBE - native strobe-lights toggle"
+    "command": null,
+    "command_up": "a380x/xp12/elec/lights/strobe_up",
+    "command_down": "a380x/xp12/elec/lights/strobe_down",
+    "switch_axis": "up_down",
+    "cursor": "up_down",
+    "label": "STROBE - OFF / AUTO / ON"
   },
   {
     "node": "SWITCH_OVHD_EXTLT_NOSE",
@@ -715,13 +719,27 @@
   },
   {
     "node": "SWITCH_OVHD_INTLT_SEATBELT",
-    "command": "sim/systems/seatbelt_sign_toggle",
-    "label": "SEAT BELTS - passenger sign toggle"
+    "command": null,
+    "dataref": "sim/cockpit2/switches/fasten_seat_belts",
+    "switch_range": [
+      0,
+      2,
+      1
+    ],
+    "cursor": "up_down",
+    "label": "SEAT BELTS - OFF / AUTO / ON"
   },
   {
     "node": "SWITCH_OVHD_INTLT_NOSMOKING",
-    "command": "sim/systems/no_smoking_toggle",
-    "label": "NO SMOKING - passenger sign toggle"
+    "command": null,
+    "dataref": "sim/cockpit2/switches/no_smoking",
+    "switch_range": [
+      0,
+      2,
+      1
+    ],
+    "cursor": "up_down",
+    "label": "NO MOBILE - OFF / AUTO / ON"
   },
   {
     "node": "SWITCH_ENGINES_ENG1",
@@ -880,7 +898,7 @@
   {
     "node": "PUSH_EFIS_CS_TAXI",
     "command": "a380x/xp12/efis/captain/taxi_toggle",
-    "label": "CAPT TAXI - ETACS unavailable",
+    "label": "CAPT TAXI - taxi camera on the PFD",
     "command_cursor": "button"
   },
   {
@@ -910,7 +928,7 @@
   {
     "node": "PUSH_EFIS_FO_TAXI",
     "command": "a380x/xp12/efis/first_officer/taxi_toggle",
-    "label": "FO TAXI - ETACS unavailable",
+    "label": "FO TAXI - taxi camera on the PFD",
     "command_cursor": "button"
   },
   {
@@ -1313,7 +1331,7 @@
     "node": "PUSH_KCCUL_MAILBOX",
     "command": "a380x/xp12/kccu/captain/mailbox",
     "command_cursor": "button",
-    "label": "CAPT KCCU - MAILBOX (no MFD function)"
+    "label": "CAPT KCCU - MAILBOX: next ATC message, or show the last one again"
   },
   {
     "node": "PUSH_KCCUL_FPLN",
@@ -1723,7 +1741,7 @@
     "node": "PUSH_KCCUR_MAILBOX",
     "command": "a380x/xp12/kccu/first_officer/mailbox",
     "command_cursor": "button",
-    "label": "F/O KCCU - MAILBOX (no MFD function)"
+    "label": "F/O KCCU - MAILBOX: next ATC message, or show the last one again"
   },
   {
     "node": "PUSH_KCCUR_FPLN",

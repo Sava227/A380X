@@ -956,3 +956,8 @@ void a380x_mfd_page_position_register(void)
     mfd_register_page("fms/position/navaids", MFD_PAGE_ID_POSITION_NAVAIDS, "NAVAIDS", pos_navaids_page,
                       MFD_PAGE_FMS | MFD_PAGE_TITLE_CATEGORY);
 }
+
+void a380x_mfd_position_set_deselected(int i, const char *ident)
+{
+    if (i >= 0 && i < 6) snprintf(pos_desel[i], sizeof(pos_desel[i]), "%s", ident ? ident : "");
+}

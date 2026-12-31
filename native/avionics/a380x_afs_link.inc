@@ -23,6 +23,19 @@ static struct {
     int present, prev, refused_logged;
 } afsl = { NULL, XPLM_NO_PLUGIN_ID, 0.0f, { 0 }, 0u, -100.0, 0, 0, 0 };
 
+/* Its sentences for the pilot (why an AP or the A/THR does not engage or drops out) and the FCU windows by value, looked up
+ * when it takes over. All NULL with an A380XAFS that has none: nothing is shown or set then. */
+static struct { XPLMDataRef note, note_serial, set[A380X_AFS_SET_COUNT]; int serial; } afsl_fcu;
+
+static void afsl_find_fcu(void)
+{
+    int i;
+    afsl_fcu.note = XPLMFindDataRef(A380X_AFS_NOTICE_DATAREF);
+    afsl_fcu.note_serial = XPLMFindDataRef(A380X_AFS_NOTICE_SERIAL_DATAREF);
+    for (i = 0; i < A380X_AFS_SET_COUNT; ++i) afsl_fcu.set[i] = XPLMFindDataRef(a380x_afs_set_name(i));
+    afsl_fcu.serial = afsl_fcu.note_serial ? XPLMGetDatai(afsl_fcu.note_serial) : 0;   /* older sentences are not news */
+}
+
 static void afsl_update(float dt)
 {
     A380XAfsStateWire t;
@@ -60,6 +73,7 @@ static void afsl_update(float dt)
     afsl.present = ok && now - afsl.heartbeat_at < AFSL_STALE_S;
     if (afsl.present) afsl.w = t;
     else memset(&afsl.w, 0, sizeof(afsl.w));
+    if (afsl.present && !afsl.prev) afsl_find_fcu();
     if (afsl.present != afsl.prev)
         XPLMDebugString(afsl.present ? "A380X: A380XAFS flies (AP/FD/A-THR, FCU, FMA); the C AP/FD/A-THR stand down\n"
                                      : "A380X: A380XAFS gone; the C AP/FD/A-THR run again (AP and A/THR off)\n");
@@ -71,3 +85,22 @@ static int afsl_released(void) { return !afsl.present && afsl.prev; }
 /* The AFS A/THR writes the engine throttles this frame (its override_throttles lease). */
 static int afsl_athr_driving(void) { return afsl.present && afsl.w.athr_driving; }
 static const A380XAfsStateWire *afsl_state(void) { return &afsl.w; }
+
+/* A new sentence for the pilot: 1 and the text, once for each. */
+static int afsl_note(char *out, int size)
+{
+    int serial, n;
+    if (!afsl.present || !afsl_fcu.note || !afsl_fcu.note_serial) return 0;
+    serial = XPLMGetDatai(afsl_fcu.note_serial);
+    if (serial == afsl_fcu.serial) return 0;
+    afsl_fcu.serial = serial;
+    n = XPLMGetDatab(afsl_fcu.note, out, 0, size - 1);
+    out[n > 0 ? n : 0] = 0;
+    return out[0] != 0;
+}
+
+/* An FCU window (A380X_AFS_SET_*) to a value, as if the knob were turned there. */
+static void afsl_set(int which, double value)
+{
+    if (afsl.present && afsl_fcu.set[which]) XPLMSetDataf(afsl_fcu.set[which], (float)value);
+}

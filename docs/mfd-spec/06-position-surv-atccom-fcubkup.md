@@ -225,7 +225,7 @@ IRS data block (selected IR, toggled by IRS1/2/3 buttons, NONE hides the block v
 | T.WIND `°` `/spd` `KT` | IR wind dir / speed | `sim/weather/aircraft/wind_now_direction_degt`, `wind_now_speed_msc`·1.943844; dashes when !nav_valid or IAS < 100 kt? keep FBW (always) |
 | T.HDG `°T` | IR true heading | `sim/flightmodel/position/true_psi` (valid iff `heading_valid`) |
 | MAG HDG `° ` | IR heading | `ir{n}_heading_deg` (valid iff `heading_valid`) |
-| MAG VAR `°E/°W` | `HEADING − TRUE_HEADING`, `<0 → W` **[QUIRK]** sign inverted (east variation shows W) | `v = sim/flightmodel/position/magnetic_variation` (true = mag + v); `|v|` with `°E` if v>0 else `°W` |
+| MAG VAR `°E/°W` | `HEADING − TRUE_HEADING`, `<0 → W` **[QUIRK]** sign inverted (east variation shows W) | `v = a380x_magvar_here()`, `true_psi − mag_psi` (true = mag + v); `|v|` with `°E` if v>0 else `°W` |
 | GPIRS POSITION | FM position | FM position |
 | ACCURACY `FT` | `getEpe().toFixed(0)` = **NM value with FT unit [QUIRK]** | `round(epu_nm·6076.12)` FT, placeholder `----` |
 
@@ -823,7 +823,7 @@ Formats: `BARO_HPA` (`----`, 4, unit `HPA`, `^[0-9]{3,4}$`, 745..1100) and `BARO
 | IR mode/status/alignment | Port `a380x/xp12/adirs/ir{1..3}_{mode, aligning, alignment_remaining, nav_valid, attitude_valid, heading_valid, fault, off, heading_required, heading_reminder, nav_locked}` | X-Plane has **no** IRS alignment datarefs (only AHRS failures `rel_g_arthorz[_2]`); the port ADIRS is the authority |
 | IR position, GS, heading, track | Port `ir{n}_latitude_deg, _longitude_deg, _ground_speed_knots, _heading_deg (mag), _track_deg (mag)` | invalid → dashes |
 | ATT heading entry | port `a380x_adirs_enter_heading()` via host (§13) | no dataref; returns 0 when not accepted → `NOT ALLOWED` |
-| true heading / true track / magvar | `sim/flightmodel/position/true_psi`, `hpath`, `magnetic_variation` (float, n) | |
+| true heading / true track / magvar | `sim/flightmodel/position/true_psi`; `a380x_track_here(0)`, `a380x_magvar_here()` (`a380x_magvar.h`) | |
 | wind | `sim/weather/aircraft/wind_now_direction_degt`, `wind_now_speed_msc` (n) | |
 | aircraft position | `sim/flightmodel/position/latitude`, `longitude` (double, n) | FM / GNSS / IR all derive from it |
 | GPS validity | `sim/cockpit2/radios/actuators/gps_power`, `gps2_power` (int, w); `sim/operation/failures/rel_gps`, `rel_gps2` (6 = failed) | X-Plane provides no GNSS accuracy/HIL/EPU → port model §1.4 |

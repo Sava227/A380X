@@ -2,7 +2,7 @@
  * a380x_sd_data.inc against mocked datarefs: per-page values, FBW raw ARINC 429 encoding,
  * well-formed JSON under the shared-memory cap, no invented failures, no NaN on absent inputs.
  *   test_sd_data             run the checks
- *   test_sd_data --dump      print the full-state "vars" JSON (tools/test_sd_pages_census.py)
+ *   test_sd_data --dump [switches]  print the full-state "vars" JSON (tools/test_sd_pages_census.py)
  *   test_sd_data --contracts print "R <sim dataref>" for every X-Plane input (build.py)
  * Compile with -DSDD_COMPILE_ONLY to only type-check the module (MinGW gate in build.py).
  */
@@ -23,6 +23,7 @@ static void xpkit_append(XpKitJson *j, const char *format, ...)
     int n = vsnprintf(j->data + j->size, sizeof(j->data) - j->size, format, args); va_end(args);
     if (n < 0 || (size_t)n >= sizeof(j->data) - j->size) j->failed = 1; else j->size += (size_t)n;
 }
+#include "a380x_brake_temperature.h"
 #include "a380x_sd_data.inc"
 
 #ifdef SDD_COMPILE_ONLY
@@ -30,7 +31,7 @@ void sdd_compile_check(XpKitJson *j, const SddContext *context);
 void sdd_compile_check(XpKitJson *j, const SddContext *context) { sdd_emit(j, context); }
 #else
 /* ------------------------------------------------------------------ mocked XPLM data access */
-typedef struct { char name[96]; XPLMDataTypeID type; int n; double v[20]; } Mock;
+typedef struct { char name[96]; XPLMDataTypeID type; int n; double v[60]; } Mock;
 static Mock mocks[400];
 static int mock_count, failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -41,7 +42,7 @@ static Mock *mock(const char *name, XPLMDataTypeID type, int n, const double *v)
     for (int i = 0; i < mock_count; ++i) if (!strcmp(mocks[i].name, name)) m = &mocks[i];
     if (!m) { m = &mocks[mock_count++]; snprintf(m->name, sizeof(m->name), "%s", name); }
     m->type = type; m->n = n;
-    for (int i = 0; i < n && i < 20; ++i) m->v[i] = v[i];
+    for (int i = 0; i < n && i < 60; ++i) m->v[i] = v[i];
     return m;
 }
 static void setf(const char *name, double v) { mock(name, xplmType_Float, 1, &v); }
@@ -393,6 +394,96 @@ static void test_full_state(void)
     for (size_t i = 0; i < sizeof(failures_off) / sizeof(*failures_off); ++i) CHECK(var(failures_off[i]) == 0);
 }
 
+/* a380x_switch_effects.inc runs: the pages show what the switches of the panels do (docs/SWITCH_EFFECTS.md). */
+static void switch_effects_state(void)
+{
+    double valve[60] = {0}, zone[18];
+    int k;
+    for (k = 0; k < 18; ++k) zone[k] = 18.0 + 0.5 * k;
+    valve[1] = valve[2] = valve[4] = 1.0; valve[5] = 0.5; valve[48] = 1.0; valve[57] = 0.25;
+    setvf("a380x/xp12/air/duct_psi", 4, 36.0, 37.0, 38.0, 0.0); setvf("a380x/xp12/air/precooler_c", 4, 200.0, 180.0, 160.0, 12.0);
+    setvf("a380x/xp12/air/prv_open", 4, 1.0, 0.0, 1.0, 0.0); setvf("a380x/xp12/air/hpv_open", 4, 0.0, 0.0, 1.0, 0.0);
+    setvf("a380x/xp12/air/crossbleed_open", 3, 1.0, 1.0, 0.0); setf("a380x/xp12/air/apu_bleed_open", 1.0);
+    setvf("a380x/xp12/air/pack_valve_open", 4, 1.0, 0.0, 1.0, 1.0); setvf("a380x/xp12/air/pack_flow", 4, 0.76, 0.0, 0.6, 0.59);
+    setvf("a380x/xp12/air/pack_outlet_c", 2, 8.0, 9.5); mock("a380x/xp12/air/zone_c", xplmType_FloatArray, 18, zone);
+    seti("a380x/xp12/air/ags_word", 1 << 13); seti("a380x/xp12/air/tcs_word", 1 << 15); seti("a380x/xp12/air/vcs_word", 1 << 13);
+    setf("a380x/xp12/air/extract_open", 1.0); setf("a380x/xp12/air/outflow_open", 0.35);
+    setf("a380x/xp12/air/cabin_altitude_ft", 5000.0); setf("a380x/xp12/air/cabin_vs_fpm", -400.0); setf("a380x/xp12/air/cabin_diff_psi", 6.1);
+    setf("a380x/xp12/air/cabin_alt_target_ft", 4300.0); setf("a380x/xp12/air/cabin_vs_target_fpm", -450.0);
+    seti("a380x/xp12/ovhd/pb/vent_extract", 1); seti("a380x/xp12/ovhd/pb/ditching", 0);
+    seti("a380x/xp12/ovhd/pb/ram_air", 1); seti("a380x/xp12/ovhd/pb/press_man_alt", 1); seti("a380x/xp12/ovhd/pb/press_man_vs", 0);
+    for (k = 1; k <= 4; ++k) { char name[64]; snprintf(name, sizeof(name), "a380x/xp12/ovhd/pb/fadec%d", k); seti(name, k == 2); }
+    mock("a380x/xp12/fuel/valve_open", xplmType_FloatArray, 60, valve);
+    setvi("a380x/xp12/fuel/pump_running", 20, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1);
+    setvi("a380x/xp12/fuel/pump_on", 20, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1);
+    setvf("a380x/xp12/fuel/tank_kg", 11, 5000.0, 20000.0, 15000.0, 26000.0, 21000.0, 22000.0, 27000.0, 15001.0, 20001.0, 5001.0, 9000.0);
+    seti("a380x/xp12/fuel/jettison", 1);
+    setvi("a380x/xp12/fire/cargo_smoke", 3, 1, 0, 1);
+    setf("a380x/xp12/cockpit/captain_sliding_window", 0.004); setf("a380x/xp12/cockpit/first_officer_sliding_window", 0.5);
+    setf("a380x/xp12/wb/gw_cg_pct", 36.2);
+}
+static void test_switch_effects(void)
+{
+    static const int left[10] = {1, 0, 0, 1, 1, 0, 0, 0, 0, 0}, right[10] = {1, 0, 1, 0, 0, 0, 0, 0, 1, 1};
+    char name[96];
+    int k, used = 0;
+    full_state();
+    switch_effects_state();
+    emit(20.0); emit(21.5);                               /* found by the once-per-second re-find */
+    CHECK(!out.failed && json_ok(out.data) && !strstr(out.data, "nan"));
+    /* BLEED */
+    CHECK(var("L:A32NX_PNEU_XBLEED_VALVE_L_OPEN") == 1 && var("L:A32NX_PNEU_XBLEED_VALVE_C_OPEN") == 1 && var("L:A32NX_PNEU_XBLEED_VALVE_R_OPEN") == 0);
+    CHECK(var("L:A32NX_PNEU_ENG_1_PR_VALVE_OPEN") == 1 && var("L:A32NX_PNEU_ENG_2_PR_VALVE_OPEN") == 0 && var("L:A32NX_PNEU_ENG_3_HP_VALVE_OPEN") == 1);
+    CHECK(var("L:A32NX_PNEU_ENG_2_REGULATED_TRANSDUCER_PRESSURE") == 37 && var("L:A32NX_PNEU_ENG_4_REGULATED_TRANSDUCER_PRESSURE") == 0);
+    CHECK(var("L:A32NX_PNEU_ENG_3_PRECOOLER_OUTLET_TEMPERATURE") == 160 && var("L:A32NX_APU_BLEED_AIR_VALVE_OPEN") == 1);
+    CHECK(var("L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN") == 1 && var("L:A32NX_COND_PACK_1_FLOW_VALVE_2_IS_OPEN") == 0);
+    CHECK(near(var("L:A32NX_PNEU_PACK_1_FLOW_VALVE_1_FLOW_RATE"), 0.76, 1e-6) && near(var("L:A32NX_PNEU_PACK_2_FLOW_VALVE_2_FLOW_RATE"), 0.59, 1e-6));
+    CHECK(var("L:A32NX_COND_PACK_1_OUTLET_TEMPERATURE") == 8 && var("L:A32NX_COND_PACK_2_OUTLET_TEMPERATURE") == 9.5);
+    CHECK(var("L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON") == 1);
+    /* COND */
+    CHECK(!bit("L:A32NX_COND_CPIOM_B1_AGS_DISCRETE_WORD", 13) && bit("L:A32NX_COND_CPIOM_B1_AGS_DISCRETE_WORD", 14));
+    CHECK(!bit("L:A32NX_COND_CPIOM_B4_TCS_DISCRETE_WORD", 15) && bit("L:A32NX_COND_CPIOM_B4_TCS_DISCRETE_WORD", 16));
+    CHECK(bit("L:A32NX_COND_CPIOM_B2_VCS_DISCRETE_WORD", 14) && !bit("L:A32NX_COND_CPIOM_B2_VCS_DISCRETE_WORD", 16));
+    CHECK(var("L:A32NX_COND_CKPT_TEMP") == 18 && var("L:A32NX_COND_MAIN_DECK_1_TEMP") == 18.5 && var("L:A32NX_COND_UPPER_DECK_1_TEMP") == 22.5);
+    CHECK(var("L:A32NX_COND_CARGO_FWD_TEMP") == 26 && var("L:A32NX_COND_CARGO_BULK_TEMP") == 26.5 && var("L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN") == 1);
+    CHECK(var("L:A380X_CARGO_SMOKE_FWD") == 1 && var("L:A380X_CARGO_SMOKE_AFT") == 0 && var("L:A380X_CARGO_SMOKE_BULK") == 1 && var("L:A380X_AVNCS_OVBD_VALVE_OPEN") == 1);
+    /* CAB PRESS: the cabin the MAN pushbutton asks for */
+    CHECK(near(word("L:A32NX_PRESS_CABIN_ALTITUDE_B1", SDD_SSM_NO), 5000, 1e-3) && near(word("L:A32NX_PRESS_CABIN_VS_B3", SDD_SSM_NO), -400, 1e-3));
+    CHECK(near(word("L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B2", SDD_SSM_NO), 6.1, 1e-4) && near(word("L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B1", SDD_SSM_NO), 35, 1e-3));
+    CHECK(near(word("L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B1", SDD_SSM_NO), 4300, 1e-3) && near(word("L:A32NX_PRESS_CABIN_VS_TARGET_B1", SDD_SSM_NO), -450, 1e-3));
+    CHECK(var("L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO") == 0 && var("L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO") == 1);
+    /* ENG, DOOR: FADEC GND PWR, a window that is nearly shut and one that is half open */
+    CHECK(var("L:A32NX_OVHD_FADEC_1") == 0 && var("L:A32NX_OVHD_FADEC_2") == 1);
+    CHECK(var("L:CPT_SLIDING_WINDOW") == 0 && var("L:FO_SLIDING_WINDOW") == 50);
+    /* FUEL */
+    CHECK(near(var("FUELSYSTEM VALVE OPEN:5"), 0.5, 1e-6) && var("FUELSYSTEM VALVE OPEN:48") == 1 && var("FUELSYSTEM VALVE OPEN:46") == 0 && var("FUELSYSTEM VALVE OPEN:3") == 0);
+    CHECK(near(var("FUELSYSTEM VALVE OPEN:57"), 0.25, 1e-6) && var("L:A380X_FUEL_JETTISON") == 1);
+    for (k = 0; k < 10; ++k) {
+        CHECK(bit("L:A32NX_FQMS_LEFT_FUEL_PUMP_RUNNING_WORD", 12 + k) == left[k]);
+        CHECK(bit("L:A32NX_FQMS_RIGHT_FUEL_PUMP_RUNNING_WORD", 12 + k) == right[k]);
+    }
+    CHECK(var("CIRCUIT CONNECTION ON:2") == 1 && var("CIRCUIT CONNECTION ON:64") == 0 && var("CIRCUIT CONNECTION ON:80") == 0 && var("CIRCUIT CONNECTION ON:81") == 1);
+    CHECK(near(word("L:A32NX_FQMS_LEFT_OUTER_TANK_QUANTITY", SDD_SSM_NO), 5000, 1e-3) && near(word("L:A32NX_FQMS_FEED_3_TANK_QUANTITY", SDD_SSM_NO), 22000, 1e-3));
+    CHECK(near(word("L:A32NX_FQMS_RIGHT_INNER_TANK_QUANTITY", SDD_SSM_NO), 27000, 1e-3) && near(word("L:A32NX_FQMS_RIGHT_MID_TANK_QUANTITY", SDD_SSM_NO), 15001, 1e-3));
+    /* the line at the bottom of every page */
+    CHECK(near(word("L:A32NX_FQMS_CENTER_OF_GRAVITY_MAC", SDD_SSM_NO), 36.2, 1e-4));
+    for (k = 0; k < SDD_SLOTS; ++k) used += sdd_slots[k].used;
+    printf("SD data names: %d of %d slots, JSON %zu bytes\n", used, SDD_SLOTS, out.size);
+    CHECK(used <= SDD_SLOTS * 7 / 8 && out.size < XPKIT_SD_CAP / 2);
+    /* every hold has its own SMOKE text */
+    setvi("a380x/xp12/fire/cargo_smoke", 3, 0, 1, 0); emit(21.75);
+    CHECK(var("L:A380X_CARGO_SMOKE_FWD") == 0 && var("L:A380X_CARGO_SMOKE_AFT") == 1 && var("L:A380X_CARGO_SMOKE_BULK") == 0);
+    /* the module goes away: X-Plane's own values again */
+    for (k = 0; k < mock_count; ++k) {
+        snprintf(name, sizeof(name), "%s", mocks[k].name);
+        if (!strncmp(name, "a380x/xp12/air/", 15) || !strncmp(name, "a380x/xp12/fuel/", 16) || !strncmp(name, "a380x/xp12/fire/", 16) ||
+            !strncmp(name, "a380x/xp12/ovhd/pb/", 19) || !strncmp(name, "a380x/xp12/wb/", 14) || !strncmp(name, "a380x/xp12/cockpit/", 19)) mocks[k].name[0] = 0;
+    }
+    memset(sdd_slots, 0, sizeof(sdd_slots));
+    memset(&sdd, 0, sizeof(sdd));
+    full_state(); emit(10.0);
+}
+
 static void test_ground_start_and_cold(void)
 {
     /* Engine 1 starting on the ground resets its fuel used (FBW). */
@@ -402,6 +493,19 @@ static void test_ground_start_and_cold(void)
     emit(11.0);
     CHECK(var("L:A32NX_ENGINE_STATE:1") == 2 && var("L:A32NX_FUEL_USED:1") == 0 && var("L:A32NX_PNEU_ENG_1_STARTER_VALVE_OPEN") == 1);
     CHECK(var("L:XMLVAR_ENG_MODE_SEL") == 2 && near(var("L:A32NX_FUEL_USED:2"), 1.25, 1e-6));
+    /* The ENG START selector itself: IGN START without any starter wakes the page, CRANK is never shown as ignition. */
+    setf("a380x/xp12/eng_start/selector", 0.0); emit(12.0);
+    CHECK(var("L:XMLVAR_ENG_MODE_SEL") == 0);
+    setvi("sim/flightmodel2/engines/starter_is_running", 4, 0, 0, 0, 0);
+    setf("a380x/xp12/eng_start/selector", 1.0); emit(13.0);
+    CHECK(var("L:XMLVAR_ENG_MODE_SEL") == 1);
+    setf("a380x/xp12/eng_start/selector", 2.0); emit(14.0);
+    CHECK(var("L:XMLVAR_ENG_MODE_SEL") == 2);
+    setf("a380x/xp12/eng_start/selector", 1.0);
+    setvi("sim/flightmodel2/engines/starter_is_running", 4, 1, 0, 0, 0); emit(15.0);
+    /* The brakes as the ECAM sees them: 300 C for the caution, 290 C to end it. */
+    CHECK(a380x_brake_temperature(20.0, 0.1) == 120.0 && a380x_brake_temperature(-10.0, 5.0) == 990.0 && a380x_brake_temperature(15.0, -1.0) == 15.0);
+    CHECK(!a380x_brakes_hot(0, 300.0) && a380x_brakes_hot(0, 300.1) && a380x_brakes_hot(1, 290.1) && !a380x_brakes_hot(1, 290.0) && !a380x_brakes_hot(0, 295.0));
     /* Cold & dark: unpowered computers report failure-warning SSM, not invented failures. */
     static const char *const buses[] = {"ac1", "ac2", "ac3", "ac4", "ac_ess", "ac_emer", "ac_eha", "dc1", "dc2", "dc_ess", "dc_apu"};
     char name[96];
@@ -416,6 +520,30 @@ static void test_ground_start_and_cold(void)
     word("L:A32NX_APU_N", SDD_SSM_FW);
     CHECK(var("L:A32NX_ELEC_DC_ESS_BUS_IS_POWERED") == 0 && strstr(out.data, "\"ev:dcEssPowered\":false"));
     CHECK(strstr(out.data, "\"ev:prim1Healthy\":false") && var("L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN") == 0);
+}
+
+/* The aircraft's own engine readings (docs/ENGINE_BEHAVIOUR.md) come first; X-Plane's while they give nothing. */
+static void test_own_engine_readings(void)
+{
+    full_state();
+    emit(19.0);
+    CHECK(var("L:A32NX_ENGINE_N1:2") == 20.5 && var("TURB ENG VIBRATION:1") == 0 && var("L:A380X_ENGINE_VIB_N3:4") == 0 && var("L:A380X_ENGINE_NACELLE_TEMP:3") == 240);
+    setvf("a380x/xp12/engine/n1_percent", 4, 16.8, 16.9, 17.0, 17.1);
+    setvf("a380x/xp12/engine/oil_temperature_c", 4, 81.0, 76.0, 83.0, 78.0);
+    setvf("a380x/xp12/engine/oil_pressure_psi", 4, 41.0, 42.0, 43.0, 44.0);
+    setvf("a380x/xp12/engine/vibration_n1", 4, 0.4, 0.3, 0.5, 0.35);
+    setvf("a380x/xp12/engine/vibration_n2", 4, 0.2, 0.3, 0.15, 0.25);
+    setvf("a380x/xp12/engine/vibration_n3", 4, 0.3, 0.2, 0.35, 0.25);
+    setvf("a380x/xp12/engine/nacelle_temperature_c", 4, 120.0, 121.0, 122.0, 123.0);
+    setvi("a380x/xp12/eng_start/starting", 4, 0, 0, 1, 0);
+    emit(20.5);
+    CHECK(json_ok(out.data) && var("L:A32NX_ENGINE_N1:2") == 16.9 && var("L:A32NX_ENGINE_STATE:3") == 2 && var("L:A32NX_ENGINE_STATE:1") == 1);
+    CHECK(var("L:A32NX_PNEU_ENG_3_STARTER_VALVE_OPEN") == 0);   /* the valve is closed, the start goes on */
+    CHECK(var("GENERAL ENG OIL TEMPERATURE:2") == 76 && var("ENG OIL PRESSURE:4") == 44);
+    CHECK(var("TURB ENG VIBRATION:3") == 0.5 && var("L:A380X_ENGINE_VIB_N2:2") == 0.3 && var("L:A380X_ENGINE_VIB_N3:1") == 0.3 && var("L:A380X_ENGINE_NACELLE_TEMP:4") == 123);
+    setvf("a380x/xp12/engine/n1_percent", 0); setvf("a380x/xp12/engine/oil_temperature_c", 0); setvf("a380x/xp12/engine/nacelle_temperature_c", 0);
+    emit(22.0);
+    CHECK(var("L:A32NX_ENGINE_N1:2") == 20.5 && near(var("GENERAL ENG OIL TEMPERATURE:2"), 80, 1e-3) && var("L:A380X_ENGINE_NACELLE_TEMP:4") == 240);
 }
 
 static void test_absent_inputs(void)
@@ -450,7 +578,9 @@ static void test_arinc_encoding(void)
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--dump")) {
-        full_state(); emit(10.0); setf("sim/time/total_running_time_sec", 104.0); emit(10.25);
+        full_state();
+        if (argc > 2 && !strcmp(argv[2], "switches")) switch_effects_state();   /* pictures of the pages: docs/SWITCH_EFFECTS.md */
+        emit(10.0); setf("sim/time/total_running_time_sec", 104.0); emit(10.25);
         puts(out.data);
         return 0;
     }
@@ -463,7 +593,10 @@ int main(int argc, char **argv)
     test_arinc_encoding();
     test_full_state();
     size_t full_size = out.size;
+    test_switch_effects();
+    test_full_state();
     test_ground_start_and_cold();
+    test_own_engine_readings();
     test_absent_inputs();
     if (failures) { fprintf(stderr, "%d SD data check(s) failed\n", failures); return 1; }
     printf("SD data publisher: per-page values, ARINC raw words, JSON %zu bytes (cap %d), absent inputs OK\n",

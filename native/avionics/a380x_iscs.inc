@@ -5,8 +5,6 @@ static int iscs_sound[6] = {70, 100, 80, 85, 80, 70};
 static XPLMDataRef iscs_sound_refs[6];
 static int iscs_sound_refs_ready;
 static int iscs_pax = 400, iscs_cargo, iscs_fuel_target = 160000;
-static float iscs_saved_payload, iscs_saved_fuel;
-static int iscs_saved_load_valid;
 static struct { float l, b, r, t; int action; } iscs_hits[96];
 static int iscs_hit_count;
 
@@ -96,17 +94,11 @@ static void iscs_header(void)
     efb_rule(511, 540, 511, 905, EFB_UNSELECTED);
 }
 
+#include "a380x_iscs_situations.inc"
+
 static void iscs_startup(void)
 {
-    iscs_title(228, 891, "LOAD/SAVE SITUATIONS");
-    iscs_label(175, 864, "AVAILABLE SITUATIONS", EFB_UNSELECTED);
-    efb_box(175, 688, 495, 852, EFB_SECONDARY);
-    iscs_label(184, 833, iscs_saved_load_valid ? "SAVED_LOAD_AND_FUEL" : "CURRENT_SITUATION", EFB_HIGHLIGHT);
-    iscs_button(175, 660, 323, 684, "LOAD SAVED LOAD", 1, iscs_saved_load_valid && on_ground() && engines_off());
-    iscs_button(338, 660, 495, 684, "SAVE LOAD/FUEL", 2, 1);
-    iscs_label(185, 625, "AUTO-SAVING", EFB_WHITE);
-    iscs_switch(175, 596, "AUTOSAVE", iscs_config[7], 20);
-    iscs_slider(175, 551, 320, "INTERVAL MIN", 30, 60, 90);
+    iscs_situations();
 
     iscs_title(638, 891, "STARTUP");
     iscs_button(526, 850, 675, 875, "ENG 1 + 2 START", 3, on_ground());
@@ -314,7 +306,7 @@ static void iscs_settings(void)
     efb_rule(175, 767, 495, 767, EFB_UNSELECTED);
     iscs_title(292, 742, "ACCOUNT IDS");
     iscs_label(175, 704, "SIMBRIEF: EXTERNAL CLIENT REQUIRED", EFB_UNSELECTED);
-    iscs_label(175, 674, "CPDLC: EXTERNAL CLIENT REQUIRED", EFB_UNSELECTED);
+    iscs_label(175, 674, "CPDLC: FLYPAD SETTINGS, ATSU / AOC", EFB_UNSELECTED);
     iscs_title(604, 891, "STARTUP BEHAVIOUR");
     iscs_switch(532, 851, "METRIC UNITS", metric_units, 89);
     iscs_switch(532, 822, "AUTO CHECKLIST", automatic_checklists, 93);
@@ -355,6 +347,18 @@ static void a380x_iscs_draw_window(int left, int bottom, int right, int top)
     efb_in_window = 0;
 }
 
+/* As the pilot's hand does it: the ENG START selector to IGN START, then two ENG MASTER switches */
+static void iscs_start_engines(int first)
+{
+    XPLMDataRef selector = XPLMFindDataRef("a380x/xp12/eng_start/selector");
+    XPLMDataRef master = XPLMFindDataRef("sim/cockpit2/engine/actuators/mixture_ratio");
+    float on[2] = {1.0f, 1.0f};
+    if (selector == NULL || master == NULL) { set_status("The engine start is not available"); return; }
+    XPLMSetDatai(selector, 2);
+    XPLMSetDatavf(master, on, first, 2);
+    set_status("ENG %d + %d: IGN START, MASTER ON. They start as soon as there is bleed air.", first + 1, first + 2);
+}
+
 static void a380x_iscs_click(float x, float y)
 {
     int i, action = -1;
@@ -379,26 +383,13 @@ static void a380x_iscs_click(float x, float y)
             XPLMSetDataf(iscs_sound_refs[action - 80], value / 100.0f);
         return;
     }
+    if (iscs_situation_click(action, x)) return;
     switch (action) {
-    case 1:
-        if (iscs_saved_load_valid) {
-            set_payload(iscs_saved_payload);
-            set_fuel(iscs_saved_fuel);
-        }
-        break;
-    case 2:
-        iscs_saved_payload = get_float(refs.payload);
-        iscs_saved_fuel = get_float(refs.fuel_total);
-        iscs_saved_load_valid = 1;
-        set_status("Payload/fuel snapshot saved for this session");
-        break;
     case 3:
-        run_command("sim/starters/engage_starter_1");
-        run_command("sim/starters/engage_starter_2");
+        iscs_start_engines(0);
         break;
     case 11:
-        run_command("sim/starters/engage_starter_3");
-        run_command("sim/starters/engage_starter_4");
+        iscs_start_engines(2);
         break;
     case 4:
         /* APU MASTER on, then START (the A380 network intercepts APU_start for its ECB). */
@@ -414,7 +405,6 @@ static void a380x_iscs_click(float x, float y)
     case 8: preset_ready(); break;
     case 9: run_command("sim/operation/pause_on"); break;
     case 10: run_command("sim/operation/pause_off"); break;
-    case 20: iscs_config[7] = !iscs_config[7]; break;
     case 22: case 23: case 24: case 25: case 26: case 27:
         iscs_config[action - 21] = !iscs_config[action - 21]; break;
     case 28: set_status("ISCS configuration applied for this session"); break;

@@ -65,6 +65,7 @@ MOTION_REFS = frozenset((
     *(f'sim/cockpit2/bleedair/actuators/engine_bleed_sov[{i}]' for i in range(4)),
     *(f'sim/cockpit2/ice/ice_inlet_heat_on_per_engine[{i}]' for i in range(4)),
     *(f'sim/cockpit2/engine/actuators/fuel_pump_on[{i}]' for i in range(4)),
+    'a380x/xp12/ovhd/pb/probes_window_heat',   # its own position since the heat is automatic (tools/build_cockpit_glass.py)
 ))
 
 

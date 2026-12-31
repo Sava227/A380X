@@ -5,8 +5,8 @@
  * model of docs/mfd-spec/06-position-surv-atccom-fcubkup.md sections 6-9 (translation of the pinned
  * FBW MFD/ATCCOM/AtcDatalinkSystem.ts and pages/ATCCOM pages, border-box geometry).
  *
- * DATALINK MODEL ([PORT] spec 06 6.2): CPDLC / ADS-C are NOT AVAILABLE (no ground stations, empty
- * message record). D-ATIS works through an ATIS provider implemented by the adapter (synthesised
+ * DATALINK MODEL ([PORT] spec 06 6.2): ADS-C is NOT AVAILABLE (no ground stations); CPDLC is in
+ * a380x_mfd_page_cpdlc.c, which replaces CONNECT, REQUEST, REPORT and MSG RECORD. D-ATIS works through an ATIS provider implemented by the adapter (synthesised
  * from X-Plane weather, spec 06 9.4): the model calls A380XMfdAtccomHost.atis_request() and the
  * adapter answers asynchronously with a380x_mfd_atccom_deliver() (or through atis_poll()).
  * Without a provider every request ends in SEND FAILED (datis_source = off).
@@ -40,7 +40,7 @@ enum {
     A380X_DATIS_COM_FAILED = 2 /* ComFailed: SEND FAILED (datis_source = off) */
 };
 
-#define A380X_DATIS_TEXT_LEN 512
+#define A380X_DATIS_TEXT_LEN 1600
 
 /* D-ATIS answer filled by the adapter (spec 06 9.4 steps 1-7). */
 typedef struct {
@@ -88,6 +88,7 @@ typedef struct {
     int adsc_armed, adsc_emer_armed; /* local toggles [FBW] */
 } MfdAtcConnectState;
 MFD_PAGE_STATE_CHECK(MfdAtcConnectState);
+void a380x_mfd_atccom_adsc(MfdPageContext *ctx, MfdAtcConnectState *s);   /* lower half of CONNECT */
 
 typedef struct {
     int tab;                   /* 0 LAST, 1 PREVIOUS */

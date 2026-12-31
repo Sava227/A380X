@@ -1,0 +1,20 @@
+# From cold and dark to ready for taxi on runway 26L of Munich, with the aircraft's own quick preset.
+say Cold and dark to four running engines
+runway EDDM 26L
+stand 100 0
+air 1018 6
+wind 240 9 0.2
+clock 11
+wait 5
+press a380x/xp12/elec/preset/expedite_toggle
+press a380x/xp12/elec/preset/4
+until n1_4 21 30 within 300 all four engines have started
+wait 5
+until a380x/xp12/fbw/normal_law 1 1 within 40 the flight law comes on
+wait 3
+expect n1_1 21 30 engine 1 at idle
+expect n1_2 21 30 engine 2 at idle
+expect n1_3 21 30 engine 3 at idle
+expect a380x/xp12/fbw/normal_law 1 1 the flight law is on
+press a380x/xp12/efb/power
+real_time 12

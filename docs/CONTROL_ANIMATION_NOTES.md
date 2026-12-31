@@ -299,7 +299,7 @@ load factor blended out by weight on wheels, fuel on the inner nodes) and publis
 pins the ranges. The installed wing objects were not re-exported (the converter can only move single-bone faces, so about 58 % of the skin would stay frozen and tear, and the slat skin repair would be lost): `tools/wing_flex/wing_flex_obj.py` adds the bend to them as 13 rigid segments per wing cut along FBW's bone axes; see [WING_FLEX_OBJ.md](WING_FLEX_OBJ.md). Typical output: about -1.4 deg total
 droop parked with full fuel, +1.6 deg in 1 g cruise, more under g.
 
-## Engine pylon wobble (plugin side ready; needs the engine OBJ rotation)
+## Engine pylon wobble
 
 `native/avionics/a380x_eng_wobble.h` and `.inc` publish:
 - `a380x/xp12/eng/wobble_pitch_deg[4]`: + intake up.
@@ -316,8 +316,14 @@ Both are in degrees, for engines 1..4 from left to right. They give each engine'
   - side load factor, for the sway.
 - The drive is high-passed (τ 1 s), so steady loads leave the engines centred. A 0.4 g, 0.15 s bump nods the intake about 0.2° down, and it rings out in about 3 s (`test_eng_wobble.c`).
 
-**Still to do, in the wing objects** (`tools/wing_flex/wing_flex_obj.py`):
-- Each engine, nacelle core, fan and pylon group needs two rotations about that pylon's wing attachment point, nested inside the wing flex bone rotation the engine already rides on (`WING_FLEX_6` inboard, `WING_FLEX_11` outboard):
-  - `ANIM_rotate_begin <lateral axis> a380x/xp12/eng/wobble_pitch_deg[i]`, keys -1.5 → -1.5 and 1.5 → 1.5;
-  - `ANIM_rotate_begin <vertical axis> a380x/xp12/eng/wobble_yaw_deg[i]`, with the same keys.
-- The signs must make + pitch raise the intake and + yaw point it right, in the OBJ frame (nose +z, left +x).
+**In the objects:** `tools/build_engine_looks.py` puts the two rotations behind the wing's bones for all 318 parts of the
+engines, about the point of the pylon at the front spar. The pylons are cut there: what lies behind the spar stays with the wing
+([ENGINE_LOOKS.md](ENGINE_LOOKS.md)).
+
+## Overhead toggle levers — 2026-12-23
+
+X-Plane extrapolates an animation past its last key with the slope of the outer pair of keys. A lever keyed on 0..1 whose
+dataref reaches 2 therefore leaves its housing: SEAT BELTS lay flat on its label. Key every value that can occur, or set
+`"clamp": true` in `config/animation_datarefs.json`: one equal key beyond each end keeps the part at its stop. X-Plane's
+`DataRefs.txt` calls `fasten_seat_belts` and `no_smoking` "boolean", but they hold three values; `APU_starter_switch` is 2 while the APU starts.
+Installed objects: `tools/sign_switches.py`, `tools/fix_apu_switch_travel.py`; see [OVERHEAD_SWITCHES.md](OVERHEAD_SWITCHES.md).

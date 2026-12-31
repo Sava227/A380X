@@ -1853,7 +1853,7 @@
     },
     {
       "pattern": "(?i)PUSH_OVHD_PROBESWINDOW",
-      "dataref": "sim/cockpit2/ice/ice_window_heat_on",
+      "dataref": "a380x/xp12/ovhd/pb/probes_window_heat",
       "value_min": 0,
       "value_max": 1
     },
@@ -1952,20 +1952,23 @@
       "pattern": "(?i)SWITCH_OVHD_EXTLT_NAVLOGO",
       "dataref": "sim/cockpit2/switches/navigation_lights_on",
       "value_min": 0,
-      "value_max": 1
+      "value_max": 1,
+      "clamp": true
     },
     {
       "pattern": "(?i)SWITCH_OVHD_EXTLT_BEACON",
       "dataref": "sim/cockpit2/switches/beacon_on",
       "value_min": 0,
-      "value_max": 1
+      "value_max": 1,
+      "clamp": true
     },
     {
       "pattern": "(?i)SWITCH_OVHD_EXTLT_STROBE",
-      "dataref": "sim/cockpit2/switches/strobe_lights_on",
+      "dataref": "a380x/xp12/elec/lights/strobe_switch",
       "value_min": 0,
-      "value_max": 1,
-      "note": "The native boolean uses the source three-position switch's two end poses."
+      "value_max": 2,
+      "clamp": true,
+      "note": "The plugin's lever: 0 OFF, 1 AUTO, 2 ON; X-Plane only has the lamp's on / off."
     },
     {
       "pattern": "(?i)SWITCH_OVHD_EXTLT_NOSE",
@@ -1985,15 +1988,17 @@
       "pattern": "(?i)SWITCH_OVHD_INTLT_SEATBELT",
       "dataref": "sim/cockpit2/switches/fasten_seat_belts",
       "value_min": 0,
-      "value_max": 1,
-      "note": "The native boolean uses the source three-position switch's two end poses."
+      "value_max": 2,
+      "clamp": true,
+      "note": "X-Plane's switch has three positions: 0 OFF, 1 AUTO, 2 ON."
     },
     {
       "pattern": "(?i)SWITCH_OVHD_INTLT_NOSMOKING",
       "dataref": "sim/cockpit2/switches/no_smoking",
       "value_min": 0,
-      "value_max": 1,
-      "note": "The native boolean uses the source three-position switch's two end poses."
+      "value_max": 2,
+      "clamp": true,
+      "note": "X-Plane's switch has three positions: 0 OFF, 1 AUTO, 2 ON."
     },
     {
       "pattern": "(?i)HANDLING_RudderPedals_brake_l",

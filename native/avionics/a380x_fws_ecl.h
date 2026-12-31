@@ -215,6 +215,7 @@ unsigned fws_ecl_clear_and_recall(FwsEcl *ecl, FwsEclCoreLists *lists, const Fws
 unsigned fws_ecl_update(FwsEcl *ecl, FwsEclCoreLists *lists, const FwsEclInput *input);
 /* FwsCore startupCompleted handler: ECL resets + clears of the core lists (FwsCore 2418-2426). */
 void fws_ecl_startup_reset(FwsEcl *ecl, FwsEclCoreLists *lists);
+void fws_ecl_relink(FwsEcl *ecl, FwsEclCoreLists *lists);   /* after a loaded situation: pointers and callbacks */
 /* FwsCore shutDownFor50MinutesCheckListReset handler (FwsCore 2439-2449). */
 void fws_ecl_shutdown_reset(FwsEcl *ecl, FwsEclCoreLists *lists);
 /* EWD sort of the presented abnormal procedures (FwsAbnormalSensed.compareAbnormalProceduresByPriority);

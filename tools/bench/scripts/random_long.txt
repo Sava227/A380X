@@ -1,0 +1,14 @@
+# The random pilot for ten minutes: five on the ground, five in the air, everything allowed (other airports, the aircraft
+# loaded again, no sound device, frames of any length). One seed a run: --seed.
+draw_every 5
+runway EDDM 26L
+wait 20
+press_all
+random 240 seed all
+runway EDDM 26L
+place 12 6000 250
+new_flight
+wait 2
+random 300 seed all
+expect fault:crash 0 0
+expect fault:hang 0 0

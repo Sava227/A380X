@@ -1,0 +1,11 @@
+# Cold and dark to ready for taxi with the aircraft's own quick preset, pictures of everything.
+picture power_0_panel panel
+press a380x/xp12/elec/preset/expedite_toggle
+press a380x/xp12/elec/preset/4
+wait 60
+show ias n1_1 n1_2 n1_3 n1_4 sim/cockpit2/electrical/APU_N1_percent sim/cockpit2/electrical/bus_volts[0]
+picture power_1_screens screens
+wait 150
+show ias n1_1 n1_2 n1_3 n1_4 sim/cockpit2/electrical/APU_N1_percent sim/cockpit2/electrical/bus_volts[0]
+picture power_2_panel panel
+picture power_2_screens screens

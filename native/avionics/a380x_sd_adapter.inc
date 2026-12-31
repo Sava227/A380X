@@ -5,11 +5,22 @@
 #include "a380x_avionics_popup.h"
 #include "a380x_du_scale.h"
 #include "a380x_sd.h"
+#include "a380x_brake_temperature.h"
 #include "a380x_ecam_button.h"
 #include "a380x_elec_power.h"
+#ifndef SDA_MAILBOX_DRAW            /* ATC mailbox below the page, y 768..1024 (a380x_cpdlc_adapter.inc) */
+#define SDA_MAILBOX_DRAW(list) ((void)0)
+#define SDA_MAILBOX_TOUCH NULL
+#define SDA_MAILBOX_CURSOR NULL
+#endif
 /* CDS boot / self-test screen hook (a380x_avionics.c defines it before this include). */
 #ifndef SDA_CDS_OVERLAY
 #define SDA_CDS_OVERLAY() 0
+#endif
+/* The taxi camera on the VIDEO page (a380x_etacs.inc defines both before this include). */
+#ifndef SDA_CAMERA_OVERLAY
+#define SDA_CAMERA_OVERLAY() ((void)0)
+#define SDA_CAMERA_CHANGED() 0
 #endif
 
 #define SDA_DEVICE "a380x.xp12.ecam.sd"
@@ -22,6 +33,7 @@ enum { SDA_N2, SDA_FF, SDA_OIL_TEMP, SDA_OIL_PRESS, SDA_OIL_C,
        SDA_APU_N1, SDA_APU_EGT, SDA_APU_RUNNING, SDA_APU_BLEED, SDA_RHEO,
        SDA_N3, SDA_OIL_QT, SDA_VIB1, SDA_VIB2, SDA_VIB3, SDA_NAC,
        SDA_APU_N2, SDA_APU_PRESS, SDA_APU_FUEL, SDA_GEN_LOAD, SDA_GEN_V, SDA_GEN_HZ,
+       SDA_OWN_OIL_TEMP, SDA_OWN_OIL_PRESS,
        SDA_INPUTS };
 static struct { const char *name; XPLMDataRef ref; } sda_inputs[SDA_INPUTS] = {
     {"sim/cockpit2/engine/indicators/N2_percent",NULL},
@@ -47,6 +59,9 @@ static struct { const char *name; XPLMDataRef ref; } sda_inputs[SDA_INPUTS] = {
     {"a380x/xp12/apu/generator_load_percent",NULL},
     {"a380x/xp12/apu/generator_volts",NULL},
     {"a380x/xp12/apu/generator_hz",NULL},
+    /* Always C and psi (a380x_engine_life.inc); X-Plane's above without them. */
+    {"a380x/xp12/engine/oil_temperature_c",NULL},
+    {"a380x/xp12/engine/oil_pressure_psi",NULL},
 };
 enum { SDA_NEXT=16, SDA_BRIGHT_UP, SDA_BRIGHT_DOWN, SDA_POPUP, SDA_ALL, SDA_MORE,
        SDA_TOCFG, SDA_CLR, SDA_CLR2, SDA_RCL, SDA_RCLLAST, SDA_CL, SDA_ABN, SDA_UP,
@@ -151,8 +166,12 @@ static float sda_button_get(void *refcon)
         && sda.page==sda_eng_config.page?1.0f:0.0f;
 }
 
+/* The VIDEO page is what the crew sees (a checklist or the abnormal list lies over any page). */
+static int sda_shows_video(void) { return sda.powered && sda.page==SD_VIDEO && !sda.checklist && !sda.abnormal; }
+
 /* The automatic page shown (SD_ENGINE / SD_APU) or -1; the xp-kit phase default yields to it. */
-static int sda_auto_page=-1;
+static int sda_auto_page=-1, sda_page_before=-1;   /* automatic page without the warning system, and the page it replaced */
+static float sda_apu_avail_s;
 
 static void sda_screen_draw(void *refcon)
 {
@@ -170,6 +189,7 @@ static void sda_screen_draw(void *refcon)
          * live, the native pages otherwise (user check 2026-11-23: the native APU page looked half done). */
         if(sda.checklist || sda.abnormal || !xpkit_draw_sd())mfd_gl_draw(&sda.list,0,0,1,0);
         else if(sda.overlay.cmd_count)mfd_gl_draw(&sda.overlay,0,0,1,0);
+        if(sda_shows_video())SDA_CAMERA_OVERLAY();
     }
     glPopMatrix();
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glColor4f(1,1,1,1);
@@ -199,7 +219,9 @@ static int sda_command(XPLMCommandRef command,XPLMCommandPhase phase,void *refco
     } else if(action==SDA_BRIGHT_UP || action==SDA_BRIGHT_DOWN) {
         sda.brightness=fminf(1,fmaxf(0,roundf((sda.brightness+(action==SDA_BRIGHT_UP?.05f:-.05f))*20)/20));
     } else if(action==SDA_POPUP && sda.device) {
-        mfda_av.set_popup_visible(sda.device,!mfda_av.is_popup_visible(sda.device));
+        int show=!mfda_av.is_popup_visible(sda.device);
+        if(show)a380x_fit_popup(sda.device,1,mfda_av.get_geometry,mfda_av.set_geometry);   /* size as the other screens, right of the E/WD's window */
+        mfda_av.set_popup_visible(sda.device,show);
     } else if(action==SDA_ALL) {sda.all=1;sda.all_elapsed=0;sda.manual=sda.picked=1;sda.page=(sda.page+1)%SD_PAGES;sda.checklist=sda.abnormal=0;++sda.select_count;}
     else if(action==SDA_MORE)sda.more=!sda.more;
     /* Native FWS (a380x_fws_adapter.inc) owns CLR / RCL / EMER CANC / C/L / ABN PROC / UP / DOWN / CHECK
@@ -277,6 +299,7 @@ static int sda_init(void)
         p.screenWidth=A380X_MFD_PX(MFD_W);p.screenHeight=A380X_MFD_PX(MFD_H);
         p.bezelWidth=A380X_MFD_PX(MFD_W);p.bezelHeight=A380X_MFD_PX(MFD_H);
         p.drawOnDemand=1;p.drawCallback=sda_screen_draw;p.bezelDrawCallback=a380x_black_bezel;p.deviceID=SDA_DEVICE;
+        p.screenTouchCallback=SDA_MAILBOX_TOUCH;p.screenCursorCallback=SDA_MAILBOX_CURSOR;
         p.deviceName="A380X ECAM System Display";
         sda.device=mfda_av.create(&p);
         if(sda.device) mfda_av.needs_drawing(sda.device);
@@ -322,19 +345,17 @@ static void sda_update(float dt,int powered,const EwdData *engines)
     else {   /* FBW automatic pages: ENGINE while ENG START is at CRANK / IGN START, APU from APU MASTER SW on until
          * 10 s after APU AVAIL; then the page shown before comes back, unless another page was selected. */
         static XPLMDataRef selector, apu_switch, apu_n1;
-        static int before=-1;
-        static float avail_for;
         int want=-1;
         if(!selector) selector=XPLMFindDataRef("a380x/xp12/eng_start/selector");
         if(!apu_switch) apu_switch=XPLMFindDataRef("sim/cockpit2/electrical/APU_starter_switch");
         if(!apu_n1) apu_n1=XPLMFindDataRef("a380x/xp12/apu/n_percent");
-        avail_for=apu_n1 && XPLMGetDataf(apu_n1)>=95.0f ? avail_for+fmaxf(0,dt) : 0.0f;
+        sda_apu_avail_s=apu_n1 && XPLMGetDataf(apu_n1)>=95.0f ? sda_apu_avail_s+fmaxf(0,dt) : 0.0f;
         if(selector && XPLMGetDatai(selector)!=1) want=SD_ENGINE;
-        else if(apu_switch && XPLMGetDatai(apu_switch)>=1 && avail_for<10.0f) want=SD_APU;
+        else if(apu_switch && XPLMGetDatai(apu_switch)>=1 && sda_apu_avail_s<10.0f) want=SD_APU;
         if(want!=sda_auto_page) {
-            if(want>=0) { if(sda_auto_page<0) before=sda.page; sda.page=want; sda.force=1; }
-            else if(before>=0 && sda.page==sda_auto_page) { sda.page=before; sda.force=1; }
-            if(want<0) before=-1;
+            if(want>=0) { if(sda_auto_page<0) sda_page_before=sda.page; sda.page=want; sda.force=1; }
+            else if(sda_page_before>=0 && sda.page==sda_auto_page) { sda.page=sda_page_before; sda.force=1; }
+            if(want<0) sda_page_before=-1;
             sda_auto_page=want;
         }
     }
@@ -346,6 +367,7 @@ static void sda_update(float dt,int powered,const EwdData *engines)
     }
     sda.since_read+=fmaxf(0,dt);sda.since_find+=fmaxf(0,dt);
     if(sda.since_find>=1) { sda_find_inputs();sda.since_find=0; }
+    if(sda.device && mfda_av.loaded && SDA_CAMERA_CHANGED()) mfda_av.needs_drawing(sda.device);
     if(!sda.force && on==sda.powered && sda.since_read<.25f) return;
     sda.since_read=0;sda.powered=on;
     SdData *s=&sda.data;memset(s,0,sizeof(*s));s->powered=on;
@@ -362,6 +384,10 @@ static void sda_update(float dt,int powered,const EwdData *engines)
         else if(!oil_c.value && e->oil_temperature_c.valid)
             e->oil_temperature_c.value=(e->oil_temperature_c.value-32)*5/9;
         e->oil_pressure_psi=sda_array(SDA_OIL_PRESS,i,0,1000);
+        SdValue own=sda_array(SDA_OWN_OIL_TEMP,i,-200,1000);
+        if(own.valid) e->oil_temperature_c=own;
+        own=sda_array(SDA_OWN_OIL_PRESS,i,0,1000);
+        if(own.valid) e->oil_pressure_psi=own;
         e->oil_quantity_qt=sda_array(SDA_OIL_QT,i,0,100);
         for(int k=0;k<3;++k) e->vibration[k]=sda_array(SDA_VIB1+k,i,0,20);
         e->nacelle_temperature_c=sda_array(SDA_NAC,i,-100,1500);
@@ -392,9 +418,10 @@ static void sda_update(float dt,int powered,const EwdData *engines)
         mfd_draw_text(&sda.list,MFD_FONT_ECAM,21,MFD_COL_CYAN,MFD_ANCHOR_LEFT,20,940,sda.abnormal?"ACTIVE ALERTS ONLY - FULL FWS NOT AVAILABLE":"MANUAL ACKNOWLEDGEMENT - UP / DOWN / CHECK");
     }
     mfd_draw_reset(&sda.overlay);
-    if(on && sda.feedback[0] && !fwsa_available()) {
-        mfd_draw_text(&sda.list,MFD_FONT_ECAM,18,MFD_COL_CYAN,MFD_ANCHOR_LEFT,15,1000,sda.feedback);
-        mfd_draw_text(&sda.overlay,MFD_FONT_ECAM,18,MFD_COL_CYAN,MFD_ANCHOR_LEFT,15,1000,sda.feedback);
+    if(on && !sda.checklist && !sda.abnormal) { SDA_MAILBOX_DRAW(&sda.list);SDA_MAILBOX_DRAW(&sda.overlay); }   /* native page / over the live page */
+    if(on && sda.feedback[0] && !fwsa_available()) {      /* after the mailbox, between its last row and its bottom line */
+        mfd_draw_text(&sda.list,MFD_FONT_ECAM,16,MFD_COL_CYAN,MFD_ANCHOR_LEFT,108,991,sda.feedback);
+        mfd_draw_text(&sda.overlay,MFD_FONT_ECAM,16,MFD_COL_CYAN,MFD_ANCHOR_LEFT,108,991,sda.feedback);
     }
     uint64_t h=mfda_list_hash(&sda.list,on);
     if(sda.device && mfda_av.loaded) {

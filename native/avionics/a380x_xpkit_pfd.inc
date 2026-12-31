@@ -15,6 +15,11 @@
  */
 #include "a380x_du_scale.h"
 #include "a380x_avionics_popup.h"
+/* The taxi camera over a PFD (a380x_etacs.inc defines both before this include). */
+#ifndef PFD_CAMERA_OVERLAY
+#define PFD_CAMERA_OVERLAY(side) ((void)0)
+#define PFD_CAMERA_CHANGED(side) 0
+#endif
 typedef struct {
     int side, draw_live, draw_powered, draw_web;
     unsigned presented_frame, draws, rendered_draws;
@@ -74,6 +79,7 @@ static void xpkit_pfd_draw_device(void *refcon) {
         glLineWidth(1.0f);
         gb_scope_end();
     }
+    if (on) PFD_CAMERA_OVERLAY(d->side);
     glPopMatrix();
     d->presented_frame = rendered ? xpkit_uploaded[d->side] : 0;
     d->draws++; if (rendered) d->rendered_draws++;
@@ -132,13 +138,13 @@ static void xpkit_pfd_poll(void) {
         unsigned seq = xpkit_shared ? atomic_load(&xpkit_shared->frame_seq[s]) : 0;
         xpkit_health[20 + s] = xpkit_pfd_bound(d);
         if (!d->device || !mfda_av.loaded) continue;
-        /* A new (or not yet presented) web frame, a live/power/renderer transition, or the
-         * continuously animating native PFD. A held or dark, unchanged device costs nothing. */
+        /* A new (or not yet presented) web frame, a live/power/renderer transition, a new picture of the taxi camera, or
+         * the continuously animating native PFD. A held or dark, unchanged device costs nothing. */
         int fresh = !(seq & 1) && seq != d->presented_frame;
 #if IBM
         if (live) fresh = 1;   /* the host hands this frame's picture over after this check: draw every frame (as the ND) */
 #endif
-        if ((web && powered == 8 && fresh) || live != d->draw_live ||
+        if (PFD_CAMERA_CHANGED(s) || (web && powered == 8 && fresh) || live != d->draw_live ||
             powered != d->draw_powered || web != d->draw_web || (!web && powered == 8))
             mfda_av.needs_drawing(d->device);
         d->draw_live = live;

@@ -293,37 +293,65 @@ static void test_wav(void)
     assert(!fs_parse_wav(b, sizeof(b), &data, &bytes, &channels, &rate));
 }
 
-/* Level: the exterior engine tone heard from the cockpit (bleed), clip RMS, the make-up gain and its smoothing. */
+/* The engines' layers: which engine, which way they radiate, what is heard inside; clip RMS, the make-up gain and its smoothing. */
 static void test_level(void)
 {
     static FsPack p;
     static const char *text0 =
         "A380X-FBW-SOUND 2\n"
         "SRC N1_0 dref sim/flightmodel2/engines/N1_percent 0 1\n"
-        "CLIP clips/a.wav 1 48000 1\n"
-        "EVENT Engine_2_Front_Ext while engines\nCOND N1_0 gt 0.05\n"
-        "LAYER 0 -6 0 1 0 1 300 0\nLAYER 0 -6 0 1 1 1 300 0\nEND\n"
-        "EVENT Engine_2_Rear while engines\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 1 0 1 300 0\nEND\n"
+        "SRC N2_1 dref sim/flightmodel2/engines/N2_percent 1 1\n"
+        "SRC REV_1 dref sim/flightmodel2/engines/thrust_reverser_deploy_ratio 1 100\n"
+        "SRC TAS dref sim/flightmodel/position/true_airspeed -1 1.94384\n"
+        "SRC SND_INT_ENGINE setting interior_engine_volume 0\nSRC SND_EXT_MASTER setting exterior_volume 0\n"
+        "CLIP clips/a.wav 1 48000 1\nCLIP clips/b.wav 1 48000 1\nCLIP clips/c.wav 1 48000 1\n"
+        "EVENT Engine_2_FrontExt while engines\nCOND N1_0 gt 0.05\n"
+        "LAYER 0 -6 0 1 0 1 300 0\nCURVE SND_EXT_MASTER vol 3 -50 -0.5 0 0 0 0 50 0.5 0\n"
+        "LAYER 0 -6 0 1 1 1 300 0\nLAYER 1 -6 0 1 0 1 300 0\nEND\n"
+        "EVENT Engine_2_FF while engines\nCOND N1_0 gt 0.05\nLAYER 1 -6 0 1 0 1 300 0\nEND\n"
+        "EVENT Engine_2_Rear while engines\nCOND N1_0 gt 0.05\nLAYER 2 -6 0 1 0 1 300 0\n"
+        "LAYER 2 -6 0 0 1 0 300 0\nCURVE TAS vol 2 100 0 0 480 -0.9 0\nLAYER 2 -6 0 1 0 1 300 0\nCURVE REV_1 vol 2 0 -1 0 100 0 0\nEND\n"
+        "EVENT Engine_2_Start while engines\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 0 1 0 300 0\nEND\n"
         "EVENT apuwhineext while apu\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 1 0 1 300 0\nEND\n"
-        "EVENT Engine_2_Front while engines\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 0 1 0 300 0\nEND\n";
+        "EVENT cockpitwind while environment\nCOND TAS gt 30\nLAYER 0 -6 0 0 1 0 300 0\nEND\n"
+        "EVENT Engine_2_Front while engines\nCOND N1_0 gt 0.05\nLAYER 0 -6 0 0 1 0 300 0\nCURVE SND_INT_ENGINE vol 3 -50 -0.5 0 0 0 0 50 0.5 0\nEND\n";
     char *text = strdup(text0);
     unsigned char pcm[8];
-    float full = powf(10.0f, -6.0f / 20.0f), m;
+    float full = powf(10.0f, -6.0f / 20.0f), m, hz;
     assert(fs_parse(&p, text));
     /* before: an outside-only layer is silent from the cockpit */
     assert(fs_layer_gain(&p, 0, 0, -1.0) == 0.0f && fs_layer_gain(&p, 0, 1, -1.0) > 0.0f);
-    /* only Engine_<n>_Front_Ext's outside-only layers are marked; heard inside at the bleed gain, outside unchanged */
-    assert(fs_set_engine_bleed(&p, 0.5f) == 1);
-    assert(p.layer[0].bleed == 0.5f && p.layer[1].bleed == 0.0f && p.layer[2].bleed == 0.0f && p.layer[3].bleed == 0.0f);
+    /* the outside-only layers of all engine events are heard inside at the bleed gain, outside unchanged; a layer that the
+     * _FF event plays already stays silent in _FrontExt */
+    assert(fs_set_engine_layers(&p, 0.5f) == 4);
+    assert(p.layer[0].bleed == 0.5f && p.layer[1].bleed == 0.0f && p.layer[2].bleed == 0.0f && !p.layer[2].outside && p.layer[3].bleed == 0.5f && p.layer[4].bleed == 0.5f);
     assert(fabsf(fs_layer_gain(&p, 0, 0, -1.0) - 0.5f * full) < 1e-5f && fabsf(fs_layer_gain(&p, 0, 1, -1.0) - full) < 1e-5f);
     assert(fabsf(fs_layer_gain(&p, 1, 0, -1.0) - full) < 1e-5f);                  /* inside and outside: as before */
-    assert(fs_layer_gain(&p, 2, 0, -1.0) == 0.0f && fs_layer_gain(&p, 3, 0, -1.0) == 0.0f);   /* rear, APU: not let in */
-    assert(fs_layer_gain(&p, 4, 1, -1.0) == 0.0f);                                  /* inside-only stays inside */
+    assert(fs_layer_gain(&p, 2, 1, -1.0) == 0.0f && fs_layer_gain(&p, 5, 1, -1.0) == 0.0f && fs_layer_gain(&p, 8, 0, -1.0) == 0.0f);   /* the APU: not let in */
+    /* which engine and which way: fan ahead, jet behind, growl, starter and reverser all round */
+    assert(p.layer[0].engine == 1 && p.layer[0].way == EA_FRONT && p.layer[3].way == EA_ROUND && p.layer[3].growl && !p.layer[0].growl);
+    assert(p.layer[4].way == EA_JET && p.layer[6].way == EA_ROUND && p.layer[6].rev_src == fs_find_src(&p, "REV_1") && p.layer[4].rev_src == -1);
+    assert(p.layer[7].n2_src == fs_find_src(&p, "N2_1") && p.layer[4].n2_src == -1 && p.layer[8].engine == -1 && !p.layer[8].wind && p.layer[9].wind);
+    /* the airspeed fade: the pack's own curve (-20 dB here) leaves nothing to do, no curve all of it */
+    assert(p.layer[4].tas_fade == 1.0f && p.layer[5].tas_fade == 0.0f);
+    /* heard inside, an outside layer follows the pilot's volume for inside, not the one for outside */
+    p.src[fs_find_src(&p, "SND_INT_ENGINE")].value = -50.0;
+    assert(fabsf(fs_layer_gain(&p, 0, 0, -1.0) - 0.25f * full) < 1e-5f && fabsf(fs_layer_gain(&p, 0, 1, -1.0) - full) < 1e-5f);
+    p.src[fs_find_src(&p, "SND_INT_ENGINE")].value = 0.0; p.src[fs_find_src(&p, "SND_EXT_MASTER")].value = -50.0;
+    assert(fabsf(fs_layer_gain(&p, 0, 0, -1.0) - 0.5f * full) < 1e-5f && fabsf(fs_layer_gain(&p, 0, 1, -1.0) - 0.5f * full) < 1e-5f);
+    /* with the scale of that volume, not of the one for outside; and the part of a gain that is the pilot's */
+    p.src[fs_find_src(&p, "SND_EXT_MASTER")].value = 0.0; p.src[fs_find_src(&p, "SND_INT_ENGINE")].value = -50.0;
+    p.curve[0].y[0] = -0.75f;   /* outside: -12 dB at the end of the slider, inside -6 dB */
+    assert(p.int_engine_curve == 3 && p.curve[3].src == p.src_int_engine);
+    assert(fabsf(fs_layer_gain(&p, 0, 0, -1.0) - 0.25f * full) < 1e-5f && fabsf(fs_layer_pilot(&p, 0, 0) - 0.5f) < 1e-5f && fs_layer_pilot(&p, 0, 1) == 1.0f && fs_layer_pilot(&p, 1, 0) == 1.0f);
+    p.src[fs_find_src(&p, "SND_EXT_MASTER")].value = -50.0; assert(fabsf(fs_layer_pilot(&p, 0, 1) - 0.25f) < 1e-5f && fabsf(fs_layer_gain(&p, 0, 1, -1.0) - 0.25f * full) < 1e-5f);
+    p.src[fs_find_src(&p, "SND_EXT_MASTER")].p[0] = -50.0; assert(fs_layer_pilot(&p, 0, 1) == 1.0f);   /* another middle */
+    p.int_engine_curve = -1; assert(fabsf(fs_layer_gain(&p, 0, 0, -1.0) - 0.125f * full) < 1e-5f);     /* a pack without an inside layer: the outside scale */
     /* clip RMS: channels averaged (+0.5 / -0.5 full scale in opposite channels cancel; a square wave of 0.5 is 0.5) */
     pcm[0] = 0x00; pcm[1] = 0x40; pcm[2] = 0x00; pcm[3] = 0xC0; pcm[4] = 0x00; pcm[5] = 0x40; pcm[6] = 0x00; pcm[7] = 0xC0;
-    assert(fs_clip_rms(pcm, 8, 2) == 0.0f);
-    assert(fabsf(fs_clip_rms(pcm, 8, 1) - 0.5f) < 1e-6f);
-    assert(fs_clip_rms(NULL, 8, 1) == 0.0f && fs_clip_rms(pcm, 1, 1) == 0.0f);
+    assert(fs_clip_rms(pcm, 8, 2, 48000, NULL) == 0.0f);
+    assert(fabsf(fs_clip_rms(pcm, 8, 1, 48000, NULL) - 0.5f) < 1e-6f);
+    assert(fs_clip_rms(NULL, 8, 1, 48000, &hz) == 0.0f && hz == 0.0f && fs_clip_rms(pcm, 1, 1, 48000, NULL) == 0.0f);
     /* make-up: (knee - level) * (1 - 1 / ratio), capped; nothing at or above the knee */
     assert(fs_makeup_db(FS_MAKEUP_KNEE_DB) == 0.0f && fs_makeup_db(0.0f) == 0.0f);
     assert(fabsf(fs_makeup_db(-32.5f) - 13.5f) < 1e-4f);   /* cockpit idle (measured pack level) */
@@ -342,6 +370,43 @@ static void test_level(void)
     free(text);
 }
 
+/* The RMS frequency of a clip; a loop whose end does not meet its start is closed, a good one is left alone. */
+static void test_loops(void)
+{
+    static int16_t x[24000], y[24000];
+    uint32_t bytes = sizeof(x), i;
+    float hz;
+    int step, most = 0;
+    for (i = 0; i < 24000; ++i) x[i] = (int16_t)(8000.0 * sin(6.283185307179586 * 120.0 * i / 48000.0));   /* 60 whole turns */
+    memcpy(y, x, sizeof(x));
+    assert(fs_clip_rms((unsigned char *)x, bytes, 1, 48000, &hz) > 0.17f && fabsf(hz - 120.0f) < 0.5f);
+    assert(!fs_close_loop((unsigned char *)x, &bytes, 1, 48000) && bytes == sizeof(x) && !memcmp(x, y, sizeof(x)));
+    for (i = 0; i < 24000; ++i) x[i] = (int16_t)(8000.0 * sin(6.283185307179586 * 120.5 * i / 48000.0 + 1.5));   /* ends in the wrong place */
+    assert(fs_close_loop((unsigned char *)x, &bytes, 1, 48000) && bytes == sizeof(x) - 2u * 960u);
+    for (i = 0; i < bytes / 2; ++i) { step = abs(x[(i + 1) % (bytes / 2)] - x[i]); if (step > most) most = step; }
+    assert(most < 400);   /* the tone itself moves up to 126 a sample, twice that where two of them cross */
+    bytes = 400;
+    assert(!fs_close_loop((unsigned char *)x, &bytes, 1, 48000) && bytes == 400);   /* too short to touch */
+}
+
+/* A full table of controls is taken, one more refuses the whole pack (so tools/fbw_switch_clicks.py counts them); a lever
+ * with three positions clicks once per step. */
+static void test_controls(void)
+{
+    static FsPack p;
+    static char text[(FS_MAX_CTRL + 4) * 64];
+    static const struct { double value; int click; } steps[] = {{1, 0}, {1, 0}, {2, 1}, {2, 0}, {1, 1}, {0, 1}, {2, 1}, {NAN, 0}, {2, 0}};
+    int extra, i, n;
+    for (extra = 1; extra >= 0; --extra) {
+        n = snprintf(text, sizeof(text), "A380X-FBW-SOUND 2\nEVENT lswitch control cockpit_controls\n");
+        for (i = 0; i < FS_MAX_CTRL + extra; ++i)
+            n += snprintf(text + n, sizeof(text) - (size_t)n, "CTRL change dref sim/test/switch%d -1 0 2.5 -27.6\n", i);
+        snprintf(text + n, sizeof(text) - (size_t)n, "END\n");
+        assert(fs_parse(&p, text) == !extra);
+        assert(extra ? strstr(p.error, "too many controls") != NULL : p.nctrl == FS_MAX_CTRL && p.event[0].nctrl == FS_MAX_CTRL);
+    }
+    for (i = 0; i < (int)(sizeof(steps) / sizeof(steps[0])); ++i) assert(fs_ctrl_changed(&p.ctrl[0], steps[i].value) == steps[i].click);
+}
 static void test_real(const char *path)
 {
     static FsPack p;
@@ -358,7 +423,7 @@ static void test_real(const char *path)
     text[n] = 0;
     fclose(f);
     if (!fs_parse(&p, text)) { printf("%s\n", p.error); exit(1); }
-    for (i = 0; i < p.nevent; ++i) if (!strcmp(p.event[i].name, "Engine_1_Front_Ext")) e = i;
+    for (i = 0; i < p.nevent; ++i) if (!strcmp(p.event[i].name, "Engine_1_FrontExt")) e = i;
     for (i = 0; i < p.nclip; ++i) loops += p.clip[i].loop;
     for (i = 0; i < p.nctrl; ++i) ctrls += p.ctrl[i].is_cmd;
     printf("real pack: %d events, %d layers, %d curves, %d clips (%d loops), %d controls (%d commands), %d sources\n",
@@ -384,11 +449,41 @@ static void test_real(const char *path)
             fs_sources_update(&p, raw, 0.05);
             fs_step(&p, &a);
             for (i = 0; i < p.event[e].nlayers; ++i) sum += fs_layer_gain(&p, p.event[e].first_layer + i, 1, 40.0);
-            printf("  Engine_1_Front_Ext at %-8s: summed layer gain %.3f\n", names[k], sum);
+            printf("  Engine_1_FrontExt at %-8s: summed layer gain %.3f\n", names[k], sum);
             if (k == 0) assert(sum < 0.02f);
         }
     }
     free(text);
+}
+
+/* What only our own set uses (tools/build_own_sounds.py): a source that lags, FILL, and parts that set off and arrive. */
+static void test_own_words(void)
+{
+    static FsPack p;
+    static const double way[] = {0.0, 0.0, 0.1, 0.1, 0.5, 0.4999, 0.9, 0.995, 1.0, 1.0, 0.985, 1.0, 0.8, 0.5, 0.6, 0.0, 0.0, NAN, 1.0};
+    /*                           learned   sets off, a stop on the way    there         no news        back   on, back      a jump: both */
+    static const int up[] =     {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1}, down[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0},
+                     top[] =    {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, bottom[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0};
+    double raw[2] = {0.0, 0.0};
+    int i;
+    assert(fs_parse(&p, strdup("A380X-FBW-SOUND 2\nSRC A dref sim/test/a -1 1\nSRC B lag A 0.5\nCLIP c.wav 1 48000 0\nEVENT guard control cockpit_controls\nFILL\n"
+        "LAYER 0 0 0 0 1 0 6 0\nCTRL rise dref sim/test/g -1 0 0 0\nCTRL fall dref sim/test/g -1 0 0 0\nCTRL top dref sim/test/g -1 0 0 0\nCTRL bottom dref sim/test/g -1 0 0 0\nEND\n"
+        "EVENT other control systems\nLAYER 0 0 0 0 1 0 6 0\nCTRL press cmd sim/test/c 0 0 0\nEND\n")));
+    assert(p.nctrl == 5 && p.event[0].fill && !p.event[1].fill);
+    assert(p.ctrl[0].edge == FS_CTRL_RISE && p.ctrl[1].edge == FS_CTRL_FALL && p.ctrl[2].edge == FS_CTRL_TOP && p.ctrl[3].edge == FS_CTRL_BOTTOM && p.ctrl[4].edge == FS_CTRL_PRESS);
+    for (i = 0; i < (int)(sizeof(way) / sizeof(way[0])); ++i) {
+        assert(fs_ctrl_changed(&p.ctrl[0], way[i]) == up[i]); assert(fs_ctrl_changed(&p.ctrl[1], way[i]) == down[i]);
+        assert(fs_ctrl_changed(&p.ctrl[2], way[i]) == top[i]); assert(fs_ctrl_changed(&p.ctrl[3], way[i]) == bottom[i]);
+    }
+    p.ctrl[2].primed = 0; assert(!fs_ctrl_changed(&p.ctrl[2], 1.0));   /* there already when the aircraft loads */
+    fs_sources_update(&p, raw, 0.02); assert(p.src[1].value == 0.0);
+    raw[0] = 1.0;
+    for (i = 0; i < 25; ++i) fs_sources_update(&p, raw, 0.02);         /* one time constant */
+    assert(fabs(p.src[1].value - (1.0 - exp(-1.0))) < 1e-6 && p.src[0].value == 1.0);
+    for (i = 0; i < 500; ++i) fs_sources_update(&p, raw, 0.02);
+    assert(fabs(p.src[1].value - 1.0) < 1e-6);
+    p.src[1].primed = 0; raw[0] = 0.3; fs_sources_update(&p, raw, 0.02); assert(p.src[1].value == 0.3);   /* a new flight: at once */
+    assert(!fs_parse(&p, strdup("A380X-FBW-SOUND 2\nSRC B lag NOTHING 0.5\n")));
 }
 
 int main(int argc, char **argv)
@@ -399,9 +494,12 @@ int main(int argc, char **argv)
     test_shapes_and_errors();
     test_wav();
     test_level();
+    test_loops();
+    test_controls();
+    test_own_words();
     if (argc > 1) test_real(argv[1]);
     puts("FBW sound core: pack parsing (v1, v2), curves (Wwise shapes), WAV, while / enter / detent / chg triggers, "
          "derivative, L:var fallback, sum, abs, spool idle learning, touchdown latch, LPF / HPF sums and cutoffs, view and distance gain, "
-         "settings, dataref clicks, exterior engine bleed, clip RMS, make-up gain and smoothing passed");
+         "settings, dataref clicks, the table of controls, engine layers (way, heard inside, doubled copies, airspeed), loops closed, clip RMS, make-up gain and smoothing passed");
     return 0;
 }

@@ -1,0 +1,44 @@
+Where the sounds of this aircraft come from: what, from whom, licence.
+
+Engines, wind
+    no file: the plugin computes them while it runs;
+    made for this aircraft, GPL-3.0-or-later.
+
+plugins/A380XAvionics/sounds/own, 119 files
+    controls and systems, computed by tools/build_own_sounds.py;
+    made for this aircraft, GPL-3.0-or-later.
+
+plugins/A380XAvionics/sounds/elec_*.pcm
+    buttons and covers of the ELEC panel, from tools/build_own_sounds.py;
+    made for this aircraft, GPL-3.0-or-later.
+
+plugins/A380XAvionics/sounds/thrust_detent_click.wav
+    lever detents, computed by tools/build_detent_click.py;
+    made for this aircraft, GPL-3.0-or-later.
+
+plugins/A380XAvionics/sounds/cockpit/cavalry_charge.wav
+    computed by tools/make_cavalry.py;
+    made for this aircraft, GPL-3.0-or-later.
+
+plugins/A380XAvionics/sounds/cockpit/seatbelt_chime.wav
+    computed by tools/build_own_sounds.py;
+    made for this aircraft, GPL-3.0-or-later.
+
+plugins/A380XAvionics/sounds/cockpit, the other 28 files
+    call-outs and warnings;
+    supplied by the owner of this aircraft in November 2026. Who recorded them is not known,
+    so no licence can be named. Without them the aircraft speaks with the voices of X-Plane.
+
+plugins/A380XAvionics/sounds/priority_*.pcm, systems/ptu.wav, announcements
+    silent placeholders;
+    made for this aircraft, GPL-3.0-or-later.
+
+sounds/alert, sounds/engine, sounds/systems
+    silent, to switch off X-Plane's own sounds of these names;
+    made for this aircraft, GPL-3.0-or-later.
+
+sounds/extra/A380X-XP12.snd
+    a list of names, no sound: the installer adds the A330's sounds from your X-Plane;
+    made for this aircraft, GPL-3.0-or-later.
+
+This aircraft holds no sound of FlyByWire Simulations and none of Laminar Research.

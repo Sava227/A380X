@@ -4,8 +4,8 @@
  * (a380x_sd_adapter.inc "optional aircraft-local producers"):
  *   a380x/xp12/engine/n3_percent[4]           FBW N3 = X-Plane's HP core N2
  *   a380x/xp12/engine/oil_quantity_quarts[4]  FBW oil quantity (a380x_engine_indications.h)
- * Read-only float arrays computed on read, so they are never stale. Vibration and nacelle
- * temperature have no X-Plane source and stay unpublished (the page shows XX for them).
+ * Read-only float arrays computed on read, so they are never stale. The other readings of the
+ * page, which need time to pass, come from a380x_engine_life.inc.
  */
 #include "a380x_engine_indications.h"
 

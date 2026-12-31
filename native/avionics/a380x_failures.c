@@ -129,15 +129,18 @@ void a380x_failures_repair_all(void)
         if (flr_raw(i)) flr_write(i, 0);
         if (flr.hook) flr.hook(a380x_failure_defs[i].id);
     }
+    if (flr.hook) flr.hook(0);
     flr_scan();
 }
-void a380x_failures_plane_loaded(void)   /* a new aircraft is a healthy one; X-Plane resets its own failures */
+void a380x_failures_plane_loaded(void)   /* a new aircraft or a new flight is a healthy one; X-Plane resets its own failures */
 {
     int i;
     flr_bind();
     for (i = 0; i < A380X_FAILURE_COUNT; ++i) {
         flr.mode[i] = A380X_ARM_OFF;
-        if ((!a380x_failure_defs[i].ref || flr.ref[i]) && a380x_failure_defs[i].on != 6 && flr_raw(i)) flr_write(i, 0);
+        if ((a380x_failure_defs[i].ref && !flr.ref[i]) || a380x_failure_defs[i].on == 6 || !flr_raw(i)) continue;
+        flr_write(i, 0);
+        if (flr.hook) flr.hook(a380x_failure_defs[i].id);   /* a leak has emptied a system */
     }
     flr_scan();
 }

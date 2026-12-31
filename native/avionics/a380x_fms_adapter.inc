@@ -17,6 +17,7 @@
  * fmsa_. Raw simulator inputs are listed with FMSA_RAW("...") and the published datarefs with
  * FMSR(...): build.py scans both for its DataRefs.txt and provider contracts.
  */
+#include "a380x_magvar.h"
 #include "a380x_prefs_file.h"   /* HISTORY winds */
 #include "a380x_efb_core.h"
 #include "a380x_elec_power.h"
@@ -25,7 +26,7 @@
 /* ---- Raw simulator inputs (spec 07 section 9.4, spec 06 section 12) ------------------------ */
 
 enum {
-    FMSA_IN_ZULU, FMSA_IN_LAT, FMSA_IN_LON, FMSA_IN_MAGVAR, FMSA_IN_TAS, FMSA_IN_SAT, FMSA_IN_BARO_PAS,
+    FMSA_IN_ZULU, FMSA_IN_LAT, FMSA_IN_LON, FMSA_IN_TAS, FMSA_IN_SAT, FMSA_IN_BARO_PAS,
     FMSA_IN_WIND_DIR, FMSA_IN_WIND_SPD, FMSA_IN_M_TOTAL, FMSA_IN_M_FUEL, FMSA_IN_N2, FMSA_IN_STARTER,
     FMSA_IN_GPS_FAIL, FMSA_IN_GPS2_FAIL, FMSA_IN_GPS_POWER, FMSA_IN_GPS2_POWER, FMSA_IN_TRUE_PSI,
     FMSA_IN_COUNT
@@ -35,7 +36,6 @@ static const char *const fmsa_raw_names[FMSA_IN_COUNT] = {
     FMSA_RAW("sim/time/zulu_time_sec"),
     FMSA_RAW("sim/flightmodel/position/latitude"),
     FMSA_RAW("sim/flightmodel/position/longitude"),
-    FMSA_RAW("sim/flightmodel/position/magnetic_variation"),
     FMSA_RAW("sim/flightmodel/position/true_airspeed"),
     FMSA_RAW("sim/weather/aircraft/temperature_ambient_deg_c"),
     FMSA_RAW("sim/weather/aircraft/barometer_current_pas"),
@@ -107,7 +107,7 @@ static float fmsa_getf(int i) { return fmsa_raw[i] ? XPLMGetDataf(fmsa_raw[i]) :
 static double fmsa_getd(int i) { return fmsa_raw[i] ? XPLMGetDatad(fmsa_raw[i]) : NAN; }
 static int fmsa_geti(int i) { return fmsa_raw[i] ? XPLMGetDatai(fmsa_raw[i]) : 0; }
 
-/* ---- Navdata host (XPLMFindNavAid / XPLMGetNavAidInfo / XPLMGetMagneticVariation) ---------- */
+/* ---- Navdata host (XPLMFindNavAid / XPLMGetNavAidInfo / a380x_magvar.h) ---------- */
 
 static int fmsa_nav_airport_info(void *ctx, const char *icao, A380XNavAirportInfo *out)
 {
@@ -132,7 +132,7 @@ static int fmsa_nav_magvar(void *ctx, double lat, double lon, double *out_deg)
 {
     float v;
     (void)ctx;
-    v = XPLMGetMagneticVariation(lat, lon);
+    v = a380x_magvar_at(lat, lon);
     if (!isfinite(v)) return 0;
     *out_deg = v;
     return 1;
@@ -568,8 +568,8 @@ static void fmsa_read_inputs(int powered)
     in->gps_primary = powered && (gps1 || gps2) && in->position_valid;
     in->irs_aligned = irs_nav;
     in->ground_speed_kt = ground_speed_knots;
-    in->true_track_deg = XPLMGetDataf(refs.ground_track); /* hpath, true */
-    in->magnetic_variation_deg = fmsa_getf(FMSA_IN_MAGVAR);
+    in->true_track_deg = a380x_track_here(0);
+    in->magnetic_variation_deg = a380x_magvar_here();
     in->adr_valid = s->air_valid && s->altitude_valid;
     in->cas_kt = in->adr_valid ? s->ias_value : 0.0;
     in->mach = s->mach_value;
@@ -952,6 +952,10 @@ static void fmsa_plane_loaded(void)
     sys_fms_reset();
     survh_defaults(fmsa_cold_and_dark);
 }
+/* XPLM_MSG_AIRPORT_LOADED: looked at after 90 frames, when the aircraft has settled. On the ground the flight that was flown is over (its
+ * phase let nobody enter FROM / TO while an engine ran); a plan that waits for its take-off stays, and in the air everything stays. */
+static int fmsa_new_place;
+static void fmsa_new_flight(void) { fmsa_new_place = 90; }
 
 /* ---- FMGC managed guidance (a380x_fmgc_guidance.c) ------------------------------------------ */
 
@@ -1361,6 +1365,10 @@ static void fmsa_update(float dt, int powered)
     if (!fmsa_initialized) return;
     if (a380x_efb_settings_revision() != fmsa_settings_rev) fmsa_settings_read();
     fmsa_read_inputs(powered);
+    if (fmsa_new_place && !--fmsa_new_place && fmsa_in.on_ground && a380x_fms_phase(&fmsa_fms) != A380X_FMS_PHASE_PREFLIGHT) {
+        fmsa_plane_loaded();
+        fmsa_fms.initialized = 0;   /* the phase of a start */
+    }
     a380x_fms_update(&fmsa_fms, &fmsa_in, dt);
     o = a380x_fms_outputs(&fmsa_fms);
     /* FMGC every frame: LNAV path + leg sequencing (replaces a380x_fpln_update), VNAV, speeds. */

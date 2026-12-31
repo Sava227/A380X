@@ -1,10 +1,13 @@
 #include <windows.h>
+#include "version.h"      /* made by build.sh from A3I_VERSION and A3I_STAGE */
 1 ICON "app.ico"
 2 ICON "logo.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION VERSION_NUMBERS
+ PRODUCTVERSION VERSION_NUMBERS
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS VERSION_FLAGS
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -14,11 +17,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "FlightCore Simulations"
       VALUE "FileDescription", "A380X Installer for X-Plane 12 (FlightCore Simulations)"
-      VALUE "FileVersion", "1.0.0"
+      VALUE "FileVersion", VERSION_TEXT
       VALUE "InternalName", "A380X Installer"
       VALUE "OriginalFilename", "A380X Installer.exe"
       VALUE "ProductName", "A380X for X-Plane 12"
-      VALUE "ProductVersion", "1.0.0"
+      VALUE "ProductVersion", VERSION_TEXT
       VALUE "LegalCopyright", "GPL-3.0-or-later"
     END
   END

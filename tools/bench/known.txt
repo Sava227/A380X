@@ -1,0 +1,24 @@
+# Faults the bench finds that do no harm, for accept.py: a pattern (regular expression on "plugin: kind: what"), and
+# below it the reason in one line. Whoever repairs one of them takes its two lines out again.
+: no number for others: a380x/
+Values of our own that say "not known yet" by being no number; no object, sound or display of the aircraft reads them (the bench checks that).
+: unknown command: sim/engines/TOGA_power$
+Asked for and not found in X-Plane 12: the levers do the work.
+: tells of a trouble: A###X WASM: .*(failed to read throttle configuration|failed to write engine conf)
+FlyByWire's modules find no file of their own at the first start and take their standard values.
+: beyond the array: sim/flightmodel/weight/m_stations$
+A380XWasm asks for loading stations X-Plane does not have and gets nothing: they count as empty.
+: stays in memory: A380XWasm$
+A program written in Rust stays loaded after the aircraft is gone: about 26 MB for each loading of the aircraft.
+A380XWasm: unknown value: |A380XAvionics: unknown value: sim/cockpit2/engine/indicators/engine_running$
+A value that X-Plane 12 does not have; what depends on it takes another way.
+: the aircraft asks for a missing value: a380x/xp12/no_ref$
+A name that is meant to lead nowhere: a part of the overhead panel that is never lit.
+: too often: XPLMGetWeatherAtLocation$
+The weather radar asks for the weather in every picture; X-Plane takes it, it only costs a little time.
+: tells of a trouble: A###X FBW sounds: .*FMOD's Doppler
+The bench has no FMOD of X-Plane's to ask; in X-Plane the same line says whether the shift of the pitch is off.
+: tells of a trouble: A###X ENG START: ENG .* cannot start, no bleed air
+The random pilot starts an engine without air: the aircraft tells him why it does not turn.
+: left behind: the end of a click$
+A click of half a second that still sounds while the aircraft goes: X-Plane ends it.

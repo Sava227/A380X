@@ -898,6 +898,7 @@ const A380XFmsPositionFix *a380x_fms_position_monitor_fix(const A380XFms *fms);
 void a380x_fms_set_destination_prediction(A380XFms *fms, double distance_nm, double seconds,
                                           double efob_kg);
 void a380x_fms_clear_destination_prediction(A380XFms *fms);
+void a380x_fms_relink(A380XFms *fms);   /* after a loaded situation: the callbacks of the messages */
 int  a380x_fms_waypoint_prediction(const A380XFms *fms, int plan, int leg_index,
                                    A380XFmsWaypointPrediction *out);
 

@@ -36,6 +36,30 @@ N2/N3, fuel flow, oil and vibration are separate SD ENGINE-page parameters in
 the reference. That page remains unported and those parameters are not added
 to the EWD layout.
 
+## In a window of its own
+
+For the pilot: the E/WD opens in a window like the other displays, for example to watch an engine start while looking
+outside. Three ways, all of them open and close it:
+
+* click the E/WD in the cockpit,
+* the aircraft's menu "ECAM System Display", entry "Pop up Engine / Warning Display",
+* a key or button for `a380x/xp12/ewd/popup` ("ECAM E/WD - open or close its window" in X-Plane's settings).
+
+"Pop out Engine / Warning Display (second screen)" in the same menu, or `a380x/xp12/ewd/popout`, makes it a window of the
+operating system that can stand on a second screen. The commands above close that one too. The window can be moved and pulled
+to any size, the picture keeps its shape. It shows what the display in the cockpit shows at this moment, with the brightness
+of the E/WD knob: without power it is black. Size and place last until the aircraft is loaded again. In virtual reality it
+opens in the headset, and an open window goes along when virtual reality is switched on or off.
+
+How: `native/avionics/a380x_ewd_window.inc`. The other displays are X-Plane cockpit devices and get their pop-up from X-Plane.
+The E/WD is drawn into the panel, so this window calls `draw_ewd` a second time, scaled, with the data and the hidden
+warnings of `draw_panel`. `glLineWidth` does not follow the scale; `ewd_line_scale` holds size of the window times screen
+pixels for one window unit. The window is made when it is opened for the first time. Closed it costs nothing; open it costs
+one more drawing of the E/WD in every frame: some 110 draw calls, less than 0.1 ms in our code. The click in the cockpit is
+a manipulator on the face of the E/WD in `a380x_cockpit_controls.obj`: `tools/build_cockpit_controls.py` writes it,
+`tools/ewd_click_area.py <aircraft folder>` puts it into an existing aircraft. Tests: `test_part_ewd_window.c`,
+`tools/test_ewd_click_area.py`.
+
 ## Warning display (lower EWD) renderer
 
 `native/avionics/a380x_ewd_wd.inc` draws the lower area from an `EwdWdView` (`a380x_ewd_wd.h`)
@@ -79,11 +103,14 @@ vendored equations have no FLEX table.
 
 ## Engine inputs and THR normalization
 
-`a380x_ewd_data.inc` reads typed raw X-Plane inputs. N1 comes from
-`sim/cockpit2/engine/indicators/N1_percent`; EGT comes from
-`sim/flightmodel2/engines/EGT_deg_cel`, whose unit is always Celsius.
-Combustion, starter, engine-mode selector, FADEC switch and reverser deployment
-drive the visible states. A fire annunciator alone does not blank a display;
+`a380x_ewd_data.inc` reads typed raw X-Plane inputs. N1 (on the A380's scale),
+EGT and the start in progress come from the aircraft's own engine readings
+([ENGINE_BEHAVIOUR.md](ENGINE_BEHAVIOUR.md)); without them N1 comes from
+`sim/cockpit2/engine/indicators/N1_percent`, EGT from
+`sim/flightmodel2/engines/EGT_deg_cel`, whose unit is always Celsius, and the
+start from X-Plane's starter. Combustion, engine-mode selector, FADEC switch and
+reverser deployment drive the other visible states; AVAIL needs combustion, because
+the starter alone can turn an engine to idle speed. A fire annunciator alone does not blank a display;
 the optional true fire-pushbutton input can do so.
 
 `a380x_ewd_fadec.cpp` imports the pinned A380X Table1502 idle model,
@@ -128,7 +155,9 @@ lower area is empty.
 ## Optional aircraft-local producers
 
 The EWD consumes these datarefs if another aircraft-local component registers
-them. It does not register, write, or claim that these producers exist.
+them. It does not register or write them. `throttle_position_n1` and
+`autothrust_status` come from `a380x_engine_life.inc`; the others have no
+producer yet.
 Missing registrations are checked again approximately once per second.
 Array indices 0..3 correspond to engines 1..4.
 

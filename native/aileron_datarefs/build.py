@@ -13,9 +13,13 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "tools"))
+import aircraft_version
+
 PLUGIN = HERE / "aileron_datarefs.c"
 # Native exterior surface driver: C port of the two FlyWithLua visual drivers (docs/HYDRAULIC_SURFACES.md).
 CORE = HERE / "a380x_surface_motion.c"
@@ -43,6 +47,8 @@ def main() -> None:
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--mingw", default="/opt/homebrew/bin/x86_64-w64-mingw32-gcc")
     parser.add_argument("--lua", default="lua", help="Lua 5.3+ interpreter for the Lua-vs-C golden test")
+    parser.add_argument("--without-lua", action="store_true",
+                        help="Leave out the Lua-vs-C golden test, for a copy of the project without tests/ and FlyWithLua/; the report says so")
     args = parser.parse_args()
     if platform.system() != "Darwin":
         parser.error("This build orchestrator requires a macOS host for universal Mac output")
@@ -61,7 +67,7 @@ def main() -> None:
     clang = shutil.which(args.clang)
     objdump = shutil.which(args.mingw.removesuffix("gcc") + "objdump")
     lua = shutil.which(args.lua)
-    if not all((mingw, clang, objdump, lua, shutil.which("codesign"), shutil.which("lipo"))):
+    if not all((mingw, clang, objdump, lua or args.without_lua, shutil.which("codesign"), shutil.which("lipo"))):
         parser.error("Missing clang, MinGW gcc/objdump, Lua, codesign, or lipo")
 
     output.mkdir(parents=True, exist_ok=False)
@@ -80,18 +86,22 @@ def main() -> None:
     # none of the new SDK 4.3 flight-init APIs are used or imported. XPLM210 = XPLMCreateFlightLoop.
     # -ffp-contract=off: no fused multiply-add, so the driver's arithmetic is the tested Lua arithmetic.
     common = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-ffp-contract=off",
-              "-fvisibility=hidden", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1",
+              "-fvisibility=hidden", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1", *aircraft_version.flags(),
               "-I", str(headers)]
     test_binary = output / "test_aileron_datarefs"
     run([clang, *common, "-DAPL=1", str(PLUGIN), str(CORE), str(TEST), "-o", str(test_binary)])
     test_result = run([str(test_binary)]).strip()
     # Lua-vs-C golden test: the real FlyWithLua drivers write the reference, the real plugin replays it.
-    golden = output / "surface-golden.txt"
-    lua_result = run([lua, str(GOLDEN_LUA), str(FLYWITHLUA), str(golden)]).strip().splitlines()[-1]
-    golden_binary = output / "test_surface_golden"
-    run([clang, *common, "-DAPL=1", str(PLUGIN), str(CORE), str(GOLDEN_TEST), "-o", str(golden_binary)])
-    golden_result = run([str(golden_binary), str(golden), "0"]).strip()
-    lua_version = run([lua, "-v"]).strip()
+    golden_result = "Lua-vs-C golden test: NOT RUN (--without-lua)"
+    golden_reference = {"result": golden_result}
+    if not args.without_lua:
+        golden = output / "surface-golden.txt"
+        lua_result = run([lua, str(GOLDEN_LUA), str(FLYWITHLUA), str(golden)]).strip().splitlines()[-1]
+        golden_binary = output / "test_surface_golden"
+        run([clang, *common, "-DAPL=1", str(PLUGIN), str(CORE), str(GOLDEN_TEST), "-o", str(golden_binary)])
+        golden_result = run([str(golden_binary), str(golden), "0"]).strip()
+        golden_reference = {"interpreter": run([lua, "-v"]).strip(), "generator": lua_result, "result": golden_result, "tolerance": 0,
+                            "lua_sources": [{"path": str(path.relative_to(HERE.parent.parent)), "sha256": digest(path)} for path in LUA_SOURCES]}
     # gcc-only warnings must not first appear at the Windows link (the core is XPLM-free).
     run([mingw, *common, "-c", str(CORE), "-o", str(output / "a380x_surface_motion_win_check.o")])
 
@@ -145,7 +155,7 @@ def main() -> None:
         raise RuntimeError(f"Unexpected external Windows runtime dependencies: {dlls}")
 
     report = {
-        "format": 1, "staged_only": True, "simulator_tested": False,
+        "format": 1, "version": aircraft_version.version(), "staged_only": True, "simulator_tested": False,
         "visual_only": True, "mock_test_result": test_result,
         "native_driver": {
             "flag_dataref": "a380x/xp12/hydraulics/native_driver", "flag_type": "Int", "flag_writable": False,
@@ -154,10 +164,7 @@ def main() -> None:
                       "FlyWithLua/Scripts/A380X_XP12_Hydraulics.lua",
                       "FlyWithLua/Modules/a380x_hydraulic_surfaces.lua"],
             "writes_simulator_datarefs": False,
-            "golden_reference": {"interpreter": lua_version, "generator": lua_result, "result": golden_result,
-                                 "tolerance": 0,
-                                 "lua_sources": [{"path": str(path.relative_to(HERE.parent.parent)),
-                                                  "sha256": digest(path)} for path in LUA_SOURCES]},
+            "golden_reference": golden_reference,
         },
         "registration_phase": "XPluginStart", "dataref_count": 22,
         "type": "Float", "writable": True,
@@ -169,7 +176,7 @@ def main() -> None:
         "sdk_inputs": [{"path": str(path.relative_to(sdk)), "sha256": digest(path)}
                        for path in [*needed, framework, import_library]],
         "sources": [{"name": path.name, "sha256": digest(path)}
-                    for path in (PLUGIN, CORE, CORE_HEADER, TEST, GOLDEN_TEST, GOLDEN_LUA, Path(__file__))],
+                    for path in (PLUGIN, CORE, CORE_HEADER, HERE.parent / "a380x_version.h", TEST, GOLDEN_TEST, *([] if args.without_lua else [GOLDEN_LUA]), Path(__file__))],
         "binaries": [
             {"file": mac.name, "sha256": digest(mac), "bytes": mac.stat().st_size,
              "architectures": architectures, "signing": "ad-hoc, verified; not notarized",

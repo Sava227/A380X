@@ -16,6 +16,7 @@ static struct {
     int active, pending, registered;
     float timer;
     unsigned long sequenced, refused;
+    int refused_leg, refused_from;      /* said once in the log */
 } afsf;
 
 static int afsf_read_fpln(void *refcon, void *out, int offset, int max)
@@ -76,8 +77,9 @@ static void afsf_apply_sequence(void)
         ++afsf.sequenced;
         snprintf(line, sizeof(line), "A380X: A380XAFS sequenced the ACTIVE plan: TO leg %d -> %d\n", before, idx);
         XPLMDebugString(line);
-    } else if (++afsf.refused <= 20) {
+    } else if (++afsf.refused, idx != afsf.refused_leg || before != afsf.refused_from) {
         char line[140];
+        afsf.refused_leg = idx; afsf.refused_from = before;
         snprintf(line, sizeof(line), "A380X: A380XAFS sequencing to leg %d refused (TO leg %d, %d elements)\n",
                  idx, before, p->pri.count);
         XPLMDebugString(line);

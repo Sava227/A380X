@@ -91,7 +91,8 @@ recovery copy OUTSIDE Aircraft/, and verifies all unrelated files byte-identical
 
 In-simulator checks (NOT YET PERFORMED)
 --------------------------------------
-1. Load the local Aircraft/A380X-XP12/A380X-XP12.acf with electrical power on.
+1. Load the local Aircraft/A380X-XP12/A380X-XP12.acf with electrical power on
+   (and once A380X-XP12_NoCabin.acf: the panel must work there as well).
 2. At rest, hold NOSE UP then NOSE DN. Verify rocker direction, spring return,
    native elevator_trim change and actual stabilizer movement outside the plane.
 3. Hold rudder L then R. Confirm correct knob rotation, L/R degree indication,

@@ -144,7 +144,7 @@ static void xpap_shutdown(void)
 static double xpap_max_lever(void)
 {
     double lever = 0; int n;
-    for (n = 0; n < 4; ++n) lever = fmax(lever, guidance_inputs.throttle_lever_ratio[n]);
+    for (n = 0; n < 4; ++n) if (!guidance_inputs.reverse_selected[n]) lever = fmax(lever, guidance_inputs.throttle_lever_ratio[n]);
     return lever;
 }
 
@@ -365,7 +365,7 @@ static void xpap_update(float dt)
         g->selected_mach = xpap_getf(XPD_SPD_DIAL);
         g->speed_target_knots = guidance_inputs.mach > .05 ? g->selected_mach * guidance_inputs.ias_knots / guidance_inputs.mach : 250;
     } else { g->selected_speed_knots = xpap_getf(XPD_SPD_DIAL); g->speed_target_knots = g->selected_speed_knots; }
-    g->selected_heading_deg = xpap.nav_active ? xpap.own_heading : xpap_getf(XPD_HDG_DIAL);
+    g->selected_heading_deg = normalized_heading((xpap.nav_active ? xpap.own_heading : xpap_getf(XPD_HDG_DIAL)) + (g->true_heading ? a380x_magvar_here() : 0.0f));
     g->selected_altitude_ft = xpap_getf(XPD_ALT_DIAL); g->altitude_target_ft = g->selected_altitude_ft;
     g->selected_vs_fpm = xpap_getf(XPD_VVI_DIAL); g->selected_fpa_deg = xpap_getf(XPD_FPA_DIAL);
     g->speed_managed = xpap.speed_managed; g->heading_managed = xpap.nav_active; g->altitude_managed = xpap.alt_managed;

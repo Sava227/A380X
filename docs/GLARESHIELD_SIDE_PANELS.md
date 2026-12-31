@@ -21,16 +21,17 @@ symlink to that package. The implementation is in
   signal loss, and a 15 ft radio-altimeter disagreement below 200 ft RA.
   Relevant PFD scales and flight-director bars flash. A new cause triggers
   three clicks.
-- ATC MSG flashes on both sides. A normal message rings after 10 seconds;
-  an urgent message rings on the next update. Reading/acknowledging cancels
+- ATC MSG flashes on both sides. A normal message rings after 10 seconds and
+  again every 15 seconds; an urgent message rings on the next update and
+  again every 5 seconds. Reading/acknowledging cancels
   the light and sound. Flight phases 3–7 and 9–10 inhibit the alert.
 - The speaker knobs adjust the generated panel sound level. RADIO PTT holds
   `xpilot/ptt` while pressed if xPilot is installed and exposes that command.
 
 ## Adapter inputs
 
-The current port has no dual-sidestick authority computer or DCDU message
-producer. The plugin exposes the following inputs for those systems as they
+The current port has no dual-sidestick authority computer. ATC messages come
+from the datalink ([CPDLC.md](CPDLC.md)). The plugin exposes the following inputs for those systems as they
 are ported. The LAND window is produced by the native guidance
 ([AUTOLAND.md](AUTOLAND.md)) and is read-only:
 
@@ -48,8 +49,8 @@ installed. Sidestick priority currently changes the side-panel state and
 AP disconnect but cannot arbitrate independent control inputs until a dual
 sidestick source is added. `land_mode` follows the guidance LAND mode once an
 AP has been engaged in it and ends at ROLL OUT, so an AP disconnect after
-touchdown does not flash the light. No CPDLC receiver is connected, so ATC reception commands
-must be called by an adapter. RADIO PTT requires the xPilot command at runtime.
+touchdown does not flash the light. The ATC reception commands remain for
+other plugins. RADIO PTT requires the xPilot command at runtime.
 The new signals are also published as read-only `a380x/xp12/glareshield/*`
 datarefs for cockpit indications and external hardware.
 

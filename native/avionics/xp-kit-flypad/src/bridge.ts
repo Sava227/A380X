@@ -34,11 +34,14 @@ type Queued = { action: string; key: string; sent?: (id: number) => void };
 const queue: Queued[] = [];
 const PER_TICK = 10;
 
+/* A private code is never kept or printed */
+const shown = (action: string): string => (action.startsWith('acars code') ? 'acars code' : action);
+
 /** Sends one action to the plugin, which checks every value again ("<verb> [args]", docs/EFB_DEVELOPMENT.md).
  *  `key`: replaces a waiting action with the same key; `onSent` learns the action's id (frame.ack >= id: done). */
 export const post = (action: string, key = '', onSent?: (id: number) => void): void => {
   if (action.length > 115 || !/^[\x20-\x7e]+$/.test(action)) {
-    console.warn(`flyPad: action not sent (${action.slice(0, 40)})`);
+    console.warn(`flyPad: action not sent (${shown(action).slice(0, 40)})`);
     return;
   }
   const waiting = key ? queue.find((q) => q.key === key) : undefined;
@@ -52,7 +55,7 @@ const flush = (): void => {
   for (let n = 0; n < PER_TICK && queue.length; n += 1) {
     const { action, sent: onSent } = queue.shift()!;
     nextId += 1;
-    sent.push(`${nextId} ${action}`);
+    sent.push(`${nextId} ${shown(action)}`);
     if (sent.length > 64) sent.shift();
     host?.postMessage({ type: 'a380x-efb-action', id: nextId, action });
     onSent?.(nextId);

@@ -1,0 +1,13 @@
+THAI AIRWAYS HS-TUA
+
+Thai Airways Airbus A380, registration HS-TUA, for the A380X-XP12.
+Painter: WrighterLights. Original: "FBW A380-842 HS-TUA Thai Airways | Cabin 4K", version 1, for Microsoft Flight Simulator.
+Changed for X-Plane: converted from DDS to PNG, metal and roughness maps arranged for X-Plane 12, sizes limited to those of
+the aircraft's own pictures. Night lighting, door and registration decals of the original are not included.
+
+The pictures belong to their painter. Do not pass them on, alone or in another aircraft, without permission.
+"Thai Airways" and its emblem are trademarks of the airline, which has nothing to do with this aircraft.
+
+USE
+Choose "Thai Airways HS-TUA" in X-Plane's list of liveries. The A380X Installer can add, update and remove it.
+Surfaces that are not in this folder keep the aircraft's own pictures.

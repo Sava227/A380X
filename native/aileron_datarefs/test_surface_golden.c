@@ -65,6 +65,7 @@ static int sim_index(XPLMDataRef ref)
     return -1;
 }
 
+int XPLMIsDataRefGood(XPLMDataRef ref) { return ref != NULL; }
 XPLMDataRef XPLMFindDataRef(const char *name)
 {
     int i;

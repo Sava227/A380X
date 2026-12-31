@@ -200,7 +200,7 @@ def engine_of(name: str) -> int | None:
 def trigger(name: str) -> tuple[str, list[list]]:
     """Event kind and conditions, translated from the port map's X-Plane trigger expressions."""
     e = engine_of(name)
-    if name.endswith(("_Front", "_Front_Ext", "_Rear")):
+    if name.endswith(("_Front", "_FrontExt", "_Front_Ext", "_Rear")):
         return "while", [[f"N12_{e}", "gt", 0.05]]
     if name.endswith("_Start"):
         return "while", [[f"N2_{e}", "ge", 1.0]]

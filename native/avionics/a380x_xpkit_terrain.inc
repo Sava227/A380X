@@ -28,7 +28,7 @@ static void xpkit_terrain_json(XpKitJson *j) {
  * windshear display. Words carry the integer value, as the FG words do (bridge.js rawWord). */
 static void xpkit_taws_words(XpKitJson *j) {
     const int pull_up=nd_data.taws_warning||nd_data.gpws_pull_up;
-    const unsigned w1=(pull_up?1u<<11:0u)|(nd_data.taws_caution&&!pull_up?1u<<12:0u);
+    const unsigned w1=(pull_up?1u<<11:0u)|(nd_data.taws_caution&&!pull_up?1u<<12:0u)|aurals_gpws_word();
     for(int unit=1;unit<=2;++unit)
         xpkit_append(j,"\"L:A32NX_EGPWS_ALERT_%d_DISCRETE_WORD_1\":[%u,true],\"L:A32NX_EGPWS_ALERT_%d_DISCRETE_WORD_2\":[0,true],",
                      unit,w1,unit);

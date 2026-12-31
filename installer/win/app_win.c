@@ -30,7 +30,7 @@ int a3i_win_recycle(const char *path);   /* a3i_win.c */
 
 enum {
     ID_TABS = 100, ID_FOLDER, ID_BROWSE, ID_SHOW, ID_INSTALL, ID_UPDATE, ID_REPAIR, ID_REINSTALL, ID_UNINSTALL, ID_CANCEL,
-    ID_LIST, ID_ADD, ID_TRASH, ID_OPEN, ID_REFRESH, ID_APPLY, ID_GITHUB, ID_ISSUES, ID_TIMER = 1
+    ID_LIST, ID_ADD, ID_TRASH, ID_OPEN, ID_REFRESH, ID_APPLY, ID_GITHUB, ID_ISSUES, ID_TEXTURES, ID_TIMER = 1
 };
 #define WM_INFO (WM_APP + 1)
 #define THUMB_W 64
@@ -43,8 +43,11 @@ typedef struct {
 } Row;
 
 static HWND window, tabs;
-static HWND pages[3][32];
+static HWND pages[3][40];
 static int page_count[3], current_tab;
+static HWND textures_box, textures_note, install_note;
+static char textures_folder[A3I_PATH_MAX];
+static int textures_picked;                 /* the user chose for this folder; else the box shows what is installed */
 static HWND folder_box, browse_button, show_button, installed_value, latest_value, badge_value, location_value;
 static HWND install_button, update_button, repair_button, reinstall_button, uninstall_button, cancel_button, bar, status_value, detail_value, log_edit;
 static HWND list, add_button, trash_button, open_button, refresh_button, apply_button, help_edit;
@@ -85,7 +88,7 @@ static HWND make(int tab, const wchar_t *cls, const wchar_t *text, DWORD style, 
     HWND c = CreateWindowExW(0, cls, text, WS_CHILD | (tab <= 0 ? WS_VISIBLE : 0) | style, S(x), S(y), S(w), S(h), window,
                              (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)f, TRUE);
-    if (tab >= 0 && page_count[tab] < 32) pages[tab][page_count[tab]++] = c;
+    if (tab >= 0 && page_count[tab] < 40) pages[tab][page_count[tab]++] = c;
     return c;
 }
 static HWND note(int tab, const wchar_t *text, double x, double y, double w, double h, DWORD style)
@@ -261,13 +264,17 @@ static void refresh_statuses(void)
 }
 
 /* ---- state ---------------------------------------------------------------------------------------------- */
+static const wchar_t *download_size(void)
+{
+    return SendMessageW(textures_box, CB_GETCURSEL, 0, 0) == 1 ? L"" A3I_SIZE_2K : L"" A3I_SIZE_FULL;
+}
 static void update_buttons(void)
 {
     int busy = worker_running || checking;
     int state = info ? info->state : A3I_TARGET_BAD_XP;
     int usable = state == A3I_TARGET_NEW || state == A3I_TARGET_OURS || state == A3I_TARGET_FOREIGN;
     int ours = state == A3I_TARGET_OURS, pending = pending_changes(), selected = ListView_GetNextItem(list, -1, LVNI_SELECTED);
-    wchar_t apply[64];
+    wchar_t apply[64], size[64];
     EnableWindow(install_button, !busy && state == A3I_TARGET_NEW);
     EnableWindow(update_button, !busy && (ours || state == A3I_TARGET_FOREIGN));
     /* the highlighted button: Install for a new folder, Update otherwise */
@@ -280,6 +287,12 @@ static void update_buttons(void)
     EnableWindow(browse_button, !worker_running);
     EnableWindow(cancel_button, worker_running != 0);
     EnableWindow(show_button, state != A3I_TARGET_BAD_XP);
+    EnableWindow(textures_box, !worker_running && usable);   /* not "busy": leaving the folder box starts a check */
+    set_text(textures_note, !busy && ours && (SendMessageW(textures_box, CB_GETCURSEL, 0, 0) == 1) != (info->textures == A3I_TEXTURES_2K) ?
+             "Press Update to change the textures" : "");
+    _snwprintf(size, 63, L"Download the A380X (%ls)", download_size());
+    size[63] = 0;
+    SetWindowTextW(install_note, size);
     if (pending) _snwprintf(apply, 63, L"Apply Changes (%d)", pending); else wcscpy(apply, L"Apply Changes");
     apply[63] = 0;
     SetWindowTextW(apply_button, apply);
@@ -305,6 +318,7 @@ static void refresh_info(void)
     HANDLE thread;
     if (worker_running) return;
     selected_folder(path, sizeof(path));
+    if (strcmp(path, textures_folder)) { textures_picked = 0; snprintf(textures_folder, sizeof(textures_folder), "%s", path); }
     ++check_serial;
     if (!a3i_is_xplane_dir(path)) {
         free(info); info = NULL;
@@ -352,13 +366,17 @@ static void apply_info(A3iInfo *fresh)
     } else {
         snprintf(text, sizeof(text), "Version %.7s", info->latest);
         set_text(latest_value, text);
-        if (current) { set_text(badge_value, "Up to date"); badge_color = 1; }
-        else if (info->state == A3I_TARGET_OURS) { set_text(badge_value, "Update available"); badge_color = 2; }
+        if (info->newer) { set_text(badge_value, "Older than yours"); badge_color = 2; }
+        else if (current) { set_text(badge_value, "Up to date"); badge_color = 1; }
+        else if (info->state == A3I_TARGET_OURS) {
+            set_text(badge_value, strcmp(info->installed, info->latest) ? "Update available" : "Not finished"); badge_color = 2;
+        }
         else { set_text(badge_value, ""); badge_color = 0; }
     }
     target_folder(target, sizeof(target));
     for (i = 0; target[i]; ++i) if (target[i] == '/') target[i] = '\\';
     set_text(location_value, target);
+    if (!textures_picked) SendMessageW(textures_box, CB_SETCURSEL, info->textures == A3I_TEXTURES_2K, 0);
     row_count = 0;
     for (i = 0; i < info->livery_count && row_count < A3I_MAX_LIVERIES; ++i) {
         A3iLivery *l = &info->liveries[i];
@@ -375,12 +393,17 @@ static void apply_info(A3iInfo *fresh)
     if (keep_result) keep_result = 0;        /* the finished task's result stays */
     else if (!worker_running) {
         status_error = 0;
-        switch (info->state) {
+        if (info->newer) {
+            snprintf(text, sizeof(text), "Your A380X (%s) is newer than the one on GitHub (%s): there is nothing to update.",
+                     info->installed_version, info->latest_version);
+            set_text(status_value, text);
+        } else switch (info->state) {
         case A3I_TARGET_OURS:
             set_text(status_value, current ? "The A380X is installed and up to date." :
+                     !info->installed_complete ? "The last run was not finished: press Update to go on." :
                      info->online ? "A new version is available: press Update." : "Installed. Connect to the internet to look for updates.");
             break;
-        case A3I_TARGET_NEW: set_text(status_value, "Ready to install: press Install to download the A380X (about 2.5 GB)."); break;
+        case A3I_TARGET_NEW: set_text(status_value, "Ready to install: choose the textures, then press Install."); break;
         case A3I_TARGET_FOREIGN: set_text(status_value, "An A380X-XP12 folder is there already: press Update to bring it to the latest version (only what changed is downloaded)."); break;
         case A3I_TARGET_LINK: set_text(status_value, "Aircraft\\A380X-XP12 is a link: the installer will not write into it."); break;
         default: set_text(status_value, "Choose your X-Plane 12 folder."); break;
@@ -415,24 +438,13 @@ static void bar_value(double fraction)
     bar_marquee(0);
     SendMessageW(bar, PBM_SETPOS, (WPARAM)(fraction < 0 ? 0 : fraction > 1 ? 1000 : fraction * 1000), 0);
 }
-static void run(int mode)
+static void start(void)
 {
-    char path[A3I_PATH_MAX];
     HANDLE thread;
-    int i, n = 0;
-    selected_folder(path, sizeof(path));
-    if (worker_running || !a3i_is_xplane_dir(path)) return;
     if (a3i_xplane_running()) {
         MessageBoxW(window, L"X-Plane is running. Quit it, then try again.", L"Quit X-Plane first", MB_ICONINFORMATION);
         return;
     }
-    memset(&run_options, 0, sizeof(run_options));
-    run_options.mode = mode;
-    run_options.set_exclusions = 1;
-    for (i = 0; i < row_count; ++i)
-        if (rows[i].github && !rows[i].wanted && n < A3I_MAX_EXCLUDED) snprintf(run_options.excluded[n++], 256, "%s", rows[i].name);
-    run_options.excluded_count = n;
-    snprintf(run_dir, sizeof(run_dir), "%s", path);
     memset(&progress, 0, sizeof(progress));
     progress.phase = A3I_LISTING;
     shown_log = 0; last_time = 0; last_bytes = 0; speed = 0;
@@ -444,6 +456,32 @@ static void run(int mode)
     bar_marquee(1);
     update_buttons();
     SetTimer(window, ID_TIMER, 200, NULL);
+}
+static void run(int mode)
+{
+    char path[A3I_PATH_MAX];
+    int i, n = 0;
+    selected_folder(path, sizeof(path));
+    if (worker_running || !a3i_is_xplane_dir(path)) return;
+    memset(&run_options, 0, sizeof(run_options));
+    run_options.mode = mode;
+    run_options.textures = SendMessageW(textures_box, CB_GETCURSEL, 0, 0) == 1 ? A3I_TEXTURES_2K : A3I_TEXTURES_FULL;
+    run_options.set_exclusions = 1;
+    for (i = 0; i < row_count; ++i)
+        if (rows[i].github && !rows[i].wanted && n < A3I_MAX_EXCLUDED) snprintf(run_options.excluded[n++], 256, "%s", rows[i].name);
+    run_options.excluded_count = n;
+    snprintf(run_dir, sizeof(run_dir), "%s", path);
+    start();
+}
+/* The run has found a newer A380X here than on GitHub and changed nothing. 1 = go back to GitHub's all the same; "No" is the default. */
+static int ask_older(const char *found)
+{
+    wchar_t text[900], wide[600];
+    if (!MultiByteToWideChar(CP_UTF8, 0, found, -1, wide, 600)) wide[0] = 0;
+    _snwprintf(text, 899, L"Replace your A380X with an older version?\n\n%ls\n\nChoose No to keep yours. Yes brings every file to the "
+               L"version on GitHub. Your own liveries and X-Plane's preferences for the aircraft stay.", wide);
+    text[899] = 0;
+    return MessageBoxW(window, text, L"Older version on GitHub", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES;
 }
 static void show_progress(const A3iProgress *s)
 {
@@ -497,11 +535,15 @@ static void tick(void)
     show_progress(&s);
     if (worker_running) return;
     KillTimer(window, ID_TIMER);
-    if (s.phase == A3I_FAILED || s.phase == A3I_CANCELLED) append_log(s.message);
+    if (s.phase != A3I_DONE) append_log(s.message);
+    else textures_picked = 0;               /* done: show what is installed; after a failure the choice stays */
     if (close_after) { DestroyWindow(window); return; }
     keep_result = 1;
     update_buttons();
-    refresh_info();
+    if (s.phase == A3I_OLDER && ask_older(s.message)) {
+        run_options.allow_older = 1;        /* the same run again, with the liveries and textures chosen for it */
+        start();
+    } else refresh_info();
 }
 
 /* ---- commands --------------------------------------------------------------------------------------------- */
@@ -576,6 +618,7 @@ static void trash_livery(void)
 static void command(int id)
 {
     char target[A3I_PATH_MAX], liveries[A3I_PATH_MAX];
+    wchar_t question[400];
     switch (id) {
     case ID_BROWSE: browse_xplane(); break;
     case ID_SHOW:
@@ -588,13 +631,16 @@ static void command(int id)
         if (info && info->state == A3I_TARGET_FOREIGN &&
             !ask(L"Update", L"Update this A380X-XP12 folder?\n\nIt was not installed by this installer. Update compares every file with "
                  L"GitHub (this reads the whole folder once) and downloads only the ones that are missing or different. Your liveries, "
-                 L"X-Plane preferences and other extra files stay.", MB_ICONQUESTION)) break;
+                 L"X-Plane's preferences, settings you edited and other extra files stay.", MB_ICONQUESTION)) break;
         run(A3I_MODE_UPDATE);
         break;
     case ID_REPAIR: run(A3I_MODE_REPAIR); break;
     case ID_REINSTALL:
-        if (ask(L"Reinstall", L"Install the A380X again?\n\nEvery file is downloaded again (about 2.5 GB) and replaces the installed "
-                L"one. Your liveries and X-Plane preferences for the aircraft are kept.", MB_ICONQUESTION)) run(A3I_MODE_REINSTALL);
+        _snwprintf(question, 399, L"Install the A380X again?\n\nEvery file is downloaded again (%ls) and replaces the installed one, "
+                   L"also fcu-calibration.ini and door_timing.ini if you edited them. Your liveries and X-Plane's preferences for the "
+                   L"aircraft are kept.", download_size());
+        question[399] = 0;
+        if (ask(L"Reinstall", question, MB_ICONQUESTION)) run(A3I_MODE_REINSTALL);
         break;
     case ID_UNINSTALL:
         if (ask(L"Uninstall", L"Uninstall the A380X?\n\nAll A380X files this installer installed are deleted. Your own liveries stay. "
@@ -628,11 +674,11 @@ static void create_controls(void)
     TCITEMW tab;
     LVCOLUMNW column;
     static const wchar_t *tab_names[3] = {L"Aircraft", L"Liveries", L"Help"};
-    static const wchar_t *captions[5] = {L"Download the A380X (about 2.5 GB)", L"Download only what changed",
+    static const wchar_t *captions[5] = {L"", L"Download only what changed",
                                          L"Check every file, fix broken ones", L"Download everything again", L"Remove the A380X files"};
     static const wchar_t *titles[5] = {L"Install", L"Update", L"Repair", L"Reinstall", L"Uninstall"};
     static const int ids[5] = {ID_INSTALL, ID_UPDATE, ID_REPAIR, ID_REINSTALL, ID_UNINSTALL};
-    HWND made[5], icon;
+    HWND made[5], made_note, icon;
     int i;
     metrics.cbSize = sizeof(metrics);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
@@ -649,35 +695,42 @@ static void create_controls(void)
     /* header (all tabs) */
     make(-1, L"STATIC", L"A380X for X-Plane 12", SS_LEFT, 90, 14, 560, 34, 0, title_font);
     note(-1, L"FlightCore Simulations", 91, 52, 400, 20, 0);
-    note(-1, L"Installer 2.1", 700, 22, 176, 18, SS_RIGHT);
+    note(-1, L"Installer " A3I_VERSION A3I_STAGE, 700, 22, 176, 18, SS_RIGHT);
 
     /* Aircraft */
     make(0, L"STATIC", L"X-Plane 12 folder", SS_LEFT, 30, 126, 300, 20, 0, bold_font);
     folder_box = make(0, WC_COMBOBOXW, L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP, 30, 150, 690, 300, ID_FOLDER, font);
     browse_button = make(0, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, 730, 148, 140, 30, ID_BROWSE, font);
-    make(0, L"BUTTON", L"Status", BS_GROUPBOX, 30, 188, 840, 130, 0, bold_font);
+    make(0, L"BUTTON", L"Status", BS_GROUPBOX, 30, 188, 840, 160, 0, bold_font);
     make(0, L"STATIC", L"Installed", SS_LEFT, 46, 214, 140, 20, 0, bold_font);
     installed_value = make(0, L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, 190, 214, 664, 20, 0, font);
     make(0, L"STATIC", L"Latest on GitHub", SS_LEFT, 46, 242, 140, 20, 0, bold_font);
     latest_value = make(0, L"STATIC", L"", SS_LEFT, 190, 242, 200, 20, 0, font);
     badge_value = make(0, L"STATIC", L"", SS_LEFT, 400, 242, 450, 20, 0, bold_font);
-    make(0, L"STATIC", L"Location", SS_LEFT, 46, 278, 140, 20, 0, bold_font);
-    location_value = make(0, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS, 190, 278, 500, 20, 0, font);
-    show_button = make(0, L"BUTTON", L"Open Folder", BS_PUSHBUTTON | WS_TABSTOP, 710, 272, 150, 30, ID_SHOW, font);
+    make(0, L"STATIC", L"Textures", SS_LEFT, 46, 274, 140, 20, 0, bold_font);
+    textures_box = make(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, 190, 270, 360, 120, ID_TEXTURES, font);
+    SendMessageW(textures_box, CB_ADDSTRING, 0, (LPARAM)L"Full size");
+    SendMessageW(textures_box, CB_ADDSTRING, 0, (LPARAM)L"2K: for 8 GB of video memory or less");
+    SendMessageW(textures_box, CB_SETCURSEL, 0, 0);
+    textures_note = make(0, L"STATIC", L"", SS_LEFT, 560, 274, 296, 20, 0, font);
+    make(0, L"STATIC", L"Location", SS_LEFT, 46, 308, 140, 20, 0, bold_font);
+    location_value = make(0, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS, 190, 308, 500, 20, 0, font);
+    show_button = make(0, L"BUTTON", L"Open Folder", BS_PUSHBUTTON | WS_TABSTOP, 710, 302, 150, 30, ID_SHOW, font);
     for (i = 0; i < 5; ++i) {
-        made[i] = make(0, L"BUTTON", titles[i], (i == 1 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, 30 + 170 * i, 330, 160, 40, ids[i], heading_font);
-        note(0, captions[i], 32 + 170 * i, 374, 156, 34, SS_CENTER);
+        made[i] = make(0, L"BUTTON", titles[i], (i == 1 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, 30 + 170 * i, 360, 160, 40, ids[i], heading_font);
+        made_note = note(0, captions[i], 32 + 170 * i, 404, 156, 34, SS_CENTER);
+        if (i == 0) install_note = made_note;
     }
     install_button = made[0]; update_button = made[1]; repair_button = made[2]; reinstall_button = made[3]; uninstall_button = made[4];
-    make(0, L"BUTTON", L"Progress", BS_GROUPBOX, 30, 412, 840, 116, 0, bold_font);
-    bar = make(0, PROGRESS_CLASSW, L"", PBS_SMOOTH, 46, 440, 650, 20, 0, font);
+    make(0, L"BUTTON", L"Progress", BS_GROUPBOX, 30, 442, 840, 116, 0, bold_font);
+    bar = make(0, PROGRESS_CLASSW, L"", PBS_SMOOTH, 46, 470, 650, 20, 0, font);
     SendMessageW(bar, PBM_SETRANGE32, 0, 1000);
-    cancel_button = make(0, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 720, 434, 136, 30, ID_CANCEL, font);
-    status_value = make(0, L"STATIC", L"", SS_LEFT, 46, 468, 810, 36, 0, font);
-    detail_value = note(0, L"", 46, 504, 810, 18, SS_PATHELLIPSIS);
-    make(0, L"STATIC", L"Activity", SS_LEFT, 30, 536, 200, 20, 0, bold_font);
+    cancel_button = make(0, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, 720, 464, 136, 30, ID_CANCEL, font);
+    status_value = make(0, L"STATIC", L"", SS_LEFT, 46, 498, 810, 36, 0, font);
+    detail_value = note(0, L"", 46, 534, 810, 18, SS_PATHELLIPSIS);
+    make(0, L"STATIC", L"Activity", SS_LEFT, 30, 566, 200, 20, 0, bold_font);
     log_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                               S(30), S(558), S(840), S(118), window, NULL, GetModuleHandleW(NULL), NULL);
+                               S(30), S(588), S(840), S(88), window, NULL, GetModuleHandleW(NULL), NULL);
     SendMessageW(log_edit, WM_SETFONT, (WPARAM)mono_font, TRUE);
     SendMessageW(log_edit, EM_SETLIMITTEXT, 4u << 20, 0);
     pages[0][page_count[0]++] = log_edit;
@@ -714,21 +767,26 @@ static void create_controls(void)
     icon = make(2, L"STATIC", L"", SS_ICON | SS_REALSIZECONTROL, 40, 130, 96, 96, 0, font);
     if (logo_large) SendMessageW(icon, STM_SETICON, (WPARAM)logo_large, 0);
     make(2, L"STATIC", L"FlightCore Simulations", SS_LEFT, 150, 132, 500, 30, 0, heading_font);
-    note(2, L"A380X for X-Plane 12 - Installer 2.1 - downloads from github.com/" A3I_OWNER L"/" A3I_REPO, 151, 166, 700, 20, 0);
+    note(2, L"A380X for X-Plane 12 - Installer " A3I_VERSION A3I_STAGE L" - downloads from github.com/" A3I_OWNER L"/" A3I_REPO, 151, 166, 700, 20, 0);
     make(2, L"BUTTON", L"GitHub Page", BS_PUSHBUTTON | WS_TABSTOP, 150, 194, 150, 30, ID_GITHUB, font);
     make(2, L"BUTTON", L"Report a Problem", BS_PUSHBUTTON | WS_TABSTOP, 310, 194, 170, 30, ID_ISSUES, font);
     help_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT",
-        L"INSTALL\r\nDownloads the A380X from GitHub into X-Plane 12\\Aircraft\\A380X-XP12 (about 2.5 GB). Every file is checked "
-        L"against GitHub's checksum.\r\n\r\n"
+        L"INSTALL\r\nDownloads the A380X from GitHub into X-Plane 12\\Aircraft\\A380X-XP12 (" A3I_SIZE_FULL L", with 2K textures "
+        A3I_SIZE_2K L"). Every file is checked against GitHub's checksum.\r\n\r\n"
         L"UPDATE\r\nBrings an installed A380X to the latest version without installing it again: only the files that changed on GitHub "
-        L"are downloaded, and your liveries and X-Plane preferences for the aircraft stay. It also works on an A380X-XP12 folder installed "
-        L"by hand: the first update compares every file with GitHub (this reads the whole folder once) and then downloads only the ones "
-        L"that differ.\r\n\r\n"
-        L"REPAIR\r\nChecks the checksum of every installed file and downloads the ones that are missing or damaged. Use it if the "
-        L"aircraft behaves oddly after a crash or an interrupted download.\r\n\r\n"
-        L"REINSTALL\r\nInstalls again: downloads every file (about 2.5 GB) and replaces what is there. Your X-Plane preferences for the "
-        L"aircraft and your own liveries are kept.\r\n\r\n"
+        L"are downloaded. Your liveries, X-Plane's preferences for the aircraft and the settings you edited (fcu-calibration.ini, "
+        L"plugins\\A380XDoors\\door_timing.ini) stay. It also works on an A380X-XP12 folder installed by hand: the first update compares "
+        L"every file with GitHub (this reads the whole folder once) and then downloads only the ones that differ. If your A380X is newer "
+        L"than the one on GitHub, the installer asks before it changes anything.\r\n\r\n"
+        L"REPAIR\r\nChecks the checksum of every installed file and downloads the ones that are missing or damaged. Settings you edited "
+        L"stay. Use it if the aircraft behaves oddly after a crash or an interrupted download.\r\n\r\n"
+        L"REINSTALL\r\nInstalls again: downloads every file and replaces what is there, also the settings you edited. X-Plane's "
+        L"preferences for the aircraft and your own liveries are kept.\r\n\r\n"
         L"UNINSTALL\r\nRemoves every file this installer installed. Your own liveries stay; the folder is removed when nothing else is in it.\r\n\r\n"
+        L"TEXTURES\r\nFull size is for graphics cards with more than 8 GB of video memory. With 8 GB or less choose 2K: it needs about "
+        L"0.7 GB less video memory and a smaller download. The cockpit lettering looks the same from the seat; only very close views and "
+        L"small notes on the fuselage are softer. Choose it and press Update; you can change back at any time. With 2K leave X-Plane's "
+        L"texture quality in the middle or higher. Liveries you added yourself keep their size.\r\n\r\n"
         L"LIVERIES\r\nTick the liveries to install and press Apply Changes. Add Livery... copies a livery folder (with objects or textures "
         L"inside) into the aircraft; Move to Recycle Bin removes one of your own liveries (it can be restored from the Recycle Bin).\r\n\r\n"
         L"GOOD TO KNOW\r\n"
@@ -736,6 +794,9 @@ static void create_controls(void)
         L"- If Aircraft\\A380X-XP12 is a link to another folder, the installer does not write into it.\r\n"
         L"- GitHub limits how often one network can ask for the file list (60 times an hour). The installer needs it once per new version "
         L"and remembers it; if the limit is reached it tells you when to try again.\r\n"
+        L"- Large files that are in no release of the A380X on GitHub have a monthly download limit for all players together. When it is "
+        L"used up, the installer says so and keeps what it has: get the complete zip from the forum post, or press Update again "
+        L"later.\r\n"
         L"- You can stop a download with Cancel and continue later with Update: what was already downloaded is kept.\r\n"
         L"- Windows SmartScreen may warn about this app (it is not code-signed): click More info, then Run anyway.",
         WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY, S(30), S(240), S(840), S(436), window, NULL, GetModuleHandleW(NULL), NULL);
@@ -780,6 +841,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
             } else if (HIWORD(wparam) == CBN_KILLFOCUS) refresh_info();
             return 0;
         }
+        if (LOWORD(wparam) == ID_TEXTURES) {
+            if (HIWORD(wparam) == CBN_SELCHANGE) { textures_picked = 1; update_buttons(); }
+            return 0;
+        }
         if (HIWORD(wparam) == BN_CLICKED) command(LOWORD(wparam));
         return 0;
     case WM_NOTIFY: {
@@ -815,6 +880,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         if (c == badge_value) SetTextColor(dc, badge_color == 1 ? RGB(20, 140, 60) : badge_color == 2 ? RGB(200, 110, 0) :
                                                 badge_color == 3 ? RGB(200, 30, 30) : GetSysColor(COLOR_WINDOWTEXT));
         else if (c == status_value && status_error) SetTextColor(dc, RGB(200, 30, 30));
+        else if (c == textures_note) SetTextColor(dc, RGB(200, 110, 0));
         else if (is_secondary(c)) SetTextColor(dc, RGB(96, 96, 104));
         else SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
         return (LRESULT)GetSysColorBrush(COLOR_WINDOW);

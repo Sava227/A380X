@@ -32,6 +32,21 @@ empty) draws FBW's SDv2 AtcMailbox below the PermanentData area: the 13 % / auto
 frame from y 768 with RECALL, CLOSE and PRINT buttons (FBW .mfd-button colours). As in FBW the
 buttons do nothing; the yellow X in FBW screenshots is its mouse cursor, not part of the page.
 
+Version 4 (marker ENGINE_MARKER, docs/ENGINE_BEHAVIOUR.md): FBW's ENGINE page shows one vibration three
+times and a nacelle temperature that always is 240 C. Each engine now shows its own N2 and N3 vibration
+and its own nacelle temperature ("L:A380X_ENGINE_..."); without them FBW's values stay.
+
+Version 5 (marker SWITCHES_MARKER, docs/SWITCH_EFFECTS.md; version 4 is the ENGINE page's) fills constants of FBW's pages
+that a switch or a failure of ours moves: the FUEL page's JETTISON ("L:A380X_FUEL_JETTISON"; FBW: false, TODO), the COND
+page's cargo SMOKE texts, one in each hold ("L:A380X_CARGO_SMOKE_FWD", "_AFT", "_BULK"; FBW: two, always hidden, the second on
+the wall between the aft and the bulk hold), the cabin air extract
+valve of the CAB PRESS page (FBW's own variable, its COND page reads it already) and the avionics overboard valve of both
+pages ("L:A380X_AVNCS_OVBD_VALVE_OPEN", partly open; FBW: always closed).
+The CRUISE page's AIR part becomes FBW's: the same cabin as on CAB PRESS (it was X-Plane's), AUTO, the V/S gauge in MAN, the
+temperatures of cockpit and holds and the fuselage.
+It also makes FBW's class "hide" work: DeltaP.tsx writes it in lower case, which only a page without a doctype takes for
+"Hide"; here an amber XX lay over the pressure on the CAB PRESS page all the time.
+
 Every anchor must occur exactly once in a known input; the result is marked so that a second
 run is a byte-identical no-op. Unknown bundles are rejected, never patched heuristically.
 """
@@ -42,7 +57,9 @@ from pathlib import Path
 MARKER = '/*A380X-SD-LIVE-DATA v1*/'
 SLIDES_MARKER = '/*A380X-SD-SLIDES v1*/'
 MAILBOX_MARKER = '/*A380X-SD-MAILBOX v1*/'
-VERSION = 3
+ENGINE_MARKER = '/*A380X-SD-ENGINE v1*/'
+SWITCHES_MARKER = '/*A380X-SD-SWITCHES v1*/'
+VERSION = 5
 # sd.html as shipped by the verified seven-view xp-kit build (sd-source-manifest bundle a80da77a).
 KNOWN_INPUT_SHA256 = {
     '369149262b09e84929be720859b808404cb1e30eea109f85ac62c81b233e578c',
@@ -183,6 +200,109 @@ MAILBOX_EDITS = (
     ('T(711,752,"F22 Cyan","KG"))}', 'T(711,752,"F22 Cyan","KG"),__a380Mail(h))}', 1),
 )
 MAILBOX_ANCHORS = (MAILBOX_MARKER, 'function __a380Mail(h){', '__a380Mail(h))}')
+# Version 4: the engine column (EngineColumn) of the ENGINE page. `N` is its vibration, `L` and `T` the N2 and N3 lines.
+ENGINE_EDITS = (
+    ('[N]=d(`TURB ENG VIBRATION:${n}`,"number",100),L=N,T=N,',
+     ENGINE_MARKER + '[N]=d(`TURB ENG VIBRATION:${n}`,"number",100),__ef=Fl(),L=Ol(`L:A380X_ENGINE_VIB_N2:${n}`,__ef)??N,'
+     'T=Ol(`L:A380X_ENGINE_VIB_N3:${n}`,__ef)??N,', 1),
+    ('(Rc,{x:e,y:t+536,engine:n,active:c,value:240})',
+     '(Rc,{x:e,y:t+536,engine:n,active:c,value:Ol(`L:A380X_ENGINE_NACELLE_TEMP:${n}`,__ef)??240})', 1),
+)
+ENGINE_ANCHORS = (ENGINE_MARKER, 'L=Ol(`L:A380X_ENGINE_VIB_N2:${n}`,__ef)??N', 'T=Ol(`L:A380X_ENGINE_VIB_N3:${n}`,__ef)??N',
+                  'value:Ol(`L:A380X_ENGINE_NACELLE_TEMP:${n}`,__ef)??240}')
+# Version 5: constants of the FUEL page (Fuel.tsx isJettisonActive) and of the COND page (CondCargo.tsx).
+# The AIR part of the native CRUISE page: its cabin came straight from X-Plane, so it showed another one than CAB PRESS as
+# soon as a CABIN PRESS switch was used or FBW's systems ran, and neither the cockpit nor the cargo temperature was there.
+CRUISE_AIR_OLD = (
+    'm.createElement("text",{x:"15",y:"332",className:"F29 White TextUnderline"},"AIR"),'
+    'm.createElement("text",{x:"470",y:"355",className:"F26 White MiddleAlign"},"LDG ELEVN"),'
+    'm.createElement("text",{x:"653",y:"359",className:(__a380Ldg(e)===void 0?"F29 Amber":"F29 Green")+" EndAlign"},'
+    'ls(__a380Ldg(e))),'
+    'm.createElement("text",{x:"658",y:"359",className:"F22 Cyan"},"FT"),'
+    'm.createElement("text",{x:"225",y:"419",className:"F26 White MiddleAlign"},"DELTA P"),'
+    'm.createElement("text",{x:"344",y:"419",className:"F29 Green EndAlign"},'
+    'ls(t("pressurization/indicators/pressure_diffential_psi"),1)),'
+    'm.createElement("text",{x:"350",y:"419",className:"F22 Cyan"},"PSI"),'
+    'm.createElement("text",{x:"505",y:"450",className:"F26 White"},"CAB V/S"),'
+    'm.createElement("text",{x:"650",y:"483",className:"F29 Green EndAlign"},ls(t("pressurization/indicators/cabin_vvi_fpm"))),'
+    'm.createElement("text",{x:"655",y:"483",className:"F22 Cyan"},"FT/MIN"),'
+    'm.createElement("text",{x:"505",y:"535",className:"F26 White"},"CAB ALT"),'
+    'm.createElement("text",{x:"650",y:"569",className:"F29 Green EndAlign"},ls(t("pressurization/indicators/cabin_altitude_ft"))),'
+    'm.createElement("text",{x:"655",y:"569",className:"F22 Cyan"},"FT"),'
+    'm.createElement("path",{d:"M40 520L80 460H385V600H95L40 555Z M110 460V600 M110 530H385",className:"White NoFill SW2"}),'
+    'm.createElement("text",{x:"175",y:"500",className:__a380Zone(e,"L:A32NX_COND_UPPER_DECK_",'
+    '7)==="XX TO XX"?"F25 Amber":"F25 Green"},__a380Zone(e,"L:A32NX_COND_UPPER_DECK_",7)),'
+    'm.createElement("text",{x:"175",y:"575",className:__a380Zone(e,"L:A32NX_COND_MAIN_DECK_",'
+    '8)==="XX TO XX"?"F25 Amber":"F25 Green"},__a380Zone(e,"L:A32NX_COND_MAIN_DECK_",8)),'
+    'm.createElement("text",{x:"48",y:"490",className:"F22 Cyan"},"\\xB0C")'
+)
+# FBW's CruisePressure.tsx, CruiseCond.tsx and A380Cruise.tsx, same coordinates and classes: `X` and `_` are the bundle's gauge
+# parts. FBW lets the needle of the V/S gauge stop at +2.25 also when the cabin descends faster than that; here at -2.25.
+CRUISE_AIR = (
+    'function __a380Air(e){let h=m.createElement,T=(x,y,c,...k)=>h("text",{x,y,className:c},...k),'
+    'P=(d,c)=>h("path",{d,className:c||"White SW4 NoFill LineRound"}),R=n=>__a380Raw(e,n),'
+    'aa=R("L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO")!==0,av=R("L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO")!==0,mn=!aa||!av,'
+    'b=[1,2,3,4].find(i=>__a380W(e,"L:A32NX_COND_CPIOM_B"+i+"_CPCS_DISCRETE_WORD").isNormalOperation())||0,'
+    'C=w=>{let v=__a380W(e,"L:A32NX_PRESS_CABIN_"+w+"_B"+b);return v.isNormalOperation()?v.value:R("L:A32NX_PRESS_MAN_CABIN_"+w)},'
+    'ft=C("ALTITUDE"),vs=C("VS"),dp=C("DELTA_PRESSURE"),ld=__a380Ldg(e),r5=v=>Math.round(v/50)*50||0,'
+    'N=(x,y,v,f,c)=>T(x,y,"F29 EndAlign "+(v===void 0?"Amber":c||"Green"),v===void 0?"XX":f(v)),'
+    'dg=v=>String(Math.round(v)||0),d1=dp===void 0?0:((Math.round(dp*10)/10)||0).toFixed(1).split("."),'
+    'z=(y,p,c)=>{let[a,o]=__a380Zone(e,p,c).split(" TO "),g="F29 EndAlign "+(a==="XX"?"Amber":"Green");'
+    'return h("g",null,T(210,y,g,a),T(239,y,"F24 White LS2","TO"),T(340,y,g,o))},'
+    'G=(v,a,o,i)=>h(_,{key:i?"i":v,value:v,x:555,y:465,min:-2,max:2,radius:50,startAngle:180,endAngle:0,'
+    'className:i?"GaugeIndicator":"GaugeText",indicator:!!i,showValue:a!==void 0,textNudgeX:a,textNudgeY:o});'
+    'return h("g",null,T(18,330,"F29 White TextUnderline","AIR"),'
+    # the fuselage
+    'h("g",{transform:"translate(0,-4)"},'
+    'P("M325.04,565.99l0.98,42.94h64.27c3.35,0,6.05-2.74,6-6.09l-1.81-123.07c-0.05-3.28-2.72-5.91-6-5.91H123.91 v133.75"),'
+    'P("M65.11,608.93H191.61V568.14M123.91,522.06H394.39M123.91,566.65H394.39M123.91,473.85c-21.31-1-38.87,7.37-51.53,18.82"),'
+    'P("M65.11,608.93c-15.76-2.46-30.88-10.29-45.08-25.76c-7.68-8.03-10.07-15.85-2.34-26.13c1.62-2.15,3.41-4.16,5.45-5.93'
+    'c6.8-5.92,16.95-14.76,27.28-23.76"),'
+    'P("M76.81,488.95v9.88h-9.22C70.17,493.52,73.22,490.12,76.81,488.95zM53.58,520.52V531.26H46.61z","White Fill"),'
+    'P("M71.89,492.21c-8.54,10.04-16.3,22.2-23.45,35.98","White SW2 NoFill LineRound")),'
+    # temperatures
+    'T(19,506,"F22 Cyan","\\xB0C"),N(109,528,R("L:A32NX_COND_CKPT_TEMP"),dg),z(506,"L:A32NX_COND_UPPER_DECK_",7),'
+    'z(552,"L:A32NX_COND_MAIN_DECK_",8),N(178,595,R("L:A32NX_COND_CARGO_FWD_TEMP"),dg),N(378,595,R("L:A32NX_COND_CARGO_BULK_TEMP"),dg),'
+    # cabin pressure
+    '!mn&&ld!==void 0&&h("g",null,T(470,355,"F26 White MiddleAlign LS1","LDG ELEVN"),T(653,359,"F29 Green EndAlign",ld),'
+    'T(658,359,"F22 Cyan","FT")),'
+    'T(175,425,"F26 White LS1","DELTA P"),d1?h("g",null,T(332,425,"F29 Green EndAlign",d1[0]),T(348,425,"F29 Green EndAlign","."),'
+    'T(350,425,"F29 Green",d1[1])):T(360,425,"F29 Amber EndAlign","XX"),T(374,425,"F22 Cyan","PSI"),'
+    'av&&T(522,450,"F24 Green LS1","AUTO"),T(606,450,"F24 White LS2","CAB V/S"),'
+    'N(660,484,vs,v=>mn?r5(v):Math.abs(r5(v))),T(664,484,"F22 Cyan","FT/MIN"),'
+    'aa&&T(520,585,"F24 Green LS1","AUTO"),T(605,585,"F24 White LS2","CAB ALT"),'
+    'N(652,616,ft,v=>Math.max(0,r5(v)),ft>9550&&(ld||0)<9550?"Red":"Green"),T(661,616,"F22 Cyan","FT"),'
+    '!mn&&Math.abs(vs)>=25&&h("g",{transform:vs<0?"translate(130,870) scale(1,-1)":"translate(130,77)"},'
+    'P("M433,405 h7 L446,395","Green SW2 NoFill"),'
+    'h("polygon",{points:"452,388 447,396 457,396",transform:"rotate(38,452,388)",className:"Green SW2 NoFill"})),'
+    'mn&&vs!==void 0&&h(X,{x:555,y:465,radius:50,startAngle:160,endAngle:20,visible:!0,className:"GaugeComponent Gauge"},'
+    'G(2,-5,25),G(1),G(0,10,10),G(-1),G(-2,-5,-10),G(Math.max(-2.25,Math.min(2.25,vs/1e3)),void 0,void 0,1)))}'
+)
+_SMOKE = 'es.default.createElement("text",{x:%d,y:380,className:`Red F22 MiddleAlign ${%s?"Show":"Hide"}`},"SMOKE")'
+SWITCHES_EDITS = (
+    ('ai=fx>=.1,gs=!1,', 'ai=fx>=.1,gs=' + SWITCHES_MARKER + 'Ol("L:A380X_FUEL_JETTISON",Fl())===1,', 1),
+    ('let u=a.bitValueOr(22,!0);return es.default', 'let u=a.bitValueOr(22,!0),__sf=Fl();return es.default', 1),
+    ('I("L:A32NX_COND_CPIOM_B4_CPCS_DISCRETE_WORD"),r;return', 'I("L:A32NX_COND_CPIOM_B4_CPCS_DISCRETE_WORD"),__pf=Fl(),r;return', 1),
+    ('{x:656,y:456,value:4,min:0,max:4,radius:42}',
+     '{x:656,y:456,value:Ol("L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN",__pf)?2.2:4,min:0,max:4,radius:42}', 1),
+    ('{x:72,y:552,value:0,min:0,max:4,radius:42}', '{x:72,y:552,value:Ol("L:A380X_AVNCS_OVBD_VALVE_OPEN",__pf)?1:0,min:0,max:4,radius:42}', 1),
+    ('d("L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON","bool",100);return m.', 'd("L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON","bool",100),__cf=Fl();return m.', 1),
+    ('{x:96,y:457,value:0,min:0,max:3,radius:42}', '{x:96,y:457,value:Ol("L:A380X_AVNCS_OVBD_VALVE_OPEN",__cf)?.75:0,min:0,max:3,radius:42}', 1),
+    (CRUISE_AIR_OLD, '__a380Air(e)', 1),
+    ('function m2({frame:e}){', CRUISE_AIR + 'function m2({frame:e}){', 1),
+    ('\n.Hide {\n  display: none !important;\n}', '\n.Hide, .hide {\n  display: none !important;\n}', 1),
+    (_SMOKE % (340, '!1'), _SMOKE % (335, 'Ol("L:A380X_CARGO_SMOKE_FWD",__sf)===1'), 1),
+    (_SMOKE % (640, '!1'), _SMOKE % (531, 'Ol("L:A380X_CARGO_SMOKE_AFT",__sf)===1') + ',' + _SMOKE % (675, 'Ol("L:A380X_CARGO_SMOKE_BULK",__sf)===1'), 1),
+)
+SWITCHES_ANCHORS = (SWITCHES_MARKER, 'Ol("L:A380X_FUEL_JETTISON",Fl())===1', '__sf=Fl();return es.default',
+                    'Ol("L:A380X_CARGO_SMOKE_FWD",__sf)===1', 'Ol("L:A380X_CARGO_SMOKE_AFT",__sf)===1',
+                    'Ol("L:A380X_CARGO_SMOKE_BULK",__sf)===1', '\n.Hide, .hide {\n',
+                    'Ol("L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN",__pf)?2.2:4', 'Ol("L:A380X_AVNCS_OVBD_VALVE_OPEN",__pf)?1:0',
+                    'Ol("L:A380X_AVNCS_OVBD_VALVE_OPEN",__cf)?.75:0', 'function __a380Air(e){', '__a380Air(e))}')
+# The later versions, each an edit of its own on a v1-patched text: name, marker, edits, what the result must contain.
+STEPS = (('slides', SLIDES_MARKER, SLIDES_EDITS, SLIDES_ANCHORS), ('mailbox', MAILBOX_MARKER, MAILBOX_EDITS, MAILBOX_ANCHORS),
+         ('engine', ENGINE_MARKER, ENGINE_EDITS, ENGINE_ANCHORS),
+         ('switches', SWITCHES_MARKER, SWITCHES_EDITS, SWITCHES_ANCHORS))
 
 # Strings the patched bundle must contain (anchor check usable without any JS engine).
 PATCHED_ANCHORS = (
@@ -212,37 +332,21 @@ def is_patched(data):
     return MARKER.encode() in data
 
 
-def _patch_slides(text):
-    """Version 2 edit on a v1-patched text; already-applied text is returned unchanged."""
-    if SLIDES_MARKER in text:
-        missing = [anchor for anchor in SLIDES_ANCHORS if anchor not in text]
-        if missing or text.count(SLIDES_MARKER) != 1:
-            raise ValueError('Partially patched SD slides (missing %s)' % (missing[0][:40] if missing else 'marker'))
-        return text
-    for anchor, _, count in SLIDES_EDITS:
-        if text.count(anchor) != count:
-            raise ValueError('SD slides anchor count %d != %d: %s' % (text.count(anchor), count, anchor[:60]))
-    for anchor, replacement, _ in SLIDES_EDITS:
-        text = text.replace(anchor, replacement)
-    if any(anchor not in text for anchor in SLIDES_ANCHORS) or text.count(SLIDES_MARKER) != 1:
-        raise ValueError('Patched SD slides failed its anchor check')
-    return text
-
-
-def _patch_mailbox(text):
-    """Version 3 edit on a v1-patched text; already-applied text is returned unchanged."""
-    if MAILBOX_MARKER in text:
-        missing = [anchor for anchor in MAILBOX_ANCHORS if anchor not in text]
-        if missing or text.count(MAILBOX_MARKER) != 1:
-            raise ValueError('Partially patched SD mailbox (missing %s)' % (missing[0][:40] if missing else 'marker'))
-        return text
-    for anchor, _, count in MAILBOX_EDITS:
-        if text.count(anchor) != count:
-            raise ValueError('SD mailbox anchor count %d != %d: %s' % (text.count(anchor), count, anchor[:60]))
-    for anchor, replacement, _ in MAILBOX_EDITS:
-        text = text.replace(anchor, replacement)
-    if any(anchor not in text for anchor in MAILBOX_ANCHORS) or text.count(MAILBOX_MARKER) != 1:
-        raise ValueError('Patched SD mailbox failed its anchor check')
+def _patch_steps(text):
+    """The later versions on a v1-patched text; a step that is already in it stays as it is."""
+    for name, marker, edits, anchors in STEPS:
+        if marker in text:
+            missing = [anchor for anchor in anchors if anchor not in text]
+            if missing or text.count(marker) != 1:
+                raise ValueError('Partially patched SD %s (missing %s)' % (name, missing[0][:40] if missing else 'marker'))
+            continue
+        for anchor, _, count in edits:
+            if text.count(anchor) != count:
+                raise ValueError('SD %s anchor count %d != %d: %s' % (name, text.count(anchor), count, anchor[:60]))
+        for anchor, replacement, _ in edits:
+            text = text.replace(anchor, replacement)
+        if any(anchor not in text for anchor in anchors) or text.count(marker) != 1:
+            raise ValueError('Patched SD %s failed its anchor check' % name)
     return text
 
 
@@ -255,7 +359,7 @@ def patch_bundle(data):
         missing = [anchor for anchor in PATCHED_ANCHORS if anchor not in text]
         if missing:
             raise ValueError('Partially patched SD bundle (missing %s)' % missing[0][:40])
-        patched = _patch_mailbox(_patch_slides(text)).encode('utf-8')
+        patched = _patch_steps(text).encode('utf-8')
         return data if patched == data else patched
     if sha256(data) not in KNOWN_INPUT_SHA256:
         raise ValueError('Unknown SD bundle %s; refusing to patch' % sha256(data))
@@ -270,7 +374,7 @@ def patch_bundle(data):
     missing = [anchor for anchor in PATCHED_ANCHORS if anchor not in text]
     if missing or text.count(MARKER) != 1 or any(word in text for word in FORBIDDEN):
         raise ValueError('Patched SD bundle failed its anchor check')
-    return _patch_mailbox(_patch_slides(text)).encode('utf-8')
+    return _patch_steps(text).encode('utf-8')
 
 
 def patch_file(path):
@@ -295,7 +399,7 @@ def main():
     data = args.sd_html.read_bytes()
     if args.check:
         text = data.decode('utf-8')
-        missing = [anchor for anchor in (*PATCHED_ANCHORS, *SLIDES_ANCHORS, *MAILBOX_ANCHORS) if anchor not in text]
+        missing = [anchor for anchor in (*PATCHED_ANCHORS, *(a for step in STEPS for a in step[3])) if anchor not in text]
         if missing:
             parser.error('missing anchors: %s' % missing)
         print('patched SD bundle anchors OK', sha256(data))

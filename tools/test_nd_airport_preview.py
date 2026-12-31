@@ -1,6 +1,8 @@
 """Small deterministic tests; no simulator process or aircraft writes."""
+import importlib.util
 import json
 import math
+import os
 import tempfile
 import threading
 import unittest
@@ -9,8 +11,8 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen, Request
 
-from nd_airport_preview import (project, unproject, flatten, convert, airport_blocks, scenery_sources, load_airports, amdb, add_buildings,
-                                CURVE_TOLERANCE_M, CURVE_MAX_DEPTH, _curve_endpoints)
+from nd_airport_preview import (project, unproject, flatten, convert, find_airport, scenery_sources, load_airports, amdb, add_buildings,
+                                AirportProblem, CURVE_TOLERANCE_M, CURVE_MAX_DEPTH, _curve_endpoints)
 from serve_xp_kit_nd_trial import Handler
 
 
@@ -184,6 +186,20 @@ class GeometryTests(unittest.TestCase):
             again = convert('KTES', FIXTURE, Path('/fixture/apt.dat'))
             self.assertEqual(add_buildings(again, directory, None), 3)   # from the cache, no query
             json.dumps(amdb(again, 'EPSG:4326'), allow_nan=False)
+            # On Windows both NDs can ask at the same time, and the disk can be full: nobody loses the buildings, or even the map, for it
+            real, second = Path.replace, []
+
+            def replace(temporary, cache):   # the other ND's reader is done just before
+                Path.replace = real
+                second.append(add_buildings(convert('KTES', FIXTURE, Path('/fixture/apt.dat')), directory + '/both', fetch))
+                return real(temporary, cache)
+            Path.replace = replace
+            try:
+                self.assertEqual((add_buildings(convert('KTES', FIXTURE, Path('/fixture/apt.dat')), directory + '/both', fetch), second), (3, [3]))
+            finally:
+                Path.replace = real
+            self.assertEqual([path.name for path in Path(directory, 'both').iterdir()], ['KTES.json'])
+            self.assertEqual(add_buildings(convert('KTES', FIXTURE, Path('/fixture/apt.dat')), directory + '/KTES.json/no folder', fetch), 3)
 
     def test_xwb_geometry(self):
         """XWB build_geo port: runway ends, apron by stand, line classes, stand box / label / lead-in, vacate points."""
@@ -229,9 +245,8 @@ class GeometryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='a380-nd-parser-') as directory:
             file = Path(directory)/'apt.dat'
             file.write_text('I\n1200 Generated test\n'+'\n'.join(FIXTURE))
-            blocks = list(airport_blocks(file,{'KTES'}))
-            self.assertEqual(blocks[0][0],'KTES')
-            self.assertEqual(blocks[0][1],FIXTURE)
+            self.assertEqual(find_airport('KTES',[file]),(FIXTURE,file))   # by its ICAO code
+            self.assertEqual(find_airport('TEST',[file]),(FIXTURE,file))   # by X-Plane's own
 
     def test_whitespace_and_comments(self):
         rows = [row.replace('100 45','  100\t45') for row in FIXTURE]+['# a scenery comment']
@@ -285,8 +300,96 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(len(sources),2)
             airports = load_airports(('KTES',),root)
             self.assertIn('Custom Scenery/First',airports['KTES']['source'])
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(AirportProblem) as problem:
                 load_airports(('MISSING',),root)
+            self.assertEqual(problem.exception.reason,'missing')
+
+    def test_the_right_one_of_several_airports_with_a_code(self):
+        """A heliport with this local code, a closed airport that keeps its code, a set of vehicles: none of them is shown instead."""
+        def airport(code, name, *more, runway=True):
+            return [f'1 10 0 0 {code} {name}', *more, FIXTURE[5] if runway else '102 H1 43.0 77.0 0 20 20 1 0 0 0.25 0', '']
+        with tempfile.TemporaryDirectory(prefix='a380-nd-codes-') as directory:
+            vehicles, fields, nowhere = files = [Path(directory)/f'{n}.dat' for n in range(3)]
+            vehicles.write_text('\n'.join(['I', '1200', '', *airport('ABCD', 'Vehicles', '1302 icao_code ABCD', runway=False), '99']))
+            fields.write_bytes('\r\n'.join(['I', '1200', '', *airport('HELI', '[H] Hospital', '1302 local_code ABCD'), *airport('OLD1', '[X] Old Field', '1302 icao_code ABCD'),
+                                            *airport('NEW1', 'Aéroport Neuf', '1302 icao_code ABCD'), *airport('LOCA', 'Strip', '1302 local_code EFGH'), '99']).encode('latin-1'))
+            for code, name in (('ABCD', 'Aéroport Neuf'), ('OLD1', '[X] Old Field'), ('HELI', '[H] Hospital'), ('EFGH', 'Strip')):
+                rows, source = find_airport(code, files)
+                self.assertEqual((rows[0].split(' ', 5)[5], source), (name, fields))
+            for sources, code, reason in (([vehicles, nowhere], 'ABCD', 'runway'), ([vehicles, nowhere], 'ZZZZ', 'missing'), ([fields], 'ZZZZ', 'broken')):
+                if reason == 'broken':
+                    fields.chmod(0)
+                    if not hasattr(os, 'geteuid') or not os.geteuid():
+                        continue   # Windows, or somebody who may read everything
+                with self.assertRaises(AirportProblem) as problem:
+                    find_airport(code, sources)
+                self.assertEqual(problem.exception.reason, reason)
+            fields.chmod(0o600)
+
+    def test_damaged_rows_take_only_themselves_away(self):
+        damaged = ['100 45 1 0 0.25 1 2 1 10', FIXTURE[5].replace('100 45', '100 nan'), FIXTURE[5].replace('77.02', '77.6'), '110', '111 43.0', '111 x 77', '113 1e999 77', '120', '112 43 77 43', '115',
+                   '1201 43.0 77.0', '1202 5', '1202 5 6 twoway', '1300', '1300 43.0 77.0 north gate jets N', '1300 43.0 500 0 gate jets W', '1301', '1302', '1302 datum_lat x', '1050 1', 'x y z']
+        data = convert('KTES', FIXTURE + damaged, Path('/fixture/apt.dat'))
+        self.assertEqual((data['features'], data['xwb']), (self.airport['features'], self.airport['xwb']))
+        self.assertEqual(convert('KTES', ['1', *FIXTURE[1:]], Path('/fixture/apt.dat'))['xwb'], self.airport['xwb'])
+        with self.assertRaises(AirportProblem) as problem:
+            convert('KTES', FIXTURE[:5] + damaged, Path('/fixture/apt.dat'))
+        self.assertEqual(problem.exception.reason, 'runway')
+
+    def test_reference_point_far_away_is_not_used(self):
+        rows = [row.replace('datum_lat 43.0', 'datum_lat 13.0') for row in FIXTURE]
+        self.assertEqual(convert('KTES', rows, Path('/fixture/apt.dat'))['catalogue']['coordinates'], {'lat': 43.0, 'lon': 77.0})   # the runway's first end
+
+    def test_same_name_at_both_ends(self):
+        rows = [row.replace(' 27 43.0', ' 09 43.0') for row in FIXTURE]
+        data = convert('KTES', rows, Path('/fixture/apt.dat'))
+        one, two = (f['geometry']['coordinates'] for f in data['features']['runwaythreshold']['features'])
+        self.assertGreater(math.dist(one, two), 1400)
+        self.assertEqual((data['xwb']['rwys'][0]['disp1'], data['xwb']['rwys'][0]['disp2']), (100, 0))
+
+    def test_outlines_that_are_none(self):
+        """Two points are no pavement, and a line that does not close is no hole."""
+        rows = FIXTURE + ['110 1 0.25 0 Two points', '111 43.0 77.01', '113 43.0 77.011', '110 1 0.25 0 Open hole', '111 43.002 77.0', '111 43.003 77.0', '113 43.003 77.001',
+                          '111 43.0025 77.0002', '111 43.0026 77.0002', '115 43.0026 77.0003']
+        self.assertEqual([len(poly) - 1 for poly in convert('KTES', rows, Path('/fixture/apt.dat'))['xwb']['polys']], [2, 1])
+
+    def test_lead_in_lines(self):
+        """Where nothing is painted: one for the places A, B and C of a stand, one each for two stands on the same axis."""
+        def lines(*metres):
+            stands = [f'1300 {43.001 + m / 111195:.8f} 77.005 0 gate jets {n}' for n, m in enumerate(metres)]
+            return len(convert('KTES', FIXTURE[:6] + stands, Path('/fixture/apt.dat'))['xwb']['cl'])
+        self.assertEqual([lines(0), lines(0, 9, 18), lines(0, 100)], [1, 1, 2])
+
+    def test_worker(self):
+        """Windows gets the whole map; the Mac asks for the buildings alone, later, and gets the same ones."""
+        path = Path(__file__).resolve().parents[1]/'native/avionics/xp-kit-nd/airport_worker.py'
+        spec = importlib.util.spec_from_file_location('airport_worker', path)
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        with tempfile.TemporaryDirectory(prefix='a380-nd-worker-') as directory:
+            root = Path(directory)
+            scenery, kept = root/'Global Scenery/Global Airports/Earth nav data/apt.dat', root/worker.BUILDINGS/'KTES.json'
+            for file in (scenery, kept):
+                file.parent.mkdir(parents=True)
+            scenery.write_text('\n'.join(FIXTURE)+'\n99\n')
+            kept.write_text(json.dumps({'buildings': [{'terminal': True, 'ring': [[43, 77], [43.001, 77], [43.001, 77.001], [43, 77]]}]}))   # so nobody is asked
+            whole = worker.main([directory, 'KTES'])
+            self.assertEqual(whole['xwb'], self.airport['xwb'])
+            self.assertEqual(list(whole['wgs84']), ['aerodromereferencepoint'])
+            self.assertEqual(whole['wgs84']['aerodromereferencepoint'], amdb(self.airport, 'EPSG:4326')['aerodromereferencepoint'])
+            houses = worker.main(['--buildings', directory, 'KTES', '43', '77', *map(str, self.airport['around'])])
+            same = lambda features: [(f['geometry'], f['properties']['plysttyp']) for f in features]   # not the running number, nothing asks for it
+            self.assertEqual((len(houses), same(houses)), (1, same(whole['metric']['verticalpolygonalstructure']['features'])))
+            self.assertEqual(worker.main([directory, 'ZZZZ']), {'problem': 'missing: in no scenery pack'})
+            for wrong in ([], [directory], [directory, 'KT;S'], [directory, 'KTES', '43'], ['--buildings', directory, 'KTES', '43', '77']):
+                with self.assertRaises(SystemExit):
+                    worker.main(wrong)
+
+    def test_surroundings_for_the_buildings(self):
+        south, west, north, east = self.airport['around']
+        self.assertTrue(42.99 < south <= 43 and 76.99 < west <= 77 and 43.001 <= north < 43.02 and 77.02 <= east < 77.04, self.airport['around'])
+        far = convert('KTES', FIXTURE + ['1300 12.0 -100.0 0 gate jets Lost'], Path('/fixture/apt.dat'))
+        self.assertEqual(far['around'], self.airport['around'])   # one stand with a wrong place is no reason to ask for half the world
 
     def test_http_read_only_boundary(self):
         server = ThreadingHTTPServer(('127.0.0.1',0),Handler)

@@ -1,0 +1,34 @@
+# Other aircraft around us, one of them at our height and coming closer; then every failure of X-Plane that our plugins ask about.
+include ready.txt
+set a380x/xp12/surv/xpdr_auto 1
+set a380x/xp12/surv/tcas_alert_level 2
+include cruise.txt
+
+say traffic
+press a380x/xp12/efis/captain/traf_toggle
+press a380x/xp12/efis/first_officer/traf_toggle
+traffic 8
+until sim/cockpit2/tcas/indicators/tcas_active_advisory 1 2 within 90
+wait 3
+picture 1_traffic_screens screens
+wait 60
+expect bank -30 30
+traffic 0
+
+say every failure for two seconds, the engines last: they stay out, and with them most of the screens
+draw_every 2
+fail_all 2 -eng
+draw_every 1
+wait 20
+expect bank -30 30
+picture 2_after_failures_screens screens
+picture 2_after_failures_panel panel
+draw_every 2
+fail_all 2 eng
+draw_every 1
+wait 20
+expect crashes 0 0
+expect helpers 1 1
+expect bank -30 30
+picture 3_without_engines_screens screens
+picture 3_without_engines_panel panel

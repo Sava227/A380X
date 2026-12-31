@@ -3,6 +3,7 @@
  */
 #include "../core/a3i.h"
 #include "../core/a3i_platform.h"
+#define CURL_DISABLE_DEPRECATION        /* CURLOPT_PROTOCOLS is the only form that the curl of macOS 11 and 12 knows */
 #include <copyfile.h>
 #include <curl/curl.h>
 #include <dirent.h>
@@ -15,6 +16,10 @@
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+
+#ifndef A3I_PROTOCOLS                   /* the tests of this layer (test/test_http.py) talk to a server on this computer, without TLS */
+#define A3I_PROTOCOLS CURLPROTO_HTTPS
+#endif
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 void a3i_lock(void) { pthread_mutex_lock(&lock); }
@@ -32,27 +37,68 @@ int a3i_thread_start(void (*fn)(void *), void *arg, A3iThread *thread)
     return 0;
 }
 void a3i_thread_join(A3iThread t) { pthread_join(t->thread, NULL); free(t); }
+void a3i_sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
 
 /* ---- HTTP ---- */
-typedef struct { A3iSink sink; void *context; } Write;
+typedef struct { const A3iRequest *request; A3iHead *head; int judged, refused, moved; } Transfer;
+/* Shows the head of the final answer to the engine, once. 1 = the body is wanted. */
+static int judge(Transfer *t)
+{
+    if (!t->judged) {
+        t->judged = 1;
+        t->refused = t->request->head && !t->request->head(t->request->context, t->head);
+    }
+    return !t->refused;
+}
+/* The header lines of every answer, redirects and "100 Continue" too: a new status line starts a new head. The empty line ends it: a
+ * body nobody wants is refused here, before its first byte is read. */
+static size_t on_header(char *data, size_t size, size_t count, void *user)
+{
+    Transfer *t = user;
+    size_t n = size * count, length = n < 511 ? n : 511;
+    char line[512], *value;
+    memcpy(line, data, length);                 /* long values are cut: none of those is of interest */
+    line[length] = 0;
+    line[strcspn(line, "\r\n")] = 0;
+    if (t->judged) return n;                    /* trailers behind a body */
+    if (!strncmp(line, "HTTP/", 5)) {
+        value = strchr(line, ' ');
+        a3i_head_start(t->head, value ? atoi(value) : 0);
+        t->moved = 0;
+    } else if (!line[0]) {
+        if (t->head->status >= 200 && !(t->moved && t->head->status < 400) && !judge(t)) return 0;
+    } else if ((value = strchr(line, ':'))) {
+        *value++ = 0;
+        a3i_head_field(t->head, line, value);
+        if (!strcasecmp(line, "location")) t->moved = 1;
+    }
+    return n;
+}
 static size_t on_write(char *data, size_t size, size_t count, void *user)
 {
-    Write *w = user;
-    return w->sink(w->context, data, size * count) ? size * count : 0;
+    Transfer *t = user;
+    return judge(t) && t->request->sink(t->request->context, data, size * count) ? size * count : 0;
+}
+/* curl asks at least once a second, also while nothing comes. */
+static int on_progress(void *user, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d)
+{
+    const Transfer *t = user;
+    (void)a; (void)b; (void)c; (void)d;
+    return t->request->cancel && *t->request->cancel;
 }
 /* One curl handle per thread (connections are reused), freed when the thread ends. */
 static pthread_once_t curl_once = PTHREAD_ONCE_INIT;
 static pthread_key_t curl_key;
 static void curl_free_handle(void *handle) { curl_easy_cleanup(handle); }
 static void curl_setup(void) { curl_global_init(CURL_GLOBAL_DEFAULT); pthread_key_create(&curl_key, curl_free_handle); }
-int a3i_http_get(const char *url, const char *accept, A3iSink sink, void *context, int *status, char *err, size_t err_size)
+int a3i_http_get(const A3iRequest *request, A3iHead *head, char *err, size_t err_size)
 {
     struct curl_slist *headers = NULL;
-    char accept_header[160];
-    Write w = {sink, context};
+    char accept_header[160], range[64];
+    Transfer t = {request, head, 0, 0, 0};
     CURLcode rc;
     CURL *curl;
-    long code = 0;
+    a3i_head_start(head, 0);
     pthread_once(&curl_once, curl_setup);
     curl = pthread_getspecific(curl_key);
     if (!curl) {
@@ -61,27 +107,36 @@ int a3i_http_get(const char *url, const char *accept, A3iSink sink, void *contex
         pthread_setspecific(curl_key, curl);
     }
     curl_easy_reset(curl);
-    if (accept) {
-        snprintf(accept_header, sizeof(accept_header), "Accept: %s", accept);
+    if (request->accept) {
+        snprintf(accept_header, sizeof(accept_header), "Accept: %s", request->accept);
         headers = curl_slist_append(headers, accept_header);
     }
-    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_URL, request->url);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, A3I_USER_AGENT);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, (long)(A3I_PROTOCOLS));
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, (long)(A3I_PROTOCOLS));
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);     /* stalled 60 s: give up (retried) */
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    if (request->end) {                                       /* curl sends it again to the address it is redirected to */
+        snprintf(range, sizeof(range), "%lld-%lld", request->first, request->end - 1);
+        curl_easy_setopt(curl, CURLOPT_RANGE, range);
+    }
+    curl_easy_setopt(curl, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);       /* the "200" of a proxy is no answer to this request */
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, on_header);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &t);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, on_write);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &w);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &t);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, on_progress);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &t);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     rc = curl_easy_perform(curl);
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-    *status = (int)code;
     if (headers) curl_slist_free_all(headers);
+    if (t.refused || (rc == CURLE_OK && !judge(&t))) return 1;
     if (rc != CURLE_OK) { snprintf(err, err_size, "%s", curl_easy_strerror(rc)); return -1; }
     return 0;
 }

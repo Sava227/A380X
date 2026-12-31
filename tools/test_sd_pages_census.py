@@ -32,7 +32,7 @@ class SdCensus(unittest.TestCase):
                             '-DAPL=1', '-DXPLM200=1', '-DXPLM210=1', '-DXPLM300=1', '-DXPLM301=1', '-DXPLM400=1',
                             '-DXPLM410=1', '-I', str(HEADERS), str(NATIVE / 'test_sd_data.c'), '-lm', '-o', str(binary)],
                            check=True)
-            frame = json.loads(subprocess.run([str(binary), '--dump'], check=True, capture_output=True,
+            frame = json.loads(subprocess.run([str(binary), '--dump', 'switches'], check=True, capture_output=True,
                                               text=True).stdout)
         for row in census.load_census():
             kind, _, check = census.classify(row)

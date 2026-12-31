@@ -59,6 +59,7 @@
 #include "XPLMPlugin.h"
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
+#include "../a380x_version.h"
 
 #define DOORS 20
 #define SHADES 256
@@ -492,6 +493,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
     strcpy(name, "A380X Door Timing");
     strcpy(signature, "org.a380x.xp12.door-timing");
     strcpy(description, "Door cycle times (door_timing.ini), cabin shades and bins, surface visuals, escape slides.");
+    a380x_version_start("A380XDoors", description, XPLMDebugString);
     XPLMEnableFeature("XPLM_USE_NATIVE_PATHS", 1);
     cycle_ref = XPLMFindDataRef("sim/flightmodel2/misc/door_cycle_time");
     if (!cycle_ref) { XPLMDebugString("A380X doors: sim/flightmodel2/misc/door_cycle_time not found\n"); return 0; }
@@ -540,6 +542,6 @@ PLUGIN_API int XPluginEnable(void) { apply(); return 1; }
 PLUGIN_API void XPluginDisable(void) {}
 PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int message, void *param)
 {
-    (void)from; (void)param;
-    if (message == XPLM_MSG_PLANE_LOADED) { apply(); cabin_reset(); slides_reset(); gear_reset(); }
+    (void)from;
+    if (message == XPLM_MSG_PLANE_LOADED && !param) { apply(); cabin_reset(); slides_reset(); gear_reset(); }   /* 0: the user's aircraft, not one of the others */
 }

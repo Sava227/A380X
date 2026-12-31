@@ -42,11 +42,15 @@ typedef struct {
     int autobrake_decel;
     int ab_knob_moved, ab_rto_edge, ab_athr_edge, brake_add_owned;
     float brake_add_value;   /* last brake_add written (X-Plane echoes it on the pedal datarefs) */
-    int ab_logged; float ab_log_timer;   /* AFS log: last logged autobrake state, braking sample timer */
+    int ab_logged; float ab_log_timer[2], ab_log_gap[2];   /* AFS log: last logged autobrake state, time since the last line, least time to the next; [1] ground spoilers */
+    /* told to the pilot: mode asked for and not armed yet, mode of the last step, RTO not armed yet; nothing for the first seconds */
+    int ab_asked, ab_was; float ab_rto_wait, ab_quiet;
+    int rto_shown;   /* RTO pressed, and FlyByWire's BCU, which looks once a frame, has not had a whole frame to see it */
     XPLMDataRef brake_add_ref[2], gear_ground_ref, local_v_ref[2], local_a_ref[2];
     XPLMCommandRef athr_cmd;
 } CenterRightState;
 static CenterRightState center_right;
+#define CR_NEW_FLIGHT_S 3.0f
 
 typedef struct { const char *name; int *value; XPLMDataRef handle; } CenterRightRef;
 #define CR_REF(name, field) {"a380x/xp12/center_right/" name, &center_right.field, NULL}
@@ -163,20 +167,25 @@ static void center_right_autobrake_step(float dt, const float *pedal)
     center_right.rto_arm=center_right.ab.mode==A380X_AB_RTO;
     center_right.autobrake_active=a380x_ab_active(&center_right.ab);
     center_right.autobrake_decel=center_right.ab.decel_light;
-    {   /* AFS log: autobrake state changes, and the braking every 2 s while engaged (RTO diagnosis). */
+    {   /* AFS log: autobrake state changes, and the braking every 2 s while engaged (RTO diagnosis). Spoilers or brakes
+         * that come and go with a worn axis: the lines get rarer, up to one a minute. */
         static const char *const names[]={"DISARM","BTV","LO","2","3","HI","RTO"};
         float vx=XPLMGetDataf(center_right.local_v_ref[0]), vz=XPLMGetDataf(center_right.local_v_ref[1]);
         double kt=sqrt((double)vx*vx+(double)vz*vz)*1.943844;
         int state=center_right.ab.mode|center_right.ab.engaged<<4|center_right.autobrake_available<<5|in.ground_spoilers_out<<6;
-        center_right.ab_log_timer+=isfinite(dt) && dt>0.0f ? dt : 0.0f;
-        if (state!=center_right.ab_logged || (center_right.ab.engaged && center_right.ab_log_timer>=2.0f)) {
+        int change=state^center_right.ab_logged, k=change>>6&1;   /* the spoilers wait on their own: a trembling axis must not hide a landing */
+        center_right.ab_log_timer[0]+=isfinite(dt) && dt>0.0f ? dt : 0.0f;
+        center_right.ab_log_timer[1]+=isfinite(dt) && dt>0.0f ? dt : 0.0f;
+        if ((change && (center_right.ab_log_timer[k]>=center_right.ab_log_gap[k] || (change&0x1f)))
+            || (center_right.ab.engaged && center_right.ab_log_timer[k]>=2.0f)) {
             afs_log("Autobrake %s: engaged %d, available %d, gnd splrs out %d, brake %.2f, decel %.1f m/s2, GS %.0f kt"
                     " (pedals %.2f/%.2f, RTO pb %d, selector %d moved %d, main gear %d)",
                     names[center_right.ab.mode>=0 && center_right.ab.mode<=6 ? center_right.ab.mode : 0],
                     center_right.ab.engaged,center_right.autobrake_available,in.ground_spoilers_out,
                     center_right.ab.brake,-center_right.ab.accel_filtered,kt,
                     in.pedal_left,in.pedal_right,in.rto_pressed,in.knob,in.knob_moved,in.main_compressed);
-            center_right.ab_logged=state; center_right.ab_log_timer=0.0f;
+            center_right.ab_log_gap[k]=center_right.ab_log_timer[k]>60.0f ? 1.0f : fminf(60.0f,fmaxf(1.0f,2.0f*center_right.ab_log_gap[k]));
+            center_right.ab_logged=state; center_right.ab_log_timer[k]=0.0f;
         }
     }
     if (center_right.ab.brake>0.0) {
@@ -187,12 +196,48 @@ static void center_right_autobrake_step(float dt, const float *pedal)
         center_right.brake_add_owned=0;
     }
 }
+/* Asked for and not given, or lost without the pilot: one sentence why. The selector springs back a second after a mode
+ * that does not arm; only then is it told, so turning past BTV to LO says nothing. The same for our BCU and FlyByWire's,
+ * which needs a few frames to answer. moved, rto: the selector turned, RTO pressed with RTO not armed. */
+static void center_right_autobrake_tell(float dt, int moved, int rto, const char *why)
+{
+    static const char *const names[]={"Autobrake","Brake-to-vacate","Autobrake LO","Autobrake 2","Autobrake 3","Autobrake HI","RTO"};
+    int armed=center_right.autobrake_armed>0 && center_right.autobrake_armed<=A380X_AB_RTO ? center_right.autobrake_armed : 0;
+    static const char computer[]="the brake computer does not accept it. Look at the ECAM and its WHEEL page.";   /* FlyByWire's has reasons of its own */
+    int was=center_right.ab_was, asked;
+    center_right.ab_was=armed;
+    if (center_right.ab_quiet>0.0f) {   /* where X-Plane's own switch stands when a flight starts is nobody's wish */
+        center_right.ab_quiet-=dt;
+        center_right.ab_asked=0; center_right.ab_rto_wait=0.0f;
+        return;
+    }
+    if (moved) center_right.ab_asked=center_right.autobrake_selected;
+    if (armed==center_right.ab_asked) center_right.ab_asked=0;
+    asked=center_right.ab_asked;
+    if (rto) center_right.ab_rto_wait=0.5f;
+    if (asked && !center_right.autobrake_selected) {
+        center_right.ab_asked=0;
+        afs_notice("%s not armed: %s",names[asked],why ? why : asked==A380X_AB_BTV
+                   ? "no landing runway and exit yet. Select them on the airport map (ND range ZOOM)." : computer);
+    } else if (armed==A380X_AB_RTO) center_right.ab_rto_wait=0.0f;
+    else if (center_right.ab_rto_wait>0.0f && (center_right.ab_rto_wait-=dt)<=0.0f)
+        afs_notice("RTO not armed: %s",!XPLMGetDatai(refs.on_ground) ? "it is for the take-off, on the ground only." : why ? why : computer);
+    else if (was && !armed && !asked && !moved && center_right.ab_rto_wait<=0.0f && why) afs_notice("%s disarmed: %s",names[was],why);
+}
 /* A/THR instinctive disconnect pushbutton: also disarms a braking autobrake (not RTO). Pass-through. */
 static int center_right_athr_handler(XPLMCommandRef command, XPLMCommandPhase phase, void *refcon)
 {
     (void)command; (void)refcon;
     if (phase==xplm_CommandBegin) center_right.ab_athr_edge=1;
     return 1;
+}
+/* The selector straight to a position (hardware with a rotary switch, a380x_hardware.inc): 0 DISARM, 1 BTV, 2 LO .. 5 HI. */
+static void center_right_autobrake_set(int position)
+{
+    center_right_update(0.0f);
+    center_right.autobrake_selected=position;
+    center_right.ab_knob_moved=1;
+    center_right_update(0.0f);
 }
 static int center_right_command_handler(XPLMCommandRef command,
                                          XPLMCommandPhase phase, void *refcon)
@@ -228,7 +273,7 @@ static int center_right_command_handler(XPLMCommandRef command,
         break;
     case CR_RTO:
         center_right.rto_pressed=1;
-        center_right.ab_rto_edge=1;   /* arms RTO, or disarms it when armed */
+        center_right.ab_rto_edge=center_right.rto_shown=1;   /* arms RTO, or disarms it when armed */
         break;
     case CR_ANTISKID:
         XPLMSetDatai(center_right.abs_ref,!XPLMGetDatai(center_right.abs_ref));
@@ -264,16 +309,21 @@ static void center_right_update(float dt)
 {
     float pressure=XPLMGetDataf(center_right.accumulator_ref);
     float hydraulic_pressure=0.0f, pedal[2], wheel_brakes[5]={0};
-    int native_mode, inertial_available;
+    float work=center_right_sim_flag(1) || !isfinite(dt) ? 0.0f : dt;   /* paused: edges only */
+    int native_mode, inertial_available, moved, rto;
     int all_down=1, all_up=1, below_750, i;
+    const char *why;
     if (wasm_owned(A380X_WASM_OWNS_GEAR) && !center_right.lever_owned) {
         /* X-Plane's handle = FlyByWire's lever request; anything else that moved the handle (gear keys, a
-         * hardware switch) is a lever action for FlyByWire. */
+         * hardware switch) is a lever action for FlyByWire. Its lever starts DOWN: in the first seconds X-Plane's
+         * handle is the lever, or the gear comes out when the aircraft is loaded in the air. */
         static int written=-1;
-        int handle=XPLMGetDatai(center_right.lever_ref)!=0, request;
-        if (written>=0 && handle!=written) wasm_send_event("GEAR_SET",handle ? 1u : 0u,0u);
+        static float starting=5.0f;
+        int handle=XPLMGetDatai(center_right.lever_ref)!=0, request, tell;
         request=wasm_get_lvar("A32NX_GEAR_LEVER_POSITION_REQUEST",handle)>0.5;
-        if (written>=0 && handle!=written) request=handle;
+        tell=starting>0.0f ? request!=handle : handle!=written;
+        if (starting>0.0f) starting-=work;
+        if (tell) { wasm_send_event("GEAR_SET",handle ? 1u : 0u,0u); request=handle; }
         if (request!=handle) XPLMSetDatai(center_right.lever_ref,request);
         written=request;
     }
@@ -364,16 +414,25 @@ static void center_right_update(float dt)
      * RTO pushbutton and returned to OFF: the BCU core below does the braking. */
     native_mode=XPLMGetDatai(center_right.autobrake_ref);
     if (native_mode!=1) {
-        if (native_mode==0) center_right.ab_rto_edge=1;
+        if (native_mode==0) center_right.ab_rto_edge=center_right.rto_shown=1;
         else if (native_mode>=2 && native_mode<=5) {
             center_right.autobrake_selected=native_mode;
             center_right.ab_knob_moved=1;
         }
         XPLMSetDatai(center_right.autobrake_ref,1);
     }
+    moved=center_right.ab_knob_moved;
+    rto=center_right.ab_rto_edge && !center_right.rto_arm;
+    why=center_right.autobrake_available ? NULL
+        : !center_right.antiskid_on ? "the A/SKID switch is off."
+        : !a380x_power_bus(A380X_ELN_AC_ESS, XPLMGetDatai(refs.avionics_power)) ? "no electrical power (AC ESS)."
+        : !inertial_available ? "no attitude and heading. Set the ADIRS selectors to NAV and wait for the alignment."
+        : hydraulic_pressure<=2176.0f ? "no pressure for the normal brakes (GREEN and YELLOW hydraulics)."
+        : pedal[0]>=0.2f || pedal[1]>=0.2f ? "release the brake pedals first." : "the normal brakes have failed.";
     /* The AUTO BRK selector and RTO pushbutton to FlyByWire's BCU (it reads them as these L:vars). */
     wasm_send_lvar("A32NX_AUTOBRAKES_SELECTED_MODE",center_right.autobrake_selected);
-    wasm_send_lvar("A32NX_OVHD_AUTOBRK_RTO_ARM_IS_PRESSED",center_right.rto_pressed);
+    wasm_send_lvar("A32NX_OVHD_AUTOBRK_RTO_ARM_IS_PRESSED",center_right.rto_pressed || center_right.rto_shown);
+    if (work>0.0f) center_right.rto_shown=0;   /* a command may begin and end between two frames */
     if (wasm_owned(A380X_WASM_OWNS_BRAKES)) {
         /* FlyByWire's BCU brakes (A380XWasm applies its brake force to X-Plane); its state lights the panel. */
         if (center_right.brake_add_owned) { center_right_brake_add(0.0f); center_right.brake_add_owned=0; }
@@ -383,8 +442,9 @@ static void center_right_update(float dt)
         center_right.autobrake_active=wasm_get_lvar("A32NX_AUTOBRAKES_ACTIVE",0.0)>0.5;
         center_right.autobrake_decel=wasm_get_lvar("A32NX_AUTOBRAKES_DECEL_LIGHT",0.0)>0.5;
         center_right.ab_knob_moved=center_right.ab_rto_edge=center_right.ab_athr_edge=0;
-    } else if (!center_right_sim_flag(0)) center_right_autobrake_step(center_right_sim_flag(1) ? 0.0f : dt,pedal);
+    } else if (!center_right_sim_flag(0)) center_right_autobrake_step(work,pedal);
     /* (replay: recorded data must not drive the BCU, the brakes or the BTV / ROW-ROP callouts; pause: edges only) */
+    if (!center_right_sim_flag(0)) center_right_autobrake_tell(work,moved,rto,why);
     XPLMGetDatavf(center_right.wheel_brake_ref,wheel_brakes,0,5);
     center_right.brake_left_ratio_milli=(int)lroundf(center_right_ratio(wheel_brakes[3])*1000.0f);
     center_right.brake_right_ratio_milli=(int)lroundf(center_right_ratio(wheel_brakes[4])*1000.0f);
@@ -477,6 +537,7 @@ static int center_right_init(void)
      * at load (situation, .acf) is taken over by the first update as a selection. */
     a380x_ab_init(&center_right.ab,!XPLMGetDatai(refs.on_ground));
     center_right.ab_logged=-1;
+    center_right.ab_quiet=CR_NEW_FLIGHT_S;
     center_right.athr_cmd=XPLMFindCommand("a380x/xp12/fcu/athr_disconnect");
     if (center_right.athr_cmd)
         XPLMRegisterCommandHandler(center_right.athr_cmd,center_right_athr_handler,1,NULL);
@@ -490,7 +551,7 @@ static int center_right_init(void)
     for (i=0;i<ARRAY_LEN(center_right_commands);++i) {
         CenterRightCommand *item=&center_right_commands[i];
         /* XPLM retains commands across aircraft reloads; CreateCommand reuses them. */
-        item->handle=XPLMCreateCommand(item->name,"A380 center-right control");
+        item->handle=XPLMCreateCommand(item->name,item->name);
         if (!item->handle) { center_right_shutdown(); return 0; }
         XPLMRegisterCommandHandler(item->handle,center_right_command_handler,1,item);
     }

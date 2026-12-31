@@ -49,6 +49,12 @@ int main() {
         for(int f=0;f<2*XpkitPace::Watched+4;++f){assert(q.due(2+2*f,f*.03));got=get(q);put(q,n++);}
         assert(q.skipped==1);(void)got;
     }
+    {   /* before a comparison the newest one goes at once and nothing is left; what must not be shown is thrown away */
+        XpkitPace q(sizeof(int));put(q,1);put(q,2);put(q,3);
+        auto r=q.newest();int n=0;assert(r.pixels);memcpy(&n,r.pixels.get(),sizeof(n));assert(n==3&&q.skipped==2);q.give_back(std::move(r.pixels));
+        assert(!q.newest().pixels&&q.due(2,1)&&get(q)==-1);
+        put(q,4);put(q,5);q.clear();assert(q.due(4,1.02)&&get(q)==-1);put(q,6);assert(q.due(6,1.04)&&get(q)==6);
+    }
     for(double fps:{25.,27.,30.,35.,40.,50.}) {
         int before,after;double a=run(fps,.007,false,&before),b=run(fps,.007,true,&after);
         printf("%.0f fps: one picture per frame %.0f %% without pacing (still for up to %d), %.0f %% with (%d)\n",fps,100*a,before,100*b,after);

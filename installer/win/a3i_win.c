@@ -54,6 +54,7 @@ int a3i_thread_start(void (*fn)(void *), void *arg, A3iThread *thread)
     return 0;
 }
 void a3i_thread_join(A3iThread t) { WaitForSingleObject(t->handle, INFINITE); CloseHandle(t->handle); free(t); }
+void a3i_sleep_ms(int ms) { Sleep((DWORD)ms); }
 
 /* ---- UTF-8 / UTF-16 paths ---- */
 static int widen(const char *s, wchar_t *out, int count) { return MultiByteToWideChar(CP_UTF8, 0, s, -1, out, count) > 0; }
@@ -109,18 +110,28 @@ static void http_error(char *err, size_t size, const char *what)
                        code == ERROR_WINHTTP_CONNECTION_ERROR ? "connection lost" : "network error";
     snprintf(err, size, "%s: %s (%lu)", what, text, (unsigned long)code);
 }
-int a3i_http_get(const char *url, const char *accept, A3iSink sink, void *context, int *status, char *err, size_t err_size)
+/* One header of the answer as text, for a3i_head_field; nothing when the server did not send it. */
+static void read_header(HINTERNET request, DWORD which, const char *name, A3iHead *head)
 {
-    wchar_t wurl[4096], host[256], path[4096], extra[1024], object[5120], headers[256];
+    wchar_t wide[128];
+    char value[128];
+    DWORD size = sizeof(wide);
+    if (!WinHttpQueryHeaders(request, which, WINHTTP_HEADER_NAME_BY_INDEX, wide, &size, WINHTTP_NO_HEADER_INDEX)) return;
+    narrow(wide, value, sizeof(value));
+    a3i_head_field(head, name, value);
+}
+int a3i_http_get(const A3iRequest *what, A3iHead *head, char *err, size_t err_size)
+{
+    wchar_t wurl[4096], host[256], path[4096], extra[1024], object[5120], headers[256], range[80];
     URL_COMPONENTS parts;
     HINTERNET connection = NULL, request = NULL;
     DWORD code = 0, size = sizeof(code);
-    char chunk[1 << 15];
+    char chunk[1 << 15], text[80];
     int result = -1;
-    *status = 0;
+    a3i_head_start(head, 0);
     InitOnceExecuteOnce(&http_once, http_init, NULL, NULL);
     if (!session) { snprintf(err, err_size, "WinHTTP is unavailable"); return -1; }
-    if (!widen(url, wurl, 4096)) { snprintf(err, err_size, "bad URL"); return -1; }
+    if (!widen(what->url, wurl, 4096)) { snprintf(err, err_size, "bad URL"); return -1; }
     memset(&parts, 0, sizeof(parts));
     parts.dwStructSize = sizeof(parts);
     parts.lpszHostName = host; parts.dwHostNameLength = 256;
@@ -138,10 +149,16 @@ int a3i_http_get(const char *url, const char *accept, A3iSink sink, void *contex
                                  WINHTTP_FLAG_SECURE | WINHTTP_FLAG_ESCAPE_DISABLE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY);
     if (!request) { http_error(err, err_size, "request"); goto done; }
     headers[0] = 0;
-    if (accept) {
+    if (what->accept) {
         wchar_t waccept[160];
-        if (widen(accept, waccept, 160)) _snwprintf(headers, 255, L"Accept: %ls\r\n", waccept);
+        if (widen(what->accept, waccept, 160)) _snwprintf(headers, 255, L"Accept: %ls\r\n", waccept);
         headers[255] = 0;
+    }
+    if (what->end) {                    /* "Headers are transferred across redirects" (documentation of WinHttpAddRequestHeaders) */
+        snprintf(text, sizeof(text), "Range: bytes=%lld-%lld", what->first, what->end - 1);
+        if (!widen(text, range, 80) || !WinHttpAddRequestHeaders(request, range, (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
+            http_error(err, err_size, "range"); goto done;
+        }
     }
     if (!WinHttpSendRequest(request, headers[0] ? headers : WINHTTP_NO_ADDITIONAL_HEADERS, headers[0] ? (DWORD)-1L : 0,
                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
@@ -152,15 +169,20 @@ int a3i_http_get(const char *url, const char *accept, A3iSink sink, void *contex
                              &code, &size, WINHTTP_NO_HEADER_INDEX)) {
         http_error(err, err_size, "status"); goto done;
     }
-    *status = (int)code;
+    a3i_head_start(head, (int)code);
+    read_header(request, WINHTTP_QUERY_CONTENT_LENGTH, "content-length", head);
+    read_header(request, WINHTTP_QUERY_CONTENT_RANGE, "content-range", head);
+    read_header(request, WINHTTP_QUERY_RETRY_AFTER, "retry-after", head);
+    if (what->head && !what->head(what->context, head)) { result = 1; goto done; }
     for (;;) {
         DWORD available = 0, read = 0;
+        if (what->cancel && *what->cancel) { snprintf(err, err_size, "cancelled"); goto done; }
         if (!WinHttpQueryDataAvailable(request, &available)) { http_error(err, err_size, "receive"); goto done; }
         if (available == 0) break;
         if (available > sizeof(chunk)) available = sizeof(chunk);
         if (!WinHttpReadData(request, chunk, available, &read)) { http_error(err, err_size, "read"); goto done; }
         if (read == 0) break;
-        if (!sink(context, chunk, read)) { snprintf(err, err_size, "aborted"); goto done; }
+        if (!what->sink(what->context, chunk, read)) { snprintf(err, err_size, "aborted"); goto done; }
     }
     result = 0;
 done:

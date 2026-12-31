@@ -65,10 +65,14 @@ static void test_services(void)
 {
     FpServices s;
     memset(&s, 0, sizeof(s));
-    CHECK(fp_service_set(&s, GS_JETWAY, 1) && fp_service_stage(&s, GS_JETWAY) == FP_SVC_COMING && !fp_service_set(&s, GS_JETWAY, 1));
-    CHECK(fp_services_step(&s, 14.0) == 0 && fp_services_step(&s, 1.5) == 1u << GS_JETWAY && fp_service_stage(&s, GS_JETWAY) == FP_SVC_THERE);
-    CHECK(fp_service_set(&s, GS_JETWAY, 0) && fp_service_stage(&s, GS_JETWAY) == FP_SVC_LEAVING);
-    CHECK(fp_services_step(&s, 10.5) == 0 && fp_service_stage(&s, GS_JETWAY) == FP_SVC_AWAY);
+    CHECK(fp_service_set(&s, GS_WATER, 1) && fp_service_stage(&s, GS_WATER) == FP_SVC_COMING && !fp_service_set(&s, GS_WATER, 1));
+    CHECK(fp_services_step(&s, 25.0) == 0 && fp_services_step(&s, 1.5) == 1u << GS_WATER && fp_service_stage(&s, GS_WATER) == FP_SVC_THERE);
+    CHECK(fp_service_set(&s, GS_WATER, 0) && fp_service_stage(&s, GS_WATER) == FP_SVC_LEAVING);
+    CHECK(fp_services_step(&s, 28.5) == 0 && fp_service_stage(&s, GS_WATER) == FP_SVC_AWAY);
+    /* no clock moves the jet bridges: a380x_jetway.inc looks where they are */
+    CHECK(fp_service_set(&s, GS_JETWAY, 1) && fp_services_step(&s, 3600.0) == 0 && s.in[GS_JETWAY] == 0.0 && fp_service_stage(&s, GS_JETWAY) == FP_SVC_COMING);
+    fp_service_there(&s, GS_JETWAY); fp_service_set(&s, GS_JETWAY, 0);
+    CHECK(fp_services_step(&s, 3600.0) == 0 && s.out[GS_JETWAY] == 0.0 && fp_service_stage(&s, GS_JETWAY) == FP_SVC_LEAVING);
     /* cancelled on its way: it goes back the way it came */
     CHECK(fp_service_set(&s, GS_FUEL, 1) && !fp_services_step(&s, 10.0) && fp_service_set(&s, GS_FUEL, 0) && !fp_services_step(&s, 9.0));
     CHECK(s.in[GS_FUEL] > 0.0 && s.out[GS_FUEL] == 0.0 && fp_service_stage(&s, GS_FUEL) == FP_SVC_LEAVING);

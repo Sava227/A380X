@@ -12,7 +12,7 @@ static struct { const char *name; XPLMDataRef ref; } xpkit_sd_inputs[]={
  SDRAW("sim/time/zulu_time_sec"),SDRAW("sim/cockpit2/temperature/outside_air_temp_degc"),SDRAW("sim/cockpit2/temperature/outside_air_LE_temp_degc"),
  SDRAW("sim/cockpit2/engine/indicators/N2_percent"),SDRAW("sim/cockpit2/engine/indicators/fuel_flow_kg_sec"),
  SDRAW("sim/cockpit2/engine/indicators/oil_temperature_deg_C"),SDRAW("sim/cockpit2/engine/indicators/oil_pressure_psi"),
- SDRAW("sim/cockpit2/engine/indicators/engine_running"),SDRAW("sim/aircraft/engine/acf_oilT_is_C"),
+ SDRAW("sim/aircraft/engine/acf_oilT_is_C"),   /* the engines' state: L:A32NX_ENGINE_STATE of a380x_sd_data.inc */
  SDRAW("a380x/xp12/apu/n_percent"),SDRAW("sim/cockpit2/electrical/APU_EGT_c"),
  SDRAW("sim/cockpit2/electrical/APU_running"),SDRAW("sim/cockpit2/electrical/APU_starter_switch"),
  SDRAW("sim/cockpit2/electrical/bus_volts"),SDRAW("sim/cockpit2/electrical/generator_volts"),SDRAW("sim/cockpit2/electrical/generator_on"),
@@ -32,10 +32,21 @@ static struct { const char *name; XPLMDataRef ref; } xpkit_sd_inputs[]={
 static uint64_t xpkit_sd_hash;
 static double xpkit_sd_read_time,xpkit_sd_find_time;
 static int xpkit_sd_action=-1;
+/* Seconds between two sets of values, thus pictures: .25 made the lower ECAM jump. Windows sends one in every 45 ms cycle that calls this. On the
+ * Mac that took the helper up to two thirds of a processor core, so there every second cycle, about 10 a second (docs/DISPLAY_PERFORMANCE.md).
+ * Fewer when the flyPad asks for fewer PFD and ND pictures, and seen from far away. A key of the ECAM panel is answered at once. */
+#if APL
+#define XPKIT_SD_PERIOD .08
+#else
+#define XPKIT_SD_PERIOD .0128
+#endif
+static double xpkit_sd_period(void) {
+    double period=screen_rate.period>XPKIT_SD_PERIOD?screen_rate.period:XPKIT_SD_PERIOD;
+    return screen_away(sda.device)&&period<SCREEN_AWAY_PERIOD?SCREEN_AWAY_PERIOD:period;
+}
 static void xpkit_sd_publish(void) {
     double now=xpkit_now();
-    /* The 45 ms cycle that calls this sets the rate (about 20 a second); .25 made the lower ECAM jump. */
-    if(now-xpkit_sd_read_time<.0128 && xpkit_sd_action==sda.action_count)return;
+    if(now-xpkit_sd_read_time<xpkit_sd_period() && xpkit_sd_action==sda.action_count)return;
     xpkit_sd_read_time=now;xpkit_sd_action=sda.action_count;
     if(now-xpkit_sd_find_time>=1) {
         for(int i=0;i<ARRAY_LEN(xpkit_sd_inputs);++i)xpkit_sd_inputs[i].ref=XPLMFindDataRef(xpkit_sd_inputs[i].name);

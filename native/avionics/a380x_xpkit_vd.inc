@@ -57,7 +57,7 @@ static void xpkit_vd_column(XpKitVd *v) {
 }
 static void xpkit_vd_json(XpKitJson *j) {
     /* the ground track once moving (20 m/s, about 40 kt), else the heading */
-    const double track=terrain.hpath&&terrain.groundspeed&&XPLMGetDataf(terrain.groundspeed)>20.0f?XPLMGetDataf(terrain.hpath):nd_data.true_heading;
+    const double way=terrain.groundspeed&&XPLMGetDataf(terrain.groundspeed)>20.0f?a380x_track_here(0):NAN, track=isfinite(way)?way:nd_data.true_heading;
     const int available=terrain_taws_available()&&nd_data.position_valid&&isfinite(track);
     xpkit_append(j,"[");
     for(int s=0;s<2;++s) {

@@ -80,6 +80,7 @@ static XPLMFlightLoop_f loop_fn;
 static int loop_alive, loop_creates, loop_schedules;
 static char last_debug[512];
 
+int XPLMIsDataRefGood(XPLMDataRef ref) { return ref != NULL; }
 XPLMDataRef XPLMFindDataRef(const char *data_name)
 {
     int i;

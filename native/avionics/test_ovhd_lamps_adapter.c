@@ -177,6 +177,7 @@ FMOD_RESULT XPLMSetAudioPosition(FMOD_CHANNEL *channel, FMOD_VECTOR *position, F
 FMOD_RESULT XPLMSetAudioFadeDistance(FMOD_CHANNEL *channel, float min_distance, float max_distance)
 { (void)channel; (void)min_distance; (void)max_distance; return FMOD_OK; }
 FMOD_RESULT XPLMSetAudioVolume(FMOD_CHANNEL *channel, float volume) { (void)channel; (void)volume; return FMOD_OK; }
+FMOD_RESULT XPLMStopAudio(FMOD_CHANNEL *channel) { (void)channel; return FMOD_OK; }
 
 /* ---- the unity-build neighbours the adapters talk to ---- */
 static struct { XPLMDataRef n1; } refs;
@@ -190,9 +191,13 @@ static int adirs_align_now(void) { int i; ++align_now_calls; for (i = 0; i < 3; 
 #include "test_flypad_settings.h"
 /* no failures (a380x_failures.c in the plugin) */
 static int a380x_failed(int id) { (void)id; return 0; }
+#include "a380x_flaps.h"
+static A380XFlapsFeed flaps_feed;
 #include "a380x_elec_panel.inc"
 #include "a380x_elec_adapter.inc"
+static int engs_running_up(int engine) { (void)engine; return 0; }
 #include "a380x_ovhd_lamps.inc"
+#include "test_hardware_rows.h"
 static void elec_spawn_changed(void) { ++spawn_changes; }
 static int cds_overlay(int du, float x, float y, float w, float h) { (void)du; (void)x; (void)y; (void)w; (void)h; return 0; }
 
@@ -403,6 +408,7 @@ int main(int argc, char **argv)
     test_power_up();
     test_preset_pushbuttons();
     test_simple_supply_and_lifecycle();
+    assert(test_hardware_rows(XPLMCommandOnce) == 4);   /* BAT, NOSE, STROBE, ANN LT where the direct positions have them */
     ovhd_shutdown();
     for (n = 0; n < ovhd_ref_count; ++n) assert(!ovhd_refs[n].handle);
     /* re-registration after shutdown, then a registration failure leaves nothing registered */

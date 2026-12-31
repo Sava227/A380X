@@ -159,6 +159,20 @@ readers['INTERACTIVE POINT OPEN:18'] = (_f, p) => [0, 0.5, 1, 0.5][num(p.svc?.[4
 [2, 3, ...Array.from({ length: 16 }, (_, i) => 64 + i), 80, 81].forEach((n) => {
   readers[`CIRCUIT CONNECTION ON:${n}`] = (_f, p) => bool(sw(p, Sw.FuelPumpsOn, 1));
 });
+/* The throttle calibration (Settings > Sim Options > Throttle Detents): frame.thr, actions "thr ...". One axis moves
+ * throttles 1 to 4, two move 1+2 and 3+4 (FlyByWire reads them as inputs 1 and 3): a throttle without an axis of its own
+ * shows its leader's detents and is not written. Numbers travel in 1/1000. */
+const DETENTS = ['REVERSE', 'REVERSE_IDLE', 'IDLE', 'CLIMB', 'FLEXMCT', 'TOGA'];
+const leader = (f: any, n: number): number => { const axes = num(f?.thr?.axes, 4); return axes === 1 ? 1 : axes === 2 ? (n > 2 ? 3 : 1) : n; };
+for (let n = 1; n <= 4; n += 1) {
+  readers[`L:A32NX_THROTTLE_MAPPING_INPUT:${n}`] = (f) => num(f.thr?.in?.[n - 1]) / 1000;
+  readers[`L:A32NX_THROTTLE_MAPPING_USE_REVERSE_ON_AXIS:${n}`] = (f) => bool(f.thr?.rev);
+  readers[`L:A32NX_THROTTLE_MAPPING_USE_TOGA_ON_AXIS:${n}`] = (f) => bool(f.thr?.toga);
+  DETENTS.forEach((detent, d) => ['LOW', 'HIGH'].forEach((end, e) => {
+    readers[`L:A32NX_THROTTLE_MAPPING_${detent}_${end}:${n}`] = (f) => num(f.thr?.lim?.[leader(f, n) - 1]?.[2 * d + e]) / 1000;
+  }));
+}
+readers['L:XP_THROTTLE_AXES'] = (f) => num(f.thr?.axes, 4);
 /* The aircraft's failures (frame.failures: [identifier, 0 working / 1 armed / 2 failed]), one variable each:
  * src/overrides/failures-orchestrator.ts */
 const FAILURE = /^L:XP_FAILURE_(\d+)$/;
@@ -204,6 +218,19 @@ const writers: Record<string, Writer> = {
     return `fp door${open ? 'close' : 'open'} ${door}`;
   },
 };
+for (let n = 1; n <= 4; n += 1) {   /* the switches count for all levers: FlyByWire writes them once per throttle */
+  writers[`L:A32NX_THROTTLE_MAPPING_USE_REVERSE_ON_AXIS:${n}`] = (v) => (n === 1 ? `thr rev ${bool(v)}` : null);
+  writers[`L:A32NX_THROTTLE_MAPPING_USE_TOGA_ON_AXIS:${n}`] = (v) => (n === 1 ? `thr toga ${bool(v)}` : null);
+  DETENTS.forEach((detent, d) => ['LOW', 'HIGH'].forEach((end, e) => {
+    writers[`L:A32NX_THROTTLE_MAPPING_${detent}_${end}:${n}`] = (v) => (leader(getFrame(), n) === n
+      ? `thr ${e ? 'hi' : 'lo'} ${n} ${d} ${Math.round(Math.max(-1, Math.min(1, Number(v) || 0)) * 1000)}` : null);
+  }));
+}
+writers['L:XP_THROTTLE_AXES'] = (v) => `thr axes ${int(v)}`;
+writers['K:A32NX.THROTTLE_MAPPING_SET_DEFAULTS'] = () => 'thr defaults';
+writers['K:A32NX.THROTTLE_MAPPING_LOAD_FROM_FILE'] = () => 'thr load';
+writers['K:A32NX.THROTTLE_MAPPING_LOAD_FROM_LOCAL_VARIABLES'] = () => 'thr apply';
+writers['K:A32NX.THROTTLE_MAPPING_SAVE_TO_FILE'] = () => 'thr save';
 const doorWanted = new Map<number, { open: boolean; at: number }>();
 STATIONS.forEach((name, i) => {
   writers[`L:A32NX_PAX_${name}_DESIRED`] = (v) => `seat ${i} ${Math.max(0, Number(v) || 0).toFixed(0)}`;

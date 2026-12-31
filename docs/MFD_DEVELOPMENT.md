@@ -29,6 +29,7 @@ See [the renderer integration](../native/avionics/xp-kit-mfd/README.md).
 | `a380x_mfd_adapter.inc` | devices, draw-on-demand, touch/drag/wheel/hover, brightness, popups, KCCU, keyboard |
 | `a380x_fms_adapter.inc` | navdata + flight plans, FMS inputs, FMS outputs to FWS/PFD/EWD/guidance, `a380x/xp12/fms/*`, airports and settings of the flyPad |
 | `a380x_mfd_systems_host.inc` | SURV states and transponder law, FCU/EFIS BKUP, POSITION (EPU/RNP, navaid tuner), D-ATIS |
+| `a380x_cpdlc*.c`, `a380x_cpdlc_adapter.inc`, `a380x_mfd_page_cpdlc.c`, `a380x_acars_net.c` | ATC datalink: CONNECT, REQUEST, REPORT & MODIFY, MSG RECORD, mailbox ([CPDLC.md](CPDLC.md)) |
 
 Frame order in the single flight loop: ADIRS → FMS update (previous-frame guidance) → FWS phase
 (V1 from the FMS; no V1 = never "above V1") → guidance (managed speed from the FMS) → ... →
@@ -149,7 +150,7 @@ parallel reads and persistent menu counters so transient openings are not lost.
 This diagnostic build must not be described as a verified dropdown fix.
 
 The click-tracing build is now installed from the internal-disk staging folder
-`/Users/sava/Desktop/A380/build-mfd-click-trace-20261016-e2`. On the next check,
+`~/Desktop/A380/build-mfd-click-trace-20261016-e2`. On the next check,
 Untitled was already mounted, writable and responsive, with no blocked unmount
 or write processes. No forced eject, filesystem-service restart, repair, or
 Mac restart was performed. Installation used `--no-backup` and completed with
@@ -170,8 +171,8 @@ Actual 3D cockpit dropdown operation still needs a run with this tracing build.
   discontinuities are not bridged and full turn/hold/VNAV geometry is not invented.
 - LS tuning uses NAV1/NAV2 (the port's PFD/ILS inputs), shared with VOR1/VOR2 (spec 06 §3.1
   interim allocation).
-- D-ATIS is synthesised from the simulator weather at the airport (`XPLMGetWeatherAtLocation`);
-  it is not an internet ATIS. TERR SYS OFF does not yet gate the ND terrain layer.
+- D-ATIS is synthesised from the simulator weather at the airport (`XPLMGetWeatherAtLocation`)
+  unless a network or the FAA is chosen on the flyPad ([CPDLC.md](CPDLC.md)). TERR SYS OFF does not yet gate the ND terrain layer.
 - `pc_keyboard_capture` is not persisted between sessions.
 
 ## FCOM FMS functions beyond the pinned FBW MFD (2026-11-30)

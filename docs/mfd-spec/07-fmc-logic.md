@@ -1836,7 +1836,7 @@ Crosswind uses bearing 330°: Δ = 60°, giving 10.0 kt.
 - **O-4** The GS-mini current headwind needs a wind source. Candidates, verified in the X-Plane 12 `DataRefs.txt`:
   `sim/weather/aircraft/wind_now_direction_degt` (° true, wind from) and `sim/weather/aircraft/wind_now_speed_msc`
   (m/s; × 1.94384 for kt), both at the aircraft's location. Project them on the runway QFU after converting
-  magnetic to true with `sim/flightmodel/position/magnetic_variation`. The `wind_direction_degt` /
+  magnetic to true with `a380x_magvar_here()` (`a380x_magvar.h`). The `wind_direction_degt` /
   `wind_speed_kts` arrays are per-layer `float[13]` and are not suitable. Implement only together with a PRIM-side
   approach speed law.
 - **O-5** F/S on the PFD: an FMS-sourced interim value versus waiting for a native PRIM-FE (`v_3`/`v_4`) port.

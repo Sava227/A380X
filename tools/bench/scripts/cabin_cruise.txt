@@ -1,0 +1,12 @@
+# Part of cabin.txt: 14 seconds after a flight began in the air the autopilot holds its height and the automatic thrust its speed.
+new_flight
+hands off
+levers 25
+press a380x/xp12/fcu/ap_disconnect 2
+wait 8   # the autopilot refuses in the first 5 seconds of a flight
+press a380x/xp12/fcu/athr_toggle
+press a380x/xp12/fcu/ap1_toggle
+press a380x/xp12/fcu/altitude_hold
+press a380x/xp12/fcu/speed_pull
+wait 6
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is on

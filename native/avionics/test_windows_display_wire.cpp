@@ -7,7 +7,7 @@
 #include "a380x_mfd_draw.h"
 /* Protocol v9: the zero-copy fields follow every v8 field (the v8 offsets are unchanged); Windows
  * frames always publish surface_front = XPKIT_SURFACE_PIXELS. */
-static_assert(XPKIT_VERSION==10u,"shared-memory protocol v10");
+static_assert(XPKIT_VERSION==11u,"shared-memory protocol v11");
 static_assert(offsetof(A380XXpKitShared,surface_id)>=offsetof(A380XXpKitShared,efb)+2*sizeof(A380XXpKitEfb),"v9 fields appended");
 static_assert(offsetof(A380XXpKitShared,surface_mode)==offsetof(A380XXpKitShared,surface_id)+XPKIT_VIEWS*XPKIT_SURFACES*4,"v9 surface_mode");
 static_assert(offsetof(A380XXpKitShared,surface_front)==offsetof(A380XXpKitShared,surface_mode)+XPKIT_VIEWS*4,"v9 surface_front");
@@ -31,5 +31,6 @@ int main(){
     frame->list.cmds[0].kind=MFD_CMD_POLYLINE;frame->list.cmds[0].count=1;frame->list.point_count=1;
     frame->list.points[0]={1,INFINITY};assert(rejects());
     frame->list.points[0]={1,2};assert(xpkit_mfd_json(*frame)["commands"][0][10]==XpJson::array({1,2}));
-    std::cout<<"Windows display wire: valid lists, JSON escaping, command/clip/text/point bounds, finite values and the v9 layout passed\n";
+    assert(xpkit_state_hash("{\"t\":1}")==xpkit_state_hash("{\"t\":1}")&&xpkit_state_hash("{\"t\":1}")!=xpkit_state_hash("{\"t\":2}")&&xpkit_state_hash(""));
+    std::cout<<"Windows display wire: valid lists, JSON escaping, command/clip/text/point bounds, finite values and the shared layout passed\n";
 }

@@ -402,6 +402,38 @@ static int synced(void)
         a->baro_preset_hpa == b->baro_preset_hpa && a->baro_preset_visible == b->baro_preset_visible &&
         guidance.ls1 == guidance.ls2;
 }
+/* Rotary switches of a home cockpit: every position directly, on its own side only, and a mode switch leaves the range alone. */
+static void test_positions(void)
+{
+    static const float range_nm[8] = {1, 10, 20, 40, 80, 160, 320, 640};
+    int side, mode, range;
+    flypad_entries = 0; ++flypad_revision; mock_airport = 0;
+    setup(); assert(efis_init()); frames(40);
+    for (side = 0; side < 2; ++side) {
+        EfisSide other = efis[!side];
+        for (range = 7; range >= 0; --range) {
+            efis_set_position(side, EFIS_RANGE_UP, range);
+            for (mode = 4; mode >= 0; --mode) {
+                efis_set_position(side, EFIS_MODE_UP, mode);
+                assert(efis[side].mode == mode && efis[side].range_index == range && efis[side].range_nm == range_nm[range]);
+                assert(efis[side].zoom == (range == 0) && refs.side[side].nd_mode == mode && refs.side[side].nd_range_nm == range_nm[range]);
+                assert(XPLMGetDatai(efis_boundary[side].mode) == mode && XPLMGetDatai(efis_boundary[side].range) == range);
+                frames(2);                                   /* X-Plane's own selectors do not answer back */
+                assert(efis[side].mode == mode && efis[side].range_index == range);
+            }
+        }
+        assert(!memcmp(&other, &efis[!side], sizeof(other)));
+        efis_set_position(side, EFIS_BARO_UNIT, 1); assert(efis[side].baro_inhg);
+        efis_set_position(side, EFIS_BARO_UNIT, 1); assert(efis[side].baro_inhg);
+        efis_set_position(side, EFIS_BARO_UNIT, 0); assert(!efis[side].baro_inhg);
+        efis_set_position(side, EFIS_RANGE_UP, 4); efis_set_position(side, EFIS_MODE_UP, 2);
+    }
+    flypad_save("FO_SYNC_EFIS_ENABLED", "1"); frames(5);     /* panels that go together */
+    efis_set_position(1, EFIS_MODE_UP, 4); efis_set_position(0, EFIS_RANGE_UP, 1);
+    assert(synced() && efis[0].mode == 4 && efis[1].range_nm == 10);
+    efis_shutdown();
+    flypad_entries = 0; ++flypad_revision; mock_airport = -1;
+}
 /* "Sync EFIS and Audio Controls Between Captain and FO" of the flyPad */
 static void test_sync(void)
 {
@@ -520,6 +552,7 @@ int main(int argc, char **argv)
     test_start_unit();
     test_options();
     test_sync();
+    test_positions();
     /* Momentary key travel: rises while held, springs back after End; baro shaft push/pull. */
     setup();
     assert(efis_init());

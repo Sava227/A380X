@@ -15,5 +15,6 @@ static inline void wasm_send_lvar(const char *name, double value) { (void)name; 
 static inline void wasm_send_event(const char *name, uint32_t d0, uint32_t d1) { (void)name; (void)d0; (void)d1; }
 static inline double wasm_get_lvar(const char *name, double fallback) { (void)name; return fallback; }
 static inline int wasm_display_value(const char *name, double *out) { (void)name; (void)out; return 0; }
+static inline void wasm_display_word(double raw, double *value, int *valid) { (void)raw; *value = 0.0; *valid = 0; }
 #endif
 #endif

@@ -9,8 +9,9 @@
  * generated. Unsupported producers are represented by invalid fields.
  * Native thrust in newtons is NOT Airbus indicated THR. THR requires valid
  * idle/max N1 references, from the source FADEC equations or a live producer.
- * Optional a380x/xp12/engine inputs below are consumer contracts for a future
- * FADEC; this adapter never registers them or substitutes nominal constants.
+ * Optional a380x/xp12/engine inputs below are consumer contracts; this adapter
+ * never registers them or substitutes nominal constants. a380x_engine_life.inc
+ * gives N1 on the A380's scale, EGT, the lever's N1 and the A/THR status.
  * Include after the plugin's Published published declaration.
  */
 #include "a380x_ewd_data.h"
@@ -27,10 +28,12 @@ enum {
     ER_PARK_BRAKE, ER_EXT_PWR, ER_WING_ICE, ER_ON_GROUND,
     ER_PACK_L, ER_PACK_R, ER_GEAR_NOT_DOWN, ER_GEAR_NOT_LOCKED_DOWN,
     ER_GEAR_NOT_LOCKED_UP,
+    ER_FADEC_PB1, ER_FADEC_PB2, ER_FADEC_PB3, ER_FADEC_PB4,
     ER_IDLE_N1, ER_MAX_N1, ER_REV_N1, ER_COMMANDED_N1,
     ER_THROTTLE_N1, ER_RATING_N1, ER_RATING_MODE, ER_FLEX,
     ER_ATHR_STATUS, ER_SAT, ER_PRESSURE, ER_PRESSURE_ALT, ER_MACH,
-    ER_CAS, ER_CAS_FAIL, ER_ENG_SELECTOR, ER_FIRE_PB, ER_TAT, ER_REF_COUNT
+    ER_CAS, ER_CAS_FAIL, ER_ENG_SELECTOR, ER_FIRE_PB, ER_TAT,
+    ER_OWN_N1, ER_OWN_EGT, ER_OWN_STARTING, ER_REF_COUNT
 };
 
 typedef struct {
@@ -73,6 +76,9 @@ static EwdInputRef ewd_inputs[ER_REF_COUNT] = {
     EWD_INPUT("a380x/xp12/center_right/gear_not_down_warning", xplmType_Int),
     EWD_INPUT("a380x/xp12/center_right/gear_not_locked_down_warning", xplmType_Int),
     EWD_INPUT("a380x/xp12/center_right/gear_not_locked_up_warning", xplmType_Int),
+    /* FADEC GND PWR on the overhead: power for one engine's FADEC before anything runs. */
+    EWD_INPUT("a380x/xp12/ovhd/pb/fadec1", xplmType_Int), EWD_INPUT("a380x/xp12/ovhd/pb/fadec2", xplmType_Int),
+    EWD_INPUT("a380x/xp12/ovhd/pb/fadec3", xplmType_Int), EWD_INPUT("a380x/xp12/ovhd/pb/fadec4", xplmType_Int),
     /* N1 percent references, not normalized THR percent. max includes the
      * actual pack correction. Reverse reference is a POSITIVE N1 limit. */
     EWD_INPUT("a380x/xp12/engine/thrust_limit_idle_n1", xplmType_Float),
@@ -91,13 +97,17 @@ static EwdInputRef ewd_inputs[ER_REF_COUNT] = {
     EWD_INPUT("sim/flightmodel/misc/machno", xplmType_Float),
     EWD_INPUT("sim/cockpit2/gauges/indicators/airspeed_kts_pilot", xplmType_Float),
     EWD_INPUT("sim/operation/failures/rel_ss_asi", xplmType_Int),
-    /* X-Plane: -1 CRANK, 0 NORM, 1 IGN/START, 2 AIR start. */
-    EWD_INPUT("sim/cockpit2/engine/actuators/eng_mode_selector", xplmType_Int),
+    /* The ENG START selector of the cockpit: 0 CRANK, 1 NORM, 2 IGN START. X-Plane's own eng_mode_selector never moves with it. */
+    EWD_INPUT("a380x/xp12/eng_start/selector", xplmType_Int),
     /* Optional true fire pushbutton state. A fire warning or extinguisher
      * discharge is not an equivalent source and must not blank the gauge. */
     EWD_INPUT("a380x/xp12/engine/fire_pushbutton", xplmType_IntArray),
     /* TAT for the FADEC FLEX condition (flex temperature > TAT). */
     EWD_INPUT("sim/cockpit2/temperature/outside_air_LE_temp_degc", xplmType_Float),
+    /* The aircraft's own engine readings (docs/ENGINE_BEHAVIOUR.md). Without them X-Plane's above. */
+    EWD_INPUT("a380x/xp12/engine/n1_percent", xplmType_FloatArray),
+    EWD_INPUT("a380x/xp12/engine/egt_c", xplmType_FloatArray),
+    EWD_INPUT("a380x/xp12/eng_start/starting", xplmType_IntArray),
 };
 #undef EWD_INPUT
 
@@ -231,7 +241,7 @@ static void ewd_update(float dt, int powered)
     static const char *modes[]={"","CLB","MCT","FLX","TOGA","MREV"};
     float idle=0.0f, maximum=0.0f, reverse_limit=0.0f, value, sat;
     int reference_valid, idle_valid, maximum_valid, reverse_limit_valid, i, running_count=0;
-    int running_known=0, running[4]={0}, reverse_any=0, nai=0;
+    int running_known=0, running[4]={0}, lit[4]={0}, reverse_any=0, nai=0;
     int wai=ewd_bool(ER_WING_ICE,0), ground=0, mode=0, mode_valid;
     int idle_engines=0, athr=0, phase=published.flight_phase;
     int native_limits_valid=0;
@@ -252,12 +262,13 @@ static void ewd_update(float dt, int powered)
     memset(&ewd,0,sizeof(ewd));
     ewd.powered=powered!=0;
     if (!ewd.powered) return;
-    selector_valid=ewd_integer(ER_ENG_SELECTOR,0,-1,2,&selector);
-    if (selector_valid && selector>=1) aggregate_active=1;
+    selector_valid=ewd_integer(ER_ENG_SELECTOR,0,0,2,&selector);
+    if (selector_valid && selector==2) aggregate_active=1;
     for (i=0;i<4;++i) {
         int combustion=0;
         int combustion_valid=ewd_integer(ER_BURNING,i,0,1,&combustion);
-        starter_known[i]=ewd_integer(ER_STARTER,i,0,1,&starter[i]);
+        lit[i]=combustion_valid && combustion;
+        starter_known[i]=ewd_integer(ER_OWN_STARTING,i,0,1,&starter[i]) || ewd_integer(ER_STARTER,i,0,1,&starter[i]);
         state_known[i]=combustion_valid && starter_known[i];
         all_states_known=all_states_known && state_known[i];
         running[i]=state_known[i] && combustion && !starter[i];
@@ -364,7 +375,7 @@ static void ewd_update(float dt, int powered)
 
     for (i=0;i<4;++i) {
         EwdEngine *engine=&ewd.engine[i];
-        int enabled=0, prop_mode=0, burning_valid=state_known[i], fire_pb=0;
+        int enabled=0, prop_mode=0, burning_valid=state_known[i], fire_pb=0, gnd_pwr=0;
         float deploy=0.0f;
         engine->active_valid=ewd_integer(ER_FADEC,i,0,1,&enabled) && aggregate_valid;
         /* FBW activates all four channels when any engine runs/starts or
@@ -372,15 +383,16 @@ static void ewd_update(float dt, int powered)
          * channel power gate; an engine fire alone never blanks parameters. */
         if (ewd_inputs[ER_FIRE_PB].ref &&
             !ewd_integer(ER_FIRE_PB,i,0,1,&fire_pb)) engine->active_valid=0;
-        engine->active=engine->active_valid && enabled && aggregate_active && !fire_pb;
+        if (!ewd_integer(ER_FADEC_PB1+i,0,0,1,&gnd_pwr)) gnd_pwr=0;
+        engine->active=engine->active_valid && enabled && (aggregate_active || gnd_pwr) && !fire_pb;
         engine->idle_n1=idle;
         engine->idle_n1_valid=idle_valid;
         /* Raw N1 targets remain useful in degraded-N1 mode even when THR
          * normalization is unavailable. Preserve their own validity. */
         engine->commanded_n1_valid=ewd_float(ER_COMMANDED_N1,i,0.0f,150.0f,&engine->commanded_n1);
         engine->throttle_n1_valid=ewd_float(ER_THROTTLE_N1,i,0.0f,150.0f,&engine->throttle_n1);
-        engine->n1_valid=ewd_float(ER_N1,i,0.0f,150.0f,&engine->n1);
-        engine->egt_valid=ewd_float(ER_EGT,i,-273.15f,2000.0f,&engine->egt);
+        engine->n1_valid=ewd_float(ER_OWN_N1,i,0.0f,150.0f,&engine->n1) || ewd_float(ER_N1,i,0.0f,150.0f,&engine->n1);
+        engine->egt_valid=ewd_float(ER_OWN_EGT,i,-273.15f,2000.0f,&engine->egt) || ewd_float(ER_EGT,i,-273.15f,2000.0f,&engine->egt);
         if (i<2) {
             if (ewd_indicator_failed(ER_N1_FAIL_1+i)) engine->n1_valid=0;
             if (ewd_indicator_failed(ER_EGT_FAIL_1+i)) engine->egt_valid=0;
@@ -417,7 +429,8 @@ static void ewd_update(float dt, int powered)
         }
         engine->n1_degraded=engine->active && !engine->thrust_valid;
         engine->avail_valid=idle_valid && engine->starting_valid && engine->n1_valid;
-        engine->avail=engine->avail_valid && engine->starting && engine->n1>floorf(idle);
+        /* An engine that only its starter turns is not available, however fast (a failed igniter). */
+        engine->avail=engine->avail_valid && engine->starting && lit[i] && engine->n1>floorf(idle);
         if (reference_valid && burning_valid && cas_valid) {
             engine->available_thrust=cas<35.0f ?
                 ewd_thrust_from_n1(76.5f,idle,maximum,running[i]) : 100.0f;
@@ -503,10 +516,13 @@ static void ewd_update(float dt, int powered)
         if (ewd_integer(ER_APU_BLEED,0,0,1,&bleed))
             ewd_add_message(ewd.memo,&ewd.memo_count,bleed ? "APU BLEED" : "APU AVAIL",EWD_COLOR_GREEN);
     }
-    if (ewd_bool(ER_SEAT_BELTS,0))
-        ewd_add_message(ewd.memo,&ewd.memo_count,"SEAT BELTS",EWD_COLOR_GREEN);
+    {
+        int belts=0;   /* the switch: 0 OFF, 1 AUTO, 2 ON (a380x_signs.h) */
+        if (ewd_integer(ER_SEAT_BELTS,0,0,2,&belts) && belts==2)
+            ewd_add_message(ewd.memo,&ewd.memo_count,"SEAT BELTS",EWD_COLOR_GREEN);
+    }
     if ((phase==1 || phase==2 || phase==11 || phase==12) &&
-        ewd_float(ER_PARK_BRAKE,0,0.0f,1.0f,&value) && value>0.0f)
+        ewd_float(ER_PARK_BRAKE,0,0.0f,1.0f,&value) && value>0.1f)
         ewd_add_message(ewd.memo,&ewd.memo_count,"PARK BRK ON",EWD_COLOR_GREEN);
     if (phase>=1 && phase<=12 && !(phase>=3 && phase<=8) &&
         running_known==4 && ewd_bool(ER_EXT_PWR,0))

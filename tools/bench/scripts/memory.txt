@@ -1,0 +1,15 @@
+# Short, for --guard and --scribble: every access outside of a memory block or after its end stops the program at once.
+runway EDDM 26L
+stand 100 0
+wait 3
+press a380x/xp12/elec/preset/expedite_toggle
+press a380x/xp12/elec/preset/4
+wait 20
+press_all
+place 12 6000 250
+wait 2
+random 15 seed
+again
+wait 5
+expect fault:crash 0 0
+expect fault:hang 0 0

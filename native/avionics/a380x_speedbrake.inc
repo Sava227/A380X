@@ -111,6 +111,7 @@ static struct {
     unsigned adoptions;     /* foreign handle values adopted as lever actions */
     unsigned clicks_played;
     int logged;             /* AFS log: last logged ground spoiler state */
+    double log_quiet[2], log_gap[2];   /* s: since the last line, least time to the next; [1]: spoilers out or in */
     CockpitSound click;
 } spb;
 
@@ -318,15 +319,20 @@ static void speedbrake_update(float wall_dt)
     if (!spb_raw_number(SPB_RAW_SPEED, 0.0, 100.0, &speed)) speed = 1.0;
     sim_dt = spb_raw_int(SPB_RAW_PAUSED) ? 0.0 : (double)wall_dt * speed;
     a380x_speedbrake_update(&spb.core, &spb.in, sim_dt);
-    {   /* AFS log: ground spoiler logic changes (RTO / landing diagnosis). */
+    {   /* AFS log: ground spoiler logic changes (RTO / landing diagnosis). A worn throttle axis makes them come and go:
+         * then the lines get rarer, up to one a minute. */
         const A380XSpoilerComputer *c = &spb.core.computer;
         int state = c->armed | c->condition << 1 | c->spin_up << 2 | c->ground_spoilers_out << 3;
-        if (state != spb.logged) {
+        const int k = (state ^ spb.logged) >> 3 & 1;   /* the spoilers themselves have moved: a trembling lever does not hide that */
+        spb.log_quiet[0] += wall_dt; spb.log_quiet[1] += wall_dt;
+        if (state != spb.logged && spb.log_quiet[k] >= spb.log_gap[k]) {
             afs_log("Ground spoilers: armed %d, extend condition %d, wheels >= 72 kt %d, extended %d "
                     "(lever %.2f, TLA %.0f/%.0f/%.0f/%.0f, wheels %.0f kt)", c->armed, c->condition, c->spin_up,
                     c->ground_spoilers_out, spb.in.lever_pos, spb.in.tla[0], spb.in.tla[1], spb.in.tla[2], spb.in.tla[3],
                     spb.in.wheel_kt[A380X_SB_WHEEL_LEFT_BODY]);
             spb.logged = state;
+            spb.log_gap[k] = spb.log_quiet[k] > 60.0 ? 1.0 : fmin(60.0, fmax(1.0, 2.0 * spb.log_gap[k]));
+            spb.log_quiet[k] = 0.0;
         }
     }
     spb.xp_ratio = a380x_sb_xp_ratio(&spb.core.computer, spb.in.on_ground);
@@ -389,12 +395,20 @@ static int spb_stock_handler(XPLMCommandRef command, XPLMCommandPhase phase, voi
 }
 
 /* ---------------------------------------------------------------- lifecycle */
-/* Plugin disable: a drag ends, X-Plane's auto speedbrake setting is restored; X-Plane keeps its handle. */
+/* A drag ends, X-Plane's auto speedbrake setting is restored; X-Plane keeps its handle. */
 static void speedbrake_release_controls(void)
 {
     if (!spb.ready) return;
     if (spb.core.lever.dragging) a380x_sb_lever_end_drag(&spb.core.lever);
     spb_auto_speedbrake(0);
+}
+/* Plugin disable: X-Plane's handle, which held the mean of our panels (a tenth at the gate), is the pilot's lever again: our next start reads it. */
+static void speedbrake_disable(void)
+{
+    speedbrake_release_controls();
+    if (!spb.ready || !spb.synced || spb.replay) return;
+    spb.written = spb.core.lever.armed ? -0.5f : (float)spb.core.lever.rot.value;
+    XPLMSetDataf(spb.raw[SPB_RAW_HANDLE], spb.written);
 }
 
 /* XPLM_MSG_PLANE_LOADED: the lever is re-read from X-Plane's handle next frame. */

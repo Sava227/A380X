@@ -15,6 +15,7 @@
 #include "XPLMPlugin.h"
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
+#include "../../a380x_version.h"
 #include "oit_core.h"
 #include "oit_draw.h"
 
@@ -33,7 +34,7 @@ enum {
     R_FMS_VLS, R_FMS_VREF, R_FMS_LDG_ELEV, R_FMS_DH, R_FMS_MDA, R_FMS_TRANS, R_FMS_TO_FLAPS, R_FMS_PHASE,
     R_FMS_TO_POWER, R_FMS_APP_F, R_FMS_APP_S, R_FMS_APP_GD, R_FMS_HEADWIND, R_FMS_CONF3, R_M_MAX,
     R_SIDE_C, R_SIDE_F, R_BRT_C, R_BRT_F, R_LAPTOP_C, R_LAPTOP_F, R_DEST_LAT, R_DEST_LON, R_DEST_VALID,
-    R_ELEC, R_AC2, R_DC2, R_AC_EMER, R_DC_INFLT, R_DC1, R_COUNT
+    R_ELEC, R_AC2, R_DC2, R_AC_EMER, R_DC_INFLT, R_DC1, R_EWD_N1, R_COUNT
 };
 static Ref refs[R_COUNT] = {
     {"sim/cockpit2/electrical/bus_volts"}, {"sim/cockpit2/switches/avionics_power_on"}, {"sim/time/zulu_time_sec"},
@@ -66,6 +67,7 @@ static Ref refs[R_COUNT] = {
     {"a380x/xp12/fms/dest_lat_deg"}, {"a380x/xp12/fms/dest_lon_deg"}, {"a380x/xp12/fms/dest_pos_valid"},
     {"a380x/xp12/elec/network_active"}, {"a380x/xp12/elec/bus/ac2_powered"}, {"a380x/xp12/elec/bus/dc2_powered"},
     {"a380x/xp12/elec/bus/ac_emer_powered"}, {"a380x/xp12/elec/bus/dc_ess_inflt_powered"}, {"a380x/xp12/elec/bus/dc1_powered"},
+    {"a380x/xp12/engine/n1_percent"},
 };
 
 static void find_refs(void) { int i; for (i = 0; i < R_COUNT; ++i) if (!refs[i].ref) refs[i].ref = XPLMFindDataRef(refs[i].name); }
@@ -146,9 +148,9 @@ static void snapshot(void)
     sim.lat = num(R_LAT); sim.lon = num(R_LON); sim.alt_ft = (float)(num(R_ELEV) * 3.28084);
     sim.ias_kt = (float)num(R_IAS); sim.gs_kt = (float)(num(R_GS) * 1.943844); sim.vs_fpm = (float)num(R_VS);
     sim.hdg_mag = (float)num(R_HDG); sim.mach = (float)num(R_MACH); sim.oat_c = (float)num(R_OAT); sim.tat_c = (float)num(R_TAT);
-    sim.on_ground = num(R_ONGROUND) != 0; sim.parking_brake = num(R_PARKBRAKE) > 0.5; sim.paused = num(R_PAUSED) != 0;
+    sim.on_ground = num(R_ONGROUND) != 0; sim.parking_brake = num(R_PARKBRAKE) > 0.1; sim.paused = num(R_PAUSED) != 0;
     vec(R_ENG_RUN, v, 4); for (i = 0; i < 4; ++i) sim.eng_running[i] = v[i] != 0;
-    vec(R_N1, sim.n1, 4);
+    if (!vec(R_EWD_N1, sim.n1, 4)) vec(R_N1, sim.n1, 4);   /* the N1 of the E/WD (docs/ENGINE_BEHAVIOUR.md), else X-Plane's */
     vec(R_FF, v, 4); for (i = 0; i < 4; ++i) sim.fuel_flow_kgh[i] = v[i] * 3600.0f;
     sim.gw_kg = (float)num(R_M_TOTAL); sim.fuel_kg = (float)num(R_M_FUEL); sim.empty_kg = (float)num(R_M_EMPTY);
     sim.payload_kg = (float)num(R_M_FIXED); sim.cg_mac = -999.0f;
@@ -170,27 +172,31 @@ static void snapshot(void)
     sim.flight_phase = (int)num(R_FMS_PHASE); sim.to_power = (int)num(R_FMS_TO_POWER);
 }
 
-/* Nearest airport to a position (X-Plane navigation database), refreshed every 5 s. */
-static void nearest_airport(double lat, double lon, char *out, int n)
+/* Nearest airport to a position (X-Plane navigation database). The search compares every navaid of the world, 6 to 8 ms in
+ * one frame: only for a place more than a mile from the one searched last. */
+typedef struct { double lat, lon; int known; char id[8]; } Airport;
+static void nearest_airport(Airport *a, double lat, double lon)
 {
     float la = (float)lat, lo = (float)lon;
-    XPLMNavRef r = XPLMFindNavAid(NULL, NULL, &la, &lo, NULL, xplm_Nav_Airport);
     char id[32] = "";
-    out[0] = 0;
+    XPLMNavRef r;
+    if (a->known && fabs(lat - a->lat) < 1.0 / 60.0 && fabs(lon - a->lon) * cos(lat * 0.017453292519943295) < 1.0 / 60.0) return;
+    a->known = 1; a->lat = lat; a->lon = lon; a->id[0] = 0;
+    r = XPLMFindNavAid(NULL, NULL, &la, &lo, NULL, xplm_Nav_Airport);
     if (r == XPLM_NAV_NOT_FOUND) return;
     XPLMGetNavAidInfo(r, NULL, NULL, NULL, NULL, NULL, NULL, id, NULL, NULL);
-    snprintf(out, (size_t)n, "%s", id);
+    snprintf(a->id, sizeof(a->id), "%s", id);
 }
-static char near_apt[8], dest_apt[8];
+static Airport near_apt, dest_apt;
 static double apt_at = -100.0;
 static void update_airports(void)
 {
     double now = XPLMGetElapsedTime();
     if (now - apt_at < 5.0) return;
     apt_at = now;
-    nearest_airport(sim.lat, sim.lon, near_apt, sizeof(near_apt));
-    if (refs[R_DEST_VALID].ref && num(R_DEST_VALID) != 0) nearest_airport(num(R_DEST_LAT), num(R_DEST_LON), dest_apt, sizeof(dest_apt));
-    else dest_apt[0] = 0;
+    if (sim.on_ground) nearest_airport(&near_apt, sim.lat, sim.lon);   /* the departure airport: used on the ground only */
+    if (refs[R_DEST_VALID].ref && num(R_DEST_VALID) != 0) nearest_airport(&dest_apt, num(R_DEST_LAT), num(R_DEST_LON));
+    else memset(&dest_apt, 0, sizeof(dest_apt));
 }
 
 /* FLT OPS laptops: the laptop POWER switches; on a start with the engines running (runway / in-flight spawn) both
@@ -236,8 +242,8 @@ static OitSim view_for(int side)
                                      : num(R_AC_EMER) > 0.5 || num(R_DC_INFLT) > 0.5 || num(R_DC1) > 0.5;
     v.powered = v.powered && v.brightness > 0.02f;
     v.laptop_on = laptop_on(side);
-    snprintf(v.near_apt, sizeof(v.near_apt), "%s", near_apt);
-    snprintf(v.dest_apt, sizeof(v.dest_apt), "%s", dest_apt);
+    snprintf(v.near_apt, sizeof(v.near_apt), "%s", near_apt.id);
+    snprintf(v.dest_apt, sizeof(v.dest_apt), "%s", dest_apt.id);
     return v;
 }
 
@@ -447,6 +453,7 @@ PLUGIN_API int XPluginStart(char *name, char *sig, char *desc)
     strcpy(name, "A380X OIT");
     strcpy(sig, "org.a380x.xp12.oit");
     strcpy(desc, "A380 Onboard Information Terminals (captain and F/O side-console displays).");
+    a380x_version_start("A380XOIT", desc, XPLMDebugString);
     XPLMEnableFeature("XPLM_USE_NATIVE_PATHS", 1);
     for (k = 0; k < 2; ++k) {
         char cmd[96];
@@ -483,8 +490,8 @@ PLUGIN_API void XPluginStop(void)
 PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int msg, void *param)
 {
     int k;
-    (void)from; (void)param;
-    if (msg == XPLM_MSG_PLANE_LOADED) {
+    (void)from;
+    if (msg == XPLM_MSG_PLANE_LOADED && !param) {           /* 0: the user's aircraft, not one of the others */
         for (k = 0; k < 2; ++k) if (screens[k].term) oit_reset(screens[k].term);
         for (k = 0; k < R_COUNT; ++k) refs[k].ref = NULL;   /* the A380 datarefs may appear after load */
         laptop_auto[0] = laptop_auto[1] = -1; knob_auto[0] = knob_auto[1] = -1; apt_at = -100.0;

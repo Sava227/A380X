@@ -32,7 +32,7 @@ const CONFIG_JSON: &str = r#"{
   "shadow": false,
   "start_flt": "runway.FLT",
   "gauges": ["systems", "fbw", "Gauge_Fadec", "Gauge_Extra_Backend"],
-  "owns": ["flight_controls", "displays", "engines", "autopilot", "fuel", "electrics", "hydraulics", "gear", "flaps", "spoilers", "brakes", "steering", "adirs", "pitch_trim"],
+  "owns": ["displays", "fuel", "electrics", "hydraulics", "gear", "flaps", "adirs"],
   "fqms_stand_in": true,
   "_comment": "owns: the systems FlyByWire's modules run (a380x/wasm/owns; the matching A380XAvionics systems stand down while the four backend gauges run). Take a name out and A380XAvionics (or A380XTrim for pitch_trim) runs that system again. shadow true: nothing FlyByWire computes is applied. start_flt: the package flight file whose cockpit state (LocalVars, fuel system) FlyByWire starts in. fqms_stand_in: keep the feed tanks topped up from the transfer tanks (FlyByWire's fuel management is JavaScript). Add \"terronnd\" to gauges for FBW's terrain display module. systems.lua: the cockpit and X-Plane side of each system."
 }

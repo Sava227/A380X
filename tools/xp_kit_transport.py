@@ -1,4 +1,4 @@
-"""Protocol v10 shared-memory layout, matching a380x_xpkit_shared.h exactly.
+"""Protocol v11 shared-memory layout, matching a380x_xpkit_shared.h exactly.
 
 v7: every display unit is captured at its kind's scale (a380x_du_scale.h defaults: PFD 3/2, ND 3/2,
 MFD and ECAM SD 7/4) times its 768x1024 layout. v8: plus views 7/8, the two EFB tablets (1440x1000).
@@ -6,6 +6,7 @@ v9: plus the macOS zero-copy fields after the v8 ones: per view SURFACES IOSurfa
 surface_mode (plugin: 1 = the helper writes surfaces) and surface_front (helper: the surface holding
 the published frame, or SURFACE_PIXELS when the frame is in the pixel arrays).
 v10: plus nd_btv[2] at the end, each ND page's OANS brake-to-vacate selection.
+v11: twice the room in a tablet's JSON frame (EFB_CAP).
 """
 import ctypes as C
 import re
@@ -26,12 +27,12 @@ def _scale(kind, defaults):
 
 PFD_SCALE, ND_SCALE, MFD_SCALE = _scale('PFD', (3, 2)), _scale('ND', (3, 2)), _scale('MFD', (7, 4))
 _px = lambda v, scale: v * scale[0] // scale[1]
-CAP, VERSION = 262144, 10
+CAP, VERSION = 262144, 11
 SURFACES = SURFACE_PIXELS = 3
 W, H = _px(768, PFD_SCALE), _px(1024, PFD_SCALE)
 ND_W, ND_H = _px(768, ND_SCALE), _px(1024, ND_SCALE)
 MFD_W, MFD_H = _px(768, MFD_SCALE), _px(1024, MFD_SCALE)
-EFB_W, EFB_H, EFB_CAP, EFB_ACTIONS, EFB_ACTION_LEN = 1440, 1000, 49152, 32, 128
+EFB_W, EFB_H, EFB_CAP, EFB_ACTIONS, EFB_ACTION_LEN = 1440, 1000, 98304, 32, 128
 VIEWS = 9
 
 

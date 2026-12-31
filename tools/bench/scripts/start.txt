@@ -1,0 +1,5 @@
+# The aircraft is loaded, stands cold and dark, and nothing happens.
+wait 20
+show helpers memory_mb faults log_kb
+picture cold_panel panel
+picture cold_screens screens

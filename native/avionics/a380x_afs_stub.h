@@ -15,5 +15,7 @@ static inline const A380XAfsStateWire *afsl_state(void)
     static const A380XAfsStateWire zero;
     return &zero;
 }
+static inline int afsl_note(char *out, int size) { (void)out; (void)size; return 0; }
+static inline void afsl_set(int which, double value) { (void)which; (void)value; }
 #endif
 #endif

@@ -70,7 +70,7 @@ frame or two after the load message.
 
 Use the flyPad's **Presets → Aircraft States** page on the cockpit tablets. The buttons are **Cold & Dark**,
 **Powered**, **Ready for Pushback**, **Ready for Taxi**, **Ready for Takeoff** and the switch **Fast loading**. The page shows
-the running preset, its progress and the name of the current step. Tap a running preset again to stop it. The ISCS *AIRCRAFT STATE* buttons start
+the running preset, its progress and the name of the current step. Tap a running preset again to stop it; a new flight stops it, too. The ISCS *AIRCRAFT STATE* buttons start
 presets 1, 2 and 4. Commands: `a380x/xp12/elec/preset/1`…`5`, `preset/cancel`,
 `preset/expedite_toggle`.
 
@@ -87,11 +87,17 @@ The steps act on native controls:
 * ADIRS 1-3 NAV through the native ADIRS, and an EXON *ADIRS Align Now* before the alignment
   waits in expedited mode.
 * Crew oxygen, RCDR GND CTL, strobe (OFF / AUTO / ON), nav & logo (the logo light's switch goes to AUTO), beacon,
-  seat belts, no smoking (OFF / AUTO / ON), EMER EXIT LT (OFF / ARM), all 20 fuel pumps and the cockpit door lock.
+  seat belts (OFF / ON), no smoking (OFF / AUTO / ON), EMER EXIT LT (OFF / ARM), all 20 fuel pumps and the cockpit door lock.
 * The FIRE TEST pushbutton for two seconds, once after a power-up (not with fast loading).
-* Engine masters and starters (X-Plane starters are held until the engine runs).
+* ENG START selector and engine masters, as by hand ([ENGINE_BEHAVIOUR.md](ENGINE_BEHAVIOUR.md)); "Await ENG n Avail" waits
+  until the engine is at idle.
 * Spoiler arm, rudder trim, flaps 1, nose light (TAXI / T.O), landing lights, RTO autobrake,
-  TERR on ND and transponder.
+  TERR on ND, transponder AUTO with TCAS TA/RA.
+
+Every preset begins with the power-up again. Above TURNAROUND the ground power step does nothing when AC 1 has power: the
+aircraft may be at the tug or on the runway. "Await Turnaround" waits there until a turnaround ordered on the flyPad
+([TURNAROUND.md](TURNAROUND.md)) is over: ground power off and the beacon would stop it halfway. "Await Flaps 1+F" waits for our
+own flaps and slats, which T.O CONFIG looks at; X-Plane's need only half the time.
 
 POWERUP_ON: BAT 1, ESS, BAT 2 (1 s each), APU BAT (3 s), GPU connect, EXT 2, 3, 1 (1 s), EXT 4
 (3 s), fire test, APU MASTER (3 s), APU START, await AC 1, crew oxygen, RCDR GND CTL, ADIRS 1/2/3 NAV, strobe AUTO,
@@ -101,10 +107,9 @@ POWERUP_OFF reverses it, waits until AC 1 is unpowered (the APU cools down for a
 These FBW steps are left out because the port has nothing to act on: the radio panels' reception knobs, volumes and
 transmission keys (X-Plane receives COM 1 and transmits on it anyway), cabin ready (FBW's systems do not read it) and
 the FWC init reset. The
-RWY TURN OFF lights are a native state only, because X-Plane has no separate switch. X-Plane
-cannot do AUTO for the strobe or the no-smoking sign: strobe AUTO keeps the stock strobe off on
-the ground, and no-smoking AUTO turns the sign on. Two port additions are not in FBW: GPU
-connect/disconnect steps (FBW connects the GPU from its ground page), and the expedited-only
+RWY TURN OFF lights are a native state only, because X-Plane has no separate switch. AUTO of the
+strobe and of the two signs: [OVERHEAD_SWITCHES.md](OVERHEAD_SWITCHES.md). Three port additions are not in FBW: GPU
+connect/disconnect steps (FBW connects the GPU from its ground page), Await Turnaround, and the expedited-only
 ADIRS Align Now.
 
 ## Cross-check with the A380 Technical Training Manual, ATA 24 (2026-11-25)
@@ -117,7 +122,7 @@ RR, March 2006), 57 pages, as screenshots. Notes on every page are kept outside 
 | --- | --- |
 | 4 VFGs, 150 kVA, 115 VAC, 3-phase, **370-770 Hz**; GGPCU n controls VFG n and EXT n; VFG n feeds AC n | VFG band changed from FBW's 360-800 Hz to 370-770 Hz; one GEN feeds its own AC bus (normal table) |
 | AC 1 normally feeds AC ESS, AC 4 is the back-up | AC ESS FEED: 3XC1 from AC 1, 3XC2 from AC 4 (unchanged) |
-| 2 APU generators, 120 kVA, 400 Hz; APU GEN A feeds AC 1+2, B feeds AC 3+4, kept apart when both run | APU priority rows (unchanged); load % = 30 kVA per bus / 120 kVA |
+| 2 APU generators, 120 kVA, 400 Hz; APU GEN A feeds AC 1+2, B feeds AC 3+4, kept apart when both run | APU priority rows (unchanged); load % = 30 kVA per bus / 120 kVA (20 with the main galleys shed, 15 without galleys and cabin; a VFG the same of 150 kVA) |
 | 4 EXT plugs, 90 kVA each, 400 Hz; 4 × 90 kVA (or 2 × 180) power everything with the galleys, 2 × 90 kVA everything but the galleys; 3 VFGs are needed for the galleys | Main galley shed with two sources or fewer (unchanged) |
 | DC 28 V: BCRU 1 (from AC 2), BCRU 2 and the unregulated back-up TR 2 (from AC 3), BCRU ESS (from AC ESS), 300 A each | TR 1 ← AC 2, TR 2 ← AC 3 (or EXT 1 ground service), TR ESS ← AC ESS (unchanged). TR 2 stands for BCRU 2 and its back-up TR together |
 | BAT 1, BAT 2, ESS BAT, APU BAT: **50 Ah**, 28 V, in parallel with their BCRUs (no-break DC transfer); BAT 1 also feeds DC ESS on batteries only | Capacity changed from 23 Ah to 50 Ah; 6PC1 / 6PB3 logic unchanged |
@@ -169,7 +174,10 @@ less. It freezes in pause/replay and runs in simulator time.
   1 or 2 OFF counts as "commercial off", and GALLEY or PAX SYS OFF counts as "galley & cabin
   off". Main galley shed: no AC, either off, or the four AC buses supplied by two sources or
   fewer. FBW's code compares "<= 2" the other way round, which would shed with four
-  generators. Secondary galley: no AC or either off. The result is published as `galley_shed`.
+  generators. Secondary galley: no AC or either off. The result is published as `galley_shed`, and the
+  generator loads on ELEC AC follow it.
+* **FIRE pushbuttons:** a released ENG n FIRE pushbutton opens the line contactor of GEN n, the APU's stops the APU
+  like its MASTER SW ([SWITCH_EFFECTS.md](SWITCH_EFFECTS.md)).
 * **Failures → FAULT lamps:** GEN n (`rel_genera0-3` or `fail/genN`), BAT (`rel_batter0-3` or
   `fail/bat*`; contactors forced open), DRIVE oil (`fail/driveN`, FAULT only), APU GEN A/B, ELMU,
   TR 1/2/ESS/APU, static inverter, EXT 1-4 and galley (native `fail/...`). Bus failures:

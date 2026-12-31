@@ -1,0 +1,206 @@
+# What a pilot hopes never to need, one day after the other. The words after "say" are lines of the table of accept.sh,
+# the words at the end of a check are what the table says when it fails. Made for a flight that begins with running
+# engines (--running runway), as most pilots of X-Plane begin; cold and dark is the beginning of flight.txt.
+say Loaded with running engines on the runway
+runway EDDM 26L
+stand 100 0
+air 1018 6
+wind 240 9 0.2
+clock 11
+draw_every 2
+until a380x/xp12/fbw/normal_law 1 1 within 60 the flight law comes on
+wait 10
+expect n1_1 21 30 engine 1 at idle
+expect n1_4 21 30 engine 4 at idle
+expect a380x/xp12/elec/bus/ac1_powered 1 1 the generators feed the buses
+expect a380x/xp12/elec/bus/ac_ess_powered 1 1 the essential bus has power
+expect a380x/xp12/adirs/ir1_nav_valid 1 1 the inertial references are aligned (heading, map, FMS position)
+expect a380x/xp12/center_right/autobrake_available 1 1 the autobrake can be armed
+expect helpers 1 1 the program behind the displays runs
+
+say Engine 4 fails at take-off speed
+set sim/flightmodel/controls/parkbrake 0
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+turn a380x/xp12/fcu/selected_altitude a380x/xp12/fcu/altitude_up a380x/xp12/fcu/altitude_down 5000 40
+wait 25
+hands runway
+levers 45 2
+until ias 138 200 within 60 it accelerates
+engine 4 fails
+until ias 148 200 within 40 it accelerates on three engines
+expect across -18 18 still on the runway
+hands fly 12 0
+until ra 40 3000 within 30 it lifts off
+press sim/flight_controls/landing_gear_up
+until ra 600 3000 within 120 it climbs
+expect bank -8 8 the wings are level
+expect vs 200 6000 it climbs on three engines
+press a380x/xp12/fcu/ap1_toggle
+hands off
+wait 40
+expect a380x/afs/debug/ap1 1 1 the autopilot flies on three engines
+expect bank -8 8 the wings are level with the autopilot
+expect vs 100 6000 it climbs with the autopilot
+picture engine_4_out_screens screens
+picture engine_4_out_panel panel
+engine 4 ok
+wait 15
+
+say Emergency descent from 35000 feet
+draw_every 4
+place 100 35000 265 clean
+include autopilot.txt
+wait 20
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is on
+turn a380x/xp12/fcu/selected_altitude a380x/xp12/fcu/altitude_up a380x/xp12/fcu/altitude_down 20000 60
+press a380x/xp12/fcu/altitude_pull
+press a380x/xp12/fcu/speed_pull
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 310
+set a380x/xp12/speedbrake/lever_input 1
+wait 60
+expect vs -9000 -3000 it goes down fast
+expect ias 200 345 below the highest speed
+until alt 19500 22000 within 300 it reaches 20000 feet
+set a380x/xp12/speedbrake/lever_input 0
+until alt 19700 20250 within 150 it levels at 20000 feet
+wait 20
+expect alt 19800 20200 it stays there
+expect bank -5 5 the wings are level
+
+say All four generators are lost
+draw_every 2
+set sim/operation/failures/rel_genera0 6
+set sim/operation/failures/rel_genera1 6
+set sim/operation/failures/rel_genera2 6
+set sim/operation/failures/rel_genera3 6
+wait 25
+show a380x/xp12/elec/rat/state a380x/xp12/elec/emer/active a380x/xp12/elec/bus/ac1_powered a380x/xp12/elec/bus/ac_ess_powered a380x/xp12/elec/bus/ac_emer_powered a380x/afs/debug/ap1 a380x/xp12/fbw/law a380x/xp12/fbw/normal_law
+expect a380x/xp12/elec/rat/state 1 2 the ram air turbine is out
+expect a380x/xp12/elec/bus/ac_emer_powered 1 1 it feeds the emergency bus
+expect helpers 1 1 the program behind the displays still runs
+picture no_generators_screens screens
+picture no_generators_panel panel
+hands fly 2 15   # no button: the autopilot has to give way to the stick
+wait 15
+expect a380x/afs/debug/ap1 0 0 the autopilot gives way to the sidestick
+expect bank 8 22 the sidestick still works
+hands fly 2 0
+wait 15
+expect bank -6 6 it levels the wings again
+set sim/operation/failures/rel_genera0 0
+set sim/operation/failures/rel_genera1 0
+set sim/operation/failures/rel_genera2 0
+set sim/operation/failures/rel_genera3 0
+wait 15
+expect a380x/xp12/elec/bus/ac1_powered 1 1 power is back
+
+say Go-around at 100 feet
+draw_every 4
+place 10.5 3000 180 clean
+set sim/cockpit2/controls/gear_handle_down 1
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+set sim/cockpit2/radios/actuators/nav1_frequency_hz 10830
+set sim/cockpit2/radios/actuators/nav2_frequency_hz 10830
+set sim/cockpit2/radios/actuators/nav1_course_deg_mag_pilot 260
+set sim/cockpit2/radios/actuators/nav2_course_deg_mag_copilot 260
+include autopilot.txt
+turn a380x/xp12/fcu/selected_altitude a380x/xp12/fcu/altitude_up a380x/xp12/fcu/altitude_down 5000 40
+press a380x/xp12/fcu/approach_toggle
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 170
+show a380x/afs/debug/ap1 a380x/afs/debug/athr_active a380x/afs/debug/lat_mode a380x/afs/debug/vert_mode ias alt ra
+until ra 1900 2100 within 300 it comes down the glide slope
+set sim/cockpit2/controls/flap_handle_request_ratio 1
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 145
+until ra 0 100 within 300 it comes down to 100 feet
+expect across -15 15 on the centre line
+levers 45 1
+until vs 300 6000 within 12 it climbs again
+expect ra 15 200 it did not touch the ground
+set sim/cockpit2/controls/flap_handle_request_ratio 0.75
+press sim/flight_controls/landing_gear_up
+wait 20
+show a380x/afs/debug/ap1 a380x/afs/debug/athr_active a380x/afs/debug/lat_mode a380x/afs/debug/vert_mode ias alt ra vs pitch
+expect a380x/afs/debug/ap1 1 1 the autopilot flies the go-around
+expect vs 500 6000 it climbs
+expect bank -6 6 the wings are level
+expect ias 130 200 a safe speed
+expect touchdowns 0 0 it did not touch the ground
+
+say Automatic landing with 20 knots across
+wind 354 20 0.5
+place 10.5 3000 180 clean
+set sim/cockpit2/controls/gear_handle_down 1
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+include autopilot.txt
+press a380x/xp12/fcu/approach_toggle
+wait 5
+press a380x/xp12/fcu/ap2_toggle
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 160
+press a380x/xp12/speedbrake/arm
+press a380x/xp12/center_right/autobrake_up 3
+until ra 1900 2100 within 300 it comes down the glide slope
+set sim/cockpit2/controls/flap_handle_request_ratio 1
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 145
+until ra 0 25 within 300 it reaches the runway
+levers 0 1
+until ground 1 1 within 20 it lands
+wait 4
+expect td_fpm -600 0 the rate of descent at touchdown in ft/min
+expect td_across -14 14 touchdown near the middle
+expect td_bank -5 5 the wings are level at touchdown
+until gs 0 40 within 90 the autobrake works
+expect roll_across 0 15 on the runway all the way
+expect crashes 0 0 it did not crash
+
+say Landing by hand with 35 knots across
+press a380x/xp12/speedbrake/retract   # the last landing left the ground spoilers out
+wait 6
+wind 174 35 0.5
+place 5 1590 150
+set sim/cockpit2/controls/gear_handle_down 1
+include autopilot.txt
+press a380x/xp12/fcu/ap_disconnect 2
+hands land
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 145
+show a380x/afs/debug/athr_active ias alt ra across vs
+press a380x/xp12/speedbrake/arm
+press a380x/xp12/center_right/autobrake_2   # the last landing's went off with its ground spoilers
+until ra 0 45 within 300 it reaches the runway
+levers 0 1
+until ground 1 1 within 20 it lands
+wait 4
+expect td_fpm -700 0 the rate of descent at touchdown in ft/min
+expect td_across -16 16 touchdown near the middle
+expect td_bank -7 7 the wings are level at touchdown
+until gs 0 40 within 90 the autobrake works
+expect roll_across 0 22 on the runway all the way
+expect crashes 0 0 it did not crash
+wind 240 9 0.2
+
+say A long pause in flight
+press a380x/xp12/speedbrake/retract
+wait 6
+place 40 9000 230 clean
+include autopilot.txt
+wait 20
+pause on
+wait 150
+pause off
+wait 15
+expect a380x/afs/debug/ap1 1 1 the autopilot is still on
+expect bank -5 5 the wings are level
+expect vs -600 600 it keeps its height
+
+say The aircraft is loaded again in flight
+again
+wait 3
+hands fly 3 0
+wait 25
+expect sim/flightmodel2/gear/deploy_ratio[0] 0 0.01 the landing gear stays in
+expect sim/cockpit2/controls/flap_handle_request_ratio 0 0 the flaps stay in
+expect a380x/xp12/adirs/ir1_nav_valid 1 1 the inertial references stay aligned
+expect a380x/xp12/fbw/normal_law 1 1 the flight law is on again
+expect helpers 1 1 the displays run again
+expect bank -10 10 the wings are level
+picture loaded_again_screens screens
+expect crashes 0 0 it never crashed

@@ -40,6 +40,7 @@ more than 50 degrees per picture, so it never seems to turn backwards.
 | PRIM 1, SEC 1, FCU channel 1, FMS 1, AP 1 | PRIM 2 and 3, SEC 2 and 3, AP 2 |
 | Captain's flood and reading lights, dome light, ECAM panel | F/O, pedestal, console and ambient lights, all exterior lights |
 | Captain's wiper, F/O OIT, TAWS | F/O wiper, captain's OIT, weather radar |
+| Heat of the captain's windshield, left windows and probes | Heat of the right side and of the standby probes |
 
 Slower than 140 kt, on the batteries alone, AC ESS is lost too; AC EMER lives on the static inverter.
 
@@ -48,7 +49,7 @@ X-Plane's own exterior lights are switched off through its light failures
 are repaired when main power is back, when another aircraft is loaded and when the plugin is disabled. A light failed by
 X-Plane or by the pilot before is left alone.
 
-Window and pitot heating are not switched off by the power loss: the failure system uses the same datarefs.
+Window and probe heat follow the buses: [COCKPIT_GLASS.md](COCKPIT_GLASS.md).
 
 ## With FlyByWire's systems (A380XWasm)
 

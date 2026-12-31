@@ -93,6 +93,22 @@ static inline int efis_nd_nearest_icao(const EfisNdData *d, float range_nm, char
     return d->nav_scanning ? -1 : 0;
 }
 
+/* The airport nearest to a place near the aircraft, from the 64 nearest ones of the last scan; NULL = none known. *nm = its
+ * distance. XPLMFindNavAid compares every navaid of the world for that: 6 to 8 ms in one frame. */
+static inline const EfisNdNavPoint *efis_nd_nearest_to(const EfisNdData *d, double lat, double lon, float *nm)
+{
+    const EfisNdNavPoint *best = NULL;
+    float x, y;
+    int i;
+    *nm = INFINITY;
+    for (i = 0; i < d->nav_count[0]; ++i) {
+        const EfisNdNavPoint *p = &d->nav[0][i];
+        if (!p->id[0] || !efis_nd_project(lat, lon, p->lat, p->lon, 0, &x, &y) || hypotf(x, y) >= *nm) continue;
+        best = p; *nm = hypotf(x, y);
+    }
+    return best;
+}
+
 static inline int efis_nd_in_map(float x, float y, float radius, int arc)
 {
     if (!isfinite(x) || !isfinite(y) || x*x+y*y>radius*radius) return 0;

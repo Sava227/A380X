@@ -4,7 +4,8 @@ The four thrust levers, the two piggy-back reverse levers (engines 2 and 3) and 
 instinctive-disconnect buttons, with FlyByWire's FADEC thrust rating, FLEX take-off thrust and the 15 s
 disconnect inhibit. Native code: `native/avionics/a380x_detent_lever.h` (XPLM-free detented lever,
 shared), `a380x_thrust.h` (XPLM-free thrust/FADEC core), `a380x_cockpit_lever.inc` (X-Plane side of a
-detented cockpit lever with click sound, shared) and `a380x_thrust.inc` (adapter), unity-included from
+detented cockpit lever with click sound, shared), `a380x_thrust.inc` (adapter) and `a380x_throttle_cal.h` /
+`a380x_throttle_cal.inc` (the pilot's own levers, calibrated on the flyPad), unity-included from
 `a380x_avionics.c`. Geometry: `tools/cockpit_lever_geometry.py` (shared) and
 `tools/thrust_lever_cockpit.py`. Nothing here has been flown in X-Plane yet.
 
@@ -83,7 +84,7 @@ distance in one frame (a deliberate fast push) is passed. A drag ends 0.25 s aft
 last write; the input dataref reports the hand while dragging and the lever otherwise, so the next
 click-hold starts where the lever is shown. Values within 1e-6 of an end stop are the stop.
 
-**Interlocks.** A reverse lever moves only with its thrust lever at IDLE; a thrust lever leaves IDLE only
+**Interlocks.** In the cockpit a reverse lever moves only with its thrust lever at IDLE; a thrust lever leaves IDLE only
 with its reverse lever stowed; engines 1 and 4 have no reverser; in flight X-Plane is kept in forward
 idle with the reverse lever pulled (FBW floors TLA at 0 in flight). The levers never move under A/THR.
 
@@ -93,15 +94,21 @@ true 0) and `prop_mode` (3 = reverse, with `throttle_ratio` the reverse amount 0
 REV), only when the cockpit lever changed. The FCU, EWD, FWS and the legacy flight phase keep reading
 the same handle.
 
-**Hardware axes.** A change of `throttle_ratio` / `prop_mode` the plugin did not write (hardware axis,
-keyboard/joystick commands, another plugin) is adopted as the lever position without stickiness (the
+**Hardware axes without a calibration.** A change of `throttle_ratio` / `prop_mode` the plugin did not write
+(X-Plane's own axis, another plugin) is adopted as the lever position without stickiness (the
 calibration tolerance snaps it into a detent, as before) and is never written back, so an axis is not
-fought; detent entries from hardware also click, as FBW plays the sound on position. X-Plane's reverse
-toggle is accepted on engines 2/3 only with their levers at IDLE (amount = the hardware axis from IDLE
-REV to MAX REV) and refused (restored) on engines 1/4, in flight or with the lever forward; while an inner
+fought; detent entries from hardware also click, as FBW plays the sound on position. An axis with a reverse range
+in X-Plane's response curve is believed on engines 2/3 on the ground, also when it skipped IDLE within one frame; on
+engines 1/4 and in flight the handle is put back to forward as often as X-Plane asks. While an inner
 engine reverses, the outer levers are held at IDLE (a single hardware axis then drives the reverse
 amount). FLEX with hardware: put the hardware lever in its FLX/MCT detent (within the calibrated
 tolerance); the 15 s inhibit also counts a held hardware binding of `a380x/xp12/fcu/athr_disconnect`.
+
+**Reverse buttons.** `sim/engines/thrust_reverse_toggle` and `sim/engines/thrust_reverse_hold` are handled by the
+aircraft for the inner engines (their forms `_1`, `_2`: engine 2; `_3`, `_4`: engine 3), on the ground and with the thrust
+lever at IDLE. Toggle: IDLE REV, more with the lever pushed forward, stowed with the next press. Hold: MAX REV as long as
+the button is pressed. With a calibration for two levers `_1` (`_3`) is the button on the left lever, `_2` (`_4`) the one on
+the right lever; with one lever each of them works both reversers.
 
 **Keyboard and joystick-button throttles.** X-Plane's step commands (`sim/engines/throttle_up`,
 `throttle_down` and their `_1` .. `_4` forms) are tapped, not replaced. While one is held, a lever
@@ -112,6 +119,55 @@ A/THR stayed in manual thrust. Bindable commands
 `a380x/xp12/thrust/levers_idle`, `levers_cl`, `levers_flx_mct`, `levers_toga`, `levers_detent_up` and
 `levers_detent_down` put all four levers into a detent directly (with the click). A hardware axis is still
 adopted without stickiness.
+
+## Throttle calibration (flyPad)
+
+Settings > Sim Options > Throttle Detents > Calibrate is FlyByWire's page (`ThrottleConfig.tsx`) with its algorithm
+(`ThrottleAxisMapping.cpp`): each detent is a range of the axis (-1..+1), between two ranges the thrust lever angle runs
+straight from one detent to the other. The levers are read raw (`sim/joystick/joystick_axis_values`, one entry per axis of
+every connected device), so X-Plane's response curves, and what X-Plane's own axis or a throttle plugin writes to
+`throttle_ratio`, no longer matter; the plugin puts X-Plane's handles where the levers are, in every frame. Everything that
+reads the handles (FCU, EWD, FWS, A380XAFS through `tla_1..4`) works as before.
+
+How to do it, with the engines off:
+
+1. Choose how many levers your quadrant has: 1 (all engines), 2 (engines 1+2 and 3+4) or 4.
+2. The line below the levers shows which axis of X-Plane each one is. If it is the wrong one, press **Detect Axis**, set the
+   lever to idle, press the button again and push the lever fully forward; this also finds out its direction. (Turned with
+   **Invert** or by Detect, detents that were set already stay where the lever was.)
+3. For every detent: choose it in the middle, put the levers there, press **Set from Throttle**.
+4. **Save and Apply** (**Apply** alone: only until the aircraft is loaded again). The switch in Sim Options goes back to
+   X-Plane's joystick settings at any time.
+
+- **Reverser On Axis** on: the way below IDLE is reverse (engines 2 and 3; the Thrustmaster TCA quadrant with its reverse
+  latches). Off: the whole way is forward thrust, and a button does the reverse. **TOGA On Axis** off: fully forward is
+  FLX/MCT, and `levers_toga` or `sim/engines/TOGA_power` gives TO/GA.
+- The mouse, the keyboard and the `levers_*` commands still move the levers; the pilot's own lever takes over again when it
+  moves by 1 %. An unplugged lever leaves the thrust where it is; while none of the calibrated levers is connected, X-Plane's
+  joystick settings apply. When a lever is missing after loading, `Log.txt` says so after a few seconds and the flyPad once, as
+  soon as a tablet is on: plugged in at another place it has another number in X-Plane, press **Detect Axis** again. In the same
+  way it says when X-Plane's settings have axes for Throttle 1 and 2 only, nothing is saved, and engines 3 and 4 have no lever.
+- Reverse stays stowed in flight and deploys after touchdown if the lever is still in reverse.
+- A lever pushed forward for more reverse (toggle) gives no forward thrust when the reversers go in again, by the button or
+  because the aircraft bounced: pull it back to IDLE once, then it works as usual. After a bounce press the toggle again. For a
+  go-around `levers_toga` or the throttle keys work at once (from climb thrust on the lever counts again where it is). A new
+  flight begins with the reversers in.
+- The ENG switches of a Thrustmaster Airbus quadrant are ENG MASTER, its mode knob is ENG START ([HARDWARE.md](HARDWARE.md)).
+- `sim/engines/throttle_full` and `TOGA_power` (the button on a Boeing quadrant) put the levers to TOGA, `throttle_idle` to IDLE,
+  like `levers_toga` and `levers_idle`.
+- An axis that X-Plane uses for the stick, the rudder, the brake pedals or the tiller is never a thrust lever, also when
+  another device has taken the number of the saved axis.
+- Two detents need a gap of at least 0.02; the page says what is wrong and saves nothing until it is right.
+- Saved in `Output/preferences/A380X-XP12_throttle.prf`, which an update of the aircraft does not touch. A file that cannot
+  be read is not used (line in `Log.txt`): X-Plane's joystick settings apply, as without a calibration.
+- Plugins that spread two levers over four engines (X-Multithrottle, throttle_sync.lua) are not needed any more: remove them,
+  they write to the same handles of X-Plane.
+
+Messages: the page posts `thr show 0|1` (every 2 s while it is open), `axes 1|2|4`, `rev 0|1`, `toga 0|1`,
+`lo|hi <lever> <detent 0..5> <-1000..1000>`, `inv <lever> 0|1`, `find <lever>|0`, `defaults`, `load`, `apply`, `save`, `on`,
+`off`; the frame has `thr` = {on, saved} and, for the open page, {axes, rev, toga, find, in, tla, as, inv, lim,
+err, msg}. Tests: `test_part_throttle.c`, `test_thrust_adapter.c`, `tools/efb_page_check.script`. Not yet tried in
+X-Plane with a real quadrant.
 
 ## Detent click
 
@@ -143,8 +199,9 @@ The derate reaches X-Plane as the **N1 fraction** of the command between the FAD
 throttle (the flight model's take-off performance is unchanged) and FLEX/MCT/CLB are the FBW fractions
 below it, whatever X-Plane's own N1 scale is. Example at sea level, ISA, packs off: TOGA 83.4 %, FLEX 60 C
 78.2 % -> 0.92 of the throttle. A stopped engine gets the raw handle, so starts and shutdowns are unchanged.
-X-Plane's N1-versus-throttle curve is not linear (throttle drives N2), so the displayed N1 at FLX is not
-exactly the FLX limit line; `fadec_mode` 2 adds an integral trim on the measured X-Plane N1 (FBW's own
+How fast the engines follow, and the small differences between them: [ENGINE_BEHAVIOUR.md](ENGINE_BEHAVIOUR.md).
+X-Plane's N1-versus-throttle curve is not linear (throttle drives N2); the displays show N1 on the A380's scale,
+where a settled engine stands at what is ordered. `fadec_mode` 2 adds an integral trim on the measured X-Plane N1 (FBW's own
 closed loop, valid only if X-Plane's N1 is on the FBW scale), `fadec_mode` 0 restores the raw handle.
 These are the writable `a380x/xp12/thrust/fadec_mode` values; the plugin starts in 1 (an aircraft
 reload keeps the current value).
@@ -225,7 +282,7 @@ registry differs.
 
 ## Tests, build and installation
 
-`native/avionics/build.py` runs `test_thrust.c` (113 checks: stickiness, escape, fast push, clicks and
+`native/avionics/build.py` runs `test_thrust.c` (stickiness, escape, fast push, clicks and
 re-arm, drag timeout, interlocks, hardware adoption and refusals, FLEX latch/rating/MCT fallback, N1 law
 and low-speed rules, schedule, N1 loop convergence on a non-linear plant, FLEX temperature latch and
 FLEX->CLB transition, 15 s inhibit and FMGC reset, buttons), its MinGW `-Werror` compile check,

@@ -54,6 +54,15 @@ public:
         if(++frames>Watched){frames=0;least=INT_MAX;}
         return next;
     }
+    /* The newest waiting picture at once, without waiting for a simulator frame; the older ones are dropped. */
+    Ready newest() {
+        std::lock_guard<std::mutex> lock(mutex);
+        while(waiting.size()>1)drop();
+        Ready next;if(!waiting.empty()){next=std::move(waiting.front());waiting.pop_front();}
+        return next;
+    }
+    /* Nothing that waits may be shown any more. */
+    void clear(){std::lock_guard<std::mutex> lock(mutex);while(!waiting.empty())drop();}
     int skipped=0,empty=0;
 private:
     void drop(){spare.push_back(std::move(waiting.front().pixels));waiting.pop_front();++skipped;}

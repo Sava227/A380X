@@ -248,7 +248,8 @@ void afs_lnav_update(AfsLnav *ln, const AfsPlan *p, const AfsSensors *s, const A
 /* Exposed for tests. */
 void afs_path_eval(const AfsPath *path, double lat, double lon, AfsPathEval *e);
 double afs_turn_radius_nm(double gs_kt, double bank_deg);
-double afs_bank_limit(const AfsSensors *s, const AfsGains *g);   /* deg, AP modes at this altitude */
+int afs_thrust_uneven(const AfsSensors *s, const AfsPlan *p);     /* an engine is out, or its lever far behind the others */
+double afs_bank_limit(const AfsSensors *s, const AfsPlan *p, const AfsGains *g);   /* deg, AP modes at this altitude and speed */
 
 /* ------------------------------------------------------------------------------------------------ */
 /* VNAV                                                                                             */
@@ -287,6 +288,8 @@ typedef struct {
     double align_i;             /* ALIGN integral of the heading error (pedal) */
     double roll_i;              /* ROLL OUT: the same against a steady crosswind (pedal) */
     double align_b;             /* deg: ALIGN sideslip order */
+    double side_trk, side_b;    /* deg: track of the last step; bank that does not turn the aircraft (engine out), filtered */
+    int side_init;
 } AfsLaws;
 
 void afs_laws_reset(AfsLaws *l);
@@ -326,8 +329,29 @@ typedef enum {
     AFS_EV_ALT_STEP, AFS_EV_AP1, AFS_EV_AP2, AFS_EV_FD, AFS_EV_ATHR,
     AFS_EV_SPD_MACH, AFS_EV_TRK_FPA, AFS_EV_ALT_HOLD, AFS_EV_LOC, AFS_EV_APPR,
     AFS_EV_AP_INSTINCTIVE, AFS_EV_ATHR_INSTINCTIVE,
+    /* One button for "the autopilot" (X-Plane's servos_toggle) and an A/THR switch that only engages (autothrottle_on) */
+    AFS_EV_AP_BUTTON, AFS_EV_ATHR_ON,
+    /* A value for a window instead of clicks (MFD FCU BKUP page, hardware): kt, 1/1000 Mach, deg MAG, ft, fpm, 1/100 deg */
+    AFS_EV_SPD_SET, AFS_EV_MACH_SET, AFS_EV_HDG_SET, AFS_EV_ALT_SET, AFS_EV_VS_SET, AFS_EV_FPA_SET,
     AFS_EV_COUNT
 } AfsEventType;
+
+/* Notes: why the AFS refused something or gave it up, one sentence each for the pilot. A380XAvionics shows them on the
+ * screen and on both tablets (a380x/afs/notice). The same refusal is told again after AFS_NOTE_HOLD seconds at the
+ * earliest, each autopilot for itself; something that dropped out by itself is always told, and before the refusals. */
+#define AFS_NOTE_MAX  8
+#define AFS_NOTE_LEN  A380X_AFS_NOTICE_BYTES
+#define AFS_NOTE_HOLD 5.0
+typedef enum {
+    AFS_NOTE_LOST = 0,          /* something engaged dropped out */
+    AFS_NOTE_POWER,             /* the FCU is dark */
+    AFS_NOTE_AP_SIDE, AFS_NOTE_AP_HELD, AFS_NOTE_AP_GROUND, AFS_NOTE_AP_LAW, AFS_NOTE_AP_EARLY, AFS_NOTE_AP_BANK, AFS_NOTE_AP_PITCH,
+    AFS_NOTE_AP_STICK, AFS_NOTE_AP_PEDALS, AFS_NOTE_AP_SPEED, AFS_NOTE_AP_STALL,
+    AFS_NOTE_ATHR_IDLE, AFS_NOTE_ATHR_ENGINES, AFS_NOTE_ATHR_LOCKED, AFS_NOTE_ATHR_LEVERS, AFS_NOTE_TOGA_LK,
+    AFS_NOTE_LAND, AFS_NOTE_ROLLOUT, AFS_NOTE_GROUND, AFS_NOTE_ALL_OFF,     /* FCU buttons: locked, on the ground, FD and AP off */
+    AFS_NOTE_SPEED, AFS_NOTE_NAV, AFS_NOTE_NAV_STOPS, AFS_NOTE_ON_LOC, AFS_NOTE_ALTITUDE, AFS_NOTE_ON_GS, AFS_NOTE_MANAGED, AFS_NOTE_NO_LOC,
+    AFS_NOTE_COUNT              /* a refusal of AP2: this and its number */
+} AfsNote;
 
 /* ------------------------------------------------------------------------------------------------ */
 /* Modes                                                                                            */
@@ -414,6 +438,8 @@ typedef struct {
     int takeoff;                /* takeoff thrust was set on the ground (FD orders shown) */
     int thr_red_done, acc_done; /* thrust reduction / acceleration altitude reached */
     int go_around;              /* go-around phase */
+    int toga_flown;             /* the levers are still at TOGA for the take-off or go-around that was flown */
+    double eo_ias;              /* kt: speed when the engine failed */
     double ga_trk, ga_spd;
     double rwy_trk_mem;
     int approach_phase;
@@ -449,6 +475,7 @@ typedef struct {
     double land_t;              /* s established on both beams below 400 ft */
     int autoland_ap, autoland_light;    /* an AP flew LAND; AUTOLAND warning light */
     double law_lost_t;
+    double bank_from, bank_t;   /* deg, s: an engine out, the bank is not going where the AP wants it, from here, for so long */
     double vmo_ias;             /* VMO / MMO as IAS now */
     double rwy_course;
     int was_powered;
@@ -471,6 +498,14 @@ typedef struct {
     char log[AFS_LOG_MAX][160];
     int log_count;
     unsigned long log_dropped;
+    /* ---- notes for the pilot ---- */
+    double wall;                /* s: a clock that also runs while paused (the caller sets it) */
+    double note_next[2 * AFS_NOTE_COUNT];   /* that clock: earliest repetition */
+    char note[AFS_NOTE_MAX][AFS_NOTE_LEN];
+    int note_count, note_lost;  /* the first note_lost of them tell what dropped out */
+    double athr_press_t;        /* s left until an A/THR just armed by its pb has to be active */
+    double no_land_t;           /* s below 350 ft with APPR, but without LAND */
+    int had_managed;            /* the FMS gave a managed speed in the last frame */
 } AfsState;
 
 void afs_init(AfsState *a);
@@ -484,5 +519,7 @@ const char *afs_vert_name(AfsVert m);
 const char *afs_thr_name(AfsThr m);
 /* Log lines produced since the last call (the plugin writes them to Log.txt). */
 int afs_take_log(AfsState *a, char out[][160], int max);
+/* The next note for the pilot: what dropped out, then the refusals, each in their order; 0 = none. */
+int afs_take_note(AfsState *a, char out[AFS_NOTE_LEN]);
 
 #endif

@@ -117,8 +117,8 @@
     const terrain = (state && state.ok && state.terrain) || {};
     const t = Array.isArray(terrain.nd) ? terrain.nd[side] : null;
     const on = !!(t && t.on);
-    // AesuBusPublisher / FcuBusPublisher inputs of the bundle (VD flags, WXR INOP when WX is selected:
-    // this port has no weather radar).
+    // AesuBusPublisher / FcuBusPublisher inputs of the bundle (VD flags; WXR INOP when WX is selected, until
+    // wx-layer.js has a radar picture).
     set('L:A32NX_WXR_TAWS_SYS_SELECTED', Number(terrain.sys) || 0);
     set('L:A32NX_GPWS_TERR_OFF', terrain.terrOff ? 1 : 0);
     set('L:A32NX_TERR_1_FAILED', terrain.failed ? 1 : 0);

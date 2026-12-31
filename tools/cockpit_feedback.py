@@ -681,17 +681,21 @@ def unwrap_removed(text: str, ids=REMOVED_CONTROL_IDS) -> tuple[str, int]:
 
 def prune_clicks(text: str, motions: list[dict]) -> tuple[str, list[str]]:
     """Remove the click blocks of controls that no longer have a click target (their vertices stay,
-    unreferenced). A block runs from its '# ... CLICK <id>' marker to its ANIM_end."""
+    unreferenced). A block runs from its '# ... CLICK <id>' marker to the ANIM_end that closes it: a
+    control with a guard has a second pair inside."""
     gone = {m["control"].id for m in motions if click_manipulator(m["control"]) is None} | set(REMOVED_CONTROL_IDS)
     lines, out, removed, i = text.split("\n"), [], [], 0
     while i < len(lines):
         words = lines[i].split()
         if lines[i].startswith(f"{MARKER} CLICK ") and len(words) >= 6 and words[5] in gone:
             removed.append(words[5])
-            i += 1
-            while i < len(lines) and lines[i] != "ANIM_end":
+            i, depth = i + 1, 0
+            while i < len(lines):
+                word = lines[i].split()[:1]
+                depth += (word == ["ANIM_begin"]) - (word == ["ANIM_end"])
                 i += 1
-            i += 1
+                if word == ["ANIM_end"] and depth <= 0:
+                    break
             continue
         out.append(lines[i])
         i += 1

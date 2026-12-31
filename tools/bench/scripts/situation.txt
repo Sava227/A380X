@@ -1,0 +1,39 @@
+# The situation recorder: a flight is saved in cruise, the aircraft goes to another airport and stands, the flight is loaded and goes on.
+include ready.txt
+include cruise.txt
+press a380x/xp12/situation/save
+wait 5
+show lat lon alt ias hdg a380x/xp12/center_right/gear_lever
+picture 1_saved_screens screens
+
+say somewhere else, on the ground
+levers 0
+set sim/flightmodel/controls/parkbrake 1
+runway EGLL 27R
+stand 60 0
+new_flight
+wait 20
+expect ground 1 1
+
+say the saved flight comes back
+watch n1_1 n1_4 sim/flightmodel/engine/ENGN_thro_use sim/operation/override/override_planepath a380x/afs/debug/athr_active
+press a380x/xp12/situation/load_saved
+until ground 0 0 within 120
+hands off
+levers 25
+wait 45
+show lat lon alt ias hdg a380x/xp12/center_right/gear_lever
+picture 2_loaded_screens screens
+expect lat 48 49 back near Munich
+expect lon 10 13
+expect alt 8800 10200 at the saved height
+expect ias 225 275
+expect bank -10 10
+expect a380x/xp12/fbw/normal_law 1 1 the flight law is on
+expect a380x/afs/debug/ap1 1 1 the autopilot flies as before
+expect n1_1 20 100 the engines run
+wait 120
+expect alt 8800 10200
+expect ias 225 275
+expect helpers 1 1
+expect crashes 0 0

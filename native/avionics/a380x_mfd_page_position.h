@@ -40,7 +40,7 @@ enum {
     A380X_POS_K_GPS2_VALID = A380X_POS_KEY(9), /* gps2_power == 1 && rel_gps2 != 6 && avionics powered */
     A380X_POS_K_TRUE_TRACK = A380X_POS_KEY(10), /* sim/flightmodel/position/hpath (deg true) */
     A380X_POS_K_TRUE_HDG = A380X_POS_KEY(11), /* sim/flightmodel/position/true_psi */
-    A380X_POS_K_MAGVAR = A380X_POS_KEY(12),   /* sim/flightmodel/position/magnetic_variation (true = mag + v) */
+    A380X_POS_K_MAGVAR = A380X_POS_KEY(12),   /* a380x_magvar.h (true = mag + v) */
     A380X_POS_K_WIND_DIR = A380X_POS_KEY(13), /* sim/weather/aircraft/wind_now_direction_degt */
     A380X_POS_K_WIND_KT = A380X_POS_KEY(14),  /* sim/weather/aircraft/wind_now_speed_msc * 1.943844 */
     A380X_POS_K_ON_GROUND = A380X_POS_KEY(15), /* sim/flightmodel/failures/onground_any */
@@ -126,6 +126,7 @@ int  a380x_mfd_position_monitor_fix(char ident[8], double *lat, double *lon); /*
 void a380x_mfd_position_set_monitor_fix(const char *ident_or_null, double lat, double lon);
 /* Deselected navaid list (max 6, "" = empty slot) for the navaid tuner. */
 const char *a380x_mfd_position_deselected(int i);
+void a380x_mfd_position_set_deselected(int i, const char *ident);   /* a loaded situation */
 /* FMS reset (DATA/STATUS SWAP, DONE phase): clears the monitor fix and the deselected list. */
 void a380x_mfd_page_position_reset(void);
 

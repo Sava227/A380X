@@ -2,14 +2,14 @@
 """Halve the passenger cabin, seat and cargo-hold textures to save texture memory for the flight deck.
 
 X-Plane 12 downscales every texture, the flight deck's included, once total texture demand outgrows the
-memory it thinks it has (Log.txt "Target scale moved to 2/4/8"), which made the panel captions illegible.
+memory it thinks it has (Log.txt "Target scale moved to" a value below 1), which made the panel captions illegible.
 The cabin and cargo hold are rarely seen up close, so their textures give memory back first: every texture
 used only by objects under objects/interior/cabin*, objects/interior/cargo (not named *cockpit*) is resized
 to half (Lanczos), never below --floor px, and so is each livery's copy of it; anything a cockpit or
 exterior object also uses is left alone.
 halved-cabin.json records each result, so a re-run changes nothing; normal-map-manifest.json entries are
-updated so halve_normal_maps.py does not halve those normal maps again. Afterwards re-run
-tools/convert_textures_to_dds.py so the DDS copies follow.
+updated so halve_normal_maps.py does not halve those normal maps again. Afterwards run
+tools/texture_sets.py everyone (docs/TEXTURES.md).
 
     python3 tools/halve_cabin_textures.py --aircraft "<X-Plane>/Aircraft/A380X-XP12" --backup <dir>
 """
@@ -95,7 +95,7 @@ def main():
     if manifest is not None:
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"halved {done} cabin/cargo textures: {before / 1e6:.1f} -> {after / 1e6:.1f} Mpx")
-    print("now re-run tools/convert_textures_to_dds.py on the aircraft so the DDS copies follow")
+    print("now run tools/texture_sets.py everyone on the aircraft (docs/TEXTURES.md)")
 
 
 if __name__ == "__main__":

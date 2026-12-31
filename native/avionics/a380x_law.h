@@ -128,7 +128,9 @@ static inline void a380x_law_model(const A380XLawAir *a, A380XLawModel *m)
     G(yaw_w,           1.0,   0.3,  3.0, "rad/s: sideslip reference") \
     G(yaw_damping,     0.75,  0.1,  1.5, "Dutch-roll damping, airframe and law together") \
     G(yaw_ki,          0.25,  0.0,  1.0, "1/s: sideslip trim (engine failure, pedals)") \
-    G(yaw_ff_turn,     1.0,   0.0,  2.0, "rudder that coordinates a turn")
+    G(yaw_ff_turn,     1.0,   0.0,  2.0, "rudder that coordinates a turn") \
+    G(yaw_out_w,       1.5,   0.0,  4.0, "rad/s: how fast the yawing moment of an engine that is out is found (0: only by the trim)") \
+    G(yaw_out_min,     2.0,   0.0, 10.0, "deg of rudder left to the trim: gusts and faults of the model")
 
 #define A380X_LAW_G_FIELD(n, v, lo, hi, d) double n;
 typedef struct { A380X_LAW_GAINS(A380X_LAW_G_FIELD) } A380XLawTuning;
@@ -150,6 +152,7 @@ typedef struct {
     double da_trim;          /* deg aileron: integral */
     double beta, beta1;      /* deg, deg/s: sideslip reference */
     double r_d, dr_trim;
+    double r_m, r_out;       /* deg/s: yaw rate the model expects; deg/s^2: what turns the aircraft besides (an engine that is out) */
     double de, da, dr;       /* deg: last orders */
 } A380XLawState;
 
@@ -172,7 +175,8 @@ typedef struct {
     double phi_order, p_order;
     double p_max, p_acc;            /* deg/s, deg/s^2 */
     double beta_order;              /* deg */
-    int beta_trim;                  /* the sideslip integral runs */
+    int beta_trim;                  /* the sideslip is measured: its integral runs */
+    double rudder;                  /* deg: where the rudder stands */
     double ths_limit;               /* deg/s: auto-trim rate limit, 0 = no auto-trim */
 } A380XLawIn;
 
@@ -207,7 +211,13 @@ static inline void a380x_law_start(A380XLawState *s, const A380XLawIn *i, double
     s->r_d = i->r;
     s->da = da; s->dr = dr;
     s->da_trim = i->m.lda > 0.05 ? a380x_law_clamp(da + i->m.lp * s->p / i->m.lda, -12.0, 12.0) : 0.0;
-    s->dr_trim = a380x_law_clamp(dr, -10.0, 10.0);
+    if (i->beta_trim) {
+        /* At lift-off the rudder stands against a crosswind or against an engine that is out: the sideslip tells which. */
+        const double wind = i->m.nb * i->beta / i->m.ndr;
+        s->dr_trim = a380x_law_clamp(dr, fmax(fmin(wind, 0.0), -10.0), fmin(fmax(wind, 0.0), 10.0));
+        s->r_out = (s->dr_trim - dr) * i->m.ndr;
+    } else s->dr_trim = a380x_law_clamp(dr, -10.0, 10.0);
+    s->r_m = i->r;
 }
 
 /* The main gear is on the runway and the nose gear is not: lift and incidence no longer tell anything about the
@@ -297,8 +307,11 @@ static inline void a380x_law_roll(A380XLawState *s, const A380XLawIn *i)
     kp = fmax(0.0, t->roll_damping + m->lp);
     kphi = t->roll_w * (kp - m->lp);
     da = (p1 - m->lp * s->p + kp * ep + kphi * e) / lda + s->da_trim;
-    if (fabs(da) < A380X_LAW_AILERON_DEG || da * e < 0)
-        s->da_trim = a380x_law_clamp(s->da_trim + t->roll_ki * (kp - m->lp) * e / lda * dt, -8.0, 8.0);
+    if (fabs(da) < A380X_LAW_AILERON_DEG || da * e < 0) {
+        /* an engine that is out leaves a sideslip when the rudder is at its stop: 16 deg of aileron hold it */
+        const double most = 8.0 + a380x_law_clamp(fabs(s->r_out) / m->ndr - t->yaw_out_min, 0.0, 8.0);
+        s->da_trim = a380x_law_clamp(s->da_trim + t->roll_ki * (kp - m->lp) * e / lda * dt, -most, most);
+    }
     s->da = a380x_law_clamp(da, -A380X_LAW_AILERON_DEG, A380X_LAW_AILERON_DEG);
 }
 
@@ -310,18 +323,29 @@ static inline void a380x_law_yaw(A380XLawState *s, const A380XLawIn *i)
     const double r_turn = m->gv * sin(a380x_law_clamp(ph, -1.1, 1.1)) * cos(i->theta / A380X_LAW_R2D);
     const double w = t->yaw_w, b2 = w * w * (i->beta_order - s->beta) - 2.0 * w * s->beta1;
     const double wd = sqrt(fmax(m->nb, 0.02)), kr = fmax(0.0, 2.0 * t->yaw_damping * wd + m->nr);
-    double r_ref, e, turn;
+    double r_ref, e, turn, out = 0.0;
     s->beta1 += b2 * dt;
     s->beta += s->beta1 * dt;
     r_ref = r_turn + s->beta1;
     s->r_d = a380x_law_lag(s->r_d, r_ref, 0.10 + dt, dt);
     e = a380x_law_clamp(s->r_d - i->r, -4.0, 4.0);
-    if (i->beta_trim)
-        s->dr_trim = a380x_law_clamp(s->dr_trim + t->yaw_ki * a380x_law_clamp(s->beta - i->beta, -4.0, 4.0) * m->nb / m->ndr * dt, -14.0, 14.0);
-    else s->dr_trim = a380x_law_lag(s->dr_trim, 0.0, 4.0, dt);
+    if (i->beta_trim) {
+        const double off = a380x_law_clamp(s->beta - i->beta, -4.0, 4.0);
+        if (fabs(s->dr) < A380X_LAW_RUDDER_DEG || s->dr * off < 0.0)      /* no more of it with the rudder at its stop */
+            s->dr_trim = a380x_law_clamp(s->dr_trim + t->yaw_ki * off * m->nb / m->ndr * dt, -26.0, 26.0);
+    } else s->dr_trim = a380x_law_lag(s->dr_trim, 0.0, 4.0, dt);
+    /* An engine that is out: the yaw rate shows at once that something turns the aircraft which rudder, sideslip and damping do not
+     * explain, the sideslip only seconds later. The rudder gets it from here within about a second. */
+    if (i->beta_trim && t->yaw_out_w > 0.0) {
+        const double wo = t->yaw_out_w, off = i->r - s->r_m, most = A380X_LAW_RUDDER_DEG * m->ndr;
+        s->r_m += (m->ndr * i->rudder - m->nb * i->beta + m->nr * i->r + s->r_out + 2.0 * wo * off) * dt;
+        s->r_out = a380x_law_clamp(s->r_out + wo * wo * off * dt, -most, most);
+        out = -s->r_out / m->ndr;
+        out -= a380x_law_clamp(out, -t->yaw_out_min, t->yaw_out_min);
+    } else { s->r_m = i->r; s->r_out = 0.0; }
     /* A steady turn needs rudder against the yaw damping of the airframe; the roll-in needs a little more. */
     turn = t->yaw_ff_turn * (m->gv * cos(ph) * s->p / A380X_LAW_R2D - m->nr * r_turn);
-    s->dr = (turn + b2 - m->nr * s->beta1 + m->nb * s->beta + kr * e) / m->ndr + s->dr_trim;
+    s->dr = (turn + b2 - m->nr * s->beta1 + m->nb * s->beta + kr * e) / m->ndr + s->dr_trim + out;
     s->dr = a380x_law_clamp(s->dr, -A380X_LAW_RUDDER_DEG, A380X_LAW_RUDDER_DEG);
 }
 

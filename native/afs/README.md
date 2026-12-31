@@ -40,7 +40,7 @@ Page numbers below are the printed `Page N` footers of the manual. In a PDF view
 | Only one AP at a time; the last one selected is the one engaged. | p.22 | `ap_engage()` |
 | Both APs only in approach and go-around (after APPR is pressed). | p.14, p.22 | `dual_ap_allowed()`; leaving approach drops one AP. |
 | Disengagement by the instinctive pb, sidestick or pedal force ("unlocking"), or the FCU pb. | p.14 | Events `AFS_EV_AP_INSTINCTIVE` and `AFS_EV_AP1/2`, plus the takeover detection on the physical axes (`takeover_stick`, `takeover_pedal`). |
-| Automatic disengagement on failure or protection, e.g. overspeed. | p.14 | No power, another add-on holding the flight controls, attitude limits, VMO + `ap_off_overspeed`. |
+| Automatic disengagement on failure or protection, e.g. overspeed. | p.14 | No power, another add-on holding the flight controls, attitude limits, VMO + `ap_off_overspeed`, an angle of attack above alpha floor. The same refuse the engagement, so that an AP never engages for one frame. |
 | AP functions: attitude, flight level hold, autoland with roll-out, go-around, yaw order in takeoff and landing. | p.14 | Lateral, vertical, LAND/FLARE/ROLL OUT, SRS GA. Yaw is used only for ALIGN and ROLL OUT. |
 | During the roll-out both APs stay engaged; the pilots disengage them at low speed. | p.22 | ROLL OUT keeps AP1+AP2. |
 
@@ -102,7 +102,9 @@ word).
 The manual does not describe these. They follow Airbus practice and every one is a `TODO` in `afs_fg.c`:
 - Basic modes HDG-V/S (or TRK-FPA) with the present values when an AP/FD engages without a mode.
 - NAV arms on the ground with a flight plan and engages at 30 ft.
-- SRS on the ground at takeoff thrust, with target V2 + 10 (V2 with an engine out).
+- SRS on the ground at takeoff thrust, with target V2 + 10. With an engine out: the speed it had when the engine failed, V2 at
+  least and V2 + 15 at most.
+- Levers that simply stay at TOGA past the acceleration altitude are not a go-around, even with the gear down.
 - CLB/DES need NAV; without NAV the ALT push gives OP CLB/OP DES.
 - ALT CST at a constraint, and CLB/DES resuming when it is sequenced.
 - ALT* reverts to V/S if the FCU altitude changes during the capture.
@@ -183,8 +185,23 @@ MinGW-w64 is needed for the Windows binary.
 | AP instinctive disconnect (joystick button) | `sim/autopilot/servos_off_any` or `a380x/xp12/fcu/ap_disconnect` |
 | A/THR instinctive disconnect | `sim/autopilot/autothrottle_off` or `a380x/xp12/fcu/athr_disconnect` |
 
-X-Plane's own AP commands (`servos_toggle`, `autothrottle_toggle` / `_on`, `fdir_toggle`) are taken over and act
-as the matching FCU pushbuttons. X-Plane's autopilot is kept off with `override_autopilot` and is never engaged.
+X-Plane's own AP commands (`servos_toggle`, `autothrottle_toggle` / `_on` / `_arm`, `fdir_toggle`) are taken over and
+act as the matching FCU pushbuttons: "on" never switches off, and `servos_toggle` switches off the AP that is engaged,
+AP1 or AP2. X-Plane's autopilot is kept off with `override_autopilot` and is never engaged. The other commands of
+autopilot panels, and X-Plane's dials, are A380XAvionics' part (`docs/HARDWARE.md`). For the NAV, APPR and ALT lights of
+such panels this plugin writes the mode in use to X-Plane's `heading_mode` and `altitude_mode`.
+
+### What it tells the pilot
+
+When the AP, the A/THR or a mode does not engage, or drops out without an order of the pilot, one sentence says what
+happened, the measured value and what to do, for example `AP1 not engaged: the sidestick is 55 % off centre. ...`.
+It is in `a380x/afs/notice` (text), `a380x/afs/notice_serial` counts the sentences. A380XAvionics shows it on the screen
+and on both tablets; `Log.txt` has all of them. The same refusal comes again after 5 seconds at the earliest, AP1 and AP2 each
+for themselves. Several sentences follow each other every 2 seconds; what dropped out is told at once, before the refusals that
+still wait. The pilot's own disconnection and normal mode changes say nothing.
+
+The FCU targets can be set to a value: `a380x/afs/fcu/speed_kt`, `mach`, `heading_deg`, `altitude_ft`, `vs_fpm`, `fpa_deg`
+(writable; A380XAvionics uses them for the MFD's FCU BKUP page and for hardware panels).
 
 ### Flight-plan source (swappable)
 
@@ -252,13 +269,17 @@ Every value below is a tunable gain or a `TODO` in the code.
 
 **Values not in the manual (all tunable):**
 - Bank limits: 25° in HDG/TRK/NAV, 17° from FL280 up. Turns and holds are planned with 90 % of the limit at that altitude.
+  With an engine out 15° up to 10 kt below the manoeuvring speed (green dot; VLS + 20 with slats) and all of it from 3 kt
+  below; 8° in RWY TRK and GA TRK.
 - Roll rate 3°/s, 4°/s on the localizer, built up gently.
 - Load-factor limits: 0.07 g; 0.10 g on the glide slope and while the elevator holds the speed; 0.20 g in SRS and
   go-around; 0.25 g in the flare. Each has a rate limit too.
 - SRS: pitch limit 18°, V2 + 10.
 - Alpha-floor AoA: 11.8° clean, 12.6° with slats/flaps, inhibited below 100 ft RA and above M 0.6 (all three are Airbus-consistent guesses).
-- AP takeover thresholds: stick or pedal 20 % off centre.
+- AP takeover thresholds: stick or pedal more than 40 % of the way from the centre to the stop (0.20 of the whole axis).
 - Overspeed disconnection at VMO + 6 kt.
+- With an engine out the AP goes off when the bank stays 20° away from its order for 4 s or runs 6° further away. With both
+  engines of one side out, slow and at TOGA, rudder and ailerons are at their stops: only the pilot can take thrust away.
 - FCU preview time 10 s.
 - FCU power-up altitude 5000 ft.
 - Mode-reversion flash 10 s.
@@ -276,6 +297,12 @@ Every value below is a tunable gain or a `TODO` in the code.
   follows the beam alone. The runway is kept from LAND to the end of ROLL OUT, because the FMS clears its plan 30 s after
   the touchdown. `flight_bench -ils < list` flies any list of localizers (name, antenna past the threshold in m, beside the
   centreline in m, beam minus runway in degrees); all 256 of X-Plane's that lie 10 m or more beside the runway pass.
+- **An engine out:** the flight law feeds the rudder (docs/FLIGHT_CONTROLS.md). The rudder also pushes the aircraft sideways, so
+  it flies straight with about 1° of bank on the approach and 4° in a go-around. The AFS measures the bank that does not turn
+  the aircraft and adds it in every lateral mode (5° at most), so track and localizer are held without an offset. The bank limit
+  is 15° when slow (8° in RWY TRK and GA TRK), but LOC* keeps its 25°: its turn begins where only they are enough.
+- **TOGA in the flare:** SRS and GA TRK stay when the wheels touch; the flight law holds the attitude until the aircraft flies
+  again. With an engine out the AP works rudder and nose wheels meanwhile (track and yaw rate, not the centreline).
 - **Touch-and-go:** take-off thrust after the touchdown ends LAND, RETARD and ROLL OUT and begins a new take-off.
 - **Managed descent:** a constant `des_fpa` (2.8°) behind each constraint. **The FM's idle path and deceleration
   segments are not modelled (TODO).**
@@ -313,7 +340,7 @@ Every value below is a tunable gain or a `TODO` in the code.
 
 ## 5. Offline test results (`build-report.json` has the exact output)
 
-`afs_sim` passes 110/110 checks across six flights:
+`afs_sim` passes 137/137 checks across seven flights:
 
 | Flight | Results |
 |---|---|
@@ -322,10 +349,14 @@ Every value below is a tunable gain or a `TODO` in the code.
 | 3. STAR and approach | Seven constraints met within 3 ft. RF leg 0.01 nm. LOC ≤ 0.027°, G/S ≤ 2.6 ft. LAND3 DUAL. Touchdown −110 fpm. Roll-out 2.7 m. A/THR off at idle after RETARD. |
 | 4. Go-around | Go-around at 200 ft: SRS GA + GA TRK → NAV, both APs kept. Missed approach. Hold entered, racetrack 0.01 nm. |
 | 5. Protections and disconnects | Alpha floor → TOGA LK; instinctive pbs; sidestick takeover with warning; last-selected AP; levers at idle; VMO + 6. |
-| 6. Selected guidance | HDG turns (bank 29.9° max), OP CLB, OP DES (THR IDLE), V/S −1500 (128 fpm max error), altitude captures, selected SPD, TRK/FPA. |
+| 6. Selected guidance | HDG turns (bank 29.9° max), OP CLB, OP DES (THR IDLE), V/S −1500 (128 fpm max error), altitude captures, selected SPD, TRK/FPA. Fast descents whose speed brakes go in after the altitude is caught: AP1 stays on, never through the altitude. |
+| 7. An engine out | SRS speed after a failure below V2, at V2 and above V2 + 15; levers left at TOGA; bank limit 15° when slow; the AP goes off when the bank cannot be held, on four engines it does not. |
 
 `flight_bench` passes 186/186 checks. Automatic landings touch down at about 170 fpm in calm air, 205 fpm with 25 kt of
-crosswind and up to 420 fpm in strong turbulence, within 2 m of the centreline without turbulence.
+crosswind and up to 420 fpm in strong turbulence, within 2 m of the centreline without turbulence. With `-engines` it also
+flies go-arounds, alpha floor and engine failures (469/469): with an engine out the bank stays within 10° and the track within
+10° in a go-around from 390 t up, 14° when the wheels touch. Automatic landings in calm air touch down within 1 m of the centreline,
+3 m when the engine fails at 60 ft, 5 m when it fails at 100 ft in 30 kt of crosswind.
 
 `test_plugin` passes 69/69 checks:
 - With the flight law ready, the AP takes no yoke override and the sidestick does not move; the AP disconnects when the
@@ -357,7 +388,8 @@ Watch the `a380x/afs/debug/*` datarefs in DataRefTool and the `A380X AFS:` lines
 4. **Takeoff:**
    - Set the levers to FLX/MCT. Expected FMA: MAN FLX, SRS, RWY, NAV armed (blue), A/THR blue (engaged, not
      active), and FD bars.
-   - Try AP1 on the ground: refused, with `AP1 not engaged: on ground` in the log.
+   - Try AP1 on the ground: refused, with `AP1 not engaged: the aircraft is on the ground. ...` on the screen, on the
+     tablets and in the log.
    - At 30 ft: NAV.
    - 5 s after lift-off, AP1 engages.
 5. **Thrust reduction:** at THR RED, LVR CLB shows. Set the levers to CL: THR CLB / CLB, A/THR white (active).
@@ -418,6 +450,10 @@ Watch the `a380x/afs/debug/*` datarefs in DataRefTool and the `A380X AFS:` lines
     - Disable A380XAFS in the Plugin Admin: every override is released and A380XAvionics' own AP/FD/A/THR
       returns.
     - `Log.txt` shows `disabled: every override released`.
+18. **Engine failure** (X-Plane's failure window, an outer engine first):
+    - At V1: hold the centreline with the pedals, rotate, feet off the pedals, hold the wings level. AP on above 400 ft.
+    - On the approach with an engine out, at 200 ft levers to TOGA: the AP stays on, bank within about 10°, the track comes back.
+    - ILS with an engine out down to the runway.
 
 ---
 
@@ -428,7 +464,7 @@ To continue without redoing anything:
    datarefs for anything off.
 2. FM idle descent path with deceleration segments, and time constraints.
 3. PI legs, constraint codes C/G/H/I/J/V/X/Y, wind-corrected holds.
-4. Engine-out logic (MCT, SRS V2, LVR MCT), windshear / low-energy (FE), TCAS mode.
+4. Engine-out logic (MCT, LVR MCT), windshear / low-energy (FE), TCAS mode.
 5. FLS / RNAV approaches (F-LOC / F-G/S), back course.
 6. The real landing-capability redundancy logic.
 7. Confirm the PFD yaw-bar scale and the A380 bank and load-factor limits against better data than the Level I

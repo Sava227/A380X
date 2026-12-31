@@ -13,16 +13,20 @@
 
 #include <math.h>
 
+#define A380X_MOTION_FASTEST 20.0   /* X-Plane's time runs up to 16 times faster than ours; and a little room */
+
 typedef struct {
     int clock_known, attitude_known;
     double flight_time, ratio;      /* ratio: simulated seconds per wall second, filtered */
+    double flown;                   /* s of flight in the last frame, however long; 0 not known */
     double theta, phi, psi;
 } A380XMotion;
 
 static inline double a380x_motion_dt(A380XMotion *m, double wall_dt, double flight_time, int running)
 {
-    double step, out;
+    double step, out, frame;
     if (!(wall_dt > 0.0) || !isfinite(wall_dt)) wall_dt = 0.0;
+    frame = wall_dt; m->flown = 0.0;
     if (wall_dt > 0.25) wall_dt = 0.25;
     if (!running || !isfinite(flight_time) || flight_time < 0.0) {
         m->clock_known = 0;
@@ -31,10 +35,14 @@ static inline double a380x_motion_dt(A380XMotion *m, double wall_dt, double flig
     if (!m->clock_known) { m->clock_known = 1; m->flight_time = flight_time; m->ratio = 1.0; return wall_dt; }
     step = flight_time - m->flight_time;
     m->flight_time = flight_time;
-    if (step < 0.0 || step > 1.0) return 0.0;                           /* the flight was reset: nothing to integrate */
-    if (wall_dt > 0.001) {
-        double r = step / wall_dt;
-        r = r > 8.0 ? 8.0 : r;
+    /* Another flight: nothing to integrate. A long frame is none: with the time sixteen times faster and fifteen frames a second X-Plane
+     * flies more than a second in each. The laws once took those for new flights and stood still in every second one: control was lost.
+     * Twice the room: the frame that X-Plane flew may be longer than the one it measured. */
+    if (step < 0.0 || step > fmax(1.0, 2.0 * A380X_MOTION_FASTEST * frame)) return 0.0;
+    m->flown = step;
+    if (frame > 0.001) {
+        double r = step / frame;
+        r = r > A380X_MOTION_FASTEST ? A380X_MOTION_FASTEST : r;
         m->ratio += (r - m->ratio) * (1.0 - exp(-wall_dt / 1.0));
     }
     /* Resolution of a float at this time: 2^-23 of it. While that is fine enough for this frame, the clock is right,
@@ -43,6 +51,10 @@ static inline double a380x_motion_dt(A380XMotion *m, double wall_dt, double flig
     else out = wall_dt * m->ratio;
     return out > 0.25 ? 0.25 : out;
 }
+
+/* The laws give one order for each frame. Up to about 1.2 s of flight in one frame they fly well (native/afs/test/flight_bench.c), then the
+ * aircraft begins to swing. */
+#define A380X_MOTION_LONGEST 1.2
 
 /* Attitude in deg, rates in deg/s (+ right wing down / nose up / nose right). dt: simulated time since the last call. */
 static inline void a380x_motion_rates(A380XMotion *m, double theta, double phi, double psi, double dt,

@@ -20,8 +20,8 @@ static AdirsSample adirs_sample[3];
 enum {
     AR_BUS, AR_BATTERY, AR_BATTERY_ON, AR_GEN_ON, AR_GEN_VOLTS, AR_GEN_AMPS,
     AR_APU_ON, AR_APU_AMPS, AR_GPU_ON, AR_GPU_AMPS, AR_PAUSED, AR_REPLAY,
-    AR_SPEED, AR_LAT, AR_LON, AR_PITCH, AR_ROLL, AR_HEADING, AR_MAGVAR,
-    AR_VY, AR_MACH, AR_VPATH, AR_VMO, AR_MMO, AR_COUNT
+    AR_SPEED, AR_LAT, AR_LON, AR_PITCH, AR_ROLL, AR_HEADING, AR_MAG_HEADING,
+    AR_VY, AR_MACH, AR_VPATH, AR_VMO, AR_MMO, AR_VX, AR_VZ, AR_LX, AR_LZ, AR_COUNT
 };
 static const char *adirs_raw_names[AR_COUNT]={
     "sim/cockpit2/electrical/bus_volts",
@@ -35,15 +35,24 @@ static const char *adirs_raw_names[AR_COUNT]={
     "sim/cockpit/electrical/gpu_on", "sim/cockpit/electrical/gpu_amps",
     "sim/time/paused", "sim/operation/prefs/replay_mode", "sim/time/sim_speed_actual",
     "sim/flightmodel/position/latitude", "sim/flightmodel/position/longitude",
-    "sim/flightmodel/position/theta", "sim/flightmodel/position/phi",
-    "sim/flightmodel/position/psi", "sim/flightmodel/position/magnetic_variation",
+    "sim/flightmodel/position/true_theta", "sim/flightmodel/position/true_phi",
+    "sim/flightmodel/position/psi", "sim/flightmodel/position/mag_psi",
     "sim/flightmodel/position/local_vy", "sim/flightmodel/misc/machno",
-    "sim/flightmodel/position/vpath", "sim/aircraft/view/acf_Vno", "sim/aircraft/view/acf_Mmo"
+    "sim/flightmodel/position/vpath", "sim/aircraft/view/acf_Vno", "sim/aircraft/view/acf_Mmo",
+    "sim/flightmodel/position/local_vx", "sim/flightmodel/position/local_vz",
+    "sim/flightmodel/position/local_x", "sim/flightmodel/position/local_z"
 };
 static XPLMDataRef adirs_raw[AR_COUNT];
 static double adirs_wrap(double value)
 {
     value=fmod(value,360.0); return value<0 ? value+360.0 : value;
+}
+/* Vertical speed now, against the true vertical: X-Plane's local axes are upright only at the scenery's reference point
+ * (docs/FLIGHT_CONTROLS.md), and vh_ind_fpm is a second late. */
+static double adirs_vertical_fpm(void)
+{
+    const double x=XPLMGetDatad(adirs_raw[AR_LX]), z=XPLMGetDatad(adirs_raw[AR_LZ]);
+    return (XPLMGetDataf(adirs_raw[AR_VY])+(XPLMGetDataf(adirs_raw[AR_VX])*x+XPLMGetDataf(adirs_raw[AR_VZ])*z)/6371000.0)*196.850394;
 }
 static void adirs_read_inputs(void)
 {
@@ -69,14 +78,15 @@ static void adirs_read_inputs(void)
     adirs_inputs.latitude_deg=latitude;
     gs=XPLMGetDataf(refs.ground_speed)*1.94384449;
     adirs_inputs.ground_speed_knots=gs;
-    heading=adirs_wrap(XPLMGetDataf(adirs_raw[AR_HEADING])-XPLMGetDataf(adirs_raw[AR_MAGVAR]));
-    track=adirs_wrap(XPLMGetDataf(refs.ground_track)-XPLMGetDataf(adirs_raw[AR_MAGVAR]));
+    /* X-Plane's magnetic heading; the track as far from it as X-Plane's true track is from its heading (a380x_magvar.h) */
+    heading=adirs_wrap(XPLMGetDataf(adirs_raw[AR_MAG_HEADING]));
+    track=adirs_wrap(XPLMGetDataf(refs.ground_track)-XPLMGetDataf(adirs_raw[AR_HEADING])+heading);
     /* FBW adirs.rs: below MINIMUM_GROUND_SPEED_FOR_TRACK_KNOTS (50 kt) the IR track output is the
      * heading. X-Plane's ground track from a near-zero velocity wanders, which made the ND track
      * diamond jump around the rose while parked. */
     if(!(isfinite(gs) && gs>=50.0)) track=heading;
     pitch=XPLMGetDataf(adirs_raw[AR_PITCH]); roll=XPLMGetDataf(adirs_raw[AR_ROLL]);
-    vertical=XPLMGetDataf(adirs_raw[AR_VY])*196.850394;
+    vertical=adirs_vertical_fpm();
     for(i=0;i<3;++i) {
         AdirsSample *s=&adirs_sample[i];
         A380XAdirsUnitInputs *in=&adirs_inputs.unit[i];

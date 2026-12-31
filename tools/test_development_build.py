@@ -15,8 +15,11 @@ from build_development_aircraft import (
     set_value,
     write_empty_2d_panel,
 )
+from etacs_camera import EFIS_FOLDERS, OVERLAY_FOLDER, OVERLAY_NAMES, PANEL_GROUP, efis_files, write_efis
 from build_cockpit_controls import (MFD_SCREEN_TEXTURE, MFD_TOUCH_LIFT, build_mfd_screens_obj,
                                     mfd_device_quads, mfd_screen_black_png)
+from avionics_panel_layout import FCU_LCD_PANEL_RECTS
+from obj8_numbers import fmt as obj8_fmt
 from avionics_provider import (
     AVIONICS_DATAREFS, DISPLAY_TARGETS, FCU_COMMANDS, FCU_DATAREFS, FILES as AVIONICS_FILES,
     MANIFEST as AVIONICS_MANIFEST, SOURCE_REVISION, package_avionics_provider,
@@ -103,10 +106,8 @@ class DevelopmentBuildTests(unittest.TestCase):
             (152 / 2048, 1016 / 2048), (872 / 2048, 1016 / 2048),
             (872 / 2048, 516 / 2048), (152 / 2048, 516 / 2048),
         )
-        uv += tuple(point for i in range(2) for point in (
-            ((1024+(i+1)*512)/2048, 1088/2048), ((1024+i*512)/2048, 1088/2048),
-            ((1024+i*512)/2048, 1216/2048), ((1024+(i+1)*512)/2048, 1216/2048),
-        ))
+        uv += tuple((x / 2048, y / 2048) for left, bottom, right, top in FCU_LCD_PANEL_RECTS
+                    for x, y in ((right, bottom), (left, bottom), (left, top), (right, top)))
         # Retain the historical unused slots so EWD/MFD fixture IDs stay fixed.
         uv += ((0.0, 0.0),) * 8
         uv += ((1024 / 2048, 1024 / 2048), (1792 / 2048, 1024 / 2048),
@@ -133,7 +134,7 @@ class DevelopmentBuildTests(unittest.TestCase):
             'COCKPIT_REGION 0 0 2048 2048\n'
             'POINT_COUNTS 52 0 0 78\n'
             + ''.join(
-                'VT\t'+'\t'.join(f'{value:.9g}' for value in touch_vertices.get(index, (index,0,0,0,0,1,u,v)))+'\n'
+                'VT\t'+'\t'.join(obj8_fmt(value) for value in touch_vertices.get(index, (index,0,0,0,0,1,u,v)))+'\n'
                 for index, (u, v) in enumerate(uv)
             )
             + ''.join(f'IDX\t{index}\n' for index in indices)
@@ -162,6 +163,12 @@ class DevelopmentBuildTests(unittest.TestCase):
                     compressed += data
                 offset += length + 12
             self.assertEqual(zlib.decompress(compressed), b'\0' * (1024 * (1 + 1024 * 4)))
+            self.assertEqual({path.name: path.read_bytes() for path in (root / 'cockpit/EFIS').iterdir()}, efis_files())
+
+    def test_taxi_camera_starts_with_its_belly_view(self):
+        values = build_replacements()
+        self.assertEqual([values[f'acf/_EFIS_camera_xyz/{axis}'] for axis in range(3)], ['0.000000000', '-5.610000000', '42.930000000'])
+        self.assertEqual((values['acf/_camera_fov_zoom'], values['acf/_camera_offset_the']), ('79.400000000', '-17.100000000'))
 
     def test_source_cg_and_initial_ground_height(self):
         values = build_replacements()
@@ -267,6 +274,30 @@ class DevelopmentBuildTests(unittest.TestCase):
             self.assertEqual(report['efb_orientation'], 'UV0 TOUCH0 A380_CONTROL_UI_V3')
             self.assertEqual(report['cockpit_device_quads'], {MFD_CAPT: 1, MFD_FO: 1})
             self.assertEqual(report['cockpit_device_touch_quads'], {MFD_CAPT: 1, MFD_FO: 1})
+
+    def test_validator_accepts_the_taxi_camera_on_a_free_part_of_the_panel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plain, attachments = self.make_native_panel_package(root)
+            before, report = validate_native_panel(root, plain, attachments)
+            self.assertFalse(report['taxi_camera'])
+
+            def news():
+                errors, report = validate_native_panel(root, plain.replace('PANEL_3D_END\n', PANEL_GROUP + 'PANEL_3D_END\n'), attachments)
+                self.assertTrue(report['taxi_camera'] and set(before) <= set(errors))
+                return [error for error in errors if error not in before]
+            self.assertEqual(len(news()), 9)                        # its files are missing
+            for folder in EFIS_FOLDERS:
+                write_efis(root / folder)
+            (root / OVERLAY_FOLDER).mkdir(parents=True)
+            for name in OVERLAY_NAMES:
+                (root / OVERLAY_FOLDER / name).write_bytes(b'')
+            self.assertEqual(news(), [])                            # the retired flyPad surfaces may lie there
+            controls = root / 'objects/interior/cockpit-controls/controls.obj'
+            text, corner = controls.read_text(), f'{328 / 2048:.9g}\t{464 / 2048:.9g}\n'
+            self.assertEqual(text.count(corner), 1)
+            controls.write_text(text.replace(corner, f'{328 / 2048:.9g}\t{600 / 2048:.9g}\n'))      # an ND that grew into the camera
+            self.assertTrue(any('holds the taxi camera' in error for error in news()))
 
     def test_validator_rejects_wrong_panel_size_and_missing_fo_quad(self):
         with tempfile.TemporaryDirectory() as directory:

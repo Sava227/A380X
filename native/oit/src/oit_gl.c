@@ -33,15 +33,18 @@ static void g_begin(OitBackend *self)
     GlBackend *g = (GlBackend *)self;
     if (!g->tex) {
         int w, h;
+        GLint alignment;
         const unsigned char *px = oit_atlas_pixels(&w, &h);
         XPLMGenerateTextureNumbers(&g->tex, 1);
         XPLMBindTexture2d(g->tex, 0);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, w, h, 0, GL_ALPHA, GL_UNSIGNED_BYTE, px);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);   /* X-Plane and other plugins count on their own */
     }
     XPLMSetGraphicsState(0, 1, 0, 0, 1, 0, 0);
     XPLMBindTexture2d(g->tex, 0);

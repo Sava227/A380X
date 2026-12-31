@@ -124,6 +124,7 @@ int  a380x_mfd_fpln_dup_run(MfdPageContext *ctx, unsigned requester, A380XNavFix
 /* ETT (estimated take-off time) entered on VERT REV RTA, seconds of day, NAN = none. The FMS has
  * no store for it yet; the F-PLN page uses it for the PREFLIGHT time base. */
 double a380x_mfd_fpln_ett(void);
+void a380x_mfd_fpln_set_ett(double utc_s);   /* a loaded situation; NAN: none */
 
 #ifdef __cplusplus
 }

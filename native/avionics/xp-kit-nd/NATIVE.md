@@ -94,10 +94,12 @@ cockpit builder can reproduce it with `--native-nd`. ND device quads hide when t
 native device provider is unavailable.
 
 OANS uses enabled local X-Plane `apt.dat` scenery, in scenery-pack priority order.
-A one-shot Python reader runs on a serial background queue in the helper process,
-never in X-Plane's flight/render callback. It is cached for four airports. This Mac
-installation provides `/usr/bin/python3`; if it is unavailable or the scenery is
-missing, OANS cannot load that airport rather than inventing a map. The aircraft
+A one-shot reader runs in a process of its own, started from a background queue of the
+helper, never in X-Plane's flight/render callback. Four airports are kept. On the Mac
+the reader is the helper itself with JavaScriptCore, so no Python is needed; Windows
+uses the Python that comes with the aircraft. When an airport cannot be read, the ND
+says why rather than inventing a map
+([AIRPORT_MAP_READER.md](../../../docs/AIRPORT_MAP_READER.md)). The aircraft
 does not start a web server or contact Navigraph. Its native HTML blocks network
 connections. Nearby-airport selection comes from X-Plane's navigation catalogue;
 the loaded airport's geometry/name comes from its scenery block.
@@ -111,10 +113,8 @@ the loaded airport's geometry/name comes from its scenery block.
   Only its calculated straight TF/DF/CF legs are drawn as lines; discontinuities
   are not bridged, and AF/RF/hold turn paths are not invented. TO distance/bearing
   and ETA are geometric estimates, not full FMS performance predictions.
-- Weather image layers, VNAV profiles and TCAS encounter classification are not ported; the original
-  INOP/standby indications remain (a selected WX shows WXR INOP). TERRAIN on ND is provided by the
-  plugin from X-Plane terrain probes and drawn by `terrain-layer.js` under the FBW symbology
-  ([ND_TERRAIN.md](../../../docs/ND_TERRAIN.md)). The available received
+- Terrain, weather, traffic, the flight plan and the vertical display come from the plugin and are drawn by
+  the layers of [ND_TERRAIN.md](../../../docs/ND_TERRAIN.md), not by this bridge. The available received
   VOR fields are mapped; this is not a complete radio-navigation implementation.
 - OANS BTV selections do not command X-Plane brakes. No stopping-distance guarantee
   is provided. The airport catalogue is nearby rather than the full Navigraph AMDB;

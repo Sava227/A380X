@@ -37,17 +37,23 @@ class DepotTests(unittest.TestCase):
         (self.package / "objects").mkdir()
         payload = b"actual OBJ bytes\n"
         (self.package / "objects/aircraft.obj").write_bytes(payload)
-        (self.package / "A380X-XP12_prefs.txt").write_text("preferences\n", encoding="utf-8")
+        own = [name.format(aircraft) for name in ("{}_prefs.txt", "X-Camera_{}.csv") for aircraft in ("A380X-XP12", "A380X-XP12_NoCabin")]
+        for name in own:
+            (self.package / name).write_text("the pilot's own\n", encoding="utf-8")
         (self.package / ".hidden").write_text("ignore\n", encoding="utf-8")
         (self.package / "build").mkdir()
         (self.package / "build/report.json").write_text("{}\n", encoding="utf-8")
+        for system in ("mac_x64", "win_x64"):  # the display helpers' own logs of this computer
+            (self.package / "plugins/A380XAvionics" / system).mkdir(parents=True)
+            (self.package / "plugins/A380XAvionics" / system / "display-host.log").write_text("private\n", encoding="utf-8")
         rows = self.generate()
         by_path = {row.path: row for row in rows}
         self.assertEqual(by_path["objects/aircraft.obj"].crc, zlib.crc32(payload) & 0xFFFFFFFF)
         self.assertEqual(by_path["objects/aircraft.obj"].size, len(payload))
-        self.assertEqual(by_path["A380X-XP12_prefs.txt"].crc, -1)
+        self.assertEqual([by_path[name].crc for name in own], [-1] * 4)
         self.assertNotIn(".hidden", by_path)
         self.assertNotIn("build/report.json", by_path)
+        self.assertFalse([path for path in by_path if path.endswith(".log")])
         self.assertNotIn("skunkcrafts_updater.cfg", by_path)
         self.assertIn("liveries|false\n", (self.package / "skunkcrafts_updater.cfg").read_text())
         self.generate(check=True)
@@ -64,6 +70,15 @@ class DepotTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(depot.DepotError, "LFS pointer"):
             self.generate()
+
+    def test_a_private_aircraft_is_rejected(self) -> None:
+        for relative in ("plugins/A380XWasm/simvars.lua", "plugins/A380XAvionics/sounds/fbw/events.txt"):
+            path = self.package / relative
+            path.parent.mkdir(parents=True)
+            path.write_text("private\n", encoding="utf-8")
+            with self.subTest(relative), self.assertRaisesRegex(depot.DepotError, "private"):
+                self.generate()
+            path.unlink()
 
     def test_symlink_is_rejected(self) -> None:
         target = self.package / "README.txt"

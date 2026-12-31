@@ -1,0 +1,103 @@
+# The cabin pressure of FlyByWire's modules (needs A380XWasm) on a whole flight, for --running runway: from Munich (1,487 feet) to
+# 35,000 feet and down to Johannesburg (5,558 feet), three quarters of an hour in the simulator, 4 minutes by the clock. The way
+# over the ground is shorter: the aircraft is put before the runway for the last ten miles. A real A380 has 5,000 to 7,000 feet in
+# the cabin up there, at most 8.9 psi, and changes it by a few hundred feet a minute.
+say The cabin on the ground
+runway EDDM 26L
+stand 100 0
+air 1013 15
+wind 240 9 0.2
+clock 11
+draw_every 8
+until a380x/xp12/fbw/normal_law 1 1 within 60 the flight law comes on
+watch a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS sim/weather/aircraft/barometer_current_pas a380x/fbw/L/A32NX_PRESS_MAN_OUTFLOW_VALVE_1_OPEN_PERCENTAGE a380x/fbw/L/A32NX_PRESS_MAN_OUTFLOW_VALVE_2_OPEN_PERCENTAGE
+wait 60
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 1300 1650 the cabin is at the height of the field
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.07 0.07 no pressure on the doors
+
+# the destination: the cabin descends to its height
+press a380x/xp12/kccu/captain/init
+wait 1
+mfd 196 233 EDDM
+mfd 333 233 FAOR
+mfd 250 174 TEST1
+wait 2
+
+say Take-off and climb to 35000 feet
+set sim/flightmodel/controls/parkbrake 0
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+turn a380x/xp12/fcu/selected_altitude a380x/xp12/fcu/altitude_up a380x/xp12/fcu/altitude_down 35000 90
+wait 25
+hands runway
+levers 45 2
+until ias 150 200 within 60 it accelerates
+hands fly 12 0
+until ra 40 3000 within 30 it lifts off
+press sim/flight_controls/landing_gear_up
+until ra 600 3000 within 60 it climbs
+press a380x/xp12/fcu/ap1_toggle
+wait 1
+hands off
+levers 25 2
+wait 5
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is on
+press a380x/xp12/fcu/altitude_pull
+press a380x/xp12/fcu/speed_pull
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 250
+until ias 185 400 within 200 it accelerates in the climb
+set sim/cockpit2/controls/flap_handle_request_ratio 0.25
+until ias 212 400 within 200 it accelerates with flaps 1
+set sim/cockpit2/controls/flap_handle_request_ratio 0
+until alt 10000 11000 within 900 it passes 10000 feet
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 300
+until alt 20000 21000 within 900 it passes 20000 feet
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+until alt 27000 28000 within 900 it passes 27000 feet
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 265
+until alt 34850 35200 within 1500 it reaches 35000 feet
+wait 240
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect alt 34800 35200 level at 35000 feet
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 5000 7600 a normal cabin
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE 7.5 8.95 a normal difference of pressure
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS -350 350 hardly any change
+
+say Down again
+turn a380x/xp12/fcu/selected_altitude a380x/xp12/fcu/altitude_up a380x/xp12/fcu/altitude_down 9000 90
+press a380x/xp12/fcu/altitude_pull
+until alt 20000 21000 within 1500 it passes 20000 feet
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+until alt 11000 12000 within 1500 it passes 11000 feet
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 230
+until alt 8900 9200 within 1500 it levels at 9000 feet
+wait 30
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 4900 5700 the cabin is nearly as low as the airport
+
+say Approach and landing by hand in Johannesburg, 5600 feet
+runway FAOR 03L
+place 10.5 3200 190 clean
+set sim/cockpit2/controls/gear_handle_down 1
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+include autopilot.txt
+press a380x/xp12/fcu/ap_disconnect 2
+hands land
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 170
+wait 20
+set sim/cockpit2/controls/flap_handle_request_ratio 1
+turn a380x/xp12/fcu/selected_speed a380x/xp12/fcu/speed_up a380x/xp12/fcu/speed_down 145
+press a380x/xp12/speedbrake/arm
+press a380x/xp12/center_right/autobrake_up 3
+until ra 0 25 within 400 it reaches the runway
+levers 0 1
+until ground 1 1 within 20 it lands
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.1 0.3 hardly any pressure left at touchdown
+until gs 0 15 within 120 it slows down
+set sim/flightmodel/controls/parkbrake 1
+wait 100
+show a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE a380x/fbw/L/A32NX_PRESS_MAN_CABIN_VS
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_ALTITUDE 5300 5800 the cabin is at the height of the field
+expect a380x/fbw/L/A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE -0.07 0.07 nothing presses on the doors
+expect crashes 0 0

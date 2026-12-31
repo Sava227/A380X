@@ -161,6 +161,10 @@ int main(void)
     cruise(); I.failed[0] = 27006; I.failed[1] = 27007; I.n_failed = 2; run(6); CHECK(shown(271800015u) && !shown(271800013u) && !shown(271800014u), "FCDC 1+2 suppresses the single ones");
     cruise(); for (k = 0; k < 3; ++k) I.failed[k] = 21001 + k; I.n_failed = 3; run(6); CHECK(shown(211800043u) && !shown(211800044u) && !shown(211800035u), "three fans");
     cruise(); for (k = 0; k < 3; ++k) I.failed[k] = 27000 + k; I.n_failed = 3; run(6); CHECK(shown(271800009u) && shown(271800036u) && shown(271800037u) && shown(271800038u), "all PRIMs: direct law"); CHECK(in_list(&F.status.inop_sys_all_phases, 220300007u), "AP 1+2 INOP");
+    /* the law went to DIRECT although every computer works: X-Plane does not follow, or another add-on holds the controls */
+    cruise(); I.normal_law = 0; run(2); CHECK(shown(271800009u) && F.master_caution && !shown(271800036u), "DIRECT LAW without a failed PRIM"); I.normal_law = 1; run(6); CHECK(!shown(271800009u), "DIRECT LAW ends with the law");
+    taxi(); I.normal_law = 0; run(2); CHECK(shown(271800009u), "DIRECT LAW while taxiing");
+    common(); for (k = 0; k < 4; ++k) { I.eng_master_on[k] = 0; I.eng_state[k] = FWS_ENG_OFF; I.n1_pct[k] = I.n3_pct[k] = 0; } I.normal_law = 0; run(6); CHECK(F.out.flight_phase == 1 && !shown(271800009u), "phase %d: quiet at the gate", F.out.flight_phase);
     cruise(); for (k = 0; k < 3; ++k) I.failed[k] = 27003 + k; I.n_failed = 3; run(6); CHECK(in_list(&F.status.inop_sys_all_phases, 290100011u) && in_list(&F.status.inop_sys_all_phases, 270300004u) && !in_list(&F.status.inop_sys_all_phases, 290100001u), "all SECs: MOST SPLRs, RUDDER TRIM");
     { FwsAlertEval e; int idx = fws_signals_alert_index(271800036u);
       cruise(); I.failed[0] = 27000; I.n_failed = 1; run(6); fws_signals_alert_eval(&F.sig, idx, &e); CHECK(e.items_to_show[1] && !e.items_checked[1] && !e.items_checked[3], "PRIM 1: OFF THEN ON open");

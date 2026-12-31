@@ -13,6 +13,7 @@
 #define XPLM300 1
 #define XPLM301 1
 #include "a380x_efb.c"
+#undef XPLMFindDataRef      /* a380x_live_refs.h: X-Plane's own from here on */
 #include "a380x_failures.c"
 
 typedef struct {
@@ -42,6 +43,7 @@ static GLenum primitive;
 static float rgb_color[3], line_width = 1;
 static FILE *svg;
 static float svg_left, svg_top;
+#include "test_situation_stand_in.h"   /* the left half of the ISCS page STARTUP: its files are in the test's folder */
 
 static MockData *data_named(const char *name)
 {
@@ -53,17 +55,27 @@ static MockData *data_named(const char *name)
     return &mock_data[mock_data_count++];
 }
 
+static const char *mock_own_ref = "";   /* the one dataref of the avionics unit that is there */
 XPLMDataRef XPLMFindDataRef(const char *name)
 {
-    if (!strncmp(name, "a380x/", 6)) return NULL;
+    if (!strncmp(name, "a380x/", 6) && strcmp(name, mock_own_ref)) return NULL;
     return data_named(name);
 }
+int XPLMIsDataRefGood(XPLMDataRef ref) { return ref != NULL; }
 XPLMDataTypeID XPLMGetDataRefTypes(XPLMDataRef ref) { (void)ref; return xplmType_Double; }
 void XPLMGetVersions(int *xp, int *xplm, XPLMHostApplicationID *host) { *xp = 12400; *xplm = 411; *host = xplm_Host_XPlane; }
 void *XPLMFindSymbol(const char *name) { (void)name; return NULL; }
 int a380x_fms_airport_text(const char *icao, char *out, size_t cap) { (void)icao; if (cap) out[0] = 0; return 0; }
 int a380x_fms_ap_in_nav(void) { return 0; }
 const char *a380x_fms_uplink_refusal(void) { return NULL; }
+/* The jet bridges (a380x_jetway.inc): no other plugin, no airport data */
+XPLMPluginID XPLMFindPluginBySignature(const char *signature) { (void)signature; return XPLM_NO_PLUGIN_ID; }
+int XPLMIsPluginEnabled(XPLMPluginID id) { (void)id; return 0; }
+void XPLMGetPluginInfo(XPLMPluginID id, char *name, char *path, char *signature, char *description) { (void)id; (void)name; (void)path; (void)signature; (void)description; }
+void XPLMGetNthAircraftModel(int index, char *file, char *path) { (void)index; file[0] = path[0] = 0; }
+void XPLMWorldToLocal(double lat, double lon, double alt, double *x, double *y, double *z) { *x = lon; *y = alt; *z = -lat; }
+void XPLMLocalToWorld(double x, double y, double z, double *lat, double *lon, double *alt) { *lat = -z; *lon = x; *alt = y; }
+AptPath *a380x_airport_files(int *count) { (void)count; return NULL; }
 void XPLMSpeakString(const char *text) { (void)text; }
 float XPLMGetDataf(XPLMDataRef ref) { return (float)((MockData *)ref)->value; }
 double XPLMGetDatad(XPLMDataRef ref) { return ((MockData *)ref)->value; }
@@ -155,6 +167,8 @@ void XPLMCommandOnce(XPLMCommandRef ref)
     }
 }
 
+void XPLMGetAllMonitorBoundsGlobal(XPLMReceiveMonitorBoundsGlobal_f f, void *refcon) { (void)f; (void)refcon; }   /* X-Plane in a window */
+void XPLMGetMouseLocationGlobal(int *x, int *y) { *x = *y = 0; }
 void XPLMGetScreenBoundsGlobal(int *l, int *t, int *r, int *b)
 { *l = 0; *t = 1080; *r = 1920; *b = 0; }
 XPLMWindowID XPLMCreateWindowEx(XPLMCreateWindow_t *params)
@@ -351,7 +365,11 @@ static void test_checklists_and_units(void)
     seatbelts->value = 0;
     clear_capture(); a380x_efb_draw();
     assert(has_label("[ ] SEAT BELTS           ON"));
-    seatbelts->value = 1;
+    seatbelts->value = 1;                   /* AUTO at the gate: the signs are dark */
+    assert(!(checklist_completed_bits(0) & (1u << 2)));
+    clear_capture(); a380x_efb_draw();
+    assert(has_label("[ ] SEAT BELTS           ON"));
+    seatbelts->value = 2;
     assert(checklist_completed_bits(0) & (1u << 2));
     clear_capture(); a380x_efb_draw();
     assert(has_label("[X] SEAT BELTS           ON"));
@@ -468,10 +486,34 @@ static void test_iscs_aircraft_controls(void)
     a380x_iscs_click(335, 770);
     assert(fabs(data_named("sim/operation/sound/engine_volume_ratio")->value - .5) < .01);
 }
+#include "test_situation_iscs.inc"
 static void iscs_show(int tab)
 {
     iscs_tab = tab; clear_capture(); a380x_iscs_draw_window(152, 516, 872, 1016);
     validate_capture(152, 516, 872, 1016);
+}
+/* ENG 1 + 2 START: the ENG START selector and two ENG MASTER switches, not X-Plane's starters */
+static void test_iscs_engine_start(void)
+{
+    MockData *master = data_named("sim/cockpit2/engine/actuators/mixture_ratio"), *selector;
+    int before = command_calls;
+    realistic_state();
+    memset(master->floats, 0, sizeof(master->floats));
+    iscs_show(0); assert(has_label("ENG 1 + 2 START") && has_label("ENG 3 + 4 START"));
+    a380x_iscs_click(600, 862);                        /* without the aircraft's engine start: nothing half done */
+    assert(master->floats[0] == 0.0f && strstr(status_message, "not available"));
+    mock_own_ref = "a380x/xp12/eng_start/selector";
+    selector = data_named(mock_own_ref); selector->value = 1;
+    a380x_iscs_click(600, 862);
+    assert(selector->value == 2 && master->floats[0] == 1.0f && master->floats[1] == 1.0f && master->floats[2] == 0.0f);
+    assert(strstr(status_message, "ENG 1 + 2: IGN START, MASTER ON"));
+    a380x_iscs_click(770, 862);
+    assert(master->floats[2] == 1.0f && master->floats[3] == 1.0f && strstr(status_message, "ENG 3 + 4"));
+    ((MockData *)refs.on_ground)->value = 0; selector->value = 1;
+    iscs_show(0); a380x_iscs_click(600, 862); assert(selector->value == 1);   /* ground only */
+    ((MockData *)refs.on_ground)->value = 1;
+    assert(command_calls == before);
+    mock_own_ref = "";
 }
 /* METRIC UNITS of the onboard information system and the flyPad's weight unit are one setting. */
 static void test_iscs_units(void)
@@ -503,11 +545,13 @@ int main(int argc, char **argv)
 {
     int page, popup;
     assert(a380x_efb_init()); realistic_state();
+    sit_test_begins(argc > 1 ? argv[1] : ".", 0);
     for (popup = 0; popup < 2; ++popup)
         for (page = 0; page < PAGE_COUNT; ++page)
             render_page(argc > 1 ? argv[1] : NULL, page, popup);
+    test_iscs_engine_start();
     test_clicks(); test_checklists_and_units(); test_command_phases(); test_popup();
-    test_iscs_aircraft_controls(); test_iscs_units();
+    test_iscs_aircraft_controls(); test_iscs_units(); test_iscs_situations();
     a380x_efb_shutdown();
     /* An in-simulator aircraft reload must reuse persistent XPLM commands. */
     assert(a380x_efb_init()); realistic_state();

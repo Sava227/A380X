@@ -110,9 +110,10 @@ WD_MAYBE_UNUSED /* Names this plugin keeps publishing itself (see the header). *
 static const char *const wd_keep[] = {
     "A32NX_FCU_", "A32NX_FM", "A32NX_FG_", "A32NX_SPEEDS_", "A32NX_PFD_", "A32NX_EFIS_", "A32NX_ADIRS_", "A32NX_RA_",
     "A32NX_ATT_HDG", "A32NX_AIR_DATA", "A32NX_AUTOPILOT_", "A32NX_PRIM_", "A32NX_FCDC_1_FG_", "A32NX_FCDC_2_FG_",
-    "XMLVAR_", "A380X_EFIS_",
+    "XMLVAR_", "A380X_EFIS_", "A32NX_TCAS_", "A32NX_OANS_WORD_1",
     "A32NX_RADIO_RECEIVER_",    /* the LS deviation: the host's scale differs from the page's */
     "A32NX_RAT_", "A32NX_ELEC_EMER_GEN_", "A32NX_ELEC_CONTACTOR_5XE",   /* the RAT is ours (docs/RAT.md) */
+    "A32NX_FQMS_GROSS_WEIGHT", "A32NX_FQMS_CENTER_OF_GRAVITY_MAC",   /* its fuel computer waits for the ZFW of FlyByWire's FMS: "--" all flight long */
     "A32NX_FWC_FLIGHT_PHASE",   /* registered by the modules, written by none (0 would win) */
     "A32NX_FWC_1_DISCRETE_WORD_126", "A32NX_FWC_2_DISCRETE_WORD_126",   /* the same */
 };
@@ -146,6 +147,7 @@ WD_MAYBE_UNUSED static int wasm_display_value(const char *name, double *out)
     if (wasm_display_ours(name)) return 0;
     /* An A380XWasm built before 2026-12-20 does not learn of our failures: the HYD and ELEC pages then show the systems that have them. */
     if ((strncmp(name, "A32NX_HYD_", 10) == 0 && a380x_failures_chapter(29)) || (strncmp(name, "A32NX_ELEC_", 11) == 0 && a380x_failures_chapter(24))) return 0;
+    if (strncmp(name, "A32NX_PRESS_", 12) == 0 && a380x_failed(21500)) return 0;   /* X-Plane's slow leak: FlyByWire's cabin has no such failure */
     k = wd_find(name, strlen(name), 0);
     if (k < 0 || !isfinite(wd.var[k].value)) return 0;
     *out = wd.var[k].value;

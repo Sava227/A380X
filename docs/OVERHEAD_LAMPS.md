@@ -4,11 +4,16 @@
 > used to light only in ANN LT TEST, so nothing happened when they were used. Each now has a latched
 > position `a380x/xp12/ovhd/pb/<id>` (1 = pressed in), toggled by the command of the same name and clicked
 > on its 3D cap (press travel from `tools/cockpit_feedback.py`). Their legends follow it as in FBW's
-> FBW_Push_Toggle: OFF lights while released; ON / MAN / OVRD / DISC / DISCH and X FEED / JETTISON OPEN
-> while pressed in. FAULT, SMOKE, SQUIB, CALL, EVAC and BTL keep their conditions. Defaults are the Airbus
+> FBW_Push_Toggle: OFF lights while released; ON / MAN / OVRD / DISC / DISCH while pressed in. FAULT,
+> OPEN, SMOKE, SQUIB, CALL, EVAC and BTL keep their conditions. Defaults are the Airbus
 > normal positions (OFF-type pressed in, ON-type released), and on aircraft load the fuel pumps, engine
 > bleeds and packs are set ON, so a normal cockpit is dark instead of showing OFF on every pump and bleed.
 > In the tables below, "ANN LT TEST only" lower legends now read "pushbutton position".
+
+> **Lamps with a system behind them (2026-12-24, [SWITCH_EFFECTS.md](SWITCH_EFFECTS.md)):** SQUIB lights when the FIRE pushbutton of that
+> engine or the APU is released and in the FIRE TEST; DISCH with an empty bottle and in the FIRE TEST (an agent pushbutton that was not
+> armed springs back); cargo SMOKE with smoke in the hold and in the CARGO SMOKE TEST, BTL 1 and BTL 2 when those bottles are empty; X FEED
+> and JETTISON OPEN while the valve is really open. The FIRE pushbuttons themselves light red (`tools/switch_effects.py`).
 
 > **Default supply (user decision, 2026-10-21):** `a380x/xp12/ovhd/settings/lamp_supply` defaults to **1**:
 > every overhead legend (ELEC included) lights as soon as any battery is AUTO or any DC bus is live,
@@ -58,8 +63,8 @@ boosts emissive at runtime), its 291 single-lamp hide blocks become `# A380X LIT
 `ATTR_light_level` on the lamp, the rest of the object stays dark (`a380x/xp12/no_ref`), and those lamps'
 overlay quads get an unconditional `ANIM_hide`. ENG 2 BLEED (one face, two lamps), the EFIS / FCU bars
 (emis decal) and the ECAM / RMP keys (lovis decal) keep the quads. Tool order after any regeneration:
-cockpit_feedback → hide_lit_legend_decals → seat_lamp_quads → light_legends_in_place → **cockpit_panel_fixes** (last: ZOOM
-lamp, RMP pointers, RTO ARM and ACCUS click faces, legend levels), then the DDS converter on the installed aircraft. `tools/lower_label_decal.py` then puts the label decal (`decal_a380x_cockpit_decal_emis.obj`, exported 2 mm out) back to 0.25 mm above the panel: its pushbutton outlines had floated as a hazy copy of the button frame; run seat_lamp_quads again after it.
+cockpit_feedback → hide_lit_legend_decals → seat_lamp_quads → light_legends_in_place → **cockpit_panel_fixes** (ZOOM
+lamp, RMP pointers, RTO ARM and ACCUS click faces, legend levels) → `switch_effects` (last), then the DDS converter on the installed aircraft. `tools/lower_label_decal.py` then puts the label decal (`decal_a380x_cockpit_decal_emis.obj`, exported 2 mm out) back to 0.25 mm above the panel: its pushbutton outlines had floated as a hazy copy of the button frame; run seat_lamp_quads again after it.
 
 ## Why the lamps were still invisible in the sim (2026-10-22, X-Plane 12.4.4)
 
@@ -176,7 +181,7 @@ from its own system models.
 | ENG 3 ANTI ICE | `eng3_anti_ice` | FAULT (amber) | `rel_ice_inlet_heat3` with ENG ANTI ICE on, or `fail/<id>` | ON (blue) | `ice_inlet_heat_on_per_engine[2]` | AC 1 |
 | ENG 4 ANTI ICE | `eng4_anti_ice` | FAULT (amber) | `rel_ice_inlet_heat4` with ENG ANTI ICE on, or `fail/<id>` | ON (blue) | `ice_inlet_heat_on_per_engine[3]` | AC 2 |
 | WING ANTI ICE | `wing_anti_ice` | FAULT (amber) | `rel_ice_surf_heat` with WING ANTI ICE on, or `fail/<id>` | ON (blue) | `ice_surface_hot_bleed_air_on` | AC ESS |
-| PROBES & WINDOW HEAT | `probes_window_heat` | — |  | ON (blue) | `ice_window_heat_on` | AC 2 |
+| PROBES & WINDOW HEAT | `probes_window_heat` | — |  | ON (blue) | its own position, `a380x/xp12/ovhd/pb/probes_window_heat` ([COCKPIT_GLASS.md](COCKPIT_GLASS.md)) | AC 2 |
 | FEED TK 1 MAIN | `feed1_main` | FAULT (amber) | `fail/<id>` input | OFF (white) | `fuel_pump_on[0]` = 0 | AC ESS |
 | FEED TK 2 MAIN | `feed2_main` | FAULT (amber) | `fail/<id>` input | OFF (white) | `fuel_pump_on[1]` = 0 | AC 2 |
 | FEED TK 3 MAIN | `feed3_main` | FAULT (amber) | `fail/<id>` input | OFF (white) | `fuel_pump_on[2]` = 0 | AC 2 |
@@ -197,17 +202,17 @@ from its own system models.
 | R OUTR TK PUMP | `outer_tk_right` | FAULT (amber) | `fail/<id>` input | OFF (white) | ANN LT TEST only | AC ESS |
 | TRIM TK L | `trim_tk_left` | FAULT (amber) | `fail/<id>` input | OFF (white) | ANN LT TEST only | AC 2 |
 | TRIM TK R | `trim_tk_right` | FAULT (amber) | `fail/<id>` input | OFF (white) | ANN LT TEST only | AC 2 |
-| X FEED 1 | `xfeed1` | OPEN (green) | ANN LT TEST only | ON (white) | ANN LT TEST only | AC ESS |
-| X FEED 2 | `xfeed2` | OPEN (green) | ANN LT TEST only | ON (white) | ANN LT TEST only | AC ESS |
-| X FEED 3 | `xfeed3` | OPEN (green) | ANN LT TEST only | ON (white) | ANN LT TEST only | AC ESS |
-| X FEED 4 | `xfeed4` | OPEN (green) | ANN LT TEST only | ON (white) | ANN LT TEST only | AC ESS |
+| X FEED 1 | `xfeed1` | OPEN (green) | its crossfeed valve is open | ON (white) | ANN LT TEST only | AC ESS |
+| X FEED 2 | `xfeed2` | OPEN (green) | its crossfeed valve is open | ON (white) | ANN LT TEST only | AC ESS |
+| X FEED 3 | `xfeed3` | OPEN (green) | its crossfeed valve is open | ON (white) | ANN LT TEST only | AC ESS |
+| X FEED 4 | `xfeed4` | OPEN (green) | its crossfeed valve is open | ON (white) | ANN LT TEST only | AC ESS |
 | OUTR TK XFR | `outer_tk_xfr` | FAULT (amber) | `fail/<id>` input | MAN (white) | ANN LT TEST only | AC ESS |
 | MID TK XFR | `mid_tk_xfr` | FAULT (amber) | `fail/<id>` input | MAN (white) | ANN LT TEST only | AC ESS |
 | INR TK XFR | `inr_tk_xfr` | FAULT (amber) | `fail/<id>` input | MAN (white) | ANN LT TEST only | AC ESS |
 | TRIM TK XFR | `trim_tk_xfr` | FAULT (amber) | `fail/<id>` input | MAN (white) | ANN LT TEST only | AC ESS |
 | EMER OUTR TK XFR | `emer_outr_xfr` | — |  | ON (white) | ANN LT TEST only | AC 1 |
 | JETTISON ARM | `jettison_arm` | — |  | ON (white) | ANN LT TEST only | AC 1 |
-| JETTISON ACTIVE | `jettison_active` | OPEN (green) | ANN LT TEST only | ON (white) | ANN LT TEST only | AC 1 |
+| JETTISON ACTIVE | `jettison_active` | OPEN (green) | a jettison valve is open | ON (white) | ANN LT TEST only | AC 1 |
 | REFUEL | `refuel` | — |  | ON (white) | ANN LT TEST only | DC ESS or DC 1 or DC 2 |
 | AUTO GND XFR | `auto_gnd_xfr` | — |  | ON (white) | ANN LT TEST only | DC ESS or DC 1 or DC 2 |
 | ENG 1 PUMP A | `hyd_eng1a` | FAULT (amber) | `fail/<id>` input | OFF (white) | ANN LT TEST only | AC 1 |
@@ -230,19 +235,19 @@ from its own system models.
 | GREEN ELEC PUMP B | `hyd_g_elec_b` | FAULT (amber) | `fail/<id>` input | OFF (white) | ANN LT TEST only | AC 2 |
 | YELLOW ELEC PUMP A | `hyd_y_elec_a` | FAULT (amber) | `fail/<id>` input | OFF (white) | ANN LT TEST only | AC 2 |
 | YELLOW ELEC PUMP B | `hyd_y_elec_b` | FAULT (amber) | `fail/<id>` input | OFF (white) | ANN LT TEST only | AC 2 |
-| ENG 1 AGENT 1 | `fire_eng1_agent1` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC ESS |
-| ENG 1 AGENT 2 | `fire_eng1_agent2` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC 2 |
-| ENG 2 AGENT 1 | `fire_eng2_agent1` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC 2 |
-| ENG 2 AGENT 2 | `fire_eng2_agent2` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC ESS |
-| ENG 3 AGENT 1 | `fire_eng3_agent1` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC ESS |
-| ENG 3 AGENT 2 | `fire_eng3_agent2` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC 2 |
-| ENG 4 AGENT 1 | `fire_eng4_agent1` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC 2 |
-| ENG 4 AGENT 2 | `fire_eng4_agent2` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC ESS |
-| APU AGENT | `fire_apu_agent` | SQUIB (white) | ANN LT TEST only | DISCH (amber) | ANN LT TEST only | AC ESS |
-| CARGO SMOKE FWD DISCH | `cargo_smoke_fwd` | SMOKE (red) | ANN LT TEST only | DISCH (white) | ANN LT TEST only | AC ESS |
-| CARGO SMOKE AFT DISCH | `cargo_smoke_aft` | SMOKE (red) | ANN LT TEST only | DISCH (white) | ANN LT TEST only | AC ESS |
-| CARGO SMOKE BTL 1 | `cargo_btl1` | BTL 1 (amber) | ANN LT TEST only | — |  | DC ESS or DC 1 or DC 2 |
-| CARGO SMOKE BTL 2 | `cargo_btl2` | BTL 2 (amber) | ANN LT TEST only | — |  | DC ESS or DC 1 or DC 2 |
+| ENG 1 AGENT 1 | `fire_eng1_agent1` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC ESS |
+| ENG 1 AGENT 2 | `fire_eng1_agent2` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC 2 |
+| ENG 2 AGENT 1 | `fire_eng2_agent1` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC 2 |
+| ENG 2 AGENT 2 | `fire_eng2_agent2` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC ESS |
+| ENG 3 AGENT 1 | `fire_eng3_agent1` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC ESS |
+| ENG 3 AGENT 2 | `fire_eng3_agent2` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC 2 |
+| ENG 4 AGENT 1 | `fire_eng4_agent1` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC 2 |
+| ENG 4 AGENT 2 | `fire_eng4_agent2` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC ESS |
+| APU AGENT | `fire_apu_agent` | SQUIB (white) | FIRE pushbutton released, FIRE TEST | DISCH (amber) | bottle empty, FIRE TEST | AC ESS |
+| CARGO SMOKE FWD DISCH | `cargo_smoke_fwd` | SMOKE (red) | smoke in the hold, CARGO SMOKE TEST | DISCH (white) | discharged | AC ESS |
+| CARGO SMOKE AFT DISCH | `cargo_smoke_aft` | SMOKE (red) | smoke in the hold, CARGO SMOKE TEST | DISCH (white) | discharged | AC ESS |
+| CARGO SMOKE BTL 1 | `cargo_btl1` | BTL 1 (amber) | bottle empty, CARGO SMOKE TEST | — |  | DC ESS or DC 1 or DC 2 |
+| CARGO SMOKE BTL 2 | `cargo_btl2` | BTL 2 (amber) | bottle empty, CARGO SMOKE TEST | — |  | DC ESS or DC 1 or DC 2 |
 | FADEC GND PWR 1 | `fadec1` | — |  | ON (white) | ANN LT TEST only | DC ESS |
 | FADEC GND PWR 2 | `fadec2` | — |  | ON (white) | ANN LT TEST only | DC ESS |
 | FADEC GND PWR 3 | `fadec3` | — |  | ON (white) | ANN LT TEST only | DC ESS |
@@ -277,7 +282,8 @@ from its own system models.
 
 ELEC and ADIRS: [ELEC_PANEL.md](ELEC_PANEL.md) (45 legends), [ADIRS.md](ADIRS.md) (12 legends).
 Not lamps: MAINT GND CONNECTION (FBW disables both legends), the blank upper faces (VENT SMOKE
-lower, CABIN PRESS MAN upper, ...), fire handles and the radio panels.
+lower, CABIN PRESS MAN upper, ...) and the radio panels. The five FIRE pushbuttons are lit in their own object
+(`panel_a380_cockpit_ovhd_knobs_fire_4k.obj`, datarefs `a380x/xp12/fire/lamp/`).
 
 ## Cockpit geometry
 

@@ -77,6 +77,8 @@ static int has_label(const char *value)
     return 0;
 }
 int XPLMGetDatai(XPLMDataRef r) { (void)r; return test_inputs.on_ground; }
+void XPLMGetAllMonitorBoundsGlobal(XPLMReceiveMonitorBoundsGlobal_f f, void *refcon) { (void)f; (void)refcon; }   /* X-Plane in a window */
+void XPLMGetMouseLocationGlobal(int *x, int *y) { *x = *y = 0; }
 void XPLMGetScreenBoundsGlobal(int *l, int *t, int *r, int *b)
 { *l = 0; *t = 1000; *r = 1400; *b = 0; }
 XPLMWindowID XPLMCreateWindowEx(XPLMCreateWindow_t *p)

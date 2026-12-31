@@ -9,7 +9,10 @@ same motion, so pedestal buttons moved with the APU switch too.
 
   * a block at the APU START button: a key at 1 equal to the key at 0 is added (START travels only at 2);
   * a block elsewhere keyed on the APU switch (other than APU MASTER SW, keyed 0..1): the motion is
-    frozen at its key-0 pose (a static ANIM_trans), which is where it rests today.
+    frozen at its key-0 pose (a static ANIM_trans), which is where it rests today;
+  * the cap and the legends of APU MASTER SW itself: a key at 2 equal to the key at 1. X-Plane extrapolates past the
+    last key, so the cap sank 1.1 mm too deep while the APU was starting. (45 panel objects hold the same block
+    without a mesh in it: those stay as they are.)
 
 Only those lines change; vertex / index / texture payloads are untouched; re-running is a no-op.
 
@@ -61,7 +64,7 @@ def fix_text(text: str):
         elif w[:1] == ["ANIM_end"] and opens:
             begin = opens.pop()
             owner[begin] = i
-    edits, report = {}, {"start": 0, "frozen": 0}
+    edits, report = {}, {"start": 0, "frozen": 0, "master": 0}
     for i, line in enumerate(lines):
         w = line.split()
         if w[:1] != ["ANIM_trans_begin"] or w[-1] != REF:
@@ -71,7 +74,7 @@ def fix_text(text: str):
             keys.append((k, [float(v) for v in lines[k].split()[1:5]]))
             k += 1
         values = [kv[1][0] for kv in keys]
-        if values != [0.0, 2.0]:
+        if values not in ([0.0, 2.0], [0.0, 1.0]):
             continue
         begin = max((b for b in owner if b < i and owner[b] > i), default=None)
         if begin is None:
@@ -79,7 +82,13 @@ def fix_text(text: str):
         where = _block_location(lines, begin, owner[begin], vertices, indices)
         indent = line[:len(line) - len(line.lstrip())]
         rest = keys[0][1][1:]
-        if where is not None and math.dist(where, APU_START) <= NEAR:
+        if values == [0.0, 1.0]:
+            meshes = any(l.split()[:1] == ["TRIS"] for l in lines[begin:owner[begin]])
+            if meshes and math.dist(where, APU_MASTER) <= NEAR:
+                last, pose = keys[1][0], lines[keys[1][0]].split()[2:5]
+                edits[last] = lines[last] + "\t".join([indent + "ANIM_trans_key", "2", *pose]) + "\n"
+                report["master"] += 1
+        elif where is not None and math.dist(where, APU_START) <= NEAR:
             edits[keys[0][0]] = lines[keys[0][0]] + f"{indent}ANIM_trans_key\t1\t{fmt(rest[0])}\t{fmt(rest[1])}\t{fmt(rest[2])}\n"
             report["start"] += 1
         elif where is None or math.dist(where, APU_MASTER) > NEAR:
@@ -97,7 +106,7 @@ def main():
     parser.add_argument("--aircraft", type=Path, required=True)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    total = {"start": 0, "frozen": 0}
+    total = {"start": 0, "frozen": 0, "master": 0}
     files = 0
     for d in DIRS:
         for path in sorted((args.aircraft / d).glob("*.obj")):
@@ -119,7 +128,8 @@ def main():
                 tmp.write_bytes(fixed.encode("latin-1"))
                 tmp.replace(path)
     print(f"{files} OBJ files {'would change' if args.dry_run else 'changed'}: {total['start']} APU START blocks "
-          f"keyed to stay out at 1, {total['frozen']} other blocks frozen at rest")
+          f"keyed to stay out at 1, {total['frozen']} other blocks frozen at rest, {total['master']} APU MASTER SW blocks "
+          f"held at 2")
 
 
 if __name__ == "__main__":

@@ -45,13 +45,14 @@ ANY_DC = "DC_ESS|DC1|DC2"
 # Lamp conditions (native lamp logic a380x_ovhd_lamps.h).  None: ANN LT TEST only (the system
 # behind the pushbutton is not simulated, the FBW normal position shows no light).
 #   "test"            ANN LT TEST only
-#   "fire_test"       the overhead FIRE TEST pushbutton held (a380x/xp12/fire/test_pressed), or ANN LT TEST
+#   "system"          what the pushbutton works on says so (a380x_switch_effects.inc): SQUIB with the FIRE
+#                     pushbutton released or in the FIRE TEST, cargo SMOKE, an empty cargo BTL, a valve really OPEN
 #   "fault"           writable fail/<id> input only (no X-Plane failure exists)
 #   "<kind>:<n>"      indexed kinds below
 SOURCES = (
     "test", "fault", "apu_master_on", "apu_master_fault", "apu_start_on", "apu_avail", "apu_bleed_on",
     "eng_bleed_off", "eng_bleed_fault", "pack_off", "eng_ai_on", "eng_ai_fault", "wing_ai_on",
-    "wing_ai_fault", "window_heat_on", "feed_pump_off", "crew_oxy_off", "pb_off", "pb_on", "fire_test",
+    "wing_ai_fault", "window_heat_on", "feed_pump_off", "crew_oxy_off", "pb_off", "pb_on", "system",
     # X-Plane APU bleed pressure / air conditioning failures (rel_APU_press, rel_HVAC) on the APU BLEED
     # and PACK FAULT legends, as the ENG BLEED / anti-ice FAULT legends (restored 2026-11-15 from the
     # installed 2026-11-10 build).
@@ -117,17 +118,17 @@ PUSHBUTTONS = (
     ("outer_tk_right", "R OUTR TK PUMP", "PUSH_OVHD_FUEL_ROUTR_PMP", "fault", "off", "AC_ESS", "fault", "test"),
     ("trim_tk_left", "TRIM TK L", "PUSH_OVHD_FUEL_TRIMTK_L", "fault", "off", "AC2", "fault", "test"),
     ("trim_tk_right", "TRIM TK R", "PUSH_OVHD_FUEL_TRIMTK_R", "fault", "off", "AC2", "fault", "test"),
-    ("xfeed1", "X FEED 1", "PUSH_OVHD_FUEL_XFEED", "open", "on_white", "AC_ESS", "test", "test"),
-    ("xfeed2", "X FEED 2", "PUSH_OVHD_FUEL_XFEED2", "open", "on_white", "AC_ESS", "test", "test"),
-    ("xfeed3", "X FEED 3", "PUSH_OVHD_FUEL_XFEED3", "open", "on_white", "AC_ESS", "test", "test"),
-    ("xfeed4", "X FEED 4", "PUSH_OVHD_FUEL_XFEED4", "open", "on_white", "AC_ESS", "test", "test"),
+    ("xfeed1", "X FEED 1", "PUSH_OVHD_FUEL_XFEED", "open", "on_white", "AC_ESS", "system", "test"),
+    ("xfeed2", "X FEED 2", "PUSH_OVHD_FUEL_XFEED2", "open", "on_white", "AC_ESS", "system", "test"),
+    ("xfeed3", "X FEED 3", "PUSH_OVHD_FUEL_XFEED3", "open", "on_white", "AC_ESS", "system", "test"),
+    ("xfeed4", "X FEED 4", "PUSH_OVHD_FUEL_XFEED4", "open", "on_white", "AC_ESS", "system", "test"),
     ("outer_tk_xfr", "OUTR TK XFR", "PUSH_OVHD_FUEL_OUTRTK_XFR", "fault", "man", "AC_ESS", "fault", "test"),
     ("mid_tk_xfr", "MID TK XFR", "PUSH_OVHD_FUEL_MIDTK_XFR", "fault", "man", "AC_ESS", "fault", "test"),
     ("inr_tk_xfr", "INR TK XFR", "PUSH_OVHD_FUEL_INRTK_XFR", "fault", "man", "AC_ESS", "fault", "test"),
     ("trim_tk_xfr", "TRIM TK XFR", "PUSH_OVHD_FUEL_TRIMTK_XFR", "fault", "man", "AC_ESS", "fault", "test"),
     ("emer_outr_xfr", "EMER OUTR TK XFR", "PUSH_OVHD_EMER_OUTR_XFR", None, "on_white", "AC1", None, "test"),
     ("jettison_arm", "JETTISON ARM", "PUSH_OVHD_JETTISON_ARM", None, "on_white", "AC1", None, "test"),
-    ("jettison_active", "JETTISON ACTIVE", "PUSH_OVHD_JETTISON_ACTIVE", "open", "on_white", "AC1", "test", "test"),
+    ("jettison_active", "JETTISON ACTIVE", "PUSH_OVHD_JETTISON_ACTIVE", "open", "on_white", "AC1", "system", "test"),
     ("refuel", "REFUEL", "PUSH_OVHD_REFUEL", None, "on_white", ANY_DC, None, "test"),
     ("auto_gnd_xfr", "AUTO GND XFR", "PUSH_OVHD_AUTO_GND_XFR", None, "on_white", ANY_DC, None, "test"),
     # HYD
@@ -152,19 +153,19 @@ PUSHBUTTONS = (
     ("hyd_y_elec_a", "YELLOW ELEC PUMP A", "PUSH_OVHD_HYD_Y_A", "fault", "off", "AC2", "fault", "test"),
     ("hyd_y_elec_b", "YELLOW ELEC PUMP B", "PUSH_OVHD_HYD_Y_B", "fault", "off", "AC2", "fault", "test"),
     # FIRE
-    ("fire_eng1_agent1", "ENG 1 AGENT 1", "PUSH_OVHD_FIRE_ENG1_AGENT1", "squib", "disch_amber", "AC_ESS", "fire_test", "test"),
-    ("fire_eng1_agent2", "ENG 1 AGENT 2", "PUSH_OVHD_FIRE_ENG1_AGENT2", "squib", "disch_amber", "AC2", "fire_test", "test"),
-    ("fire_eng2_agent1", "ENG 2 AGENT 1", "PUSH_OVHD_FIRE_ENG2_AGENT1", "squib", "disch_amber", "AC2", "fire_test", "test"),
-    ("fire_eng2_agent2", "ENG 2 AGENT 2", "PUSH_OVHD_FIRE_ENG2_AGENT2", "squib", "disch_amber", "AC_ESS", "fire_test", "test"),
-    ("fire_eng3_agent1", "ENG 3 AGENT 1", "PUSH_OVHD_FIRE_ENG3_AGENT1", "squib", "disch_amber", "AC_ESS", "fire_test", "test"),
-    ("fire_eng3_agent2", "ENG 3 AGENT 2", "PUSH_OVHD_FIRE_ENG3_AGENT2", "squib", "disch_amber", "AC2", "fire_test", "test"),
-    ("fire_eng4_agent1", "ENG 4 AGENT 1", "PUSH_OVHD_FIRE_ENG4_AGENT1", "squib", "disch_amber", "AC2", "fire_test", "test"),
-    ("fire_eng4_agent2", "ENG 4 AGENT 2", "PUSH_OVHD_FIRE_ENG4_AGENT2", "squib", "disch_amber", "AC_ESS", "fire_test", "test"),
-    ("fire_apu_agent", "APU AGENT", "PUSH_OVHD_FIRE_AGENT", "squib", "disch_amber", "AC_ESS", "fire_test", "test"),
-    ("cargo_smoke_fwd", "CARGO SMOKE FWD DISCH", "PUSH_OVHD_CARGOSMOKE_FWD", "smoke", "disch", "AC_ESS", "test", "test"),
-    ("cargo_smoke_aft", "CARGO SMOKE AFT DISCH", "PUSH_OVHD_CARGOSMOKE_AFT", "smoke", "disch", "AC_ESS", "test", "test"),
-    ("cargo_btl1", "CARGO SMOKE BTL 1", "PUSH_OVHD_CARGOSMOKE_FWD2", "btl1", None, ANY_DC, "test", None),
-    ("cargo_btl2", "CARGO SMOKE BTL 2", "PUSH_OVHD_CARGOSMOKE_FWD1", "btl2", None, ANY_DC, "test", None),
+    ("fire_eng1_agent1", "ENG 1 AGENT 1", "PUSH_OVHD_FIRE_ENG1_AGENT1", "squib", "disch_amber", "AC_ESS", "system", "test"),
+    ("fire_eng1_agent2", "ENG 1 AGENT 2", "PUSH_OVHD_FIRE_ENG1_AGENT2", "squib", "disch_amber", "AC2", "system", "test"),
+    ("fire_eng2_agent1", "ENG 2 AGENT 1", "PUSH_OVHD_FIRE_ENG2_AGENT1", "squib", "disch_amber", "AC2", "system", "test"),
+    ("fire_eng2_agent2", "ENG 2 AGENT 2", "PUSH_OVHD_FIRE_ENG2_AGENT2", "squib", "disch_amber", "AC_ESS", "system", "test"),
+    ("fire_eng3_agent1", "ENG 3 AGENT 1", "PUSH_OVHD_FIRE_ENG3_AGENT1", "squib", "disch_amber", "AC_ESS", "system", "test"),
+    ("fire_eng3_agent2", "ENG 3 AGENT 2", "PUSH_OVHD_FIRE_ENG3_AGENT2", "squib", "disch_amber", "AC2", "system", "test"),
+    ("fire_eng4_agent1", "ENG 4 AGENT 1", "PUSH_OVHD_FIRE_ENG4_AGENT1", "squib", "disch_amber", "AC2", "system", "test"),
+    ("fire_eng4_agent2", "ENG 4 AGENT 2", "PUSH_OVHD_FIRE_ENG4_AGENT2", "squib", "disch_amber", "AC_ESS", "system", "test"),
+    ("fire_apu_agent", "APU AGENT", "PUSH_OVHD_FIRE_AGENT", "squib", "disch_amber", "AC_ESS", "system", "test"),
+    ("cargo_smoke_fwd", "CARGO SMOKE FWD DISCH", "PUSH_OVHD_CARGOSMOKE_FWD", "smoke", "disch", "AC_ESS", "system", "test"),
+    ("cargo_smoke_aft", "CARGO SMOKE AFT DISCH", "PUSH_OVHD_CARGOSMOKE_AFT", "smoke", "disch", "AC_ESS", "system", "test"),
+    ("cargo_btl1", "CARGO SMOKE BTL 1", "PUSH_OVHD_CARGOSMOKE_FWD2", "btl1", None, ANY_DC, "system", None),
+    ("cargo_btl2", "CARGO SMOKE BTL 2", "PUSH_OVHD_CARGOSMOKE_FWD1", "btl2", None, ANY_DC, "system", None),
     # ENGINE
     ("fadec1", "FADEC GND PWR 1", "PUSH_OVHD_ENG_FADEC1", None, "on_white", "DC_ESS", None, "test"),
     ("fadec2", "FADEC GND PWR 2", "PUSH_OVHD_ENG_FADEC2", None, "on_white", "DC_ESS", None, "test"),
@@ -205,19 +206,16 @@ SEQ_POSITION = {1: "upper", 2: "lower"}
 # ANN LT TEST only, so nothing happened when the pushbutton was used. Such a pushbutton now has its own
 # latched position (a380x/xp12/ovhd/pb/<id>, toggled by the same-named command, 1 = pressed in) and its
 # legends follow it like FBW's FBW_Push_Toggle: an OFF legend lights while the pushbutton is released,
-# an ON / MAN / OVRD / DISC / DISCH legend while it is pressed in, an X FEED / JETTISON OPEN legend while
-# it is pressed in. FAULT, SMOKE, SQUIB, CALL, EVAC and BTL legends keep their conditions. Defaults are the
-# Airbus normal positions, so a normal cockpit is dark: OFF-type pushbuttons in, ON-type out.
+# an ON / MAN / OVRD / DISC / DISCH legend while it is pressed in. FAULT, SMOKE, SQUIB, OPEN, CALL, EVAC and
+# BTL legends keep their conditions. Defaults are the Airbus normal positions, so a normal cockpit is dark:
+# OFF-type pushbuttons in, ON-type out.
 PB_OFF_LEGENDS = ("off", "off_red")
-PB_UPPER_ON_LEGENDS = ("open",)
 
 
 def effective_sources(row: tuple) -> tuple[str | None, str | None]:
-    _pid, _caption, _node, upper, lower, _supply, src1, src2 = row
+    _pid, _caption, _node, _upper, lower, _supply, src1, src2 = row
     if src2 == "test" and lower:
         src2 = "pb_off" if lower in PB_OFF_LEGENDS else "pb_on"
-    if src1 == "test" and upper in PB_UPPER_ON_LEGENDS:
-        src1 = "pb_on"
     return src1, src2
 
 

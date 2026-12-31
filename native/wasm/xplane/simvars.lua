@@ -51,6 +51,12 @@ end
 local function world(prefix)
   return xp.get(prefix .. "x"), xp.get(prefix .. "y"), -xp.get(prefix .. "z")
 end
+-- the same against true north, as the headings: psi counts from X-Plane's axes, true_psi from north
+local function earth(prefix, tail)
+  local e, n = xp.get(prefix .. "x" .. tail), -xp.get(prefix .. "z" .. tail)
+  local l = (xp.get("sim/flightmodel/position/true_psi") - xp.get("sim/flightmodel/position/psi")) * DEG
+  return e * math.cos(l) + n * math.sin(l), n * math.cos(l) - e * math.sin(l)
+end
 local function to_body(e, u, n)
   local psi = xp.get("sim/flightmodel/position/psi") * DEG
   local th = xp.get("sim/flightmodel/position/theta") * DEG
@@ -81,6 +87,9 @@ local function tank_capacity_m3(tank)
   local kg = tot > 130000 and tot * 0.45359237 or tot
   return xp.get("sim/aircraft/overflow/acf_tank_rat", tank) * kg / FUEL_DENSITY
 end
+-- Magnetic variation, east positive as in MSFS. X-Plane's texts do not say which side its own value counts as positive, so it is
+-- what its two headings differ by (native/avionics/a380x_magvar.h).
+local function variation() return (xp.get("sim/flightmodel/position/true_psi") - xp.get("sim/flightmodel/position/mag_psi") + 540) % 360 - 180 end
 local function fuel_m3(tank) return xp.get("sim/flightmodel/weight/m_fuel", tank) / FUEL_DENSITY end
 
 return {
@@ -88,14 +97,15 @@ return {
   ["PLANE LATITUDE"]                 = { dref = "sim/flightmodel/position/latitude", scale = DEG },
   ["PLANE LONGITUDE"]                = { dref = "sim/flightmodel/position/longitude", scale = DEG },
   ["PLANE ALTITUDE"]                 = { dref = "sim/flightmodel/position/elevation" },
-  ["PLANE PITCH DEGREES"]            = { dref = "sim/flightmodel/position/theta", scale = -DEG },
-  ["PLANE BANK DEGREES"]             = { dref = "sim/flightmodel/position/phi", scale = -DEG },
-  ["PLANE HEADING DEGREES TRUE"]     = { dref = "sim/flightmodel/position/psi", scale = DEG },
+  -- against the true vertical: X-Plane's local axes lean by 1 deg per 111 km from the scenery's reference point
+  ["PLANE PITCH DEGREES"]            = { dref = "sim/flightmodel/position/true_theta", scale = -DEG },
+  ["PLANE BANK DEGREES"]             = { dref = "sim/flightmodel/position/true_phi", scale = -DEG },
+  ["PLANE HEADING DEGREES TRUE"]     = { dref = "sim/flightmodel/position/true_psi", scale = DEG },
   ["PLANE HEADING DEGREES MAGNETIC"] = { dref = "sim/flightmodel/position/mag_psi", scale = DEG },
-  ["MAGVAR"]                         = { dref = "sim/flightmodel/position/magnetic_variation", scale = DEG },
-  ["GPS GROUND TRUE TRACK"]          = { dref = "sim/cockpit2/gauges/indicators/ground_track_mag_pilot", scale = DEG },
+  ["MAGVAR"]                         = function() return variation() * DEG end,
+  ["GPS GROUND TRUE TRACK"]          = function() return (xp.get("sim/cockpit2/gauges/indicators/ground_track_mag_pilot") + variation()) % 360 * DEG end,
   ["GPS GROUND MAGNETIC TRACK"]      = { dref = "sim/cockpit2/gauges/indicators/ground_track_mag_pilot", scale = DEG },
-  ["GPS GROUND TRUE HEADING"]        = { dref = "sim/flightmodel/position/psi", scale = DEG },
+  ["GPS GROUND TRUE HEADING"]        = { dref = "sim/flightmodel/position/true_psi", scale = DEG },
   ["INCIDENCE ALPHA"]                = { dref = "sim/flightmodel2/misc/AoA_angle_degrees", scale = DEG },
   -- sideslip, standard sense (+ = moving right of the nose), from the body velocities (X right, Z forward)
   ["INCIDENCE BETA"]                 = function() local v = "sim/flightmodel/position/local_v"; return math.atan(body(v, 1), body(v, 3)) end,
@@ -124,7 +134,7 @@ return {
   -- environment
   ["AMBIENT TEMPERATURE"]            = { dref = "sim/weather/aircraft/temperature_ambient_deg_c", offset = 273.15 },
   ["TOTAL AIR TEMPERATURE"]          = { dref = "sim/weather/aircraft/temperature_leadingedge_deg_c", offset = 273.15 },
-  ["AMBIENT PRESSURE"]               = { dref = "sim/weather/aircraft/barometer_current_pas" },
+  ["AMBIENT PRESSURE"]               = function() return sim.get("A380X AIR OUTSIDE") or xp.get("sim/weather/aircraft/barometer_current_pas") end, -- systems.lua, air_outside
   ["AMBIENT WIND DIRECTION"]         = { dref = "sim/weather/aircraft/wind_now_direction_degt", scale = DEG },
   ["AMBIENT WIND VELOCITY"]          = { dref = "sim/weather/aircraft/wind_now_speed_msc" },
 
@@ -192,15 +202,15 @@ return {
   ["IS SLEW ACTIVE"]                 = function() return 0 end,
 
   -- ---- kinematics ----
-  ["VELOCITY WORLD X"]               = function() local e = world("sim/flightmodel/position/local_v"); return e end,
+  ["VELOCITY WORLD X"]               = function() return (earth("sim/flightmodel/position/local_v", "")) end,
   ["VELOCITY WORLD Y"]               = function() local _, u = world("sim/flightmodel/position/local_v"); return u end,
-  ["VELOCITY WORLD Z"]               = function() local _, _, n = world("sim/flightmodel/position/local_v"); return n end,
+  ["VELOCITY WORLD Z"]               = function() return select(2, earth("sim/flightmodel/position/local_v", "")) end,
   ["VELOCITY BODY X"]                = function() return body("sim/flightmodel/position/local_v", 1) end,
   ["VELOCITY BODY Y"]                = function() return body("sim/flightmodel/position/local_v", 2) end,
   ["VELOCITY BODY Z"]                = function() return body("sim/flightmodel/position/local_v", 3) end,
-  ["ACCELERATION WORLD X"]           = function() local e = world("sim/flightmodel/position/local_a"); return e end,
+  ["ACCELERATION WORLD X"]           = function() return (earth("sim/flightmodel/position/local_a", "")) end,
   ["ACCELERATION WORLD Y"]           = function() local _, u = world("sim/flightmodel/position/local_a"); return u end,
-  ["ACCELERATION WORLD Z"]           = function() local _, _, n = world("sim/flightmodel/position/local_a"); return n end,
+  ["ACCELERATION WORLD Z"]           = function() return select(2, earth("sim/flightmodel/position/local_a", "")) end,
   ["ACCELERATION BODY X"]            = function() return body("sim/flightmodel/position/local_a", 1) end,
   ["ACCELERATION BODY Y"]            = function() return body("sim/flightmodel/position/local_a", 2) end,
   ["ACCELERATION BODY Z"]            = function() return body("sim/flightmodel/position/local_a", 3) end,
@@ -250,7 +260,7 @@ return {
   ["FUEL TANK LEFT AUX QUANTITY"]    = function() return 0 end,
   ["FUEL TANK RIGHT AUX QUANTITY"]   = function() return 0 end,
   ["FUEL TANK EXTERNAL1 QUANTITY"]   = function() return 0 end,
-  ["PAYLOAD STATION WEIGHT"]         = { dref = "sim/flightmodel/weight/m_stations", indexed = true },
+  ["PAYLOAD STATION WEIGHT"]         = function(i) return i <= 9 and xp.get("sim/flightmodel/weight/m_stations", math.max(i, 1) - 1) or 0 end,   -- X-Plane has nine
 
   -- ---- radios / navigation ----
   ["NAV DME"]                        = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_dme_distance_nm") * 1852 end,
@@ -263,7 +273,7 @@ return {
   ["NAV RADIAL ERROR"]               = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_hdef_dots_pilot") * (is_loc_freq(i) and 0.8 or 2) * DEG end, -- FlyByWire's scale: LOC 0.8 deg per dot
   ["NAV GLIDE SLOPE ERROR"]          = function(i) return xp.get("sim/cockpit2/radios/indicators/" .. nav(i) .. "_vdef_dots_pilot") * 0.4 * DEG end, -- G/S 0.4 deg per dot
   ["NAV RAW GLIDE SLOPE"]            = function(i) return xp.get("sim/cockpit/radios/" .. nav(i) .. "_slope_degt") * DEG end,
-  ["NAV MAGVAR"]                     = { dref = "sim/flightmodel/position/magnetic_variation", scale = DEG },
+  ["NAV MAGVAR"]                     = function() return variation() * DEG end,
   ["INNER MARKER"]                   = { dref = "sim/cockpit2/radios/indicators/inner_marker_lit" },
   ["MIDDLE MARKER"]                  = { dref = "sim/cockpit2/radios/indicators/middle_marker_lit" },
   ["OUTER MARKER"]                   = { dref = "sim/cockpit2/radios/indicators/outer_marker_lit" },
@@ -324,12 +334,15 @@ return {
   -- ---- A380X additions (the FlyByWire modules' work list, probe of the 2024.1.0 package) ----
   ["PRESSURE ALTITUDE"]              = { dref = "sim/flightmodel2/position/pressure_altitude", scale = FT },
   ["SIMULATION RATE"]                = { dref = "sim/time/sim_speed_actual" },
-  ["AMBIENT DENSITY"]                = { dref = "sim/weather/rho" },              -- kg/m3
+  -- systems.wasm asks for slugs per cubic foot, a unit the host does not know and hands over as it is: with kg/m3 the
+  -- air pressed 515 times too hard on the surfaces, whose jacks then took all green and yellow pressure above 110 kt.
+  -- (fbw.wasm asks for kg/m3, but does not use the value.)
+  ["AMBIENT DENSITY"]                = { dref = "sim/weather/rho", scale = 1 / 515.3788 },
   ["AMBIENT IN CLOUD"]               = function() return 0 end,
   -- MSFS world wind components: X east, Y up, Z north; X-Plane local: x east, y up, z south
-  ["AMBIENT WIND X"]                 = { dref = "sim/weather/aircraft/wind_now_x_msc" },
+  ["AMBIENT WIND X"]                 = function() return (earth("sim/weather/aircraft/wind_now_", "_msc")) end,
   ["AMBIENT WIND Y"]                 = { dref = "sim/weather/aircraft/wind_now_y_msc" },
-  ["AMBIENT WIND Z"]                 = { dref = "sim/weather/aircraft/wind_now_z_msc", scale = -1 },
+  ["AMBIENT WIND Z"]                 = function() return select(2, earth("sim/weather/aircraft/wind_now_", "_msc")) end,
   ["RELATIVE WIND VELOCITY BODY Z"]  = { dref = "sim/flightmodel/position/true_airspeed" },
   ["AI AUTOTRIM ACTIVE"]             = function() return 0 end,
   ["AI CONTROLS"]                    = function() return 0 end,

@@ -200,6 +200,7 @@ static struct {
     } side[2];
 } refs;
 static void afs_log(const char *format, ...) { (void)format; }   /* a380x_fcu_adapter.inc in the plugin */
+static void afs_notice(const char *format, ...) { (void)format; }
 /* no failures (a380x_failures.c in the plugin) */
 static int a380x_failed(int id) { (void)id; return 0; }
 #include "a380x_center_right.inc"
@@ -244,6 +245,7 @@ static void setup_sim(void)
 
 static void test_registry_and_cold_state(void)
 {
+    (void)center_right_autobrake_set;   /* its test: test_control_lifecycle.c */
     static const char *const ints[] = {"grvty_master_guard", "grvty_guard_1", "grvty_guard_2", "grvty_switch_pos",
         "grvty_handle_turns", "grvty_hyd_isolated", "grvty_doors_released", "grvty_gears_released",
         "grvty_lever_disconnected", "grvty_emer_override"};

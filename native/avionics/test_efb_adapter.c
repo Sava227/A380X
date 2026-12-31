@@ -21,10 +21,18 @@
 #define XPLM400 1
 #define XPLM410 1
 #include "a380x_efb.c"
+#undef XPLMFindDataRef      /* a380x_live_refs.h: X-Plane's own from here on */
 #include "a380x_failures.c"
+#include "a380x_hide.inc"         /* the cabin row's other end; the aircraft's file is the text of mock/aircraft */
+#include "a380x_head_shake.inc"   /* the head shake row's other end; another plugin runs when a session says "text mock/plugin <signature>" */
+#include "a380x_throttle_cal.inc"   /* the calibration page's other end; its levers are the mock's joystick axes */
+#define XPLMWorldToLocal trip_world_to_local   /* its own map: the stand around the parked aircraft has another one (test_jetway_stand.h) */
+#include "test_flight_report_trip.h"   /* the flight report's other end, with an aircraft that flies when a session says "flight ..." */
+#undef XPLMWorldToLocal
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+#include "test_situation_stand_in.h"   /* Presets > Situations and the ISCS window's page: their files are in the session's folder */
 
 /* ---- Data ------------------------------------------------------------------------------------- */
 typedef struct {
@@ -66,12 +74,18 @@ XPLMDataRef XPLMFindDataRef(const char *name)
 {
     int i;
     note_request(name);
-    if (!strncmp(name, "a380x/", 6)) {
+    if (!strncmp(name, "a380x/", 6) || !strncmp(name, "opensam/", 8)) {
         for (i = 0; i < mock_data_count; ++i)
             if (!strcmp(mock_data[i].name, name) && (mock_data[i].registered || !mock_data[i].owned)) return &mock_data[i];
         return NULL;
     }
     return data_named(name);
+}
+int XPLMIsDataRefGood(XPLMDataRef ref) { return ref != NULL; }
+static void trip_ref(const char *name, int index, double value)
+{
+    MockData *d = data_named(name);
+    if (index < 0) d->value = value; else { d->floats[index] = (float)value; d->ints[index] = (int)value; }
 }
 static MockData *foreign(const char *name) { MockData *d = data_named(name); d->owned = 0; d->registered = 1; return d; }
 float XPLMGetDataf(XPLMDataRef ref) { MockData *d = ref; return d->read_float ? d->read_float(d->refcon) : (float)d->value; }
@@ -140,12 +154,27 @@ XPLMDataRef XPLMRegisterDataAccessor(const char *name, XPLMDataTypeID type, int 
 }
 void XPLMUnregisterDataAccessor(XPLMDataRef ref) { MockData *d = ref; assert(d->registered && d->owned); d->registered = 0; }
 void XPLMDebugString(const char *text) { (void)text; }
+void XPLMCountAircraft(int *total, int *active, XPLMPluginID *who) { *total = *active = 1; *who = 0; }
+void XPLMReadCameraPosition(XPLMCameraPosition_t *camera) { camera->zoom = 1.0f; }
+static int mock_cycle;
+int XPLMGetCycleNumber(void) { return mock_cycle; }
+float XPLMGetElapsedTime(void) { return (float)data_named("sim/time/total_running_time_sec")->value; }
 /* flyPad ANNOUNCEMENTS audio (a380x_efb_announce.inc): the plugin's folder has no recordings unless a check or a session
  * names one; a recording "plays" for its length, and its callback comes at the end or when it is stopped */
 static char mock_plugin_dir[1024] = "/nonexistent/A380XAvionics";
+static XPLMPluginID stand_plugin(const char *signature);      /* test_jetway_stand.h */
+static int stand_enabled(XPLMPluginID id);
+static const char *stand_opensam(XPLMPluginID id);
 XPLMPluginID XPLMGetMyID(void) { return 3; }
+XPLMPluginID XPLMFindPluginBySignature(const char *signature) { return !strcmp(data_named("mock/plugin")->text, signature) ? 9 : stand_plugin(signature); }
+int XPLMIsPluginEnabled(XPLMPluginID id) { return id == 9 || stand_enabled(id); }
+int XPLMIsCameraBeingControlled(XPLMCameraControlDuration *duration) { (void)duration; return 0; }
 void XPLMGetPluginInfo(XPLMPluginID id, char *name, char *path, char *signature, char *description)
-{ (void)id; (void)name; (void)signature; (void)description; if (path) snprintf(path, 1024, "%.900s/mac_x64/A380XAvionics.xpl", mock_plugin_dir); }
+{
+    (void)name; (void)signature; (void)description;
+    if (path && stand_opensam(id)) snprintf(path, 1024, "%.900s/openSAM/mac_x64/openSAM.xpl", stand_opensam(id));
+    else if (path) snprintf(path, 1024, "%.900s/mac_x64/A380XAvionics.xpl", mock_plugin_dir);
+}
 static struct { double left; XPLMPCMComplete_f done; void *refcon; } mock_audio;
 static int mock_audio_plays;
 static void mock_audio_end(void) { XPLMPCMComplete_f done = mock_audio.done; mock_audio.done = NULL; if (done) done(mock_audio.refcon, FMOD_OK); }
@@ -165,7 +194,7 @@ void XPLMGetVersions(int *xp, int *xplm, XPLMHostApplicationID *host) { *xp = 12
 /* ---- Commands --------------------------------------------------------------------------------- */
 typedef struct { XPLMCommandCallback_f callback; int before; void *refcon; } MockHandler;
 typedef struct { char name[160]; int calls, blocked; MockHandler handlers[4]; int handler_count; } MockCommand;
-static MockCommand mock_commands[192];
+static MockCommand mock_commands[320];
 static int mock_command_count;
 
 XPLMCommandRef XPLMCreateCommand(const char *name, const char *description)
@@ -200,11 +229,19 @@ void XPLMUnregisterCommandHandler(XPLMCommandRef ref, XPLMCommandCallback_f cb, 
         }
     assert(!"unregistering an unknown handler");
 }
-static int mock_door_travel;   /* a session: the doors need their time (checks: they jump) */
+static int mock_door_travel;   /* a session, the jet bridges: the doors need their time (other checks: they jump) */
 static void door_set(int door, float ratio)
 {
     data_named("sim/cockpit2/switches/door_open")->ints[door] = ratio > 0.0f;
     data_named("sim/flightmodel2/misc/door_open_ratio")->floats[door] = ratio;
+}
+static void mock_doors(double dt)   /* 8 s for a cabin door, 20 s for a cargo door */
+{
+    int i;
+    for (i = 0; i < 20 && mock_door_travel; ++i) {
+        float *ratio = &data_named("sim/flightmodel2/misc/door_open_ratio")->floats[i], step = (float)(dt / (i < 17 ? 8.0 : 20.0));
+        *ratio = data_named("sim/cockpit2/switches/door_open")->ints[i] ? fminf(1.0f, *ratio + step) : fmaxf(0.0f, *ratio - step);
+    }
 }
 static int run_handlers(MockCommand *c, XPLMCommandPhase phase)
 {
@@ -258,6 +295,8 @@ static void press(const char *name)
 /* ---- Window / menu (the ISCS host) ------------------------------------------------------------ */
 static XPLMCreateWindow_t mock_window;
 static int menu_token;
+void XPLMGetAllMonitorBoundsGlobal(XPLMReceiveMonitorBoundsGlobal_f f, void *refcon) { (void)f; (void)refcon; }   /* X-Plane in a window */
+void XPLMGetMouseLocationGlobal(int *x, int *y) { *x = *y = 0; }
 void XPLMGetScreenBoundsGlobal(int *l, int *t, int *r, int *b) { *l = 0; *t = 1080; *r = 1920; *b = 0; }
 XPLMWindowID XPLMCreateWindowEx(XPLMCreateWindow_t *params) { mock_window = *params; return &mock_window; }
 void XPLMGetWindowGeometry(XPLMWindowID id, int *l, int *t, int *r, int *b)
@@ -363,6 +402,9 @@ int a380x_fms_airport_text(const char *icao, char *out, size_t cap)
     return (int)n;
 }
 
+#include "test_jetway_stand.h"
+void XPLMGetNthAircraftModel(int i, char *file, char *path) { (void)i; snprintf(file, 256, "%s", data_named("mock/aircraft")->text); snprintf(path, 512, "%s/plane.acf", stand.folder); }
+
 /* ---- Web host --------------------------------------------------------------------------------- */
 static int web_live[2], web_draws[2];
 static int host_live(int tablet) { return web_live[tablet]; }
@@ -417,7 +459,7 @@ static const char *json_value(const char *s)
 }
 static int json_ok(const char *text) { const char *end = json_value(text); return end && *json_ws(end) == 0; }
 
-static char frame[65536];
+static char frame[98304];                            /* XPKIT_EFB_CAP */
 static long frame_size;
 static long tablet_frame(int tablet)
 {
@@ -615,6 +657,8 @@ static void test_recordings(void)
     CHECK(mock_audio_plays == plays + 3 && frame_has("\"playing\":\"\""));
     web(0, "pa welcome"); web(1, "pastop");
     CHECK(mock_audio_plays == plays + 4 && frame_has("\"playing\":\"\""));
+    web(0, "pa welcome"); a380x_efb_sound_gone();      /* X-Plane takes its sound system down, or the plugin is switched off */
+    CHECK(mock_audio_plays == plays + 5 && !mock_audio.done && frame_has("\"playing\":\"\""));
     for (i = 0; i < 3; ++i) { snprintf(path, sizeof(path), "%s/sounds/announcements/%s", mock_plugin_dir, files[i]); unlink(path); }
     for (i = 2; i >= 0; --i) { snprintf(path, sizeof(path), "%s%s", mock_plugin_dir, folders[i]); rmdir(path); }
     snprintf(mock_plugin_dir, sizeof(mock_plugin_dir), "/nonexistent/A380XAvionics");
@@ -928,6 +972,56 @@ static void test_touch_and_devices(void)
     web_live[0] = web_live[1] = 0;
 }
 
+/* A part of the plugin outside a380x_efb.c: its object in the frame, its actions, its messages */
+static int part_value;
+static void part_json(A380XEfbJson *j, int tablet) { a380x_efbj_int(j, "value", part_value); a380x_efbj_int(j, "tablet", tablet); }
+static int part_action(int tablet, const A380XEfbAction *a)
+{
+    if (a->argc != 2 || strcmp(a->arg[0], "set")) return 0;
+    if (!strcmp(a->arg[1], "9")) { a380x_efb_tell(A380X_EFB_REFUSAL, "Nine is taken"); return 1; }
+    part_value = 100 * tablet + atoi(a->arg[1]);
+    a380x_efb_tell(A380X_EFB_STATUS, "Set");
+    return 1;
+}
+static int part_long;
+static void long_json(A380XEfbJson *j, int tablet)
+{
+    (void)tablet;
+    a380x_efbj_array(j, "list");
+    for (int i = 0; i < part_long; ++i) a380x_efbj_string(j, NULL, "a line of thirty characters...");
+    a380x_efbj_end(j, ']');
+}
+static void test_parts(void)
+{
+    static const A380XEfbPart part = {"demo", part_json, part_action}, other = {"demo", part_json, NULL};
+    static char json[65536];
+    unsigned serial, notes, rejected;
+    CHECK(a380x_efb_add_part(&part) && a380x_efb_add_part(&part) && !a380x_efb_add_part(&other));   /* a key belongs to one part */
+    serial = a380x_efb_change_serial();
+    a380x_efb_web_action(1, "900001 demo set 7");
+    CHECK(part_value == 107 && a380x_efb_change_serial() != serial);
+    CHECK(a380x_efb_frame_json(1, json, sizeof(json)) > 0 && strstr(json, "\"demo\":{\"value\":107,\"tablet\":1}"));
+    notes = note_serial;
+    a380x_efb_web_action(0, "900002 demo set 9");
+    CHECK(part_value == 107 && note_serial == notes + 1 && !strcmp(status_message, "Nine is taken"));
+    rejected = efb_actions_rejected;
+    a380x_efb_web_action(0, "900003 demo what");
+    CHECK(efb_actions_rejected == rejected + 1);
+    serial = a380x_efb_change_serial();
+    a380x_efb_touch();
+    CHECK(a380x_efb_change_serial() != serial);
+    {   /* a part that writes more than a frame holds: the frame goes out without the parts, and with them when it is short again */
+        static const A380XEfbPart long_part = {"long", long_json, NULL};
+        const int had = efb_part_count;
+        CHECK(a380x_efb_add_part(&long_part));
+        part_long = 3; CHECK(a380x_efb_frame_json(0, json, sizeof(json)) > 0 && strstr(json, "\"long\":{") && strstr(json, "\"demo\":{") && json_ok(json));
+        part_long = 3000; CHECK(a380x_efb_frame_json(0, json, sizeof(json)) > 0 && !strstr(json, "\"long\":{") && !strstr(json, "\"demo\":{") && strstr(json, "\"store\":{") && json_ok(json));
+        part_long = 3; CHECK(a380x_efb_frame_json(0, json, sizeof(json)) > 0 && strstr(json, "\"long\":{") && json_ok(json));
+        efb_part_count = had;
+    }
+    --efb_part_count;
+}
+
 static void test_presets(void)
 {
     MockData *network, *done, *active;
@@ -954,6 +1048,8 @@ static void test_presets(void)
     done->value = 2;
     a380x_efb_update(0.1f);                     /* Turnaround complete: disarmed */
     CHECK(a380x_efb_slides_armed(slide_armed) == 0);
+    CHECK(!a380x_efb_turnaround()); turn.t.phase = TA_WAIT; CHECK(a380x_efb_turnaround());      /* the later presets wait for its end */
+    turn.t.phase = TA_ENDED; CHECK(!a380x_efb_turnaround()); turn.t.phase = TA_OFF;
     network->value = 0;
     door_set(4, 0);
     {   /* Ground > Services: the ram air turbine goes back into its bay while the aircraft stands */
@@ -1036,6 +1132,8 @@ static void fly(double seconds)   /* the flight loop, with the totals X-Plane ke
     for (i = 0; i < steps; ++i) {
         dref("sim/flightmodel/weight/m_fuel_total")->value = fuel_on_board();
         dref("sim/time/total_flight_time_sec")->value += 0.05;
+        mock_doors(0.05);
+        stand_step(0.05);
         a380x_efb_update(0.05f);
     }
 }
@@ -1159,19 +1257,21 @@ static void test_page_ground(void)
     int calls, truck;
     page_ready();
     dref("sim/cockpit2/electrical/GPU_generator_on")->value = 0; fly(60.0);
-    /* jetway: called, there with door M1L open, released */
+    /* the jet bridges: X-Plane tells nothing about them, and without its airport data nobody knows whether one comes: called, and no door opens by itself */
     calls = command("sim/ground_ops/jetway")->calls;
-    web(0, "fp svcjet 1");
+    web(0, "fp svcjet 1"); fly(0.1);
     CHECK(command("sim/ground_ops/jetway")->calls == calls + 1 && frame_has("\"svc\":[1,0,0,0,0,0,0,0,0]"));
-    fly(60.0);
-    CHECK(frame_has("\"svc\":[2,0,0,0,0,0,0,0,0]") && efb_door_ratio(0) == 1.0f);
+    fly(100.0);
+    CHECK(frame_has("\"svc\":[1,0,0,0,0,0,0,0,0]") && efb_door_ratio(0) == 0.0f && frame_has("\"stage\":5") && frame_has("open the doors yourself"));
+    web(0, "fp dooropen 0"); fly(0.5);
+    CHECK(efb_door_ratio(0) == 1.0f);
     web(0, "fp svcstairs 1");                             /* both stand at M1L */
-    CHECK(frame_has("\"svc\":[2,0,") && strstr(status_message, "detach it first"));
-    web(1, "fp svcjet 1");                                /* both tablets may ask for the same */
+    CHECK(frame_has("\"svc\":[1,0,") && strstr(status_message, "detach it first"));
+    web(1, "fp svcjet 1"); fly(0.5);                      /* both tablets may ask for the same */
     CHECK(command("sim/ground_ops/jetway")->calls == calls + 1);
-    web(0, "fp svcjet 0");
-    CHECK(command("sim/ground_ops/jetway")->calls == calls + 2 && efb_door_ratio(0) == 0.0f);
-    fly(60.0);
+    web(0, "fp svcjet 0"); fly(0.5);
+    CHECK(command("sim/ground_ops/jetway")->calls == calls + 2 && efb_door_ratio(0) == 0.0f && frame_has("\"svc\":[3,0,"));
+    fly(65.0);
     CHECK(frame_has("\"svc\":[0,0,0,0,0,0,0,0,0]"));
     /* our own vehicles, never X-Plane's; the cargo doors open before the loaders come, the cabin doors when the trucks stand */
     truck = command("sim/ground_ops/service_plane")->calls;
@@ -1226,7 +1326,7 @@ static void test_page_ground(void)
     dref("sim/flightmodel/failures/onground_any")->value = 0;
     web(0, "fp dooropen 10");
     CHECK(efb_door_ratio(10) == 0.0f && strstr(status_message, "ground-only"));
-    web(0, "fp svcjet 1");
+    web(0, "fp svcjet 1"); fly(0.1);
     CHECK(frame_has("\"svc\":[0,0,0,0,0,0,0,0,0]") && strstr(status_message, "parked on the ground"));
     dref("sim/flightmodel/failures/onground_any")->value = 1;
     /* beacon on: the stand is cleared, only power and air stay */
@@ -1261,6 +1361,143 @@ static void test_page_ground(void)
 }
 
 static double published(const char *name) { XPLMDataRef ref = XPLMFindDataRef(name); return ref ? fp_value(ref) : NAN; }
+/* The jet bridges with the tablet's own doors, slides, stairs, tug and passengers; a380x_jetway.inc alone: test_part_jetway_adapter.c */
+static double upper(const char *name)
+{
+    char full[80];
+    MockData *d;
+    snprintf(full, sizeof(full), "a380x/xp12/ground/upper/%s", name); d = data_named(full);
+    return d->read_float ? (double)d->read_float(d->refcon) : d->read_int ? d->read_int(d->refcon) : NAN;
+}
+static void test_jet_bridges(void)
+{
+    MockCommand *toggle = command("sim/ground_ops/jetway"), *dock, *undock;
+    MockData *beacon = dref("sim/cockpit2/switches/beacon_on"), *lat = dref("sim/flightmodel/position/latitude");
+    char seats[24];
+    int calls, i;
+    mock_door_travel = 1;
+    /* X-Plane alone, a bridge at each lower door, ours at the upper deck */
+    page_ready();
+    dref("sim/cockpit2/electrical/GPU_generator_on")->value = 0;
+    stand_make(STAND_TWO_BRIDGES, 0, 1); fly(10.0);
+    CHECK(frame_has("\"jet\":{\"by\":2,\"stage\":0,\"door\":[1,1,1],\"none\":0,\"text\":\"\",\"upper\":1,\"samfix\":0}"));
+    web(0, "slides arm"); web(0, "slide M1L 1"); web(0, "slide M2L 1"); web(0, "slide U1L 1");
+    CHECK(slide_armed[0] && slide_armed[2] && slide_armed[10]);
+    calls = toggle->calls;
+    web(0, "jet call"); fly(0.1);
+    CHECK(toggle->calls == calls + 1 && frame_has("\"stage\":5,\"door\":[5,5,") && !slide_armed[0] && !slide_armed[2] && !slide_armed[10]);
+    fly(20.0);
+    CHECK(efb_door_ratio(0) == 0.0f && efb_door_ratio(2) == 0.0f && efb_door_ratio(10) == 0.0f && upper("show") == 1.0 && upper("lamps") == 1.0);
+    web(1, "fp svcstairs 1");
+    CHECK(fp_service_stage(&fp_services, GS_STAIRS) == FP_SVC_AWAY && strstr(status_message, "detach it first"));
+    fly(100.0);
+    CHECK(efb_door_ratio(0) == 1.0f && efb_door_ratio(2) == 1.0f && efb_door_ratio(10) == 1.0f && upper("way") == 2.0 && upper("canopy") == 1.0 && upper("lamps") == 0.0);
+    CHECK(fp_boarding_doors() == (1u << 0 | 1u << 1 | 1u << 4) && frame_has("\"door\":[5,5,3]"));                      /* both decks board */
+    web(0, "store CONFIG_BOARDING_RATE=REAL"); for (i = 0; i < 16; ++i) { snprintf(seats, sizeof(seats), "seat %d 1023", i); web(0, seats); }
+    web(0, "fp board 1"); fly(5.1);
+    CHECK(fp_pax(fp_cabin.seat) == 3);
+    web(0, "fp board 0");
+    web(1, "jet send"); fly(2.0);
+    CHECK(toggle->calls == calls + 1 && efb_door_ratio(0) < 1.0f && frame_has("\"stage\":4,\"door\":["));                /* the doors first */
+    web(0, "fp svcstairs 1");                             /* nothing to detach any more, only to wait for */
+    CHECK(!fp_services.on[GS_STAIRS] && strstr(status_message, "still leaving") && !strstr(status_message, "detach it first"));
+    fly(70.0);
+    CHECK(toggle->calls == calls + 2 && efb_door_ratio(0) == 0.0f && efb_door_ratio(10) == 0.0f && upper("way") == 0.0);
+    fly(60.0);
+    CHECK(frame_has("\"stage\":0,\"door\":[1,1,1]") && fp_service_stage(&fp_services, GS_JETWAY) == FP_SVC_AWAY);
+    /* the commands of a key or a button do the same, and the switch is one setting for both tablets */
+    press("a380x/xp12/jetway/upper_deck_toggle"); fly(0.5);
+    CHECK(!strcmp(a380x_efb_setting("CONFIG_A380X_UPPER_BRIDGE", ""), "0") && frame_has("\"door\":[1,1,0]") && frame_has("\"upper\":0") && upper("show") == 0.0);
+    press("a380x/xp12/jetway/call_or_send"); fly(90.0);
+    CHECK(toggle->calls == calls + 3 && efb_door_ratio(0) == 1.0f && efb_door_ratio(2) == 1.0f && efb_door_ratio(10) == 0.0f);
+    press("a380x/xp12/jetway/call_or_send"); fly(80.0);
+    CHECK(toggle->calls == calls + 4 && efb_door_ratio(0) == 0.0f && fp_service_stage(&fp_services, GS_JETWAY) == FP_SVC_AWAY);
+    web(1, "jet upper 1"); fly(2.0);
+    CHECK(!strcmp(a380x_efb_setting("CONFIG_A380X_UPPER_BRIDGE", ""), "1") && frame_has("\"door\":[1,1,1]"));
+    i = (int)efb_actions_rejected;
+    web(0, "jet"); web(0, "jet fly"); web(0, "jet upper"); web(0, "jet upper 2"); web(0, "jet call 1");
+    CHECK((int)efb_actions_rejected == i + 5 && toggle->calls == calls + 4);
+    web(0, "jet samfix");
+    CHECK(strstr(status_message, "needs no correction"));
+
+    /* openSAM: it moves them, X-Plane's toggle is never pressed, and every door waits for its own bridge */
+    stand_make(STAND_TWO_BRIDGES, 2, 1); dock = command("openSAM/dock_jwy"); undock = command("openSAM/undock_jwy");
+    beacon->value = 1; fly(10.0);
+    CHECK(frame_has("\"by\":1") && frame_has("\"samfix\":1"));
+    calls = toggle->calls;
+    web(0, "fp svcjet 1"); fly(5.0);
+    CHECK(!dock->calls && frame_has("\"stage\":1") && frame_has("Beacon off first") && frame_has("\"svc\":[1,"));
+    beacon->value = 0; fly(9.0);
+    CHECK(!dock->calls);
+    fly(15.0);
+    CHECK(dock->calls == 1 && frame_has("\"stage\":2,\"door\":[2,2,"));
+    fly(25.0);
+    CHECK(stand.os.docked[0] && stand.os.docked[1] && efb_door_ratio(0) > 0.0f && efb_door_ratio(2) > 0.0f);
+    fly(45.0);
+    CHECK(frame_has("\"stage\":3,\"door\":[3,3,3]") && frame_has("\"svc\":[2,") && fp_boarding_doors() == (1u << 0 | 1u << 1 | 1u << 4));
+    /* the tug: it takes the aircraft only when the doors are shut and the bridges are away */
+    web(0, "fp pushsys 1"); web(0, "fp pushstate 0"); fly(5.0);
+    CHECK(fp_push.stage == 1 && frame_has("\"stage\":4") && !undock->calls);
+    fly(35.0);
+    CHECK(fp_push.stage == 1 && ground("in", GS_TUG) == 1.0 && frame_has("\"stage\":4") && undock->calls == 1);
+    fly(40.0);
+    CHECK(fp_push.stage == 2 && !stand.os.docked[0] && efb_door_ratio(0) == 0.0f && efb_door_ratio(10) == 0.0f && frame_has("\"stage\":0"));
+    web(0, "fp svcjet 1"); fly(0.5);
+    CHECK(dock->calls == 1 && strstr(status_message, "tug is here"));
+    web(0, "fp pushstate 3"); web(0, "fp pushsys 0"); fly(40.0);
+    /* beside bridges it comes from the right: not before the baggage trains have left there */
+    web(0, "fp svcbags 1"); fly(60.0);
+    web(0, "fp pushsys 1"); web(0, "fp pushstate 0"); fly(30.0);
+    CHECK(fp_push.stage == 1 && ground("in", GS_BAGS) > 0.0 && ground("in", GS_TUG) == 0.0);
+    fly(60.0);
+    CHECK(fp_push.stage == 2 && ground("in", GS_BAGS) == 0.0);
+    web(0, "fp pushstate 3"); web(0, "fp pushsys 0"); fly(40.0);
+    jetway.room.no_stairs = 1; web(0, "fp svcstairs 1");
+    CHECK(!fp_services.on[GS_STAIRS] && strstr(status_message, "No room for the stairs"));
+    jetway.room.no_stairs = 0; web(0, "fp svcstairs 1");
+    CHECK(fp_services.on[GS_STAIRS]);
+    web(0, "fp svcstairs 0"); fly(50.0);
+    /* EMERGENCY OPS: the slides stay armed, the doors shut */
+    web(0, "slide M1L 1"); web(0, "slide M2L 1"); web(0, "slide U1L 1"); web(0, "emerops 1");
+    web(0, "jet call"); fly(100.0);
+    CHECK(dock->calls == 2 && slide_armed[0] && slide_armed[2] && slide_armed[10] && efb_door_ratio(0) == 0.0f && efb_door_ratio(10) == 0.0f && frame_has("EMERGENCY OPS is on"));
+    web(0, "emerops 0"); web(0, "jet send"); fly(80.0);
+    CHECK(undock->calls == 2 && frame_has("\"stage\":0"));
+    /* the aircraft rolls while they are at the doors */
+    web(0, "jet call"); fly(100.0);
+    CHECK(efb_door_ratio(0) == 1.0f && efb_door_ratio(10) == 1.0f);
+    lat->value += 3.0 / STAND_M; fly(0.5);
+    CHECK(upper("show") == 0.0 && frame_has("The aircraft moved"));
+    fly(9.0);
+    CHECK(efb_door_ratio(0) == 0.0f && efb_door_ratio(2) == 0.0f && efb_door_ratio(10) == 0.0f && stand.os.state == OS_UNDOCKING);
+    lat->value -= 3.0 / STAND_M; fly(50.0);
+    /* its list: corrected once, on the pilot's press; the old one stays beside it */
+    web(1, "jet samfix"); fly(0.5);
+    CHECK(frame_has("\"samfix\":2") && strstr(status_message, "load the aircraft again"));
+    {
+        char path[1200];
+        snprintf(path, sizeof(path), "%.900s/openSAM/planes.cfg.before-A380X", stand.folder);
+        CHECK(!access(path, R_OK));
+    }
+    a380x_efb_plane_loaded(); fly(20.0);
+    CHECK(frame_has("\"samfix\":2"));                                      /* a new flight: openSAM still has the old list */
+    a380x_efb_plane_loaded(); a380x_efb_aircraft_loaded(); fly(20.0);
+    CHECK(frame_has("\"samfix\":0") && frame_has("\"door\":[1,1,1]"));
+    CHECK(toggle->calls == calls);
+
+    /* nothing at the stand, no A380XGround, its textures not found: said in one sentence */
+    stand_make(STAND_NO_BRIDGE, 1, 1); fly(20.0);
+    CHECK(frame_has("\"door\":[0,0,0],\"none\":0,\"text\":\"No jet bridge at this stand\""));
+    stand_make(STAND_TWO_BRIDGES, 1, -1); fly(20.0);
+    CHECK(frame_has("\"door\":[1,1,0],\"none\":0,\"text\":\"No upper deck bridge: the ground equipment plugin is not running\""));
+    stand_make(STAND_TWO_BRIDGES, 1, 2); fly(20.0);
+    CHECK(frame_has("\"door\":[1,1,0],\"none\":0,\"text\":\"No upper deck bridge: X-Plane's jetway textures were not found\""));
+    web(0, "jet call"); fly(90.0);
+    CHECK(efb_door_ratio(0) == 1.0f && efb_door_ratio(2) == 1.0f && efb_door_ratio(10) == 0.0f && frame_has("\"stage\":3,\"door\":[3,3,0]"));
+    web(0, "jet send"); fly(80.0);
+    stand_make(STAND_NO_DATA, 0, -1); fly(5.0);
+    mock_door_travel = 0;
+}
 static void test_page_push(void)
 {
     MockData *vx = dref("sim/flightmodel/position/local_vx"), *vz = dref("sim/flightmodel/position/local_vz");
@@ -1275,18 +1512,31 @@ static void test_page_push(void)
     web(0, "fp pushsys 1");
     CHECK(!fp_push.enabled && strstr(status_message, "X-Plane's own pushback"));
     dref("sim/aircraft/overflow/pushback_attached")->value = 0;
-    web(0, "fp pushsys 1"); web(0, "fp svcjet 1"); fly(0.1); web(0, "fp pushstate 0");
+    web(0, "fp pushsys 1"); web(0, "fp svcjet 1"); fly(62.0); web(0, "fp pushstate 0"); fly(0.5);
     CHECK(fp_push.stage == 1 && frame_has("\"attached\":true,\"disc\":false,\"state\":0") && frame_has("\"svc\":[3,"));
     web(0, "fp pushspd 0");                               /* not attached yet: no command */
     CHECK(fp_push.spd == 0 && published("a380x/xp12/pushback/nw_strg_disc") == 0);
     fly(12.0);
     CHECK(fp_push.stage == 1 && ground("in", GS_TUG) > 0.4 && ground("in", GS_TUG) < 0.6);
     fly(13.0);
-    CHECK(ground("in", GS_TUG) == 1);
+    CHECK(ground("in", GS_TUG) == 1 && fp_push.stage == 1);      /* X-Plane does not tell when its bridges are away: they get a minute */
+    fly(38.0);
     CHECK(fp_push.stage == 2 && published("a380x/xp12/pushback/nw_strg_disc") == 1 && published("a380x/xp12/pushback/steer_deg") == 0);
+    /* the tablet's switch, and a brake that key B set only partly */
+    CHECK(frame_has("\"parkBrake\":1"));
+    web(0, "fp parkbrk 0"); fly(1.1);
+    CHECK(dref("sim/flightmodel/controls/parkbrake")->value == 0 && frame_has("\"parkBrake\":0"));
+    dref("sim/flightmodel/controls/parkbrake")->value = 0.3f; fly(1.1);
+    CHECK(frame_has("\"parkBrake\":1") && checklist_condition_met(CHECK_PARKING_BRAKE));
+    web(0, "fp parkbrk 1");
+    CHECK(dref("sim/flightmodel/controls/parkbrake")->value == 1);   /* asked for: the handle all the way */
+    web(0, "fp parkbrk 0"); fly(1.1);
+    CHECK(dref("sim/flightmodel/controls/parkbrake")->value == 0 && frame_has("\"parkBrake\":0") && !checklist_condition_met(CHECK_PARKING_BRAKE));
+    dref("sim/flightmodel/controls/parkbrake")->value = 0.3f;
     web(0, "fp pushspd 0");                               /* 0 = -100 %: back */
     fly(3.0);
     CHECK(vz->value == 0 && strstr(status_message, "Release the parking brake"));
+    dref("sim/flightmodel/controls/parkbrake")->value = 1;
     web(0, "fp parkbrk 0");
     CHECK(dref("sim/flightmodel/controls/parkbrake")->value == 0);
     fly(20.0);
@@ -1516,6 +1766,9 @@ static void test_page_simbrief(void)
     a380x_simbrief_init("");
 }
 
+#include "test_turnaround_tablet.h"
+#include "test_turnaround_pilot.h"
+
 /* A replay shows another moment of the flight: the aircraft at the gate is still being loaded when it ends. */
 static void test_replay(void)
 {
@@ -1538,8 +1791,8 @@ static void test_replay(void)
     replay->value = 0; ground->value = 1; speed->value = 0; engines_run(0); door_set(9, 0);
     fly(60.0);
     CHECK(fp_cabin.boarding && refuel_active && fuel_on_board() > fuel && command("sim/ground_ops/jetway")->calls == calls + 1);
-    CHECK(frame_has("\"svc\":[2,0,0,0,0,"));
-    web(0, "fp svcjet 0"); web(0, "fp refuel 0"); web(0, "fp board 0"); web(0, "slide M5R 0");
+    CHECK(frame_has("\"svc\":[1,0,0,0,0,") && frame_has("\"stage\":5"));
+    web(0, "fp svcjet 0"); web(0, "fp refuel 0"); web(0, "fp board 0"); web(0, "slide M5R 0"); fly(0.5);
     CHECK(command("sim/ground_ops/jetway")->calls == calls + 2);
     fly(60.0);
 }
@@ -1594,7 +1847,14 @@ static void test_page_settings(void)
         web(0, action);
     }
     CHECK(i > 60 && i < 400 && efb_actions_rejected == rejected);
-    CHECK((frame_size = a380x_efb_frame_json(0, frame, 49152)) > 0 && json_ok(frame));
+    CHECK((frame_size = a380x_efb_frame_json(0, frame, 98304)) > 0 && json_ok(frame));
+    {   /* and with it 40 KB of the parts: flights saved, logbook, services, checks */
+        static const A380XEfbPart long_part = {"long", long_json, NULL};
+        const int had = efb_part_count;
+        part_long = 1200;
+        CHECK(a380x_efb_add_part(&long_part) && a380x_efb_frame_json(0, frame, 98304) > frame_size + 38000 && strstr(frame, "\"long\":{") && json_ok(frame));
+        efb_part_count = had;
+    }
     printf("flyPad frame with a full settings store (%d): %ld bytes\n", fp_store.count, frame_size);
     CHECK(!strcmp(a380x_efb_setting("CONFIG_ALIGN_TIME", ""), "FAST"));
     for (i = fp_store.count - 1; i >= 0; --i) if (!strncmp(fp_store.e[i].key, "TEST_KEY_", 9)) fp_store_drop(&fp_store, i);
@@ -1870,6 +2130,30 @@ static void test_flypad_checklists(void)
     web(1, "lv XP_OTHER 5");
     web(0, "lv XP_CL_1 -1 0"); web(0, "lv XP_CL_1 1 x"); web(0, "lv XP_CL_1 1 2 3"); web(0, "lv XP_CL_1");
     CHECK(frame_has("\"XP_CL_1\":14.000") && frame_has("\"XP_OTHER\":5.000"));
+    {   /* SEAT BELTS is ticked by the lit signs, not by the lever: at AUTO they are dark at the gate and in cruise */
+        static const struct { int lever; float n1, slats, gear[5]; int lit; } belts[] = {
+            {0, 90, 23, {1, 1, 1, 1, 1}, 0}, {2, 0, 0, {0}, 1}, {-1, 90, 23, {1, 1, 1, 1, 1}, 0}, {5, 0, 0, {0}, 1},
+            {1, 0, 23, {1, 1, 1, 1, 1}, 0}, {1, 19, 0, {1, 1, 1, 1, 1}, 1}, {1, 85, 0, {0}, 0}, {1, 90, 20, {0}, 1},
+            {1, 40, 0, {0, 1, 0, 1, 0}, 1}, {1, 40, 0, {0, 0, 1, 0, 1}, 1}, {1, 40, 0, {1, 1, 1, 0, 0}, 0}, {1, 40, 0, {1, 0.9f, 0.9f, 1, 1}, 0}};
+        MockData *lever = dref("sim/cockpit2/switches/fasten_seat_belts"), *n1 = dref("sim/cockpit2/engine/indicators/N1_percent");
+        MockData *gear = dref("sim/flightmodel2/gear/deploy_ratio"), *slats, was[3] = {*lever, *n1, *gear};
+        size_t i;
+        lever->value = 1; n1->floats[2] = 40;                   /* no FLAPS module: the gear alone decides */
+        memset(gear->floats, 0, 5 * sizeof(float));
+        CHECK(frame_has("\"sw\":[0,"));
+        gear->floats[1] = gear->floats[3] = 1;
+        CHECK(frame_has("\"sw\":[1,"));
+        n1->floats[2] = 0;
+        slats = foreign("a380x/xp12/flaps/slat_angle_deg");
+        for (i = 0; i < sizeof(belts) / sizeof(belts[0]); ++i) {
+            lever->value = belts[i].lever; n1->floats[i % 4] = belts[i].n1;   /* each engine in turn */
+            slats->value = belts[i].slats;
+            memcpy(gear->floats, belts[i].gear, sizeof(belts[i].gear));
+            CHECK(frame_has(belts[i].lit ? "\"sw\":[1," : "\"sw\":[0,"));
+            n1->floats[i % 4] = 0;
+        }
+        *lever = was[0]; *n1 = was[1]; *gear = was[2]; slats->value = 0;
+    }
 
     press(key);                                                 /* FlyByWire's page does not run */
     a380x_efb_set_web_host(&host);
@@ -1950,6 +2234,9 @@ static void print_contracts(void)
     for (i = 0; i < requested_count; ++i) printf("R %s\n", requested[i]);
 }
 
+#define CHECK_SESSION
+#include "test_check_stand_in.h"   /* the Aircraft Check's other end: "set mock/check/trouble -1 1" gives it something to say */
+
 /* The real adapter behind a pipe, for running the real tablet page against it (tools/efb_session.m):
  * one command per line on stdin, exactly one line of answer on stdout.
  *   frame <tablet>                      the tablet's JSON frame (as the display helper receives it)
@@ -1964,9 +2251,12 @@ static void print_contracts(void)
  *   text <dataref> <text>               a dataref that holds text
  *   press <command>                     a command of the tablet, as a key would run it
  *   metar <text>                        X-Plane's METAR for any airport ("" = none)
+ *   stand <bridges> <openSAM> <A380XGround>   another stand around the aircraft (test_jetway_stand.h): bridges -1 X-Plane has no data, 0, 1 for M1L,
+ *                                       2 for both lower doors; openSAM 0 not there, 1, 2 with the wrong second door; A380XGround -1 not there, else its status
  *   refused                             how many actions of the page the plugin did not accept
  *   setting <key> [<value>]             a saved setting: its text, or changed elsewhere in the cockpit (a380x_efb_set_setting)
  *   recordings <folder>                 the plugin's folder: its sounds/announcements play (mute, for their length)
+ *   flight new | fill <n> | out|air|landed|in [<ft/min> <g> <m> <m> <n>]   another flight, the logbook, a whole flight: trip_command
  *   status                              the last status line */
 static void session(void)
 {
@@ -1979,12 +2269,16 @@ static void session(void)
     data_named("sim/aircraft/weight/acf_m_empty")->value = 276800;
     data_named("sim/time/sim_speed")->value = 1;
     data_named("sim/time/local_date_days")->value = 351;        /* 18 December */
+    snprintf(name, sizeof(name), "%.*s", (int)(strrchr(mock_prefs, '/') - mock_prefs), mock_prefs);
+    sit_test_begins(name, 1);
     a380x_efb_set_web_host(&host);
     web_live[0] = web_live[1] = 1;
+    check_begin();
+    fps_session_begins();
     while (fgets(line, sizeof(line), stdin)) {
         line[strcspn(line, "\r\n")] = 0;
         if (sscanf(line, "frame %d", &tablet) == 1 && tablet >= 0 && tablet < 2) {
-            long size = a380x_efb_frame_json(tablet, frame, 49152);   /* XPKIT_EFB_CAP */
+            long size = a380x_efb_frame_json(tablet, frame, 98304);   /* XPKIT_EFB_CAP */
             puts(size > 0 ? frame : "null");
         } else if (!strncmp(line, "action ", 7) && (line[7] == '0' || line[7] == '1') && line[8] == ' ') {
             a380x_efb_web_action(line[7] - '0', line + 9);
@@ -2024,10 +2318,8 @@ static void session(void)
                 data_named("sim/time/zulu_time_sec")->value += dt;
                 data_named("sim/time/local_time_sec")->value += dt;
                 data_named("sim/time/total_running_time_sec")->value += dt;
-                for (t = 0; t < 20; ++t) {   /* 8 s for a cabin door, 20 s for a cargo door */
-                    float *ratio = &data_named("sim/flightmodel2/misc/door_open_ratio")->floats[t], step = (float)(dt / (t < 17 ? 8.0 : 20.0));
-                    *ratio = data_named("sim/cockpit2/switches/door_open")->ints[t] ? fminf(1.0f, *ratio + step) : fmaxf(0.0f, *ratio - step);
-                }
+                mock_doors(dt);
+                stand_step(dt);
                 if (fp_push.stage == 2) {    /* the aircraft moves with the velocity the tug gives it */
                     double vx = data_named("sim/flightmodel/position/local_vx")->value, vz = data_named("sim/flightmodel/position/local_vz")->value;
                     double turn = data_named("sim/flightmodel/position/Rrad")->value * dt / FP_RAD;
@@ -2039,8 +2331,15 @@ static void session(void)
                     data_named("sim/cockpit2/gauges/indicators/ground_speed_kt")->value = hypot(vx, vz) * 1.943844;
                 }
                 a380x_simbrief_poll();
+                hsh_update(dt, 0.0, 0.0, 0.0);
+                tcal_update(dt);
+                data_named("sim/time/total_flight_time_sec")->value += dt;
+                frpa_update(0);
+                check_frame(dt);
                 a380x_efb_update((float)dt);
                 mock_audio_run(dt);
+                sit_test_frame(dt);
+                fps_session(dt);
             }
             puts("ok");
         } else if (sscanf(line, "set %199s %d %lf", name, &index, &value) == 3 && index >= -1 && index < 32) {
@@ -2061,6 +2360,9 @@ static void session(void)
         } else if (!strncmp(line, "metar", 5)) {
             snprintf(mock_metar_text, sizeof(mock_metar_text), "%s", line[5] == ' ' ? line + 6 : "");
             puts("ok");
+        } else if (sscanf(line, "stand %d %d %d", &index, &x, &y) == 3 && index >= -1 && index <= 2 && x >= 0 && x <= 2 && y >= -1 && y <= 4) {
+            stand_make(index, x, y);
+            puts("ok");
         } else if (!strcmp(line, "refused")) printf("%lu\n", efb_actions_rejected);
         else if (index = (int)strlen(line), sscanf(line, "setting %199s %n", name, &index) == 1) {
             if (line[index]) puts(a380x_efb_set_setting(name, line + index) ? "ok" : "error");
@@ -2069,16 +2371,43 @@ static void session(void)
             snprintf(mock_plugin_dir, sizeof(mock_plugin_dir), "%s", line + 11);
             efb_ann_shutdown();
             puts("ok");
+        } else if (!strncmp(line, "flight ", 7)) {
+            MockData *tanks = data_named("sim/flightmodel/weight/m_fuel"), *all = data_named("sim/flightmodel/weight/m_fuel_total");
+            double before = all->value;
+            puts(trip_command(line + 7) ? "ok" : "error");
+            for (index = 0; index < 9 && before > 0; ++index) tanks->floats[index] *= (float)(all->value / before);
         } else if (!strcmp(line, "status")) puts(status_message);
         else puts("error");
     }
+    fpst_shutdown();
+    chk_shutdown();
+}
+
+/* Several features speak in one frame: the page's message holds all of it, and a mere status does not take its place. */
+static void test_messages(void)
+{
+    const unsigned shown = fp_note;
+    char line[40];
+    a380x_efb_tell(A380X_EFB_NOTICE, "The slides are disarmed"); a380x_efb_tell(A380X_EFB_STATUS, "No room for a bridge");
+    a380x_efb_update(0.05f); CHECK(fp_note == shown + 1 && !strcmp(fp_note_text, "The slides are disarmed") && !fp_note_kind);
+    a380x_efb_tell(A380X_EFB_REFUSAL, "Nine is taken"); a380x_efb_tell(A380X_EFB_NOTICE, "Refuel complete"); a380x_efb_tell(A380X_EFB_NOTICE, "Refuel complete");
+    a380x_efb_update(0.05f); CHECK(fp_note == shown + 2 && !strcmp(fp_note_text, "Nine is taken. Refuel complete") && fp_note_kind);
+    /* no room for all: the newest ones, whole */
+    for (int i = 0; i < 12; ++i) { snprintf(line, sizeof(line), "Sentence number %d of this frame", i); a380x_efb_tell(A380X_EFB_NOTICE, line); }
+    a380x_efb_update(0.05f); CHECK(!strncmp(fp_note_text, "Sentence", 8) && strstr(fp_note_text, "number 11 of this frame") && !fp_note_kind);
+    a380x_efb_update(0.05f); CHECK(fp_note == shown + 3);
+    a380x_efb_tell(A380X_EFB_NOTICE, "Press Repair in the A380X Installer."); a380x_efb_tell(A380X_EFB_NOTICE, "Version 1 and 2 are mixed");
+    a380x_efb_update(0.05f); CHECK(!strcmp(fp_note_text, "Press Repair in the A380X Installer. Version 1 and 2 are mixed"));
 }
 
 int main(int argc, char **argv)
 {
-    if (argc > 2 && !strcmp(argv[1], "--session")) snprintf(mock_prefs, sizeof(mock_prefs), "%s/X-Plane.prf", argv[2]);
+    if (argc > 2 && !strcmp(argv[1], "--session")) {
+        snprintf(mock_prefs, sizeof(mock_prefs), "%s/X-Plane.prf", argv[2]);
+        snprintf(stand.folder, sizeof(stand.folder), "%s", argv[2]);
+    }
     if (!a380x_efb_init()) { fputs("init failed\n", stderr); return 1; }
-    if (argc > 1 && !strcmp(argv[1], "--session")) { session(); a380x_efb_shutdown(); return 0; }
+    if (argc > 1 && !strcmp(argv[1], "--session")) { tcal_init(); hide_init(); hsh_init(); frpa_init(); session(); frpa_shutdown(); hsh_shutdown(); hide_shutdown(); a380x_efb_shutdown(); return 0; }
     if (argc > 1 && !strcmp(argv[1], "--contracts")) {
         aircraft_parked();
         tablet_frame(0);
@@ -2088,6 +2417,7 @@ int main(int argc, char **argv)
     }
     /* a folder for what the checks write: the first argument, or the current one */
     snprintf(temp_dir, sizeof(temp_dir), "%s", argc > 1 ? argv[1] : ".");
+    snprintf(stand.folder, sizeof(stand.folder), "%s", temp_dir);
     setenv("A380X_NET_OFFLINE", temp_dir, 1);
     test_registration();
     test_slides_and_doors();
@@ -2096,15 +2426,19 @@ int main(int argc, char **argv)
     test_radios_failures_sounds();
     test_frame();
     test_touch_and_devices();
+    test_parts();
     test_presets();
     test_adirs_quick_align();
     test_page_cabin();
     test_page_fuel();
     test_page_ground();
+    test_jet_bridges();
     test_page_push();
     test_page_flight();
     test_page_text();
     test_page_simbrief();
+    test_turnaround_pilot();
+    test_turnaround();
     test_replay();
     test_page_settings();
     test_page_power();
@@ -2113,6 +2447,7 @@ int main(int argc, char **argv)
     test_flypad_checklists();
     test_reload();
     test_page_files();
+    test_messages();
     if (failures) { fprintf(stderr, "%d EFB adapter check(s) failed\n", failures); return 1; }
     printf("EFB adapter: two 1440x1000 cockpit devices, ordered touch with positionless release, web/native "
            "drawing, slides with door veto, radios, failures, sounds, presets, cabin, fuel, ground, tug, settings, checklists, "

@@ -4,6 +4,7 @@
  */
 #include <assert.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include "XPLMDataAccess.h"
@@ -174,6 +175,16 @@ static struct {
 } refs;
 #include "a380x_clock.inc"
 static void afs_log(const char *format, ...) { (void)format; }   /* a380x_fcu_adapter.inc in the plugin */
+static char notice[300];
+static int notices;
+static void afs_notice(const char *format, ...)   /* the same: what the pilot is told, on the screen and on both tablets */
+{
+    va_list args;
+    va_start(args, format); vsnprintf(notice, sizeof(notice), format, args); va_end(args);
+    assert(strlen(notice) < 160);   /* a line on a tablet */
+    ++notices;
+}
+static int told(const char *needle) { int n = notices; notices = 0; return n == 1 && !strncmp(notice, needle, strlen(needle)); }
 /* no failures (a380x_failures.c in the plugin) */
 static int a380x_failed(int id) { (void)id; return 0; }
 #include "a380x_center_right.inc"
@@ -183,6 +194,7 @@ static void btva_autobrake_inputs(A380XAutobrakeInputs *in, double dt, int mode,
 static int mock_ground_spoilers;
 static int mock_ground_spoilers_out(void) { return mock_ground_spoilers; }
 #include "a380x_cockpit_door.inc"
+#include "test_hardware_rows.h"
 
 static void exercise_clock(void)
 {
@@ -519,6 +531,128 @@ static void exercise_center_right(void)
     /* Leave a request active for shutdown to exercise owned-pump cleanup. */
     XPLMCommandOnce(reinflate);
 }
+/* The selector by position; a mode that does not arm, or is lost without the pilot, says why, once. */
+static void exercise_autobrake_words(void)
+{
+    static const char *const positions[6]={"","","LO","2","3","HI"};
+    MockCommand *rto=XPLMFindCommand("a380x/xp12/center_right/rto_toggle");
+    MockCommand *up=XPLMFindCommand("a380x/xp12/center_right/autobrake_up");
+    MockCommand *antiskid=XPLMFindCommand("a380x/xp12/center_right/antiskid_toggle");
+    MockRef *hydraulics[2]={center_right.hydraulic_ref[0],center_right.hydraulic_ref[1]};
+    char text[80];
+    int i;
+    assert(test_hardware_rows(XPLMCommandOnce)==1);       /* A/SKID, the only selector of this panel with a step command */
+    hydraulics[0]->value=hydraulics[1]->value=3000.0f;
+    refs.side[0].attitude_valid=refs.side[0].heading_valid=1;
+    center_right_ground_spoilers=mock_ground_spoilers_out; mock_ground_spoilers=0;
+    for (i=0;i<5;++i) ((MockRef *)center_right.gear_ground_ref)->array[i]=1.0f;
+    /* the first seconds of a flight: X-Plane's own switch at RTO or MAX is nobody's wish, nothing is said about it */
+    XPLMSetDatai(center_right.abs_ref,0); notices=0;
+    XPLMSetDatai(center_right.autobrake_ref,0); for (i=0;i<20;++i) center_right_update(0.1f);
+    XPLMSetDatai(center_right.autobrake_ref,5); for (i=0;i<30;++i) center_right_update(0.1f);
+    assert(!notices && !center_right.autobrake_selected);
+    XPLMSetDatai(center_right.autobrake_ref,0); for (i=0;i<20;++i) center_right_update(0.1f);
+    assert(told("RTO not armed: the A/SKID switch is off."));
+    XPLMSetDatai(center_right.abs_ref,1); center_right_update(0.0f);
+    for (i=2;i<=5;++i) {
+        center_right_autobrake_set(i);
+        assert(center_right.autobrake_selected==i && center_right.autobrake_armed==i);
+    }
+    center_right_autobrake_set(0);
+    center_right_update(0.6f); center_right_update(0.6f);
+    assert(!center_right.autobrake_armed && !notices);                      /* the pilot's own: not a word */
+    center_right_autobrake_set(1);
+    center_right_update(0.6f);
+    assert(center_right.autobrake_selected==1 && !notices);                 /* the selector is still there */
+    center_right_update(0.6f);
+    assert(!center_right.autobrake_selected && told("Brake-to-vacate not armed: no landing runway and exit yet. Select them on the airport map"));
+    for (i=0;i<5;++i) center_right_update(0.6f);
+    XPLMCommandOnce(up); XPLMCommandOnce(up);                               /* past BTV to LO */
+    for (i=0;i<5;++i) center_right_update(0.6f);
+    assert(center_right.autobrake_armed==2 && !notices);
+    /* the pedals and the spoiler lever are the pilot's own answer as well */
+    mock_ground_spoilers=1;
+    for (i=0;i<5;++i) center_right_update(0.05f);
+    assert(center_right.autobrake_active);
+    ((MockRef *)center_right.pedal_ref[0])->value=0.6f;
+    center_right_update(0.02f);
+    ((MockRef *)center_right.pedal_ref[0])->value=0.0f;
+    assert(!center_right.autobrake_armed && !notices);
+    center_right_autobrake_set(3);
+    for (i=0;i<5;++i) center_right_update(0.05f);
+    mock_ground_spoilers=0;
+    center_right_update(0.02f);
+    assert(!center_right.autobrake_armed && !notices);
+    center_right_update(0.6f); center_right_update(0.6f); center_right_update(0.6f);
+    assert(!notices);
+    /* lost, or asked for, with each of the things it needs missing */
+    for (i=2;i<=5;++i) {
+        center_right_autobrake_set(i);
+        XPLMCommandOnce(antiskid);
+        snprintf(text,sizeof(text),"Autobrake %s disarmed: the A/SKID switch is off.",positions[i]);
+        assert(!center_right.autobrake_armed && told(text));
+        for (int k=0;k<5;++k) center_right_update(0.6f);
+        assert(!notices);
+        center_right_autobrake_set(i);
+        center_right_update(0.6f); center_right_update(0.6f);
+        snprintf(text,sizeof(text),"Autobrake %s not armed: the A/SKID switch is off.",positions[i]);
+        assert(told(text));
+        XPLMCommandOnce(antiskid);
+    }
+    XPLMCommandOnce(antiskid); XPLMCommandOnce(rto);
+    assert(!notices);
+    center_right_update(0.6f);
+    assert(told("RTO not armed: the A/SKID switch is off."));
+    XPLMCommandOnce(antiskid);
+    XPLMCommandOnce(rto); center_right_update(0.6f);
+    assert(center_right.rto_arm && !notices);
+    hydraulics[0]->value=hydraulics[1]->value=1200.0f;
+    center_right_update(0.02f);
+    assert(told("RTO disarmed: no pressure for the normal brakes (GREEN and YELLOW hydraulics)."));
+    hydraulics[0]->value=3000.0f;
+    ((MockRef *)center_right.pedal_ref[1])->value=0.5f;                     /* parked on the pedals */
+    center_right_update(0.02f);
+    center_right_autobrake_set(2);
+    center_right_update(0.6f); center_right_update(0.6f);
+    assert(told("Autobrake LO not armed: release the brake pedals first."));
+    ((MockRef *)center_right.pedal_ref[1])->value=0.0f;
+    center_right_autobrake_set(2);
+    assert(center_right.autobrake_armed==2 && !notices);
+    XPLMSetDatai(center_right.brake_failure_ref[0],6);
+    center_right_update(0.02f);
+    assert(told("Autobrake LO disarmed: the normal brakes have failed."));
+    XPLMSetDatai(center_right.brake_failure_ref[0],0);
+    center_right_update(0.6f); center_right_update(0.6f);
+    center_right_autobrake_set(2);
+    refs.side[0].attitude_valid=0;
+    center_right_update(0.02f);
+    assert(told("Autobrake LO disarmed: no attitude and heading. Set the ADIRS selectors to NAV"));
+    XPLMSetDatai(refs.avionics_power,0);
+    center_right_update(0.6f); center_right_update(0.6f);
+    center_right_autobrake_set(4);
+    center_right_update(0.6f); center_right_update(0.6f);
+    assert(told("Autobrake 3 not armed: no electrical power (AC ESS)."));
+    XPLMSetDatai(refs.avionics_power,1);
+    refs.side[0].attitude_valid=1;
+    /* RTO is for the take-off: ten seconds after the lift-off it no longer arms */
+    for (i=0;i<5;++i) ((MockRef *)center_right.gear_ground_ref)->array[i]=0.0f;
+    XPLMSetDatai(refs.on_ground,0);
+    for (i=0;i<25;++i) center_right_update(0.5f);
+    notices=0;
+    XPLMCommandOnce(rto);
+    center_right_update(0.6f);
+    assert(!center_right.rto_arm && told("RTO not armed: it is for the take-off, on the ground only."));
+    XPLMSetDatai(refs.on_ground,1);
+    for (i=0;i<5;++i) ((MockRef *)center_right.gear_ground_ref)->array[i]=1.0f;
+    /* a replay is nobody's wish */
+    center_right_autobrake_set(2);
+    XPLMSetDatai(XPLMFindDataRef("sim/time/is_in_replay"),1);
+    XPLMSetDatai(center_right.abs_ref,0);
+    center_right_update(0.02f);
+    assert(!notices);
+    XPLMSetDatai(center_right.abs_ref,1);
+    XPLMSetDatai(XPLMFindDataRef("sim/time/is_in_replay"),0);
+}
 static void exercise_cockpit_door(void)
 {
     MockRef *doors = cockpit_door.doors;
@@ -564,7 +698,10 @@ int main(int argc, char **argv)
     if (argc < 2 || !strcmp(argv[1], "clock"))
         test_reload(clock_init, clock_shutdown, exercise_clock);
     if (argc < 2 || !strcmp(argv[1], "center_right"))
+    {
         test_reload(center_right_init, center_right_shutdown, exercise_center_right);
+        test_reload(center_right_init, center_right_shutdown, exercise_autobrake_words);
+    }
     if (argc < 2 || !strcmp(argv[1], "cockpit_door"))
         test_reload(cockpit_door_init, cockpit_door_shutdown, exercise_cockpit_door);
     puts("Controls: clock, center-right and cockpit-door reloads preserve commands, reattach one handler and clean up datarefs");

@@ -37,7 +37,7 @@ X-Plane** (see "Verify in X-Plane").
 | cyan, low density (22 %)          | sea (X-Plane water, below 50 ft)                            | same                                      |
 | magenta, high density             | no data: X-Plane has no scenery loaded there (probe missed) | same                                      |
 | black                             | more than 2000 ft below, or below the runway cut-off        | below the lower band                      |
-| solid yellow / solid red          | TAWS caution / warning threat areas: **not generated** (no TAWS alerting in this port) | - |
+| solid yellow / solid red          | the terrain that causes a TAWS caution / warning (see "Terrain alerts") | - |
 
 Descending faster than 1000 ft/min lowers the reference altitude by half the vertical speed (30 s of
 look-ahead). Terrain within 400 ft of the nearest airport's elevation is black (200 ft within 1 NM, ramped
@@ -151,14 +151,16 @@ V/MK VII Pilot's Guide 060-4241-000 Rev H) with the required terrain clearances 
   after the last conflict.
 - **Inhibits**: WXR/TAWS SYS OFF, TERR SYS OFF, no terrain probe or no valid position; on the ground;
   below 30 ft radio altitude; below 50 kt ground speed; on departure below 400 ft above the airport.
-  GPWS SYS OFF inhibits the basic GPWS modes (1/2) only, as on the A380 (FCOM: TERR SYS OFF inhibits the
-  terrain functions, GPWS SYS OFF the basic modes).
+  GPWS SYS OFF inhibits the basic GPWS modes (1 to 5) only, as on the A380 (FCOM: TERR SYS OFF inhibits the
+  terrain functions, GPWS SYS OFF the basic modes); WXR/TAWS SYS OFF inhibits both.
 - **Outputs**: both NDs paint the terrain that caused the alert (each conflict point's cell and the
   eight around it) **solid yellow** (caution) or **solid red** (warning), within the normal sweep; the
   start of an alert selects TERR on both EFIS CPs (pop-up, replacing WX) if it was not selected; the PFD
   shows **PULL UP** (red, warning, also GPWS modes 1/2) or **TERRAIN** (amber, caution) at the FBW
   warning position (FBW PFD: `L:A32NX_EGPWS_ALERT_1_DISCRETE_WORD_1` bits 12/13, published for index 1
-  and 2; native PFD the same texts, below STALL); aurals: the PULL UP loop for the warning and an
+  and 2; native PFD the same texts, below STALL). The same word carries the amber texts of GPWS modes 1
+  and 3 to 5 in bits 11 and 14 to 18, never together with these two (`docs/COCKPIT_AURALS.md`, "Amber
+  GPWS alerts"); aurals: the PULL UP loop for the warning and an
   optional "TERRAIN AHEAD" sample for the caution (`docs/COCKPIT_AURALS.md`). There is no ECAM message
   for TAWS alerts on the A380, so none was added.
 - **Blinking PFD warnings in the display helper**: FBW's PFD blinks these texts with a CSS animation
@@ -236,7 +238,7 @@ Queenstown NZQN) give no nuisance alerts; the probe cost with the extra level (`
 ## Not done / differences
 
 - TAWS alerting is the look-ahead model above; not modelled: the terrain clearance floor and premature
-  descent alert, obstacles, the "TERRAIN TERRAIN" / "OBSTACLE" voice variants, GPWS modes 3-5 and the
+  descent alert, obstacles, the "TERRAIN TERRAIN" / "OBSTACLE" voice variants and the
   TERR STBY / TERR FAULT logic. No "TERRAIN AHEAD" recording is supplied (optional sample).
 - Data are X-Plane's scenery mesh, not a terrain database: no obstacles; at 80 NM and above each node is
   the highest of four point probes, so narrow peaks between them can be missed (a database cell keeps its
@@ -320,6 +322,72 @@ weather in the VD.
 Neither the VD nor the radar has been checked in X-Plane yet. Both come from code paths tested off-simulator: the
 plugin compiles, and the page layers pass the ND page patch tests.
 
+## Traffic (2026-12-24)
+
+Both NDs show the aircraft around us as FlyByWire's A380 does. X-Plane keeps one list for all of them (its own AI, online
+networks and traffic add-ons, 63 at most), and X-Plane's own TCAS finds the advisories: nothing is computed twice. The rules
+are in `a380x_tcas.h` (no X-Plane calls), `a380x_tcas.inc` reads X-Plane and publishes `state.nav.tcas`, and
+`xp-kit-nd/traffic-layer.js` hands the list to FlyByWire's map.
+
+![ARC 20 NM: two other aircraft, a proximate one, a TA and an RA](nd-terrain-previews/web-arc-20nm-traffic.png)
+
+- **Symbols:** white outline = another aircraft; filled white = within 6 NM and 1200 ft; amber circle = traffic advisory (TA);
+  red square = resolution advisory (RA). With it the height difference in hundreds of feet, above the symbol when it is
+  higher and below it when it is lower, and an arrow from 500 ft/min of climb or descent on. A TA or RA beyond the edge of the
+  map stays at the edge.
+- **Switching on:** MFD SURV: XPDR AUTO, ALT RPTG ON, TCAS TA/RA. After a cold and dark start it is STBY. **TRAF** on the EFIS
+  panel shows and hides the aircraft on that side. TAs and RAs are always shown, and the start of one selects TRAF on both
+  sides (FlyByWire A380FcuComputer `traf_auto_activate`), not in a replay.
+- **Where:** ARC and all three ROSE modes, 10 to 640 NM; not in PLAN and not in the airport view (ZOOM), as FlyByWire's.
+  FlyByWire's page hides its map in ROSE LS and ROSE VOR, and the traffic with it; there the layer draws the same symbols.
+- **Which:** at most 8, as FlyByWire: the most dangerous first, then the nearest. Within 60 NM ahead, 30 NM to the sides and
+  20 NM behind; 2700 ft above and below, with ABV up to 9900 ft above, with BLW down to 9900 ft below. Left out: aircraft on
+  the ground or slower than 30 kt, those lower than 360 ft above the ground while we are below 1750 ft, and those without
+  an altitude.
+- **Add-ons** that only move their aircraft: speed and vertical speed then come from two positions, one second apart. After a
+  jump (new flight, replay) such an aircraft is back with the second reading.
+- **Line at the lower edge:** TCAS STBY (white), TA ONLY (white: selected, below 1000 ft radio altitude, or during a PULL UP),
+  TCAS (amber: no power, the transponder failed, no heading or altitude on the side selected with XPDR/TCAS SYS, no radio
+  altitude).
+- **PFD:** the red and green zones of the vertical speed scale during an RA, from X-Plane's `tcas_vs_bands`. FlyByWire's page
+  makes them visible only for a corrective RA, so `L:A32NX_TCAS_RA_CORRECTIVE` is 1 during every RA; equal ends draw nothing.
+  It has one red zone: of X-Plane's two, the one next to the needle is sent. An amber TCAS beside the scale says that it failed.
+- **ECAM:** the memo TCAS STBY says the same as the ND, and the altitude alert is silent during an RA. The caution for a failed
+  TCAS follows the transponder only.
+- **Cost:** two values a frame, and nine short lists once a second. Nothing is drawn while there is no traffic.
+- **Checks:** `test_part_tcas.c` (rules), `test_xpkit_nd_data.c` (60 aircraft, STBY, failures, pause, add-ons, a jump) and
+  `tools/traffic_layer_check.js` (every mode and range on both sides, run by `tools/test_patch_xp_kit_nd.py`).
+
+![PFD during an RA: descend, 1500 to 2000 ft/min](nd-terrain-previews/web-pfd-ra.png)
+
+Not done: the spoken advisories, and the autopilot's TCAS mode (the pilot flies an RA by hand, with the zones on the PFD).
+Not checked in X-Plane yet: the bands of its RAs, and how often it updates the aircraft of each add-on.
+
+## Messages (2026-12-24)
+
+`a380x_nd_lines.inc` finds them, `xp-kit-nd/messages-layer.js` gives them to FlyByWire's page.
+
+- **Title** (green, top centre): the SID while a leg of the departure is flown; from the descent on, and in cruise within
+  250 NM of the destination, the approach (`ILS25L`, `RNAV25R-Y(RNP)`). As FlyByWire's GuidanceController
+  `updateEfisApproachMessage`.
+- **FMS message** (lower edge): NAV PRIMARY (white) until it is cleared on the MFD, NAV PRIMARY LOST (amber) as long as it is
+  lost.
+- **RNP:** with 0.3 NM or less (an RNAV approach, the procedure's own value or the pilot's on MFD POSITION) the cross-track
+  error beside the aircraft symbol is given in hundredths of a mile, as FlyByWire's. Other approaches have 0.5 and tenths.
+- **RWY AHEAD:** taxiing at 1 to 40 kt, 7 s before the nose reaches a runway: RWY AHEAD on the PFDs, and in the airport view
+  the runway in a yellow box with a flashing outline. Not for the runway the aircraft is on. The rule is FlyByWire's
+  (`a380x_rwy_ahead.h`), with three differences: a runway that the aircraft is just leaving does not count (on a rapid exit it
+  would show for up to 10 s); where runways meet, the one that comes first is named; and each is shown for 30 s at most, then not
+  again before the way ahead was clear or another one came first (FlyByWire's begins anew after 30 s). The runways are those
+  of the airport that the brake to vacate has loaded: on the ground the nearest within 40 km, in the air the destination. While
+  a runway of another airport is selected on the airport map there is no RWY AHEAD here.
+- **SET HOLD SPD** on the PFDs: a selected speed more than 5 kt off the holding speed, from the deceleration before the hold on.
+- In the **airport view** the map covers FlyByWire's page, so `oans-xwb-layer.js` draws the TCAS and FMS lines itself. While it
+  confirms an action of the pilot in the lower line (4 s), the FMS message waits.
+- **Checks:** `test_part_rwy_ahead.c`, `test_xpkit_nd_data.c`, `tools/messages_layer_check.js`, `test_oans_cover.mjs`.
+
+![Airport view: RWY AHEAD, TCAS STBY and an FMS message](nd-terrain-previews/web-airport-rwy-ahead.png)
+
 ## OANS map (2026-12-16)
 
 **Now drawn by `native/avionics/xp-kit-nd/oans-xwb-layer.js`:** a JavaScript port of Project XWB's OANS (map, compass,
@@ -327,12 +395,12 @@ header, MAP DATA / LANDING / ARPT SEL / STATUS panel, context menu, BTV exits an
 the range is ZOOM, from the worker's `xwb` block (`xwb_geometry`, a port of XWB build_geo: stand areas, stand labels,
 vacate points). BTV state comes from `nav.btv` (exits as runway s/d paths); runway, exit, BTV STOP DISTANCE and LDG PERF
 CODE go back as `a380x-nd-btv` (runway "EGLL27R/<code>"). No keyboard on the ND: airport and stop distance are picked from
-lists. Not ported: traffic, chrono, GPS PRIMARY / TA ONLY, runway-ahead advisory, taxi route. The FlyByWire renderer
-described below still runs underneath (hidden).
+lists. The TCAS line, the FMS message and RWY AHEAD are ours ("Messages" above). Not ported: traffic (FlyByWire's airport view
+has none either), chrono, taxi route. The FlyByWire renderer described below still runs underneath (hidden).
 
 The airport map is FlyByWire's OANS renderer fed with the airport from the X-Plane scenery
-(`tools/nd_airport_preview.py`, run by `airport_worker.py`). Its look and controls follow Project XWB 2.18.0 (MIT),
-whose colours come from pictures of the real A350 OANS.
+([AIRPORT_MAP_READER.md](AIRPORT_MAP_READER.md): the reader, and what the ND says when there is no map). Its look and
+controls follow Project XWB 2.18.0 (MIT), whose colours come from pictures of the real A350 OANS.
 
 - Zoom: 0.1, 0.25, 0.5, 1 and 2.5 NM (the figure on the ring; FlyByWire's internal ranges are twice that). It opens at 0.1.
 - Pavement: a polygon is apron (dark) when its name says apron, ramp, gate, stand, park or cargo, or when a parking
@@ -346,8 +414,9 @@ whose colours come from pictures of the real A350 OANS.
   centrelines, the ATC taxi network only supplies taxiway names.
 - Buildings: from OpenStreetMap, terminals cyan and other buildings blue. They are downloaded once per airport (up to
   40 s, on the first visit) and cached in `X-Plane 12/Output/caches/A380X OANS buildings/`. If the download fails, the map
-  has no buildings, and the plugin tries again on the next visit.
-- Labels: in ARC, the runway and single-letter taxiway names stay at 1 and 2.5 NM.
+  has no buildings, and the plugin tries again on the next visit. On a Mac they need Python 3 and appear after the map.
+- Labels: in ARC, the runway and single-letter taxiway names stay at 1 and 2.5 NM. Names of the scenery are
+  drawn in capitals without accents, because the display font has no other letters.
 - Dragging the map: only in PLAN.
 
 Not done: runway numbers painted on the surface, displaced-threshold arrows, stand areas, roads, and drawing lights where

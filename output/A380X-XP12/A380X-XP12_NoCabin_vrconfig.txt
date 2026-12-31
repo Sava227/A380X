@@ -1,0 +1,23 @@
+A
+1100
+VRCONFIG
+
+# A380X XP12: VR seats. PRESET_XYZ = the .acf pilot eye points (acf/_pe_xyz and _pe_xyz_copilot:
+# -1.74 / +1.74, 10.5, 10.1 ft) in metres from the aircraft reference point (+x right, +y up, +z aft).
+REF_POINT_ACF
+
+BEGIN_TELEPORT_HOTSPOT SITTING Captain's Seat
+	AABB -1.10 1.40 2.20 0.00 3.70 3.40
+	PRESET_XYZ -0.530352 3.200400 3.078480
+	PRESET_PSI 0.0
+	PRESET_THE 0.0
+	PRESET_PHI 0.0
+END_TELEPORT_HOTSPOT
+
+BEGIN_TELEPORT_HOTSPOT SITTING First Officer's Seat
+	AABB 0.00 1.40 2.20 1.10 3.70 3.40
+	PRESET_XYZ 0.530352 3.200400 3.078480
+	PRESET_PSI 0.0
+	PRESET_THE 0.0
+	PRESET_PHI 0.0
+END_TELEPORT_HOTSPOT

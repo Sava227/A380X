@@ -1,0 +1,113 @@
+# A take-off as the FMS guides it, for --running runway: the plan, weights and speeds are typed on the captain's MFD, then a FLEX
+# take-off with SRS and NAV, the managed climb along the SID, and engine 3 fails on the way.
+say The flight plan is typed into the FMS
+runway EDDM 26L
+stand 100 0
+air 1018 6
+wind 240 9 0.2
+clock 11
+draw_every 4
+until a380x/xp12/fbw/normal_law 1 1 within 40 the flight law comes on
+wait 3
+# INIT: FROM, TO, ALTN, flight number, cruise level
+press a380x/xp12/kccu/captain/init
+wait 1
+mfd 196 233 EDDM
+mfd 333 233 EDDN
+mfd 495 233 EDDM
+mfd 250 174 TEST1
+mfd 190 426 100
+picture 1_init a380x.xp12.mfd.captain
+# DEPARTURE: runway 26L, the first SID; the temporary plan is inserted
+mfd 230 717
+mfd 175 340
+mfd 175 445
+mfd 470 340
+mfd 470 411
+wait 1
+picture 2_departure a380x.xp12.mfd.captain
+mfd 683 928
+wait 1
+mfd 705 795
+wait 2
+picture 3_plan a380x.xp12.mfd.captain
+expect a380x/afs/debug/plan_count 4 200 the autopilot has the legs of the SID
+# FUEL&LOAD: ZFW, ZFWCG, BLOCK
+press a380x/xp12/kccu/captain/init
+wait 1
+mfd 230 817
+mfd 265 215 340.0
+mfd 592 215 35.5
+mfd 265 280 110.0
+picture 4_fuel_load a380x.xp12.mfd.captain
+# T.O PERF: V1, VR, V2, FLEX 45
+press a380x/xp12/kccu/captain/perf
+wait 1
+mfd 95 354 135
+mfd 95 405 140
+mfd 95 456 146
+mfd 461 389
+mfd 680 404 45
+picture 5_perf a380x.xp12.mfd.captain
+expect a380x/xp12/fms/v2_knots 146 146 V2 as typed
+expect a380x/xp12/fms/to_flex_temp_c 45 45 the FLEX temperature as typed
+
+say FLEX take-off, the FMS leads
+press a380x/xp12/efis/captain/mode_arc
+press a380x/xp12/efis/captain/range_20
+press a380x/xp12/efis/captain/wpt_toggle
+press a380x/xp12/efis/first_officer/mode_nav
+press a380x/xp12/efis/first_officer/range_40
+press a380x/xp12/efis/first_officer/cstr_toggle
+set sim/flightmodel/controls/parkbrake 0
+set sim/cockpit2/controls/flap_handle_request_ratio 0.5
+turn a380x/xp12/fcu/selected_altitude a380x/xp12/fcu/altitude_up a380x/xp12/fcu/altitude_down 8000 40
+press a380x/xp12/fcu/altitude_push
+press a380x/xp12/speedbrake/arm
+wait 30
+watch a380x/afs/debug/lat_mode a380x/afs/debug/vert_mode a380x/afs/debug/thr_mode a380x/afs/debug/ap1 a380x/afs/debug/speed_target_kt a380x/afs/debug/xtk_nm a380x/afs/debug/to_leg a380x/afs/debug/bank_cmd_deg
+picture 6_ready_screens screens
+hands runway
+levers 35 2
+until ias 100 200 within 60 it accelerates
+expect a380x/afs/debug/vert_mode 1 1 SRS leads the rotation
+picture 7_roll_screens screens
+until ias 142 200 within 60 rotation speed
+hands fly 12 0
+until ra 60 400 within 30 it lifts off
+press sim/flight_controls/landing_gear_up
+until ra 400 2000 within 40 it climbs
+press a380x/xp12/fcu/ap1_toggle
+wait 1
+hands off
+wait 8
+expect a380x/afs/debug/ap1 1 1 autopilot 1 is on
+expect a380x/afs/debug/lat_mode 3 3 NAV along the SID
+picture 8_climb_screens screens
+until alt 3100 9000 within 60 thrust reduction altitude
+levers 25 2
+wait 15
+expect a380x/afs/debug/vert_mode 3 3 the managed climb
+until ias 185 260 within 60 it accelerates to the flap speeds
+set sim/cockpit2/controls/flap_handle_request_ratio 0
+wait 40
+expect a380x/afs/debug/xtk_nm -0.5 0.5 on the line of the SID
+expect bank -30 30 a normal bank
+picture 9_managed_screens screens
+picture 9_managed_panel panel
+
+say Engine 3 fails in the managed climb
+engine 3 fails
+wait 20
+picture 10_engine_screens screens
+picture 10_engine_panel panel
+expect a380x/afs/debug/ap1 1 1 the autopilot stays on
+levers 35 1
+wait 60
+expect a380x/afs/debug/xtk_nm -0.6 0.6 still on the line
+expect vs -300 6000 it does not sink
+expect ias 190 280 a safe speed
+picture 11_three_engines_screens screens
+picture 11_three_engines_panel panel
+engine 3 ok
+expect crashes 0 0 it never crashed

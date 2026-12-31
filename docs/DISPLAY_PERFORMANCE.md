@@ -3,6 +3,9 @@
 This responds to GitHub issue #21: the PFD runs smoothly at first, then drops to about 3 fps after an hour. It also
 covers the request for better frame rates on all displays and a sharper ND.
 
+What the aircraft costs X-Plane, and the flyPad setting for the display rate:
+[23 December 2026](#23-december-2026-the-frame-rate-of-the-simulator).
+
 ## How the displays are drawn
 
 The PFDs, NDs, MFDs, ECAM SD and flyPads are FlyByWire's web pages. Each page runs in its own WebKit view inside
@@ -84,3 +87,109 @@ WebView2 setup) ends the attempts. The log now says `display helper delivering f
 - **No long run in X-Plane yet.** A flight of more than an hour is needed to confirm the fix for issue #21.
 - **Logging for that check:** the plugin's `nd_profile` counters and `A380XDisplayHost` stderr (the switches
   applied) are the places to look.
+
+# 23 December 2026: the frame rate of the simulator
+
+## What the aircraft costs
+
+Two samples of 5 s of the running simulator, parked, on an M1 Pro with 16 GB (macOS 26.4, X-Plane 12.4.4), before the
+changes below:
+
+| Per frame | Outside view | Cockpit |
+|---|---|---|
+| Frame / graphics processor | 44.6 / 44.2 ms | 53.9 / 50.7 ms |
+| Share of the graphics processor: X-Plane / display helper | 96 / 2.7 % | 89 / 9.4 % |
+| Main thread: flight loops of our plugins | 6.4 ms | 5.9 ms |
+| Main thread: main panel (EWD, FCU, EFIS panels, clock) | 0 | 7.1 ms |
+| Main thread: the other cockpit screens | 2.9 ms | 3.3 ms |
+| Main thread: animation steps of the 3D objects | 2.5 ms | 3.6 ms |
+
+On this Mac the graphics processor is the limit, so only what the display helper takes from it costs frames. On a PC
+that waits for one processor core, the milliseconds of X-Plane's main thread count. The animation steps are the subject of
+[OBJECT_ANIMATIONS.md](OBJECT_ANIMATIONS.md).
+
+## What changed
+
+| | Before | Now |
+|---|---|---|
+| Main panel (`a380x_avionics.c`) | 4,123 drawing blocks a frame | One batch, 135 draws. Offline 1.9 to 0.4-0.5 ms, the picture identical |
+| RMP 1-3, rudder trim display | Drawn in every frame, outside too | When the picture changes, and once a second |
+| ISIS | 30 pictures a second | The same, in one batch: 0.24 to 0.12 ms |
+| PFD, ND and ISIS from far outside | As in the cockpit | 4 a second when the camera is more than 75 m away. Not for a screen in a window of its own |
+| Display helper on the Mac, 20 pictures a second | 10.5-11.3 % of the graphics processor | 4 %. WebKit paints the PFD and ND pages with the processor, which costs about half a core more |
+| Airport map on both NDs | 6-7 pictures a second, 4.5 cores | 20 pictures a second, under 2 cores, 220 MB less for each ND. FlyByWire's own map is no longer painted below ours |
+| Display helper on Windows | Captured an unchanged PFD and ND again and again | Only a new picture, and twice a second in a pause |
+| `XPLMFindNavAid`: 6-8 ms for each search, in one frame | 388 an hour in cruise, four in one frame; every 2 s on the ground | Four in the first frame of a flight, then none for the nearest airport. OIT, autopilot and autoland search only when the place, the frequency or the runway has changed |
+
+The nearest airport (brake-to-vacate, airport map, pressure unit, terrain warnings) comes from the ND's list of the 64
+nearest airports, filled with 512 navaids a frame. Helipads and seaplane bases are not in it: at KLAX a helipad is
+nearer than the airport itself, and in Sao Paulo they fill the list. The list is made anew after a jump of more than
+100 nm. Tests: `test_part_nav_scan.c`, `test_xpkit_nd_data.c`.
+
+An airport map that finishes loading while the simulator is paused now also appears on the Mac.
+
+## The setting
+
+flyPad, Settings > X-Plane Options, **Cockpit Screens (pictures per second)**: Full (as delivered), 30, 20 or 15. So many
+PFD and ND pictures a second, or one for every frame of the simulator when it has fewer. Full is every frame, up to 75.
+(The simpler PFD and ND that stand in while the display helper does not run are drawn in every frame.)
+The plugin follows it at once (`a380x_screen_rate.inc`, tested by `test_part_screens.c`). It is saved as
+`CONFIG_A380X_DISPLAY_RATE` in `Output/preferences/A380X-XP12_flypad.prf`; anything but a number from 5 to 75 is Full.
+
+The setting limits the helper too, on both systems: a page is painted, and its picture taken, only when the plugin sends new values.
+
+| Screen | New values, thus pictures | From more than 75 m outside |
+|---|---|---|
+| PFD, ND | At the rate of the setting | 4 a second |
+| Lower ECAM | About 10 a second on the Mac, 20 on Windows; never more often than the setting | 4 a second |
+| MFD | Only when the page changes, looked at 22 times a second. The moving cursor is drawn by the plugin | The same |
+| flyPad | When something on it changes. It is asked 20 times a second whether something moves by itself | The same |
+
+What the helper needs, four displays, X-Plane closed (CPU in percent of one core):
+
+| Pictures a second | 60 | 30 | 20 | 4 |
+|---|---|---|---|---|
+| Processor | 396 % | 302 % | 214 % | 53 % |
+| Graphics processor | 7.4 % | 6.3 % | 4.2 % | 0.7 % |
+
+With 60 a second asked for on a busy Mac, the new way of painting reached 45 to 53 PFD and 34 to 38 ND pictures, the old
+one about 55 and 45. Below about 40 there is no difference.
+
+### The lower ECAM on the Mac
+
+It had 4 pictures a second, which jumped. What the helper with its WebKit processes needs for it (M1 Pro, X-Plane closed,
+the other displays standing still, percent of one core; the first column is the helper without any new SD picture):
+
+| Page, all values moving | 0 | 4 a second | 10 a second | 20 a second |
+|---|---|---|---|---|
+| CRUISE | 24 | 21 | 25 | 34 |
+| ENGINE | 18 | 23 | 39 | 59 |
+| F/CTL | 19 | 26 | 43 | 65 |
+
+The graphics processor takes at most 2 %. Making the values takes the plugin 0.13 ms each time. So the Mac gets about 10 a
+second instead of 4, for 0.04 to 0.17 of a core more. How smooth that looks has to be seen in the cockpit. Windows keeps 20, the rate that was measured there
+([SMOOTH_DISPLAYS_WINDOWS.md](SMOOTH_DISPLAYS_WINDOWS.md)). A key of the ECAM panel is answered at once.
+
+## How to measure again
+
+- **In the simulator:** `python3 tools/gpu_share.py` shows how much of the graphics processor X-Plane and the display
+  helper take (Apple silicon). For the frame itself: `sim/time/gpu_time_per_frame_sec_approx` and X-Plane's own frame
+  rate display. Same place, weather and view before and after.
+- **On any pilot's computer:** flyPad, Settings > X-Plane Options > Frame Rate Test (docs/FRAME_RATE_TEST.md). Its line in Log.txt
+  and in the report has the numbers.
+- **The helper alone,** X-Plane and browsers closed: `python3 tools/soak_xp_kit_displays.py <folder with A380XDisplayHost
+  and xp-kit> --rate 20 --shared fd --minutes 1 --interval 10 --output soak.jsonl`, and `tools/gpu_share.py` beside it.
+- **With the airport map:** set `mode=3, range=0, zoom=2` in both entries of `state['nav']['controls']`, and start with
+  `A380X_PYTHON=/nothing` in the environment: the map then has no buildings. With Python the reader asks OpenStreetMap
+  for the buildings of an airport it has not seen before and saves them in X-Plane's `Output/caches`.
+- **Main panel:** `tools/panel_batch_pixels.c` draws it in random states directly and in one batch, compares every pixel
+  and times both. Run it after every change of the EWD, FCU, EFIS panel or clock drawing.
+
+## Not known yet
+
+- X-Plane has not been started with these changes. The "before" values were measured in the simulator or with the helper
+  alone, the "now" values only outside the simulator. How many frames a second it gains there is an expectation.
+- The Windows helper was compiled on a Mac; its data format and its choice between two ways of taking pictures were
+  tested there. Nobody has run it on Windows ([SMOOTH_DISPLAYS_WINDOWS.md](SMOOTH_DISPLAYS_WINDOWS.md)).
+- Looked at and left alone: the weather radar sweeps without a pause (0.25 ms a frame). Its picture does not move with
+  the aircraft between two sweeps, so a pause would let it lag behind in a turn.

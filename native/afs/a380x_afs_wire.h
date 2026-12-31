@@ -16,11 +16,14 @@
 #ifndef A380X_AFS_WIRE_H
 #define A380X_AFS_WIRE_H
 
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define A380X_AFS_FPLN_DATAREF   "a380x/afs/wire/fpln"
 #define A380X_AFS_SEQ_DATAREF    "a380x/afs/wire/sequence_to"
 #define A380X_AFS_STATE_DATAREF  "a380x/afs/wire/state"
+#define A380X_AFS_SITUATION_DATAREF "a380x/afs/situation"   /* bytes: A380XAFS in a situation file (afs_situation.inc) */
 #define A380X_AFS_PLUGIN_SIGNATURE "a380x.afs"
 
 #define A380X_AFS_FPLN_MAGIC   0x4e4c5046u   /* "FPLN" */
@@ -30,6 +33,55 @@
 /* int, published by A380XAvionics: its flight law takes the autopilot's orders from the state wire (law_* below).
  * While it is 0 the AFS flies through the virtual sidestick and the pedals. */
 #define A380X_AFS_LAW_DATAREF    "a380x/xp12/fbw/afs_orders"
+
+/* Published by A380XAFS besides the wire (a plugin without them still works, only quieter): one sentence for the pilot,
+ * bytes with a final 0, and an int that goes up by one with every new sentence. A380XAvionics shows it on the screen and
+ * on both tablets. */
+#define A380X_AFS_NOTICE_DATAREF        "a380x/afs/notice"
+#define A380X_AFS_NOTICE_BYTES          160
+#define A380X_AFS_NOTICE_SERIAL_DATAREF "a380x/afs/notice_serial"
+
+/* The FCU windows of A380XAFS as floats. Reading gives the selection; writing does the same as turning the knob to that
+ * value (kt, Mach, degrees magnetic, ft, fpm, degrees). */
+enum { A380X_AFS_SET_SPEED = 0, A380X_AFS_SET_MACH, A380X_AFS_SET_HEADING, A380X_AFS_SET_ALTITUDE, A380X_AFS_SET_VS,
+       A380X_AFS_SET_FPA, A380X_AFS_SET_COUNT };
+static inline const char *a380x_afs_set_name(int i)
+{
+    static const char *const name[A380X_AFS_SET_COUNT] = {
+        "a380x/afs/fcu/speed_kt", "a380x/afs/fcu/mach", "a380x/afs/fcu/heading_deg", "a380x/afs/fcu/altitude_ft",
+        "a380x/afs/fcu/vs_fpm", "a380x/afs/fcu/fpa_deg"
+    };
+    return name[i];
+}
+
+/* What X-Plane's joystick settings say about the FCU commands. Both plugins create them, the first one names them. */
+static inline const char *a380x_fcu_command_text(const char *name)
+{
+    static const struct { const char *name, *text; } t[] = {
+        { "speed_up", "FCU speed knob: turn right" }, { "speed_down", "FCU speed knob: turn left" },
+        { "speed_push", "FCU speed knob: push for managed speed" }, { "speed_pull", "FCU speed knob: pull for selected speed" },
+        { "heading_up", "FCU heading knob: turn right" }, { "heading_down", "FCU heading knob: turn left" },
+        { "heading_push", "FCU heading knob: push for NAV, the flight plan" }, { "heading_pull", "FCU heading knob: pull for the selected heading or track" },
+        { "altitude_up", "FCU altitude knob: turn right" }, { "altitude_down", "FCU altitude knob: turn left" },
+        { "altitude_push", "FCU altitude knob: push for a managed climb or descent" }, { "altitude_pull", "FCU altitude knob: pull for an open climb or descent" },
+        { "vertical_speed_up", "FCU V/S knob: turn up" }, { "vertical_speed_down", "FCU V/S knob: turn down" },
+        { "vertical_speed_push", "FCU V/S knob: push to level off" }, { "vertical_speed_pull", "FCU V/S knob: pull for V/S or flight path angle" },
+        { "altitude_step_toggle", "FCU altitude steps: 100 or 1000 ft" },
+        { "ap1_toggle", "FCU AP1 button: autopilot 1 on or off" }, { "ap2_toggle", "FCU AP2 button: autopilot 2 on or off" },
+        { "fd_toggle", "FCU FD button: flight directors on or off" }, { "athr_toggle", "FCU A/THR button: autothrust on or off" },
+        { "speed_mach_toggle", "FCU speed window: knots or Mach" }, { "trk_fpa_toggle", "FCU: heading and V/S, or track and flight path angle" },
+        { "altitude_hold", "FCU ALT button: hold the present altitude" }, { "loc_toggle", "FCU LOC button: arm or leave the localizer" },
+        { "approach_toggle", "FCU APPR button: arm or leave the ILS approach" },
+        { "ap_disconnect", "Sidestick button: disconnect the autopilot" }, { "athr_disconnect", "Thrust lever button: disconnect the autothrust" },
+        { "true_mag_toggle", "FCU: true or magnetic heading" }, { "metric_toggle", "FCU: altitude in metres on or off" },
+        { "ls_captain_toggle", "ILS scales on the captain's PFD on or off" }, { "ls_first_officer_toggle", "ILS scales on the first officer's PFD on or off" },
+    };
+    const char *base = strrchr(name, '/');
+    size_t i;
+    base = base ? base + 1 : name;
+    for (i = 0; i < sizeof(t) / sizeof(t[0]); ++i) if (!strcmp(t[i].name, base)) return t[i].text;
+    return name;
+}
 #define A380X_AFS_WIRE_MAX_LEGS 200
 
 /* Leg types: ARINC 424 path terminators, same numbering as A380XLegType (a380x_navdata.h). */

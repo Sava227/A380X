@@ -4,6 +4,9 @@ referenced NAME.png), cutting texture memory from ~7 GB to under ~2.7 GB and rem
 load-time PNG decoding and mipmap generation, the cause of the memory pressure, swapping and
 input lag seen on 16 GB Macs.
 
+NOT USED ANY MORE (docs/TEXTURES.md): X-Plane 12.4 compresses PNG files itself, and a DDS would hide the
+PNG beside it, also the smaller one of the 2K set. validate_aircraft.py reports such a DDS as an error.
+
 Only textures the attached OBJs reference are converted (plus the same files in liveries/*/, so
 liveries keep overriding them). Normal maps (TEXTURE_MAP normal / TEXTURE_NORMAL) stay PNG unless
 --include-normals: block compression damages their fine detail (25 dB vs 38-43 dB for colour and

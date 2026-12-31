@@ -3,6 +3,7 @@
  * Native X-Plane host for the A380 control panel. Included by a380x_efb.c
  * after the shared panel drawing and hit-testing functions are declared.
  */
+#include "a380x_monitor.h"
 #include <string.h>
 
 /* The current SDK moved the window decoration member behind XPLM301.
@@ -120,7 +121,8 @@ static int efb_window_command_callback(XPLMCommandRef command,
 
 static void efb_window_menu_callback(void *menu_ref, void *item_ref)
 {
-    (void)menu_ref; (void)item_ref;
+    (void)menu_ref;
+    if (item_ref != NULL) { a380x_situation_continue(); return; }
     if (efb_native_window != NULL)
         efb_window_set_visible(!XPLMGetWindowIsVisible(efb_native_window));
 }
@@ -154,7 +156,7 @@ static int efb_window_init(void)
     unsigned i;
     if (efb_native_window != NULL) return 1;
     memset(&window, 0, sizeof(window));
-    XPLMGetScreenBoundsGlobal(&screen_left, &screen_top, &screen_right, &screen_bottom);
+    a380x_monitor_bounds(&screen_left, &screen_top, &screen_right, &screen_bottom);
     window.structSize = sizeof(window);
     window.left = screen_left + (screen_right - screen_left - 720) / 2;
     window.bottom = screen_bottom + (screen_top - screen_bottom - 500) / 2;
@@ -180,6 +182,7 @@ static int efb_window_init(void)
                                     efb_window_menu_callback, NULL);
     if (efb_native_menu == NULL) goto failed;
     if (XPLMAppendMenuItem(efb_native_menu, "Open / Close", NULL, 0) < 0) goto failed;
+    XPLMAppendMenuItem(efb_native_menu, "Continue the last flight", (void *)1, 0);
     for (i = 0; i < sizeof(efb_window_commands) / sizeof(efb_window_commands[0]); ++i) {
         EfbWindowCommand *entry = &efb_window_commands[i];
         entry->ref = XPLMCreateCommand(entry->name, entry->description);

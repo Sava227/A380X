@@ -635,16 +635,18 @@ static void eln_evaluate(A380XElnState *s, const A380XElnControls *c, const A380
     for (i = 0; i < 4; ++i) if (k_closed(s, A380X_ELN_K_990XU1 + i)) s->hz[A380X_ELN_AC1 + i] = (float)s->gen_hz[i];
     s->prev_hot1 = a380x_eln_powered(s, A380X_ELN_HOT1);
     s->prev_hot_ess = a380x_eln_powered(s, A380X_ELN_HOT_ESS);
-    /* generator loads (cosmetic, SD ELEC AC): ~30 kW per supplied AC bus */
+    /* generator loads (SD ELEC AC): a main bus takes 30 kVA, half of it galleys and cabin. The training manual says that two
+     * 90 kVA ground carts carry everything but the galleys and four carry all. */
+    float bus_kva = s->galley_sec_shed ? 15.0f : s->galley_main_shed ? 20.0f : 30.0f;
     for (i = 0; i < 4; ++i) {
         int buses = 0;
         for (j = 0; j < 4; ++j) if ((s->origin[A380X_ELN_AC1 + j] >> (A380X_ELN_SRC_GEN1 + i)) & 1u) ++buses;
-        s->gen_load_pct[i] = gen_avail[i] ? (float)(buses * 20) : 0.0f;
+        s->gen_load_pct[i] = gen_avail[i] ? (float)buses * bus_kva / 1.5f : 0.0f;      /* of 150 kVA */
     }
     for (j = 0; j < 2; ++j) {
         int buses = 0;
         for (i = 0; i < 4; ++i) if ((s->origin[A380X_ELN_AC1 + i] >> (A380X_ELN_SRC_APU_A + j)) & 1u) ++buses;
-        s->apu_gen_load_pct[j] = apu_supply[j] ? (float)(buses * 25) : 0.0f;
+        s->apu_gen_load_pct[j] = apu_supply[j] ? (float)buses * bus_kva / 1.2f : 0.0f;   /* of 120 kVA */
     }
     s->emer_gen_load_pct = k_closed(s, A380X_ELN_K_5XE) ? 45.0f : 0.0f;
 

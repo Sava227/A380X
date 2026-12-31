@@ -60,7 +60,9 @@ Build and offline tests on macOS
   The actual C source is linked to SDK mocks using official SDK headers.
   test_surface_golden.c replays tests/surface_golden_lua.lua (the real Lua
   drivers, run with the lua interpreter, --lua) through the real plugin and
-  requires identical values. Fifteen mock test cases cover the driver too; ten
+  requires identical values; --without-lua leaves this comparison out where
+  the project's tests/ and FlyWithLua/ are not there, and the build report
+  says so. Fifteen mock test cases cover the driver too; ten
   of them cover early registration before Enable, exact Float and
   writable contract, independent caches, clamp/nonfinite behavior, all 22
   collision positions, all 22 partial-failure positions, stop, restart,

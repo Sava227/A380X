@@ -72,7 +72,10 @@ def package(native,aileron,python_zip,output,aircraft=None):
                 copy(p,output/'source'/directory/p.relative_to(source))
     for name in ('build_windows_display_host.py','package_windows_avionics.py'):
         copy(ROOT/'tools'/name,output/'source/tools'/name)
-    for name in ('README.md','install_windows.ps1','LICENSE'):
+    for directory in ('native/afs','native/ground'):          # headers that native/avionics includes
+        for p in sorted((ROOT/directory).glob('*.h')):
+            if not p.name.startswith('._'):copy(p,output/'source'/directory/p.name)
+    for name in ('README.md','install_windows.ps1','LICENSE','VERSION','native/a380x_version.h'):
         copy(ROOT/name,output/'source'/name)
     manifest={'format':1,'platform':'Windows x86-64','minimum_xplane':'12.4.0','windows_runtime_tested':False,
         'included':['native avionics and systems plugin','seven-view WebView2 display host','WebView2 loader','isolated Python airport reader',

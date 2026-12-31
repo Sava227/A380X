@@ -1,0 +1,109 @@
+# What a straight flight does not show: pause, replay, time acceleration, night, storm, a dead engine, a reload in the air,
+# another airport, no electricity.
+include ready.txt
+
+say in the air, autopilot on
+include cruise.txt
+
+say pause
+pause on
+wait 15
+pause off
+wait 10
+expect a380x/afs/debug/ap1 1 1 after the pause
+expect bank -10 10
+
+say replay
+replay 60
+wait 8
+replay end
+wait 15
+expect crashes 0 0
+expect bank -15 15 after the replay
+
+say time acceleration
+speed 2
+wait 30
+expect bank -10 10
+speed 4
+wait 60
+expect bank -10 10
+expect vs -2500 2500
+speed 8
+wait 60
+expect bank -15 15
+speed 1
+wait 10
+expect a380x/afs/debug/ap1 1 1 after the acceleration
+
+say night
+clock 23
+wait 10
+picture night_panel panel
+picture night_screens screens
+clock 11
+
+say storm
+wind 250 60 2.5
+wait 90
+expect bank -15 15 in turbulence
+expect crashes 0 0
+wind 240 9 0.2
+wait 20
+
+say engine 1 stops
+engine 1 fails
+wait 60
+expect bank -15 15 with one engine out
+expect n1_1 0 20
+picture engine_out_panel panel
+picture engine_out_screens screens
+engine 1 ok
+
+say the pilot looks from outside
+view outside
+wait 20
+view inside
+wait 5
+
+say the aircraft is loaded again in the air
+again
+wait 3
+hands fly 3 0
+wait 25
+expect a380x/xp12/fbw/normal_law 1 1 the flight law is on again
+expect helpers 1 1
+expect bank -10 10
+picture reload_screens screens
+hands off
+
+say another airport, other livery
+levers 0
+set sim/flightmodel/controls/parkbrake 1
+runway EGLL 27R
+stand 60 0
+new_flight
+wait 20
+expect gs 0 1
+expect crashes 0 0
+
+say the display helper stands still, then it dies: the pages must come back
+helper stands 1.5
+real_time 2
+expect a380x/xp12/efb/captain/web_live 1 1
+helper stands 5
+real_time 4
+expect a380x/xp12/efb/captain/web_live 1 1 after the long stop
+helper dies
+real_time 25
+expect helpers 1 1 a new helper
+expect a380x/xp12/efb/captain/web_live 1 1 with the new helper
+picture new_helper_screens screens
+
+say all batteries and generators off
+set sim/cockpit2/electrical/battery_on[0] 0
+set sim/cockpit2/electrical/battery_on[1] 0
+set sim/cockpit2/electrical/battery_on[2] 0
+set sim/cockpit2/electrical/battery_on[3] 0
+wait 10
+expect helpers 1 1

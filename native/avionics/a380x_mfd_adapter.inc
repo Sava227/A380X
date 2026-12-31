@@ -16,6 +16,7 @@
  * aircraft-systems side lives in a380x_fms_adapter.inc, which fills mfda_inputs' FMS fields
  * and supplies the A380XMfdSystemsHost.
  */
+#include "a380x_monitor.h"
 #include "a380x_du_scale.h"
 #if !defined(XPLM400) || !defined(XPLM410)
 #error "MFD adapter needs -DXPLM400=1 -DXPLM410=1"
@@ -556,7 +557,7 @@ static int mfda_window_create(MfdaDevice *d)
     int sl, st, sr, sb, h, wd;
     if (d->window) return 1;
     memset(&w, 0, sizeof(w));
-    XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
+    a380x_monitor_bounds(&sl, &st, &sr, &sb);
     h = (int)((float)(st - sb) * 0.8f);
     if (h < 256) h = 256;
     wd = h * MFD_W / MFD_H;
@@ -591,6 +592,7 @@ static void mfda_ensure_popup_geometry(MfdaDevice *d)
     mfda_av.get_geometry(d->handle, &l, &t, &r, &b);
     XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
     if (r - l >= 100 && t - b >= 100 && l >= sl && r <= sr && b >= sb && t <= st) return; /* saved */
+    a380x_monitor_bounds(&sl, &st, &sr, &sb);
     h = (int)((float)(st - sb) * 0.8f);
     w = h * MFDA_BEZEL_W / MFDA_BEZEL_H;
     left = d->side == MFD_CAPT ? sl + 40 : sr - 40 - w;
@@ -677,6 +679,10 @@ typedef struct {
 
 static KccuCommand kccu_commands[MFD_SIDE_COUNT * KCCU_PER_SIDE];
 
+#ifndef MFDA_MAILBOX_KEY
+#define MFDA_MAILBOX_KEY() ((void)0)
+#endif
+
 static int kccu_command_handler(XPLMCommandRef cmd, XPLMCommandPhase phase, void *refcon)
 {
     KccuCommand *k = (KccuCommand *)refcon;
@@ -700,6 +706,7 @@ static int kccu_command_handler(XPLMCommandRef cmd, XPLMCommandPhase phase, void
     if (phase != xplm_CommandBegin) return 0;
     switch (k->action) {
     case KCCU_ACT_KEY:
+        if (k->key == MFD_KEY_MAILBOX) { MFDA_MAILBOX_KEY(); break; }   /* the mailbox is not on the MFD */
         /* Same side only (quirk 1); ignored while that side's DU is not On (quirk 17). */
         if (d->du_on) mfd_key(&mfda_mfd, (MfdSide)k->side, k->key, k->ch);
         break;

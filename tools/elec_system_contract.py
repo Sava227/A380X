@@ -33,7 +33,8 @@ DATAREFS = (
         "apu_gen/potential", "apu_gen/freq", "apu_gen/load_pct", "ext/potential", "ext/freq",
         "emer_gen/potential", "emer_gen/load_pct", "rat/stow_ratio", "rat/rotor_deg", "rat/pitch_deg",
         "rat/blur_ratio", "rat/rpm", "rat/state", "rat/can_stow", "stat_inv/potential", "stat_inv/freq",
-        "bat/potential", "bat/current", "bat/charge_ah", "bat/selector", "lights/nose_switch", "bat/display_volts",
+        "bat/potential", "bat/current", "bat/charge_ah", "bat/selector", "lights/nose_switch", "lights/strobe_switch",
+        "bat/display_volts",
         "tr/potential", "tr/current", "emer/active", "emer/tefo", "emer/config", "galley_shed")),
     *(PREFIX + f"du/{unit}_state" for unit in DISPLAY_UNITS),
     *(PREFIX + name for name in (
@@ -50,6 +51,7 @@ COMMANDS = (
     PREFIX + "preset/cancel", PREFIX + "preset/expedite_toggle",
     PREFIX + "bat_selector_left", PREFIX + "bat_selector_right",
     PREFIX + "lights/nose_up", PREFIX + "lights/nose_down",   # NOSE switch OFF / TAXI / T.O.
+    PREFIX + "lights/strobe_up", PREFIX + "lights/strobe_down",   # STROBE switch OFF / AUTO / ON
     APU_PREFIX + "start",
     PREFIX + "rat_stow",                                     # ground panel: RAT back into its bay (docs/RAT.md)
 )
@@ -60,4 +62,6 @@ INTERCEPTED_COMMANDS = (
     "sim/electrical/generators_toggle", "sim/electrical/APU_generator_on", "sim/electrical/APU_generator_off",
     "sim/electrical/GPU_on", "sim/electrical/GPU_off", "sim/electrical/GPU_toggle", "sim/electrical/APU_start",
     "sim/systems/avionics_on", "sim/systems/avionics_off", "sim/systems/avionics_toggle",
+    # Not consumed: X-Plane switches its strobes, the plugin moves the STROBE lever along.
+    "sim/lights/strobe_lights_on", "sim/lights/strobe_lights_off",
 )

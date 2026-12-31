@@ -13,7 +13,10 @@
  *    wrong arguments, shared memory, protocol version, Windows WebView2 setup) ends the attempts;
  *  - a helper delivering frames for 2 min earns a fresh restart budget (a later hiccup starts quick restarts again);
  *  - after a loss the PFD/ND hold their last web frame for at most 10 s, then the native renderers draw until a new
- *    helper delivers frames (no frozen PFD while a restart waits for a busy Mac).
+ *    helper delivers frames (no frozen PFD while a restart waits for a busy Mac);
+ *  - Windows: a helper that ended by itself or had to be killed twice in one X-Plane session takes its pictures the slower
+ *    way (PNG snapshots of the browser) from then on. The faster one (Windows.Graphics.Capture) depends on the graphics
+ *    driver and is what can end it; a helper that only runs slower beats one that keeps ending.
  */
 #ifndef A380X_XPKIT_SUPERVISOR_H
 #define A380X_XPKIT_SUPERVISOR_H
@@ -25,6 +28,7 @@
 #define XPKIT_WATCHDOG 15.0         /* helper with frames: seconds without a PFD frame or heartbeat */
 #define XPKIT_STARTUP_WATCHDOG 90.0 /* helper before its first PFD frame (X-Plane loading, a restart on a busy Mac) */
 #define XPKIT_HEALTHY_RESET 120.0   /* frames this long: a fresh restart budget */
+#define XPKIT_PNG_AFTER 2           /* helpers lost in this X-Plane session: the next ones take PNG snapshots (Windows) */
 #define XPKIT_HOLD 10.0             /* PFD/ND hold their last web frame this long after a loss, then native */
 
 typedef struct {
@@ -35,7 +39,19 @@ typedef struct {
     double lost_at;         /* the loss not recovered yet; 0 none */
     double watch_since;     /* last progress (PFD frame or heartbeat) */
     double watch_progress;  /* the PFD frame time seen then */
+    int ended;              /* helpers that ended by themselves or were killed; kept by a380x_xpkit_sup_reset */
 } A380XXpKitSupervisor;
+
+/* The plugin was enabled or disabled: everything anew, but what this PC did to the helper is remembered. */
+static inline void a380x_xpkit_sup_reset(A380XXpKitSupervisor *s)
+{
+    int ended = s->ended;
+    *s = (A380XXpKitSupervisor){0};
+    s->ended = ended;
+}
+/* A running helper ended by itself or was killed by the watchdog. 1: with this one the next helpers change to PNG snapshots. */
+static inline int a380x_xpkit_sup_ended(A380XXpKitSupervisor *s) { return ++s->ended == XPKIT_PNG_AFTER; }
+static inline int a380x_xpkit_sup_png(const A380XXpKitSupervisor *s) { return s->ended >= XPKIT_PNG_AFTER; }
 
 /* A helper was started (first start or restart). seq/progress: the PFD frame sequence and time left by the
  * previous helper (0 on the first start). */
@@ -100,5 +116,16 @@ static inline int a380x_xpkit_sup_hold_expired(const A380XXpKitSupervisor *s, do
 
 /* Exit status of a helper that cannot run here (arguments, shared memory, protocol version, WebView2 setup). */
 static inline int a380x_xpkit_sup_permanent_exit(int status) { return status >= 2 && status <= 9; }
+
+/* What the pilot reads when the web displays cannot run here, with what helps. status: the helper's exit status, 0 when it
+ * could not even be started. */
+static inline const char *a380x_xpkit_sup_advice(int windows, int status)
+{
+    if (windows && status == 9) return "The A380X displays need Microsoft Edge WebView2. Install it and restart X-Plane.";
+    if (status == 4 || status == 8) return "Files of the A380X displays are missing or mixed. Press Repair in the A380X Installer.";
+    if (!status) return windows ? "A380XDisplayHost.exe is missing or blocked. Allow it in the virus scanner, or press Repair in the A380X Installer."
+                                : "A380XDisplayHost is missing. Press Repair in the A380X Installer.";
+    return "The A380X displays cannot run here, so simple ones are used. Log.txt says why.";
+}
 
 #endif

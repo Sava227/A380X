@@ -4,6 +4,7 @@
  * the native guidance (a380x_autoland.inc): LAND engaged with an AP in it, before ROLL OUT.
  */
 #include "a380x_elec_power.h"
+#include "a380x_sound_hold.h"
 /* Native FWS master lights (a380x_fws_adapter.inc, included later in the unity build). */
 static int fwsa_available(void);
 static int fwsa_clr_pending(void);        /* a title, checklist or menu is open on the EWD: CLR works on that */
@@ -26,6 +27,7 @@ typedef struct {
     int clear_warning_pending, clear_caution_pending;
     XPLMDataRef master_warning, master_caution;
     XPLMCommandRef clear_warning, clear_caution, radio_ptt;
+    int chime;   /* set by a380x_aurals.inc every frame: a caution has the single chime, not our two beeps */
 } GlareState;
 static GlareState glare;
 
@@ -76,15 +78,19 @@ static GlareCommand glare_commands[] = {
 static int aurals_crc_covers(void);   /* a380x_aurals.inc: the FWS CRC sample plays this warning */
 static short glare_tone[22050];
 static FMOD_CHANNEL *glare_audio;
+static uintptr_t glare_sound;         /* which sound it plays: the end of the one before may be told later */
 typedef struct { short *data; uint32_t bytes; } GlareVoice;
 static GlareVoice glare_voice[2];
 static void glare_audio_done(void *refcon, FMOD_RESULT status)
 {
-    (void)refcon; (void)status; glare_audio=NULL;
+    (void)status;
+    if ((uintptr_t)refcon==glare_sound) glare_audio=NULL;
 }
 static void glare_stop_audio(void)
 {
-    if (glare_audio) { XPLMStopAudio(glare_audio); glare_audio=NULL; }
+    FMOD_CHANNEL *c=glare_audio;
+    glare_audio=NULL; ++glare_sound;
+    a380x_sound_stop(c);
 }
 static void glare_play_tone(int frequency, int pulses, int side)
 {
@@ -102,8 +108,7 @@ static void glare_play_tone(int frequency, int pulses, int side)
         ++count;
     }
     if (count) {
-        glare_audio=XPLMPlayPCMOnBus(glare_tone,(uint32_t)(count*sizeof(short)),
-            FMOD_SOUND_FORMAT_PCM16,rate,1,0,xplm_AudioInterior,glare_audio_done,NULL);
+        glare_audio=a380x_sound_play(glare_tone,(uint32_t)(count*sizeof(short)),rate,1,0,glare_audio_done,(void *)glare_sound);
         if (glare_audio) XPLMSetAudioVolume(glare_audio,volume);
     }
 }
@@ -113,8 +118,7 @@ static void glare_play_voice(int side)
     float volume=(float)glare.volume[side]/100.0f;
     if (!voice->data || !voice->bytes || volume<=0.0f) return;
     glare_stop_audio();
-    glare_audio=XPLMPlayPCMOnBus(voice->data,voice->bytes,FMOD_SOUND_FORMAT_PCM16,
-        22050,1,0,xplm_AudioInterior,glare_audio_done,NULL);
+    glare_audio=a380x_sound_play(voice->data,voice->bytes,22050,1,0,glare_audio_done,(void *)glare_sound);
     if (glare_audio) XPLMSetAudioVolume(glare_audio,volume);
 }
 static void glare_load_voices(void)
@@ -176,8 +180,7 @@ static int glare_command_handler(XPLMCommandRef command, XPLMCommandPhase phase,
             else { glare.takeover_held=c->side+1;
                 if (glare.stick_motion[other]) glare_take_priority(c->side);
             }
-            a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_AP_DISCONNECT,0);
-            release_guidance_controls();
+            if (fcu_authority.ap_off) XPLMCommandOnce(fcu_authority.ap_off);   /* the autopilot in use hears it: A380XAFS or ours */
         } else if (phase==xplm_CommandEnd && glare.takeover_held==c->side+1)
             glare.takeover_held=0;
         return 1;
@@ -249,7 +252,7 @@ static void glare_update(float dt)
     glare.warning_source=i;
     glare.warning=i && (fwsa_available() || !glare.warning_ack);
     i=fwsa_available() ? fwsa_master_caution() : XPLMGetDatai(glare.master_caution)!=0;
-    if (i && !glare.caution_source) { glare.caution_ack=0; glare_play_tone(520,2,-1); }
+    if (i && !glare.caution_source) { glare.caution_ack=0; if (!glare.chime) glare_play_tone(520,2,-1); }
     if (!i) glare.caution_ack=0;
     glare.caution_source=i;
     glare.caution=i && (fwsa_available() || !glare.caution_ack);
@@ -274,9 +277,9 @@ static void glare_update(float dt)
         published.flight_phase==9 || published.flight_phase==10;
     if (glare.atc_pending) {
         glare.atc_age+=dt;
-        if (!suppressed && !glare.atc_rang &&
-            (glare.atc_urgent || glare.atc_age>=10.0f)) {
-            glare_play_tone(840,2,-1); glare.atc_rang=1;
+        /* FlyByWire's MailboxBus.ts: again every 15 s, an urgent one every 5 s, until the crew has seen it */
+        if (!suppressed && glare.atc_age>=(glare.atc_urgent ? (glare.atc_rang ? 5.0f : 0.0f) : glare.atc_rang ? 15.0f : 10.0f)) {
+            glare_play_tone(840,2,-1); glare.atc_rang=1; glare.atc_age=0;
         }
     }
     i=fmodf(glare.flash_time,1.0f)<0.5f;
@@ -304,7 +307,7 @@ static void glare_shutdown(void)
     if (glare.clear_caution_pending) XPLMCommandEnd(glare.clear_caution);
     if ((glare.ptt[0] || glare.ptt[1]) && glare.radio_ptt) XPLMCommandEnd(glare.radio_ptt);
     glare_stop_audio();
-    for (i=0;i<2;++i) { free(glare_voice[i].data); glare_voice[i].data=NULL; glare_voice[i].bytes=0; }
+    for (i=0;i<2;++i) { a380x_sound_free(glare_voice[i].data,glare_voice[i].data); glare_voice[i].data=NULL; glare_voice[i].bytes=0; }
     for (i=0;i<ARRAY_LEN(glare_commands);++i) if (glare_commands[i].handle) {
         XPLMUnregisterCommandHandler(glare_commands[i].handle,glare_command_handler,1,&glare_commands[i]);
         glare_commands[i].handle=NULL;
@@ -329,7 +332,7 @@ static int glare_init(void)
         if (XPLMFindDataRef(r->name)) { glare_shutdown(); return 0; }
         r->handle=XPLMRegisterDataAccessor(r->name,xplmType_Int,r->writable,
             glare_get,r->writable ? glare_set : NULL,NULL,NULL,NULL,NULL,NULL,NULL,
-            NULL,NULL,NULL,NULL,r,NULL);
+            NULL,NULL,NULL,NULL,r,r);
         if (!r->handle) { glare_shutdown(); return 0; }
     }
     for (i=0;i<ARRAY_LEN(glare_commands);++i) {

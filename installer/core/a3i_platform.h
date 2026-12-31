@@ -10,10 +10,31 @@
 /* Receives the response body; return 0 to abort the transfer. */
 typedef int (*A3iSink)(void *context, const void *data, size_t size);
 
-/* HTTPS GET following redirects. accept may be NULL. Returns 0 when the transfer completed (whatever the
- * status), -1 on a network error / abort (error text in err). *status gets the HTTP status. */
-int a3i_http_get(const char *url, const char *accept, A3iSink sink, void *context, int *status,
-                 char *err, size_t err_size);
+/* What a server says before the body. */
+typedef struct {
+    int status;
+    long long length;               /* Content-Length; -1 = not said */
+    long long first, last, total;   /* Content-Range "bytes first-last/total"; -1 = not said */
+    int retry_after;                /* seconds; 0 = not said */
+} A3iHead;
+
+typedef struct {
+    const char *url, *accept;       /* accept may be NULL */
+    long long first, end;           /* only the bytes first .. end - 1 (Range); end 0 = the whole file */
+    int (*head)(void *context, const A3iHead *head);    /* the final answer, before its body; 0 refuses the body. May be NULL */
+    A3iSink sink;
+    void *context;                  /* for both */
+    const volatile int *cancel;     /* set by another thread: the transfer ends. May be NULL */
+} A3iRequest;
+
+/* HTTPS GET following redirects, also to another host, with the Range. Returns 0 when the transfer completed (whatever the
+ * status), 1 when request->head refused the body, -1 on a network error / abort (error text in err). *head gets the head of
+ * the last answer (status 0: there was none). */
+int a3i_http_get(const A3iRequest *request, A3iHead *head, char *err, size_t err_size);
+/* For the platform layers (a3i_core.c): a new head, and one header line of it. */
+void a3i_head_start(A3iHead *head, int status);
+void a3i_head_field(A3iHead *head, const char *name, const char *value);
+void a3i_sleep_ms(int ms);
 
 FILE *a3i_fopen(const char *path, const char *mode);
 int a3i_mkdirs(const char *dir);                      /* 0 = exists / created */

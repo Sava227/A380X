@@ -2,7 +2,8 @@
  * A380XAFS X-Plane boundary test: afs_plugin.c against a mock XPLM (no simulator). Checks every override lease
  * (taken only while needed, restored to the value found), X-Plane's AP kept off without a self-disconnect, the
  * command paths (FCU commands not consumed, X-Plane AP commands consumed), both flight-plan sources and their
- * sequencing, the state wire, and the in-flight gains (datarefs, gains.ini save / default / reload).
+ * sequencing, the state wire, the in-flight gains (datarefs, gains.ini save / default / reload), and that the ILS found with
+ * few searches is the one that a search in every second would find.
  * Usage: test_plugin <writable directory>   (the fake plugin folder for gains.ini) */
 #include "../afs_plugin.c"
 #include <assert.h>
@@ -21,7 +22,7 @@ typedef struct {
     XPLMDataTypeID type;
     int i; float f; double d;
     float fa[512]; int ia[512]; int n;
-    XPLMGetDatai_f ri; XPLMSetDatai_f wi; XPLMGetDataf_f rf; XPLMSetDataf_f wf; XPLMGetDatab_f rb;
+    XPLMGetDatai_f ri; XPLMSetDatai_f wi; XPLMGetDataf_f rf; XPLMSetDataf_f wf; XPLMGetDatab_f rb; XPLMSetDatab_f wb;
     void *rctx, *wctx;
     int writes;
 } MRef;
@@ -91,6 +92,7 @@ int XPLMGetDatab(XPLMDataRef r, void *out, int off, int max)
     MRef *m = (MRef *)r;
     return m->rb ? m->rb(m->rctx, out, off, max) : 0;
 }
+void XPLMSetDatab(XPLMDataRef r, void *in, int off, int n) { MRef *m = (MRef *)r; if (m->wb) m->wb(m->wctx, in, off, n); }
 XPLMDataRef XPLMRegisterDataAccessor(const char *name, XPLMDataTypeID type, int writable,
     XPLMGetDatai_f ri, XPLMSetDatai_f wi, XPLMGetDataf_f rf, XPLMSetDataf_f wf,
     XPLMGetDatad_f rd_, XPLMSetDatad_f wd, XPLMGetDatavi_f ria, XPLMSetDatavi_f wia,
@@ -98,13 +100,13 @@ XPLMDataRef XPLMRegisterDataAccessor(const char *name, XPLMDataTypeID type, int 
     void *rctx, void *wctx)
 {
     MRef *m;
-    (void)rd_; (void)wd; (void)ria; (void)wia; (void)rfa; (void)wfa; (void)wb;
+    (void)rd_; (void)wd; (void)ria; (void)wia; (void)rfa; (void)wfa;
     assert(!mfind(name));
     m = mraw(name, type, 0);
     m->accessor = 1;
-    m->ri = ri; m->wi = writable ? wi : NULL; m->rf = rf; m->wf = writable ? wf : NULL; m->rb = rb;
+    m->ri = ri; m->wi = writable ? wi : NULL; m->rf = rf; m->wf = writable ? wf : NULL; m->rb = rb; m->wb = writable ? wb : NULL;
     m->rctx = rctx; m->wctx = wctx;
-    if (writable) assert(wi || wf);
+    if (writable) assert(wi || wf || wb);
     return (XPLMDataRef)m;
 }
 void XPLMUnregisterDataAccessor(XPLMDataRef r) { ((MRef *)r)->active = 0; }
@@ -113,7 +115,7 @@ void XPLMUnregisterDataAccessor(XPLMDataRef r) { ((MRef *)r)->active = 0; }
 /* Mock commands                                                                                    */
 /* ---------------------------------------------------------------------------------------------- */
 typedef struct { XPLMCommandCallback_f f; void *ctx; int live; } MHandler;
-typedef struct { char name[128]; MHandler h[8]; int nh, sent, reached_xplane; } MCmd;
+typedef struct { char name[128], text[128]; MHandler h[8]; int nh, sent, reached_xplane; } MCmd;
 static MCmd g_c[128];
 static int g_cn;
 
@@ -133,7 +135,12 @@ static MCmd *cmake(const char *n)
     snprintf(c->name, sizeof(c->name), "%s", n);
     return c;
 }
-XPLMCommandRef XPLMCreateCommand(const char *n, const char *desc) { (void)desc; return (XPLMCommandRef)cmake(n); }
+XPLMCommandRef XPLMCreateCommand(const char *n, const char *desc)
+{
+    MCmd *c = cmake(n);
+    if (!c->text[0]) snprintf(c->text, sizeof(c->text), "%s", desc);     /* the first plugin names it */
+    return (XPLMCommandRef)c;
+}
 /* X-Plane's own commands always exist; aircraft commands only once created */
 XPLMCommandRef XPLMFindCommand(const char *n) { return (XPLMCommandRef)(strncmp(n, "sim/", 4) ? cfind(n) : cmake(n)); }
 void XPLMRegisterCommandHandler(XPLMCommandRef r, XPLMCommandCallback_f f, int before, void *ctx)
@@ -212,17 +219,32 @@ void XPLMSendMessageToPlugin(XPLMPluginID p, int m, void *v) { (void)p; (void)m;
 static int g_loc_freq, g_one_end;
 static const struct { XPLMNavType type; float lon, hdg; } k_nav[4] = {
     { xplm_Nav_ILS, 8.500f, 90.0f }, { xplm_Nav_GlideSlope, 8.454f, 300090.0f }, { xplm_Nav_ILS, 8.446f, 270.0f }, { xplm_Nav_GlideSlope, 8.492f, 300270.0f } };
+/* or a country of runways with an ILS at one end or both (ils_country) */
+static struct { XPLMNavType type; int freq; float lat, lon, hdg; } g_nav[2000];
+static int g_navs, g_searches;
 XPLMNavRef XPLMFindNavAid(const char *a, const char *b, float *la, float *lo, int *f, XPLMNavType t)
 {
     int k, best = XPLM_NAV_NOT_FOUND;
-    (void)a; (void)b; (void)la;
+    double nearest = 1e9;
+    (void)a; (void)b;
+    ++g_searches;
+    for (k = 0; k < g_navs; ++k) {
+        double d;
+        if (g_nav[k].freq != *f || !(t & g_nav[k].type) || (d = afs_gc_dist_nm(*la, *lo, g_nav[k].lat, g_nav[k].lon)) >= nearest) continue;
+        nearest = d; best = k;
+    }
+    if (g_navs) return best;
     for (k = 0; k < (g_one_end ? 2 : 4); ++k)
         if (g_loc_freq && *f == g_loc_freq && (t & k_nav[k].type) && (best < 0 || fabsf(k_nav[k].lon - *lo) < fabsf(k_nav[best].lon - *lo))) best = k;
     return best;
 }
 void XPLMGetNavAidInfo(XPLMNavRef r, XPLMNavType *t, float *la, float *lo, float *h, int *f, float *hd, char *id,
                        char *nm, char *rg)
-{ (void)r; (void)t; (void)id; (void)nm; (void)rg; if (la) *la = 47.0f; if (lo) *lo = k_nav[r].lon; if (h) *h = 0; if (f) *f = g_loc_freq; if (hd) *hd = k_nav[r].hdg; }
+{
+    (void)t; (void)id; (void)nm; (void)rg;
+    if (g_navs) { if (la) *la = g_nav[r].lat; if (lo) *lo = g_nav[r].lon; if (h) *h = 100; if (f) *f = g_nav[r].freq; if (hd) *hd = g_nav[r].hdg; return; }
+    if (la) *la = 47.0f; if (lo) *lo = k_nav[r].lon; if (h) *h = 0; if (f) *f = g_loc_freq; if (hd) *hd = k_nav[r].hdg;
+}
 
 /* X-Plane FMS: three fixes on the 47 N parallel, the aircraft at 8.00 E flying east */
 static const float k_fms_lon[3] = { 7.5f, 7.9f, 8.5f };
@@ -322,7 +344,7 @@ static int is_int_ref(const char *n)
 {
     static const char *const ints[] = { "onground_any", "gear_handle_down", "paused", "is_in_replay", "servos_on",
         "servos2_on", "autothrottle_on", "avionics_power_on", "acf_num_engines", "nav1_frequency_hz",
-        "nav1_display_horizontal", "nav1_display_vertical", "override_" };
+        "nav1_display_horizontal", "nav1_display_vertical", "override_", "heading_mode", "altitude_mode" };
     unsigned k;
     for (k = 0; k < sizeof(ints) / sizeof(ints[0]); ++k) if (strstr(n, ints[k])) return 1;
     return 0;
@@ -346,7 +368,7 @@ static void world_init(void)
     setf("sim/flightmodel/position/true_airspeed", 150.0f);
     setf("sim/cockpit2/gauges/indicators/altitude_ft_pilot", 10000.0f);
     setf("sim/cockpit2/gauges/indicators/radio_altimeter_height_ft_pilot", 2500.0f);
-    setf("sim/flightmodel/position/theta", 2.5f);
+    setf("sim/flightmodel/position/true_theta", 2.5f);
     setf("sim/flightmodel/position/psi", 90.0f);
     setf("sim/flightmodel/position/true_psi", 90.0f);
     setf("sim/flightmodel/position/mag_psi", 88.0f);
@@ -384,7 +406,172 @@ static void frames(int n)
         assert(g_cb); g_cb(0.05f, 0.05f, k, NULL);
     }
 }
+/* The same while the simulator is paused: only the wall clock runs. */
+static void paused_frames(int n)
+{
+    int k;
+    seti("sim/time/paused", 1);
+    for (k = 0; k < n; ++k) { g_now += 0.05; g_cb(0.05f, 0.05f, k, NULL); }
+    seti("sim/time/paused", 0);
+}
+static int note_serial(void) { return XPLMGetDatai((XPLMDataRef)M(A380X_AFS_NOTICE_SERIAL_DATAREF)); }
+static const char *note(void)
+{
+    static char t[AFS_NOTE_LEN];
+    XPLMGetDatab((XPLMDataRef)M(A380X_AFS_NOTICE_DATAREF), t, 0, (int)sizeof(t));
+    return t;
+}
+static void levers(float tla) { int k; for (k = 1; k <= 4; ++k) { char n[64]; snprintf(n, sizeof(n), "a380x/xp12/thrust/tla_%d", k); setf(n, tla); } }
+static float fcu_value(int i) { return XPLMGetDataf((XPLMDataRef)M(a380x_afs_set_name(i))); }
+static void set_fcu(int i, float v)
+{
+    MRef *m = M(a380x_afs_set_name(i));
+    m->wf(m->wctx, v);          /* X-Plane passes any number, also NaN */
+}
 static float dbg(const char *n) { char full[128]; snprintf(full, sizeof(full), "a380x/afs/debug/%s", n); return XPLMGetDataf((XPLMDataRef)M(full)); }
+
+/* ---------------------------------------------------------------------------------------------- */
+/* The ILS with few searches (ils_outdated) against a search in every second                        */
+/* ---------------------------------------------------------------------------------------------- */
+#define ILS_FREQ "sim/cockpit2/radios/actuators/nav1_frequency_hz"
+#define ILS_RECEIVED "sim/cockpit2/radios/indicators/nav1_display_horizontal"
+static unsigned g_seed = 5;
+static double rnd(double a, double b) { g_seed = g_seed * 1103515245u + 12345u; return a + (b - a) * (double)(g_seed >> 8 & 0xffff) / 65536.0; }
+static void ils_country(void)
+{
+    int k;
+    for (k = 0; k < 330; ++k) {   /* 13 channels: one frequency comes again every 150 nm or so; half of the runways have an ILS at both ends, most of them on one frequency */
+        const double lat = rnd(40, 54), lon = rnd(0, 20), crs = rnd(0, 180);
+        const int freq = 10810 + 20 * (int)rnd(0, 13), two = k & 1, same = rnd(0, 1) < 0.7;
+        int end;
+        for (end = 0; end <= two; ++end) {
+            const double c = crs + 180.0 * end;
+            const int f = end && !same ? 10810 + 20 * (int)rnd(0, 13) : freq;
+            double tla, tlo, la, lo;
+            afs_gc_dest(lat, lon, c + 180.0, 0.9, &tla, &tlo);   /* the threshold; 1.8 nm of runway */
+            afs_gc_dest(tla, tlo, c, 1.95, &la, &lo);
+            g_nav[g_navs].type = xplm_Nav_ILS; g_nav[g_navs].freq = f; g_nav[g_navs].lat = (float)la; g_nav[g_navs].lon = (float)lo; g_nav[g_navs++].hdg = (float)c;
+            afs_gc_dest(tla, tlo, c, 0.17, &la, &lo);
+            g_nav[g_navs].type = xplm_Nav_GlideSlope; g_nav[g_navs].freq = f; g_nav[g_navs].lat = (float)la; g_nav[g_navs].lon = (float)lo; g_nav[g_navs++].hdg = (float)(300000.0 + c);
+        }
+    }
+}
+typedef struct { int freq, loc, gs, near_plan; double t, v[7], lat, lon, hdg; AfsRunway rwy; } IlsFound;
+static IlsFound ils_get(void)
+{
+    IlsFound f = { g_ils_freq, g_have_loc, g_have_gs, g_ils_near_plan, g_ils_t, { g_loc_lat, g_loc_lon, g_loc_crs, g_gs_lat, g_gs_lon, g_gs_elev_ft, g_gs_angle },
+                   g_ils_lat, g_ils_lon, g_ils_hdg, g_ils_rwy };
+    return f;
+}
+static void ils_put(const IlsFound *f)
+{
+    g_ils_freq = f->freq; g_have_loc = f->loc; g_have_gs = f->gs; g_ils_near_plan = f->near_plan; g_ils_t = f->t;
+    g_loc_lat = f->v[0]; g_loc_lon = f->v[1]; g_loc_crs = f->v[2]; g_gs_lat = f->v[3]; g_gs_lon = f->v[4]; g_gs_elev_ft = f->v[5]; g_gs_angle = f->v[6];
+    g_ils_lat = f->lat; g_ils_lon = f->lon; g_ils_hdg = f->hdg; g_ils_rwy = f->rwy;
+}
+/* 0: the plugin's rule, 1: one search every 10 s as it was until December 2026. Searches; seconds with another ILS than a new
+ * search finds, the longest run of them */
+static int g_ils_n[2], g_ils_late[2], g_ils_run[2], g_ils_worst[2], g_ils_seen;
+static void ils_second(double lat, double lon, double hdg, double ft)
+{
+    static IlsFound tens = { .freq = -1 };
+    IlsFound own;
+    AfsSensors s[3];
+    int k, n = g_searches;
+    const int freq = (int)rd(DR_NAV1_FREQ, 0);
+    double nearest = 1e9;
+    for (k = 0; k < g_navs; ++k) if (g_nav[k].freq == freq) nearest = fmin(nearest, afs_gc_dist_nm(lat, lon, g_nav[k].lat, g_nav[k].lon));
+    seti(ILS_RECEIVED, nearest < 25.0);
+    memset(s, 0, sizeof(s));
+    for (k = 0; k < 3; ++k) { s[k].lat = lat; s[k].lon = lon; s[k].hdg_true = hdg; s[k].elev_ft = ft; }
+    g_now += 1.0;
+    read_ils(&s[0], g_now); g_ils_n[0] += g_searches - n; own = ils_get();
+    n = g_searches;
+    ils_put(&tens);
+    if (freq != g_ils_freq || g_now - g_ils_t > 10.0) { find_ils(freq, lat, lon, hdg, g_now); tens = ils_get(); }
+    g_ils_n[1] += g_searches - n;
+    { double t = g_ils_t; g_ils_t = g_now; g_ils_rwy = g_rwy; read_ils(&s[1], g_now); g_ils_t = t; }
+    find_ils(freq, lat, lon, hdg, g_now); read_ils(&s[2], g_now);
+    ils_put(&own);
+    for (k = 0; k < 2; ++k) {
+        const AfsSensors *a = &s[k], *b = &s[2];
+        const int same = a->loc_valid == b->loc_valid && a->gs_valid == b->gs_valid && (!b->gs_valid || a->gs_dev_ft == b->gs_dev_ft) &&
+                         (!b->loc_valid || (a->loc_lat == b->loc_lat && a->loc_lon == b->loc_lon && a->loc_xtk_m == b->loc_xtk_m));
+        g_ils_late[k] += !same; g_ils_run[k] = same ? 0 : g_ils_run[k] + 1;
+        if (g_ils_run[k] > g_ils_worst[k]) g_ils_worst[k] = g_ils_run[k];
+    }
+    g_ils_seen += s[2].loc_valid;
+}
+static void test_ils_search(void)
+{
+    const AfsRunway plan = g_rwy;
+    int flight, t, k, seconds = 0, n;
+    ils_country();
+    seti("sim/cockpit2/radios/indicators/nav1_display_vertical", 1);
+    /* all over the country: about an ILS and past it, a new frequency now and then, without and with a runway in the flight plan */
+    for (flight = 0; flight < 80; ++flight) {
+        const double kt = flight % 3 ? rnd(140, 250) : rnd(400, 500);
+        const int own = 2 * (int)rnd(0, g_navs / 2);
+        double lat, lon, hdg = rnd(0, 360), to = hdg;
+        afs_gc_dest(g_nav[own].lat, g_nav[own].lon, rnd(0, 360), rnd(3, 60), &lat, &lon);
+        memset(&g_rwy, 0, sizeof(g_rwy));
+        if (flight % 4 == 1) {
+            g_rwy.valid = 1; g_rwy.course = g_nav[own].hdg; g_rwy.length_m = 3333.0;
+            afs_gc_dest(g_nav[own].lat, g_nav[own].lon, g_rwy.course + 180.0, 1.95, &g_rwy.lat, &g_rwy.lon);
+        }
+        for (t = 0; t < 1500; ++t, ++seconds) {
+            if (t % 750 == 0) seti(ILS_FREQ, t ? 10810 + 20 * (int)rnd(0, 13) : g_nav[own].freq);
+            if (t % 100 == 0) to = hdg + (t % 200 ? rnd(-180, 180) : afs_wrap180(afs_gc_brg(lat, lon, g_nav[own].lat, g_nav[own].lon) + rnd(-20, 20) - hdg));
+            hdg += fmax(-2.0, fmin(2.0, to - hdg));
+            afs_gc_dest(lat, lon, hdg, kt / 3600.0, &lat, &lon);
+            ils_second(lat, lon, afs_wrap360(hdg), 3000.0);
+        }
+    }
+    printf("ILS searches in %.0f h of flight: %d instead of %d; another ILS than a new search finds for %d (%d) of %d s, at most %d (%d) s at a time\n",
+           seconds / 3600.0, g_ils_n[0], g_ils_n[1], g_ils_late[0], g_ils_late[1], g_ils_seen, g_ils_worst[0], g_ils_worst[1]);
+    CHECK(g_ils_seen > seconds / 20, "a localizer in reach for %d s only", g_ils_seen);
+    CHECK(g_ils_late[0] <= g_ils_late[1] * 1.2 && g_ils_worst[0] <= 15, "late for %d s, %d s at a time", g_ils_late[0], g_ils_worst[0]);
+    CHECK(g_ils_n[0] < g_ils_n[1] / 2, "%d searches", g_ils_n[0]);
+    for (flight = 0; flight < 40; ++flight) {   /* automatic landings: the runway of the flight plan, from 60 nm to the end of the roll-out */
+        const int own = 2 * (int)rnd(0, g_navs / 2);
+        double lat, lon, d;
+        memset(&g_rwy, 0, sizeof(g_rwy));
+        g_rwy.valid = 1; g_rwy.course = g_nav[own].hdg; g_rwy.length_m = 3333.0;
+        afs_gc_dest(g_nav[own].lat, g_nav[own].lon, g_rwy.course + 180.0, 1.95, &g_rwy.lat, &g_rwy.lon);
+        seti(ILS_FREQ, g_nav[own].freq);
+        g_ils_late[0] = 0; n = -1;
+        for (d = 60.0; d > -1.6; d -= 0.04) {
+            afs_gc_dest(g_rwy.lat, g_rwy.lon, g_rwy.course + (d > 0 ? 180.0 : 0.0), fabs(d), &lat, &lon);
+            ils_second(lat, lon, afs_wrap360(g_rwy.course), fmax(50.0, d * 318.0));
+            if (n < 0 && d < 39.0) n = g_ils_n[0];
+        }
+        CHECK(!g_ils_late[0] && g_ils_n[0] == n, "automatic landing %d: %d s with another ILS, %d searches on the approach", flight, g_ils_late[0], g_ils_n[0] - n);
+    }
+    memset(&g_rwy, 0, sizeof(g_rwy));
+    for (k = 0; k + 2 < g_navs; k += 2) {   /* a runway with one frequency for both ends, and no other one with it for 80 nm */
+        int m, alone = g_nav[k].freq == g_nav[k + 2].freq && fabs(afs_wrap180(g_nav[k].hdg - g_nav[k + 2].hdg)) > 179.0;
+        for (m = 0; m < g_navs; ++m) alone &= g_nav[m].freq != g_nav[k].freq || afs_gc_dist_nm(g_nav[k].lat, g_nav[k].lon, g_nav[m].lat, g_nav[m].lon) > 80.0 || (m >= k && m < k + 4);
+        if (alone) break;
+    }
+    {   /* parked in the middle of it, then turned round */
+        const double lat = (g_nav[k].lat + g_nav[k + 2].lat) / 2.0, lon = (g_nav[k].lon + g_nav[k + 2].lon) / 2.0;
+        seti(ILS_FREQ, g_nav[k].freq);
+        for (t = 0; t < 12; ++t) ils_second(lat, lon, g_nav[k].hdg, 100.0);
+        n = g_ils_n[0];
+        for (t = 0; t < 600; ++t) ils_second(lat, lon, g_nav[k].hdg, 100.0);
+        CHECK(g_ils_n[0] == n && fabs(afs_wrap180(g_loc_crs - g_nav[k].hdg)) < 0.1, "parked for 10 minutes: %d searches, course %.0f", g_ils_n[0] - n, g_loc_crs);
+        for (t = 0; t < 12; ++t) ils_second(lat, lon, g_nav[k + 2].hdg, 100.0);
+        CHECK(g_ils_n[0] > n && fabs(afs_wrap180(g_loc_crs - g_nav[k + 2].hdg)) < 0.1, "turned round on the runway: course %.0f", g_loc_crs);
+    }
+    seti(ILS_FREQ, 11320); n = g_ils_n[0];
+    for (t = 0; t < 600; ++t) ils_second(47.0 + t * 0.002, 8.0, 0.0, 30000.0);
+    CHECK(g_ils_n[0] == n && !g_have_loc, "a VOR: %d searches", g_ils_n[0] - n);
+    seti(ILS_FREQ, g_nav[4].freq); ils_second(NAN, NAN, 10.0, 100.0);   /* tuned before there is a position */
+    for (t = 0; t < 12; ++t) ils_second(g_nav[4].lat, g_nav[4].lon, g_nav[4].hdg, 100.0);
+    CHECK(!g_ils_run[0] && g_have_loc, "found once there is a position");
+    seti(ILS_RECEIVED, 0); seti("sim/cockpit2/radios/indicators/nav1_display_vertical", 0);
+    seti(ILS_FREQ, 0); g_navs = 0; g_rwy = plan;
+}
 
 /* ---------------------------------------------------------------------------------------------- */
 int main(int argc, char **argv)
@@ -463,12 +650,16 @@ int main(int argc, char **argv)
         g_one_end = k == 0;
         g_nw.h.rwy_valid = k != 2; if (k == 3) { g_nw.h.rwy_lat = 40.6; g_nw.h.rwy_lon = -73.8; }   /* the plan's, the same, none, KJFK */
         ++g_nw.h.serial; ++g_nw.h.plan_version;
-        frames(220);   /* the ILS is looked up again every 10 s */
+        seti("sim/cockpit2/radios/actuators/nav1_frequency_hz", 0); frames(2);   /* tuned again: a new search */
+        seti("sim/cockpit2/radios/actuators/nav1_frequency_hz", g_loc_freq); frames(3);
         if (k == 0) alone = dbg("gs_dev_ft");
         CHECK(dbg("loc_valid") == 1.0f && fabsf(dbg("gs_dev_ft") - alone) < 5.0f && fabsf(alone) > 100.0f, "shared ILS frequency, case %d: localizer %g, glide slope %.0f ft, alone %.0f ft", k, dbg("loc_valid"), dbg("gs_dev_ft"), alone);
     }
     seti("sim/cockpit2/radios/indicators/nav1_display_horizontal", 0); seti("sim/cockpit2/radios/indicators/nav1_display_vertical", 0);
     g_loc_freq = 0; seti("sim/cockpit2/radios/actuators/nav1_frequency_hz", 0); g_nw.h.rwy_valid = 0; g_nw.h.rwy_ls_mhz[2] = 0; ++g_nw.h.serial; ++g_nw.h.plan_version;
+    frames(3);
+
+    test_ils_search();
     frames(3);
 
     /* ---- AP1: sidestick lease while engaged; the stock AP is switched off without a self-disconnect ---- */
@@ -543,6 +734,8 @@ int main(int argc, char **argv)
     CHECK(M("sim/operation/override/override_throttles")->i == 1, "override_throttles taken");
     CHECK(M("sim/flightmodel/engine/ENGN_thro_use")->writes > thr_writes0, "throttles written");
     for (k = 0; k < 4; ++k) CHECK(M("sim/flightmodel/engine/ENGN_thro_use")->fa[k] <= 0.9f + 1e-4f, "throttle %d within the CL ceiling", k);
+    for (k = 0; k < 4; ++k) CHECK(fabsf(M("sim/flightmodel/engine/ENGN_thro_use")->fa[k] - 0.6f) < 0.05f, "throttle %d goes on from what the engine got (a380x_spool.h)", k);
+    CHECK(M("sim/flightmodel/engine/ENGN_thro_use")->fa[0] != M("sim/flightmodel/engine/ENGN_thro_use")->fa[1], "four engines, not one");
     press("sim/autopilot/autothrottle_off");   /* the stock A/T disconnect = instinctive pb */
     frames(2);
     CHECK(dbg("athr") == 0.0f && M("sim/operation/override/override_throttles")->i == 0, "instinctive disconnect: lease restored to 0");
@@ -569,6 +762,17 @@ int main(int argc, char **argv)
           "all levers at idle: A/THR off (manual p.15), lease restored to 0");
     for (k = 0; k < 4; ++k) { char n[64]; snprintf(n, sizeof(n), "a380x/xp12/thrust/tla_%d", k + 1); setf(n, 25.0f); }
 
+    /* The avionics plugin holds the override (1), A/THR takes it over, and the avionics gives its own up meanwhile (switched off and on in Plugin
+     * Admin). Nothing to hand back then: a 1 that belongs to nobody would leave the levers dead until the aircraft is loaded again. */
+    seti("sim/operation/override/override_throttles", 1);
+    press("a380x/xp12/fcu/athr_toggle");
+    frames(2);
+    CHECK(dbg("athr_active") == 1.0f && g_l_thr.held && g_l_thr.prev == 1, "A/THR over the avionics plugin's override");
+    seti("sim/operation/override/override_throttles", 0);
+    press("sim/autopilot/autothrottle_off");
+    frames(2);
+    CHECK(!g_l_thr.held && M("sim/operation/override/override_throttles")->i == 0, "an override given up meanwhile is not taken up again (%d)", M("sim/operation/override/override_throttles")->i);
+
     /* ---- gains in flight: dataref, save, defaults, reload ---- */
     {
         XPLMDataRef kv = XPLMFindDataRef("a380x/afs/gain/athr_kv");
@@ -588,7 +792,47 @@ int main(int argc, char **argv)
         CHECK(fabs(XPLMGetDataf(kv) - def) < 1e-6, "defaults restored");
         press("a380x/afs/gains_reload");
         CHECK(fabsf(XPLMGetDataf(kv) - 0.123f) < 1e-6f, "gains.ini read back");
+        press("a380x/afs/gains_default");
+        fp = fopen(ini, "w");
+        if (fp) { fprintf(fp, "# A380X AFS gains\nathr_kv            = 0.123\n"); fclose(fp); }
+        press("a380x/afs/gains_reload");
+        CHECK(fabs(XPLMGetDataf(kv) - def) < 1e-6, "a gains.ini of an older plugin (no version) is not used");
+        fp = fopen(ini, "w");
+        if (fp) { fprintf(fp, "version = %d\nathr_kv = 0.123\n", AFS_GAINS_VERSION + 1); fclose(fp); }
+        press("a380x/afs/gains_reload");
+        CHECK(fabs(XPLMGetDataf(kv) - def) < 1e-6, "nor one of another version");
         remove(ini);
+    }
+
+    /* ---- a situation file (docs/SITUATIONS.md): the autopilot goes on as it was when the block was read ---- */
+    {
+        XPLMDataRef r = XPLMFindDataRef(A380X_AFS_SITUATION_DATAREF);
+        unsigned char *block, junk[64];
+        int n, modes;
+        if (dbg("ap1") == 1.0f) { press("a380x/xp12/fcu/ap1_toggle"); frames(10); press("sim/autopilot/servos_off_any"); frames(4); }
+        press("a380x/xp12/fcu/ap1_toggle"); press("a380x/xp12/fcu/athr_toggle"); frames(4);
+        CHECK(dbg("ap1") == 1.0f && dbg("athr") == 1.0f && r, "AP1 and A/THR on, the block is there");
+        modes = (int)g_afs.thr * 100 + (int)g_afs.vert;
+        n = XPLMGetDatab(r, NULL, 0, 0);
+        block = malloc((size_t)n + 1);
+        CHECK(n > 1000 && n < 100000 && XPLMGetDatab(r, block, 0, n) == n, "a block of %d bytes", n);
+        press("a380x/xp12/fcu/ap1_toggle"); press("a380x/xp12/fcu/athr_toggle"); frames(4);
+        press("sim/autopilot/servos_off_any"); frames(4);
+        CHECK(dbg("ap1") == 0.0f && dbg("athr") == 0.0f, "both off");
+        for (k = 0; k < (int)sizeof junk; ++k) junk[k] = (unsigned char)(k * 37);
+        XPLMSetDatab(r, junk, 0, sizeof junk);
+        CHECK(!XPLMGetDatai(r), "something else does not fit");
+        XPLMSetDatab(r, block, 0, n / 2);
+        CHECK(!XPLMGetDatai(r), "half a block does not fit");
+        frames(4);
+        CHECK(dbg("ap1") == 0.0f && dbg("athr") == 0.0f, "and changes nothing");
+        XPLMSetDatab(r, block, 0, n);
+        CHECK(XPLMGetDatai(r) == 1 && dbg("ap1") == 0.0f, "the block fits, and is used in the next frame");
+        frames(4);
+        CHECK(dbg("ap1") == 1.0f && dbg("athr") == 1.0f && (int)g_afs.thr * 100 + (int)g_afs.vert == modes, "AP1 and A/THR as saved");
+        free(block);
+        press("a380x/xp12/fcu/ap1_toggle"); press("a380x/xp12/fcu/athr_toggle"); frames(4);
+        press("sim/autopilot/servos_off_any"); frames(4);
     }
 
     /* ---- the A380's buses: on the ram air turbine AP 1 lives, AP 2 does not ---- */
@@ -613,6 +857,127 @@ int main(int argc, char **argv)
         press("sim/autopilot/servos_off_any"); frames(4);
     }
 
+    /* ---- sentences for the pilot ---- */
+    CHECK(sizeof(sw) == 388 && A380X_AFS_WIRE_VERSION == 2, "the wire is the one of the plugins in use (%d bytes, version %u)", (int)sizeof(sw), A380X_AFS_WIRE_VERSION);
+    CHECK(XPLMGetDatab((XPLMDataRef)M(A380X_AFS_NOTICE_DATAREF), NULL, 0, 0) == AFS_NOTE_LEN && !M(A380X_AFS_NOTICE_SERIAL_DATAREF)->wi, "notice: %d bytes, the serial read-only", AFS_NOTE_LEN);
+    frames(200);
+    {
+        int n0 = note_serial();
+        setfa("sim/joystick/joystick_axis_values", 0, 0.78f);
+        press("a380x/xp12/fcu/ap1_toggle"); frames(1);
+        CHECK(note_serial() == n0 + 1 && !strncmp(note(), "AP1 not engaged: the sidestick is 56 % off centre.", 50), "refused with the reason, in the next frame: %s", note());
+        CHECK(logged("A380X AFS: AP1 not engaged: the sidestick is 56 % off centre."), "and in Log.txt");
+        for (k = 0; k < 40; ++k) { press("a380x/xp12/fcu/ap1_toggle"); frames(1); }
+        CHECK(note_serial() == n0 + 1, "forty presses in two seconds: told once (%d)", note_serial() - n0);
+        paused_frames(90);
+        press("a380x/xp12/fcu/ap1_toggle"); paused_frames(1);
+        CHECK(note_serial() == n0 + 2, "told again after five seconds, also while the simulator is paused (%d)", note_serial() - n0);
+        setfa("sim/joystick/joystick_axis_values", 0, 0.5f);
+        frames(100);
+        /* two sentences in one frame: both can be read */
+        press("a380x/xp12/fcu/ap1_toggle"); press("a380x/xp12/fcu/athr_toggle"); frames(20);
+        CHECK(dbg("ap1") == 1.0f && dbg("athr_active") == 1.0f && note_serial() == n0 + 2, "engaged without a word");
+        levers(0.0f); setfa("sim/joystick/joystick_axis_values", 0, 0.9f); frames(1);
+        CHECK(note_serial() == n0 + 3 && !strncmp(note(), "Autothrust disconnected: the thrust levers are at IDLE.", 55), "first: %s", note());
+        frames(30);
+        CHECK(note_serial() == n0 + 3, "the second one waits");
+        frames(15);
+        CHECK(note_serial() == n0 + 4 && !strncmp(note(), "AP1 disconnected: the sidestick was moved, 80 % off centre.", 59), "then: %s", note());
+        levers(25.0f); setfa("sim/joystick/joystick_axis_values", 0, 0.5f); frames(100);
+        n0 = note_serial();
+        /* the autopilot drops out while a refusal has just been told and another one waits: nobody waits for that news */
+        press("a380x/xp12/fcu/ap1_toggle"); press("a380x/xp12/fcu/athr_toggle"); frames(20);
+        press("a380x/xp12/fcu/loc_toggle"); press("a380x/xp12/fcu/speed_push"); frames(1);
+        CHECK(note_serial() == n0 + 1 && !strncmp(note(), "LOC is armed, but no localizer is received yet.", 47), "a button that waits for something: %s", note());
+        frames(2); setfa("sim/joystick/joystick_axis_values", 0, 0.9f); frames(1);
+        CHECK(note_serial() == n0 + 2 && !strncmp(note(), "AP1 disconnected: the sidestick was moved, 80 % off centre.", 59), "disconnected 0.1 s later: told in the same frame (%s)", note());
+        levers(0.0f); frames(30);
+        CHECK(note_serial() == n0 + 2, "the next one leaves time to read it");
+        frames(15);
+        CHECK(note_serial() == n0 + 3 && !strncmp(note(), "Autothrust disconnected: the thrust levers are at IDLE.", 55), "then what dropped out as well: %s", note());
+        frames(45);
+        CHECK(note_serial() == n0 + 4 && !strncmp(note(), "Managed speed is not available", 30), "and the refusal at last: %s", note());
+        press("a380x/xp12/fcu/loc_toggle");
+        levers(25.0f); setfa("sim/joystick/joystick_axis_values", 0, 0.5f); frames(100);
+        n0 = note_serial();
+        press("a380x/xp12/fcu/ap1_toggle"); frames(5); press("a380x/xp12/fcu/ap1_toggle"); frames(5);
+        press("a380x/xp12/fcu/ap1_toggle"); frames(5); press("sim/autopilot/servos_off_any"); frames(50);
+        CHECK(note_serial() == n0, "the pilot's own disconnects are silent: %s", note_serial() == n0 ? "" : note());
+    }
+
+    /* ---- knobs and values ---- */
+    set_fcu(A380X_AFS_SET_HEADING, 10.0f); frames(1);
+    for (k = 0; k < 200; ++k) press("a380x/xp12/fcu/heading_up");
+    frames(1);
+    CHECK(fcu_value(A380X_AFS_SET_HEADING) == 210.0f, "200 clicks in one frame turn the heading by 200 degrees (%g)", fcu_value(A380X_AFS_SET_HEADING));
+    for (k = 0; k < 30; ++k) press("a380x/xp12/fcu/heading_down");
+    for (k = 0; k < 10; ++k) press("a380x/xp12/fcu/heading_up");
+    frames(1);
+    CHECK(fcu_value(A380X_AFS_SET_HEADING) == 190.0f, "30 back and 10 forth (%g)", fcu_value(A380X_AFS_SET_HEADING));
+    set_fcu(A380X_AFS_SET_ALTITUDE, 7300.0f);
+    press("a380x/xp12/fcu/altitude_up"); press("a380x/xp12/fcu/altitude_up"); press("a380x/xp12/fcu/altitude_up"); frames(1);
+    CHECK(fcu_value(A380X_AFS_SET_ALTITUDE) == 10000.0f, "a value, then three clicks of 1000 ft in the same frame (%g)", fcu_value(A380X_AFS_SET_ALTITUDE));
+    set_fcu(A380X_AFS_SET_ALTITUDE, NAN); set_fcu(A380X_AFS_SET_VS, INFINITY); frames(1);
+    CHECK(fcu_value(A380X_AFS_SET_ALTITUDE) == 10000.0f, "no number: ignored");
+    set_fcu(A380X_AFS_SET_ALTITUDE, 1e9f); set_fcu(A380X_AFS_SET_VS, -1e9f); set_fcu(A380X_AFS_SET_SPEED, 287.4f); frames(1);
+    CHECK(fcu_value(A380X_AFS_SET_ALTITUDE) == 45000.0f && fcu_value(A380X_AFS_SET_VS) == -6000.0f && fcu_value(A380X_AFS_SET_SPEED) == 287.0f, "kept within the windows (%g ft, %g fpm, %g kt)", fcu_value(A380X_AFS_SET_ALTITUDE), fcu_value(A380X_AFS_SET_VS), fcu_value(A380X_AFS_SET_SPEED));
+    set_fcu(A380X_AFS_SET_MACH, 0.83f); set_fcu(A380X_AFS_SET_FPA, -2.5f); frames(1);
+    CHECK(fabsf(fcu_value(A380X_AFS_SET_MACH) - 0.83f) < 1e-5f && fcu_value(A380X_AFS_SET_FPA) == -2.5f, "Mach .83, flight path angle -2.5");
+
+    {   /* the names that other add-ons and panels use */
+        static const struct { const char *name; float value; int which; } typed[] = {
+            {"a380x/afs/fcu/speed_kt", 262.0f, A380X_AFS_SET_SPEED}, {"a380x/afs/fcu/mach", 0.81f, A380X_AFS_SET_MACH},
+            {"a380x/afs/fcu/heading_deg", 123.0f, A380X_AFS_SET_HEADING}, {"a380x/afs/fcu/altitude_ft", 12300.0f, A380X_AFS_SET_ALTITUDE},
+            {"a380x/afs/fcu/vs_fpm", -700.0f, A380X_AFS_SET_VS}, {"a380x/afs/fcu/fpa_deg", -1.5f, A380X_AFS_SET_FPA}};
+        for (k = 0; k < (int)(sizeof(typed) / sizeof(typed[0])); ++k) {
+            CHECK(!strcmp(a380x_afs_set_name(typed[k].which), typed[k].name), "%s is where it was", typed[k].name);
+            M(typed[k].name)->wf(M(typed[k].name)->wctx, typed[k].value); frames(1);
+            CHECK(fabsf(fcu_value(typed[k].which) - typed[k].value) < 1e-4f, "%s = %g", typed[k].name, typed[k].value);
+        }
+        press("a380x/xp12/fcu/heading_up"); frames(1);
+        CHECK(fcu_value(A380X_AFS_SET_HEADING) == 124.0f, "the heading knob turns the heading (%g)", fcu_value(A380X_AFS_SET_HEADING));
+    }
+
+    /* ---- one AP button, an A/THR switch ---- */
+    press("a380x/xp12/fcu/ap2_toggle"); frames(2);
+    press("sim/autopilot/servos_toggle"); frames(2);
+    CHECK(dbg("ap1") == 0.0f && dbg("ap2") == 0.0f, "a panel's AP button switches AP2 off too, instead of changing to AP1");
+    press("sim/autopilot/autothrottle_on"); press("sim/autopilot/autothrottle_arm"); press("sim/autopilot/autothrottle_on"); frames(2);
+    CHECK(dbg("athr") == 1.0f, "autothrottle_on and _arm in one frame: on");
+    press("sim/autopilot/autothrottle_toggle"); frames(2);
+    CHECK(dbg("athr") == 0.0f, "autothrottle_toggle: off");
+
+    /* ---- the mode numbers behind the lights of panels ---- */
+    {
+        MRef *lat = M(AFS_W_XP_HEADING_MODE), *vert = M(AFS_W_XP_ALTITUDE_MODE);
+        int w;
+        press("a380x/xp12/fcu/heading_pull"); press("a380x/xp12/fcu/altitude_hold"); frames(2);
+        CHECK(lat->i == 1 && vert->i == 6, "heading and altitude hold (%d, %d)", lat->i, vert->i);
+        set_fcu(A380X_AFS_SET_VS, 500.0f); press("a380x/xp12/fcu/vertical_speed_pull"); frames(2);
+        CHECK(vert->i == 4, "vertical speed (%d)", vert->i);
+        w = lat->writes + vert->writes;
+        vert->i = 5; frames(40);
+        CHECK(vert->i == 5 && lat->writes + vert->writes == w, "written at a change only: X-Plane may keep its own number");
+        set_fcu(A380X_AFS_SET_ALTITUDE, 20000.0f); press("a380x/xp12/fcu/altitude_pull"); frames(2);
+        CHECK(vert->i == 5, "open climb (%d)", vert->i);
+    }
+
+    {   /* every mode of ours as X-Plane's number (DataRefs.txt) */
+        static const struct { AfsLat mode; int number; } lateral[] = {
+            {AFS_LAT_NONE, 0}, {AFS_LAT_HDG, 1}, {AFS_LAT_TRK, 1}, {AFS_LAT_NAV, 2}, {AFS_LAT_LOC_CPT, 2}, {AFS_LAT_LOC, 2}, {AFS_LAT_ROLLOUT, 2}};
+        static const struct { AfsVert mode; int number; } vertical[] = {
+            {AFS_VERT_NONE, 3}, {AFS_VERT_SRS, 3}, {AFS_VERT_VS, 4}, {AFS_VERT_FPA, 4}, {AFS_VERT_OP_CLB, 5}, {AFS_VERT_OP_DES, 5},
+            {AFS_VERT_CLB, 5}, {AFS_VERT_DES, 5}, {AFS_VERT_ALT_CPT, 6}, {AFS_VERT_ALT, 6}, {AFS_VERT_GS_CPT, 8}, {AFS_VERT_GS, 8}, {AFS_VERT_FLARE, 8}};
+        for (k = 0; k < (int)(sizeof(lateral) / sizeof(lateral[0])); ++k)
+            CHECK(xp_heading_mode(lateral[k].mode) == lateral[k].number, "lateral mode %d is X-Plane's %d", lateral[k].mode, lateral[k].number);
+        for (k = 0; k < (int)(sizeof(vertical) / sizeof(vertical[0])); ++k)
+            CHECK(xp_altitude_mode(vertical[k].mode) == vertical[k].number, "vertical mode %d is X-Plane's %d", vertical[k].mode, vertical[k].number);
+    }
+
+    /* ---- names in X-Plane's joystick settings ---- */
+    for (k = 0; k < g_cn; ++k) if (!strncmp(g_c[k].name, "a380x/", 6))
+        CHECK(strlen(g_c[k].text) > 12 && !strchr(g_c[k].text, '_') && strncmp(g_c[k].text, "a380x/", 6), "%s is called \"%s\"", g_c[k].name, g_c[k].text);
+
     /* ---- disable: every override back to the value found; stop: nothing left registered ---- */
     press("a380x/xp12/fcu/ap1_toggle");
     press("a380x/xp12/fcu/athr_toggle");
@@ -623,13 +988,17 @@ int main(int argc, char **argv)
     CHECK(M("sim/operation/override/override_joystick_pitch")->i == 0 && M("sim/operation/override/override_joystick_roll")->i == 0
           && M("sim/operation/override/override_throttles")->i == 0 && M("sim/operation/override/override_autopilot")->i == 0,
           "disable restores every override");
+    CHECK(M(AFS_W_XP_HEADING_MODE)->i == 0 && M(AFS_W_XP_ALTITUDE_MODE)->i == 3, "and X-Plane's autopilot modes (%d, %d)", M(AFS_W_XP_HEADING_MODE)->i, M(AFS_W_XP_ALTITUDE_MODE)->i);
     CHECK(live_handlers(cfind("a380x/xp12/fcu/ap1_toggle")) == 0 && live_handlers(cfind("sim/autopilot/servos_off_any")) == 0,
           "command handlers removed");
     seti("sim/operation/override/override_autopilot", 1);   /* another plugin owns X-Plane's AP override */
+    k = M(AFS_W_XP_HEADING_MODE)->writes + M(AFS_W_XP_ALTITUDE_MODE)->writes;
     XPluginEnable();
     frames(4);
+    press("a380x/xp12/fcu/heading_pull"); frames(4);
     XPluginDisable();
     CHECK(M("sim/operation/override/override_autopilot")->i == 1, "a foreign override_autopilot stays set");
+    CHECK(M(AFS_W_XP_HEADING_MODE)->writes + M(AFS_W_XP_ALTITUDE_MODE)->writes == k, "and its owner's modes are left alone");
     XPluginStop();
     {
         int left = 0;

@@ -8,6 +8,12 @@
 using XpJson=nlohmann::json;
 static_assert(sizeof(std::atomic<uint32_t>)==4 && sizeof(std::atomic<uint64_t>)==8,"IPC atomic size");
 static_assert(std::atomic<uint32_t>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free,"IPC needs lock-free atomics");
+// The state of the PFDs and NDs comes again in every frame of the simulator, also while it stands still.
+inline uint64_t xpkit_state_hash(const std::string &state) {
+    uint64_t hash=1469598103934665603ull;
+    for(unsigned char c:state){hash^=c;hash*=1099511628211ull;}
+    return hash;
+}
 inline XpJson xpkit_mfd_json(const A380XXpKitMfd &frame) {
     const auto &dl=frame.list;
     if(dl.overflowed||dl.cmd_count>MFD_DRAW_MAX_CMDS||dl.point_count>MFD_DRAW_MAX_POINTS||

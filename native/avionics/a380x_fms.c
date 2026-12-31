@@ -600,6 +600,24 @@ static int res_check_spd_mode(void *ctx)
     const A380XFms *f = ctx;
     return f->in.speed_managed || f->presel_spd_var > 0 || f->presel_mach_var > 0;
 }
+/* A loaded situation (a380x_situation.inc): the messages are those of the file, their callbacks are set again as msg_add() has
+ * set them. A reason that is over would have taken its message away before the file was written: that message had none. */
+void a380x_fms_relink(A380XFms *f)
+{
+    static const struct { MfdMsgId id; MfdMsgResolvedFn over; } reason[] = {
+        {MFD_MSG_INITIALIZE_ZFW_ZFWCG, res_zfw_defined}, {MFD_MSG_ENTER_DEST_DATA, res_dest_data}, {MFD_MSG_CHECK_TO_DATA, res_vr_set},
+        {MFD_MSG_V_TO_DISAGREE, res_vspeeds_valid}, {MFD_MSG_CHECK_MIN_FUEL_AT_DEST, res_min_fuel}, {MFD_MSG_CHECK_WEIGHT, res_weight},
+        {MFD_MSG_DEST_EFOB_BELOW_MIN, res_dest_efob}, {MFD_MSG_SPD_LIM_EXCEEDED, res_spd_lim}, {MFD_MSG_CHECK_SPD_MODE, res_check_spd_mode}};
+    size_t k;
+    int i;
+    if (f->msgs.count < 0 || f->msgs.count > MFD_MSG_QUEUE_CAP) f->msgs.count = 0;
+    for (i = 0; i < MFD_MSG_QUEUE_CAP; ++i) {
+        MfdMsgEntry *e = &f->msgs.e[i];
+        e->is_resolved = NULL; e->on_clear = NULL; e->ctx = f;
+        if (i < f->msgs.count && e->type2)
+            for (k = 0; k < sizeof reason / sizeof *reason; ++k) if (e->id == reason[k].id && !reason[k].over(f)) e->is_resolved = reason[k].over;
+    }
+}
 
 /* ------------------------------------------------------------------------------------------ */
 /* flight phase manager (spec 07 §2.1-2.2)                                                     */

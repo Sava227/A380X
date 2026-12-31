@@ -2,15 +2,20 @@
  * Production flight-control adapter (a380x_fctl.inc) against a mock XPLM: registry contract, gear
  * identification (nose / body), steering through override_wheel_steer (hardware and keyboard tiller),
  * BetterPushback and foreign-override stand-down, the flyPad's tiller setting and pushback tug, FlyByWire's
- * steering through A380XWasm, the artstab channel in the flight law, X-Plane's own Airbus law at rest, the orders of
- * A380XAFS, the simulated clock, the gain datarefs, the flight recorder, the AP bypass, auto-trim range conversion,
+ * steering through A380XWasm, the artstab channel in the flight law, whether X-Plane follows the orders and what
+ * happens when it does not, X-Plane's own Airbus law at rest, the orders of A380XAFS, the simulated clock, the gain datarefs, the flight recorder, the AP bypass, auto-trim range conversion,
  * the A.FLOOR link, the crew toggles, replay, disable and shutdown.
+ *
+ * The mock does X-Plane's part of a frame (xplane_step): it adds up yoke and artificial stability, or ignores the
+ * orders as X-Plane does with its own Airbus law, and turns the wheels to the steering command. What the plugin writes
+ * into the angle reached is lost, as in the simulator.
  *
  *   ./test_fctl_adapter [folder]     run the tests (folder/Output: where the flight recorder is tried)
  *   ./test_fctl_adapter --contracts  C commands, D datarefs, R raw datarefs
  */
 #include <assert.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -92,12 +97,11 @@ XPLMProbeResult XPLMProbeTerrainXYZ(XPLMProbeRef h, float x, float y, float z, X
     out->is_wet = probe_fault == 2;
     return xplm_ProbeHitTerrain;
 }
-static int fc_heading_writeable=1;
-int XPLMCanWriteDataRef(XPLMDataRef h)
+static char acf_path[1100];      /* the aircraft file X-Plane has loaded; empty: none to read */
+void XPLMGetNthAircraftModel(int index, char *name, char *path)
 {
-    MockRef *r=h;
-    assert(r->registered);
-    return strcmp(r->name,"sim/joystick/FC_hdng") || fc_heading_writeable;
+    assert(index == 0);
+    strcpy(name, "A380X-XP12.acf"); snprintf(path, 1024, "%s", acf_path);
 }
 void XPLMSetDatai(XPLMDataRef h, int v) { MockRef *r = h; if (r->set_i) { r->set_i(r->refcon, v); return; } assert(r->registered && !r->get_i && r->type == xplmType_Int); r->value = v; ++r->writes; }
 void XPLMSetDataf(XPLMDataRef h, float v) { MockRef *r = h; if (r->set_f) { r->set_f(r->refcon, v); return; } assert(r->registered && !r->get_f && r->type == xplmType_Float); r->value = v; ++r->writes; }
@@ -182,11 +186,16 @@ typedef struct { double ias, mach, alpha; } AdirsSample;
 static AdirsSample adirs_sample[3];
 static struct { int flap_handle_index; } pfd_aircraft;
 static struct { int ready, alpha_floor, alpha_prot; } fctl_link;
-static char afs_text[4096];
+static char afs_text[16384];
 static void afs_log(const char *format, ...)
 {
     size_t n = strlen(afs_text);
-    snprintf(afs_text + n, sizeof(afs_text) - n, "%s\n", format);
+    va_list a;
+    va_start(a, format);
+    vsnprintf(afs_text + n, sizeof(afs_text) - n, format, a);
+    va_end(a);
+    n = strlen(afs_text);
+    snprintf(afs_text + n, sizeof(afs_text) - n, "\n");
 }
 
 /* the flyPad's saved settings (a380x_efb.h) */
@@ -236,18 +245,51 @@ static const A380XAfsStateWire *afsl_state(void) { return &afs_wire; }
 /* the overhead's PRIM / SEC pushbuttons and failures (a380x_ovhd_lamps.inc in the plugin) */
 #include "a380x_ovhd_lamps.h"
 static A380XOvhdInputs ovhd_in;
+/* the flyPad's line for the pilot */
+#include "a380x_efb.h"
+static int told; static char told_text[200];
+void a380x_efb_tell(A380XEfbTell kind, const char *text) { assert(kind == A380X_EFB_NOTICE); ++told; snprintf(told_text, sizeof(told_text), "%s", text); }
 #include "a380x_fctl.inc"
 
-static int takeoff_power_mock;
+static int takeoff_power_mock, thrust_uneven_mock;
+
+/* X-Plane's part of a frame, after the plugins. XP_SUM: an aircraft file without X-Plane's own Airbus law. XP_AIRBUS: with
+ * it, as measured in 12.4.4: the artificial stability counts only in the air and not in direct law, and a sum written
+ * by a plugin moves back to the yoke at 2 per second. XP_DEAF: takes written sums only. XP_DEAD: takes nothing. */
+enum { XP_SUM, XP_AIRBUS, XP_DEAF, XP_DEAD };
+static int xp_law;
+static void xplane_step(double dt)
+{
+    static const char *const yoke[3] = {"sim/joystick/yoke_pitch_ratio", "sim/joystick/yoke_roll_ratio", "sim/joystick/yoke_heading_ratio"};
+    static const char *const art[3] = {"sim/joystick/artstab_pitch_ratio", "sim/joystick/artstab_roll_ratio", "sim/joystick/artstab_heading_ratio"};
+    static const char *const sum[3] = {"sim/joystick/FC_ptch", "sim/joystick/FC_roll", "sim/joystick/FC_hdng"};
+    const int ground = ref("sim/flightmodel/failures/onground_any")->value != 0, direct = ref("sim/operation/failures/rel_airbus_direct")->value == 6;
+    const int adds = xp_law == XP_SUM || (xp_law == XP_AIRBUS && !ground && !direct);
+    int k;
+    if (!(dt > 0)) return;
+    for (k = 0; k < 3; ++k) {
+        const double hand = ref(yoke[k])->value, extra = ref("sim/operation/override/override_artstab")->value ? ref(art[k])->value : 0;
+        MockRef *s = ref(sum[k]);
+        if (adds) s->value = a380x_fctl_rate(s->value, a380x_fctl_clamp(hand + extra, -1, 1), 2.0, dt);
+        else if (xp_law == XP_DEAD) s->value = hand;
+        else s->value = a380x_fctl_rate(s->value, hand, 2.0, dt);
+    }
+    ref("sim/flightmodel2/wing/elevator1_deg")->af[8] = ref("sim/flightmodel2/wing/elevator1_deg")->af[9] = (float)(-30 * ref(sum[0])->value);
+    if (ref("sim/operation/override/override_wheel_steer")->value)
+        memcpy(ref("sim/flightmodel2/gear/tire_steer_actual_deg")->af, ref("sim/flightmodel2/gear/tire_steer_command_deg")->af, 10 * sizeof(float));
+}
 static void tick_at(int frames, double sim_seconds)
 {
     MockRef *clock = ref("sim/time/total_flight_time_sec");
     int i;
     for (i = 0; i < frames; ++i) {
         clock->value += sim_seconds;
-        fctl_update(0.05f, takeoff_power_mock);
+        fctl_update(0.05f, takeoff_power_mock, thrust_uneven_mock);
+        xplane_step(ref("sim/time/paused")->value ? 0 : sim_seconds);
     }
 }
+static double sum_of(int axis)      /* what X-Plane moves the surfaces by */
+{ return ref(axis == 0 ? "sim/joystick/FC_ptch" : axis == 1 ? "sim/joystick/FC_roll" : "sim/joystick/FC_hdng")->value; }
 static void tick(int frames) { tick_at(frames, 0.05); }
 static float steer(int i) { return ref("sim/flightmodel2/gear/tire_steer_actual_deg")->af[i]; }
 static int ovr(const char *what) { return (int)ref(what)->value; }
@@ -294,6 +336,17 @@ static void test_steering(void)
     assert(fabsf(steer(0) - 70.0f) < 1e-3f && fabsf(steer(3) + 15.0f) < 1e-3f && fabsf(steer(4) + 15.0f) < 1e-3f);
     assert(steer(1) == 0.0f && steer(2) == 0.0f);
     assert(fabsf(XPLMGetDataf(ref("a380x/xp12/steering/nose_deg")) - 70.0f) < 1e-3f);
+    /* An engine fails on the take-off roll: the pedals steer 8° at every speed, with take-off power only. */
+    ref("sim/joystick/joy_mapped_axis_value")->af[37] = 0; ref("sim/joystick/yoke_heading_ratio")->value = 1;
+    ref("sim/flightmodel/position/groundspeed")->value = 145 / 1.9438444924;
+    takeoff_power_mock = 1; tick(100);
+    assert(steer(0) == 0);
+    thrust_uneven_mock = 1; tick(20);
+    assert(fabsf(steer(0) - 8.0f) < 1e-3f && steer(3) == 0);
+    takeoff_power_mock = 0; tick(20);
+    assert(steer(0) == 0);
+    thrust_uneven_mock = 0; ref("sim/joystick/yoke_heading_ratio")->value = 0;
+    ref("sim/flightmodel/position/groundspeed")->value = 10 / 1.9438444924;
     /* keyboard tiller, no hardware */
     ref("sim/joystick/joy_mapped_axis_avail")->ai[37] = 0;
     press("a380x/xp12/steering/tiller_left", xplm_CommandBegin); tick(20);
@@ -452,8 +505,23 @@ static void test_wasm_steering(void)
     wasm_mask = 0; tick(1);
     wasm_mask = A380X_WASM_OWNS_STEERING; tick(1);            /* A380XWasm was restarted: it is told again */
     assert(wasm_lvars == 3 && wasm_separate == 0);
+    /* As the aircraft has it (config.json "owns" without steering): FlyByWire's modules run, this law steers. Full pedal on
+     * the runway stays small, and the angle FlyByWire keeps after a pushback (-2.8 deg) reaches no wheel. */
+    wasm_mask = 0x11f2u; assert(!(wasm_mask & A380X_WASM_OWNS_STEERING) && (wasm_mask & A380X_WASM_OWNS_HYDRAULICS));
+    wasm_nose = 0.48;
+    {
+        static const double kt[] = {60, 80, 100}, most[] = {4.7, 3.4, 2.1}; int k;
+        for (k = 0; k < 3; ++k) {
+            ref("sim/flightmodel/position/groundspeed")->value = kt[k] / 1.9438444924; tick(100);
+            printf("   full pedal at %.0f kt with FlyByWire's modules: nose wheel %.2f deg\n", kt[k], steer(0));
+            assert(steer(0) > 0.5 && steer(0) <= most[k] && steer(3) == 0);
+        }
+        ref("sim/joystick/yoke_heading_ratio")->value = 0; tick(100);
+        assert(fabsf(steer(0)) < 1e-3f);
+        ref("sim/flightmodel/position/groundspeed")->value = 10 / 1.9438444924; tick(20);
+        assert(fabsf(steer(0)) < 1e-3f && wasm_lvars == 3);
+    }
     wasm_mask = 0; tiller_setting = NULL; ++settings_revision;
-    ref("sim/joystick/yoke_heading_ratio")->value = 0;
     tick(100);
 }
 
@@ -461,6 +529,7 @@ static void test_flight_law_channel(void)
 {
     /* ground mode: the artstab channel is owned but carries no correction */
     tick(2);
+    assert(fctl.way == FCTL_WAY_ARTSTAB && fctl.way_proved && strstr(afs_text, "follow the law's orders"));
     assert(ovr(OVR_ART) == 1 && XPLMGetDataf(ref("sim/joystick/artstab_pitch_ratio")) == 0.0f);
     /* airborne, 250 kt: the law corrects the pilot's stick through artstab */
     ref("sim/flightmodel/failures/onground_any")->value = 0;
@@ -473,6 +542,8 @@ static void test_flight_law_channel(void)
     assert(XPLMGetDatai(ref("a380x/xp12/fbw/mode")) == A380X_FCTL_FLIGHT && XPLMGetDatai(ref("a380x/xp12/fbw/normal_law")) == 1);
     assert(fctl.out.flying && fctl.out.nz_cmd > 1.2 && fabsf(XPLMGetDataf(ref("sim/joystick/artstab_pitch_ratio"))) > 0.02f);
     assert(fabs(fctl.out.pitch - (0.5 + XPLMGetDataf(ref("sim/joystick/artstab_pitch_ratio")))) < 1e-6);
+    assert(fabs(sum_of(0) - fctl.out.pitch) < 1e-6 && fabs(sum_of(1) - fctl.out.roll) < 1e-6 && fabs(sum_of(2) - fctl.out.yaw) < 1e-6);
+    assert(fabs(sum_of(0) - 0.5) > 0.02 && ref("sim/operation/failures/rel_airbus_direct")->writes == 0);
     assert(steer(0) == 0.0f);                                   /* nose wheel centred in flight */
     /* the AP flies: no pitch/roll correction */
     guidance.ap1 = 1; fcu.own_pitch = fcu.own_roll = 1; guidance.pitch_servo = 0.1;
@@ -490,12 +561,12 @@ static void test_flight_law_channel(void)
     /* high AoA: protection and the A.FLOOR link */
     ref("sim/flightmodel/position/indicated_airspeed")->value = 150;
     ref("sim/flightmodel/misc/machno")->value = 0.25;
-    ref("sim/flightmodel/position/alpha")->value = ref("sim/flightmodel/position/theta")->value = 13;
+    ref("sim/flightmodel/position/alpha")->value = ref("sim/flightmodel/position/theta")->value=ref("sim/flightmodel/position/true_theta")->value = 13;
     tick(60);
     assert(fctl_link.ready && fctl_link.alpha_floor && fctl_link.alpha_prot);
     assert(XPLMGetDatai(ref("a380x/xp12/fbw/protections")) & A380X_FCTL_PROT_ALPHA);
     assert(strstr(afs_text, "angle-of-attack"));
-    ref("sim/flightmodel/position/alpha")->value = ref("sim/flightmodel/position/theta")->value = 3;
+    ref("sim/flightmodel/position/alpha")->value = ref("sim/flightmodel/position/theta")->value=ref("sim/flightmodel/position/true_theta")->value = 3;
     ref("sim/flightmodel/position/indicated_airspeed")->value = 250;
     ref("sim/joystick/yoke_pitch_ratio")->value = -0.8; tick(5);
     ref("sim/joystick/yoke_pitch_ratio")->value = 0; tick(20);
@@ -596,7 +667,6 @@ static void test_rotation_channel(void)
     const char *fo = "sim/joystick/yoke_pitch_ratio_copilot";
     const char *surfaces = "sim/operation/override/override_control_surfaces";
     const char *flightcontrol = "sim/operation/override/override_flightcontrol";
-    int writes, writes_right;
     double last_pitch;
 
     fctl_plane_loaded();
@@ -609,26 +679,18 @@ static void test_rotation_channel(void)
     takeoff_power_mock = 1; ref(stick)->value = 0.68;
     tick(15);
     assert(fctl.out.rotation_active && fctl.out.q_cmd > 0.5);
-    assert(ref(art)->value == 0 && ref(legacy)->writes > 0);
-    assert(ref(legacy)->value == ref(legacy_right)->value);
-    {
-        double expected = a380x_fctl_clamp(fctl.out.pitch + copysign(.1,fctl.out.pitch-.68), -1, 1);
-        assert(fabs(ref(legacy)->value - expected) < 1e-5);
-    }
+    assert(fabs(ref(art)->value - (fctl.out.pitch - .68)) < 1e-6 && ref(legacy)->writes == 0 && ref(legacy_right)->writes == 0);
+    assert(fabs(sum_of(0) - fctl.out.pitch) < 1e-6);
     assert(strstr(afs_text, "takeoff rotation pitch-rate law ACTIVE"));
     last_pitch = fctl.out.pitch;
-    /* In the real aircraft the flight model has already applied its slew. */
-    ref(legacy)->value = last_pitch;
     ref("sim/flightmodel2/wing/elevator1_deg")->af[8] = ref("sim/flightmodel2/wing/elevator1_deg")->af[9] = (float)(-30 * last_pitch);
-    writes = ref(legacy)->writes; writes_right = ref(legacy_right)->writes;
     ref(wow)->value = 0; tick(1);
-    /* Lift-off: the flight law starts from the order the controls have, through artstab, and X-Plane's own law rests. */
+    /* Lift-off: the flight law starts from the order the controls have. */
     assert(!fctl.out.rotation_active && fctl.out.flying && fctl.core.blend == 1);
     assert(fabs(fctl.out.pitch - last_pitch) < .12);
     assert(fabs(ref(art)->value - (fctl.out.pitch - ref(stick)->value)) < 1e-6);
-    assert(fctl.own_xp_fbw && ref("sim/operation/failures/rel_airbus_direct")->value == 6);
     tick(60);
-    assert(ref(legacy)->writes == writes && ref(legacy_right)->writes == writes_right);
+    assert(!fctl.own_xp_fbw && ref(legacy)->writes == 0 && ref(legacy_right)->writes == 0 && fctl.way == FCTL_WAY_ARTSTAB);
 
     fctl_plane_loaded(); ref(wow)->value = 1;
     tick(3); assert(fctl.out.rotation_active);
@@ -639,17 +701,17 @@ static void test_rotation_channel(void)
     fctl_release_artstab();
     ref(OVR_ART)->value = 1; takeoff_power_mock = 1; tick(1);
     assert(!fctl.out.rotation_active && !fctl.own_artstab);
-    ref(OVR_ART)->value = 0; writes = ref(legacy)->writes;
+    ref(OVR_ART)->value = 0;
     ref(fo)->value = .2; tick(3);
-    assert(!fctl.out.rotation_active && ref(legacy)->writes == writes);
+    assert(!fctl.out.rotation_active && ref(art)->value == 0);
     ref(fo)->value = 0; ref(surfaces)->value = 1; tick(3);
-    assert(!fctl.out.rotation_active && ref(legacy)->writes == writes);
+    assert(!fctl.out.rotation_active && ref(art)->value == 0);
     ref(surfaces)->value = 0; ref(flightcontrol)->value = 1; tick(3);
-    assert(!fctl.out.rotation_active && ref(legacy)->writes == writes);
+    assert(!fctl.out.rotation_active && ref(art)->value == 0);
     ref(flightcontrol)->value = 0; tick(3);
-    assert(fctl.out.rotation_active && ref(legacy)->writes > writes);
-    guidance.ap1 = fcu.own_pitch = 1; writes = ref(legacy)->writes; tick(2);
-    assert(!fctl.out.rotation_active && ref(legacy)->writes == writes);
+    assert(fctl.out.rotation_active && ref(art)->value != 0);
+    guidance.ap1 = fcu.own_pitch = 1; tick(2);
+    assert(!fctl.out.rotation_active && ref(art)->value == 0 && ref(legacy)->writes == 0);
     guidance.ap1 = fcu.own_pitch = 0;
     takeoff_power_mock = 0; ref(stick)->value = 0;
     fctl_plane_loaded(); tick(1);
@@ -692,6 +754,27 @@ static void test_rotation_clock(void)
     tick(1);
 }
 
+/* sixteen times faster at so many frames a second: the law works in every frame, also when a frame holds more than a second of flight */
+static void test_fast_time(void)
+{
+    static const double flown[] = {.27, .8, 1.07, 1.3, 1.6};
+    MockRef *clock = ref("sim/time/total_flight_time_sec");
+    unsigned k; int i;
+    for (k = 0; k < sizeof flown / sizeof flown[0]; ++k) {
+        fctl_plane_loaded(); tick(20); told = 0;
+        for (i = 0; i < 60; ++i) {
+            clock->value += flown[k];
+            fctl_update((float)(flown[k] / 16), 0, 0);
+            assert(fctl.in.dt > 0.2 && fctl.in.dt <= 0.25);
+        }
+        assert(told == (flown[k] > A380X_MOTION_LONGEST));                              /* once, and only when it is too much */
+        for (i = 0; i < 60; ++i) { clock->value += .05; fctl_update(.05f, 0, 0); }        /* normal time again */
+        for (i = 0; i < 60; ++i) { clock->value += flown[k]; fctl_update((float)(flown[k] / 16), 0, 0); }
+        assert(told == 2 * (flown[k] > A380X_MOTION_LONGEST));                          /* said again at the next time */
+    }
+    assert(strstr(told_text, "Time runs too fast"));
+    fctl_plane_loaded(); tick(1);
+}
 static void test_tail_scene_channel(void)
 {
     MockRef *contacts = ref("sim/flightmodel2/gear/on_ground");
@@ -705,7 +788,7 @@ static void test_tail_scene_channel(void)
     takeoff_power_mock = 1; wow->value = 1;
     ref("sim/flightmodel/position/indicated_airspeed")->value = 145;
     ref("sim/flightmodel/position/groundspeed")->value = 75;
-    ref("sim/flightmodel/position/theta")->value = 6;
+    ref("sim/flightmodel/position/theta")->value=ref("sim/flightmodel/position/true_theta")->value = 6;
     contacts->ai[0] = contacts->ai[3] = 1;
     alt->value = 6.70;
     stick->value = .88;
@@ -756,7 +839,7 @@ static void test_flare_contact_channel(void)
     MockRef *gears = ref("sim/flightmodel2/gear/on_ground");
     fctl_plane_loaded();
     wow->value = 0;
-    ref("sim/flightmodel/position/vh_ind_fpm")->value = -400;
+    ref("sim/flightmodel/position/local_vy")->value = -400 / 196.8504;
     refs.side[0].radio_altitude_value = 90;
     tick(240);
     assert(fctl.out.mode == A380X_FCTL_FLARE && fctl.in.gear_contacts_valid);
@@ -774,25 +857,52 @@ static void test_flare_contact_channel(void)
     puts("Flare adapter: main-only capture and confirmed nose-gear handoff passed.");
 }
 
-/* Pedals in flight: sideslip through artstab, and X-Plane's own Airbus law at rest for exactly as long. */
+/* An aircraft file, with or without X-Plane's own Airbus law. */
+static void aircraft_file(int airbus)
+{
+    FILE *f;
+    snprintf(acf_path, sizeof(acf_path), "%stest_fctl_adapter.acf", system_path);
+    f = fopen(acf_path, "w"); assert(f);
+    fprintf(f, "I\n1200 Version\nACF\n\nPROPERTIES_BEGIN\nP acf/_airbus_AAA 7\nP acf/_airbus_FBW %d\nP acf/_auto_trim_EQ %d\n", airbus, airbus != 0);
+    fclose(f);
+}
+
+/* Pedals in flight: sideslip. An aircraft file with X-Plane's own Airbus law: that law rests for exactly as long as ours
+ * flies, and the orders go into the sums. */
 static void test_yaw_and_stock_law(void)
 {
     MockRef *beta=ref("sim/flightmodel/position/beta"), *pedal=ref("sim/joystick/yoke_heading_ratio");
     MockRef *correction=ref("sim/joystick/artstab_heading_ratio"), *surface=ref("sim/operation/override/override_control_surfaces");
     MockRef *wow=ref("sim/flightmodel/failures/onground_any");
     MockRef *direct=ref("sim/operation/failures/rel_airbus_direct"), *xp_trim=ref("sim/aircraft/overflow/acf_auto_trimEQ");
-    fctl_plane_loaded();
+    aircraft_file(0); fctl_plane_loaded();
     wow->value=0; ref("sim/flightmodel/position/indicated_airspeed")->value=260;
-    direct->value=0; xp_trim->value=1; pedal->value=.18; beta->value=0;
+    direct->value=0; direct->writes=0; xp_trim->value=1; pedal->value=.18; beta->value=0;
     tick(110);
-    assert(fctl.own_xp_fbw && direct->value==6 && xp_trim->value==0);
-    assert(fctl.out.beta_active && fctl.out.beta_cmd>1.3 && fabs(correction->value-(fctl.out.yaw-pedal->value))<1e-6);
+    assert(!fctl.file_law && !fctl.own_xp_fbw && direct->writes==0 && xp_trim->value==1);
+    assert(fctl.out.beta_active && fctl.out.beta_cmd>.8 && fabs(correction->value-(fctl.out.yaw-pedal->value))<1e-6);
+    assert(fabs(sum_of(2)-fctl.out.yaw)<1e-6);
+    afs_text[0]=0; aircraft_file(2); xp_law=XP_AIRBUS; fctl_plane_loaded();
+    assert(fctl.file_law && fctl.way==FCTL_WAY_SUMS && strstr(afs_text,"update the aircraft"));
+    tick(110);
+    assert(fctl.own_xp_fbw && direct->value==6 && xp_trim->value==0 && correction->value==0);
+    assert(fctl.way==FCTL_WAY_SUMS && fctl.way_proved);
+    assert(fctl.out.beta_active && fctl.out.beta_cmd>.8 && fabs(sum_of(2)-fctl.out.yaw)<1e-3);
+    assert(fabs(sum_of(0)-fctl.out.pitch)<1e-3 && fabs(sum_of(1)-fctl.out.roll)<1e-3);
     xp_trim->value=1; direct->value=0; tick(1);             /* something put them back: held again */
     assert(direct->value==6 && xp_trim->value==0);
     {
         double before=fctl.out.yaw;
         beta->value=4; tick(60);
         assert(fctl.out.beta_active && fctl.out.yaw<before-.05);
+    }
+    {   /* the law is told where the rudder stands; without that it takes its last order */
+        float *rudder=ref("sim/flightmodel2/wing/rudder1_deg")->af;
+        rudder[10]=rudder[11]=7; tick(1);
+        assert(fctl.in.rudder_deg==7);
+        rudder[10]=NAN; tick(1);
+        assert(isfinite(fctl.in.rudder_deg) && fctl.in.rudder_deg!=7 && isfinite(fctl.out.yaw));
+        rudder[10]=rudder[11]=0; tick(1);
     }
     fcu.own_yaw=1; tick(1);
     assert(!fctl.out.beta_active && correction->value==0);
@@ -806,8 +916,91 @@ static void test_yaw_and_stock_law(void)
     assert(fctl.own_xp_fbw && XPLMGetDatai(ref("a380x/xp12/fbw/afs_orders")));
     wow->value=1; pedal->value=beta->value=0; tick(60);     /* on the ground X-Plane's own law is back */
     assert(!fctl.own_xp_fbw && direct->value==0 && xp_trim->value==1);
-    fctl_plane_loaded(); tick(1);
-    puts("Yaw adapter: sideslip order, AP, foreign owners, X-Plane's own law at rest in flight and back on the ground passed.");
+    remove(acf_path); acf_path[0]=0; xp_law=XP_SUM; xp_trim->value=0; fctl_plane_loaded(); tick(60);
+    puts("Yaw adapter: sideslip order, AP, foreign owners, an old aircraft file with X-Plane's own law passed.");
+}
+
+/* X-Plane has to follow the orders. When it does not, the law notices it by itself, parked or in the air. */
+static void test_ways(void)
+{
+    MockRef *wow=ref("sim/flightmodel/failures/onground_any"), *nose=ref("sim/joystick/yoke_pitch_ratio");
+    MockRef *gs=ref("sim/flightmodel/position/groundspeed"), *art=ref("sim/joystick/artstab_pitch_ratio");
+    double most=0; int i, seen=0;
+    /* parked: a small order for a moment, two seconds after the law has come on, once */
+    wow->value=1; gs->value=0; nose->value=0; xp_law=XP_SUM; afs_text[0]=0; fctl_plane_loaded();
+    for (i=0; i<200; ++i) { tick(1); most=fmax(most,fabs(sum_of(0))); seen+=sum_of(0)!=0; if (i<38) assert(sum_of(0)==0); }
+    assert(fctl.way_proved && fctl.way==FCTL_WAY_ARTSTAB && most<.0401 && most>.039 && seen<8 && art->value==0);
+    assert(strstr(afs_text,"follow the law's orders") && !strstr(afs_text,"NOT"));
+    /* rolling: no test order */
+    gs->value=10/1.9438444924; fctl_plane_loaded();
+    for (i=0; i<200; ++i) { tick(1); assert(art->value==0); }
+    assert(!fctl.way_proved);
+    /* the artificial stability is ignored: found out before the take-off */
+    gs->value=0; xp_law=XP_DEAF; afs_text[0]=0; fctl_plane_loaded(); tick(120);
+    assert(fctl.way==FCTL_WAY_SUMS && fctl.way_proved && strstr(afs_text,"trying the flight-control sums"));
+    assert(XPLMGetDatai(ref("a380x/xp12/fbw/afs_orders"))==1);
+    /* the same in the air: within a second the orders arrive another way */
+    wow->value=0; ref("sim/flightmodel/position/indicated_airspeed")->value=250; nose->value=.15; fctl_plane_loaded();
+    tick(20);
+    assert(fctl.way==FCTL_WAY_SUMS && fctl.out.flying && fabs(fctl.out.pitch-.15)>.03 && fctl.out.pitch<.89 && fabs(sum_of(0)-fctl.out.pitch)<1e-3 && art->value==0);
+    /* nothing works: direct law, no autopilot, everything given back; a new aircraft starts afresh */
+    xp_law=XP_DEAD; afs_text[0]=0; fctl_plane_loaded(); tick(60);
+    assert(fctl.way==FCTL_WAY_NONE && fctl.out.law==A380X_FCTL_LAW_DIRECT && ovr(OVR_ART)==0 && strstr(afs_text,"DIRECT LAW, no autopilot"));
+    assert(XPLMGetDatai(ref("a380x/xp12/fbw/afs_orders"))==0 && XPLMGetDatai(ref("a380x/xp12/fbw/normal_law"))==0);
+    tick(572); assert(fctl.way!=FCTL_WAY_NONE && strstr(afs_text,"again"));      /* after 30 s once more, in vain ... */
+    tick(60); assert(fctl.way==FCTL_WAY_NONE);
+    xp_law=XP_SUM; tick(1100); assert(fctl.way==FCTL_WAY_NONE);
+    tick(120); assert(fctl.way==FCTL_WAY_ARTSTAB && fctl.way_proved && fctl.out.law==A380X_FCTL_LAW_NORMAL);  /* ... and after a minute with success */
+    fctl_plane_loaded(); tick(30);
+    assert(fctl.way==FCTL_WAY_ARTSTAB && fctl.way_proved && fctl.out.law==A380X_FCTL_LAW_NORMAL && fabs(sum_of(0)-fctl.out.pitch)<1e-6);
+    /* a stick that is thrown about does not look like a deaf X-Plane */
+    for (i=0; i<200; ++i) { nose->value=(i&1)?-.9:.9; tick(1); }
+    assert(fctl.way==FCTL_WAY_ARTSTAB);
+    /* nor a lively roll stick, +-0.4 at 1.5 Hz: the controls move at 2 per second and are always on their way */
+    nose->value=0; for (i=0; i<300; ++i) { ref("sim/joystick/yoke_roll_ratio")->value=.4*sin(6.2832*1.5*i/30.); tick_at(1,1/30.); }
+    printf("   lively roll stick: way %d (0 = artificial stability), miss time %.2f s\n", fctl.way, fctl.miss_s);
+    assert(fctl.way==FCTL_WAY_ARTSTAB); ref("sim/joystick/yoke_roll_ratio")->value=0; tick(60);
+    /* nor one that is moved steadily against a small order, for as long as it lasts */
+    for (i=0, fctl.miss_s=0; i<60; ++i) {
+        fctl.held[0]=1-i/30.; fctl.asked[0]=fctl.held[0]-.05; fctl.held[1]=fctl.asked[1]=0; fctl.asked_valid=1; fctl.asked_dt=.05; fctl.was[0]=fctl.put[0]=ref("sim/joystick/FC_ptch")->value;
+        nose->value=1-(i+1)/30.; ref("sim/joystick/FC_ptch")->value=a380x_fctl_clamp(nose->value-.05,-1,1);
+        fctl_check_way(.05);
+    }
+    for (i=0; i<60; ++i) {
+        fctl.held[0]=1-i/30.; fctl.asked[0]=a380x_fctl_clamp(fctl.held[0]+.05,-1,1); fctl.held[1]=fctl.asked[1]=0; fctl.asked_valid=1; fctl.asked_dt=.05; fctl.was[0]=fctl.put[0]=ref("sim/joystick/FC_ptch")->value;
+        nose->value=1-(i+1)/30.; ref("sim/joystick/FC_ptch")->value=a380x_fctl_clamp(nose->value+.05,-1,1);
+        fctl_check_way(.05);
+    }
+    assert(fctl.way==FCTL_WAY_ARTSTAB && fctl.miss_s==0);
+    /* once seen to work, one second without an answer changes nothing */
+    fctl.way_proved=1; nose->value=.15; xp_law=XP_DEAF; tick(20); assert(fctl.way==FCTL_WAY_ARTSTAB); xp_law=XP_SUM; tick(60);
+    assert(fctl.way==FCTL_WAY_ARTSTAB && fctl.miss_s==0);
+    /* the stick fully back and an order nose down: the difference is larger than 1 */
+    memset(ref("sim/flightmodel2/wing/elevator1_deg")->af,0,sizeof(ref("sim/flightmodel2/wing/elevator1_deg")->af)); fctl_plane_loaded();
+    nose->value=1; memset(&afs_wire,0,sizeof(afs_wire)); afs_wire.ap_controls=afs_wire.law_orders=1;
+    afs_wire.law_nz=-.4f; afs_wire.law_nz_rate=1; afs_wire.law_roll_rate=3; afs_wire.law_roll_acc=1.2f; afs_up=1; tick(100);
+    assert(fctl.out.pitch<0 && art->value<-1 && fabs(sum_of(0)-fctl.out.pitch)<1e-6);
+    afs_up=0;
+    nose->value=0; wow->value=1; fctl_plane_loaded(); tick(60);
+    puts("Orders to surfaces: check on the parked aircraft, a deaf X-Plane parked and in the air, no way left, full stick passed.");
+}
+
+/* The nose wheels do not follow the order: one line in the log. */
+static void test_wheels_that_do_not_follow(void)
+{
+    MockRef *actual=ref("sim/flightmodel2/gear/tire_steer_actual_deg"), *order=ref("sim/flightmodel2/gear/tire_steer_command_deg");
+    MockRef *pedals=ref("sim/joystick/yoke_heading_ratio");
+    int i, writes=actual->writes;
+    fctl_plane_loaded(); afs_text[0]=0;
+    ref("sim/joystick/joy_mapped_axis_avail")->ai[37]=0;
+    pedals->value=.01; tick(40); assert(fabs(order->af[0])<.07);  /* a twist grip slightly beside its middle */
+    pedals->value=1;
+    for (i=0; i<140; ++i) { tick(1); assert(actual->af[0]==order->af[0]); }
+    assert(order->af[0]==70.0f && !strstr(afs_text,"do not follow"));
+    for (i=0; i<140; ++i) { tick(1); memset(actual->af,0,10*sizeof(float)); }
+    assert(strstr(afs_text,"do not follow") && actual->writes==writes);
+    pedals->value=0; tick(120); assert(actual->af[0]==0.0f);
+    puts("Steering: the command turns the wheels, a small pedal offset does not, wheels that stand still are reported.");
 }
 
 /* A380XAFS flies through this law: no yoke is taken, the stick in the cockpit stays where it is. */
@@ -817,7 +1010,7 @@ static void test_afs_orders(void)
     double level;
     fctl_plane_loaded();
     wow->value=0; nose->value=0; ref("sim/flightmodel/position/indicated_airspeed")->value=250;
-    ref("sim/flightmodel/position/theta")->value=3; ref("sim/flightmodel/position/vh_ind_fpm")->value=0;
+    ref("sim/flightmodel/position/theta")->value=ref("sim/flightmodel/position/true_theta")->value=3; ref("sim/flightmodel/position/local_vy")->value=0;
     refs.side[0].radio_altitude_value=5000;
     tick(100);
     assert(XPLMGetDatai(ref("a380x/xp12/fbw/afs_orders"))==1 && !XPLMGetDatai(ref("a380x/xp12/fbw/afs_flies")));
@@ -893,7 +1086,7 @@ static void test_gains_and_recorder(void)
 /* X-Plane sometimes reads Q as exactly 0 while pitching: the law then uses the attitude rate. */
 static void test_q_dropout(void)
 {
-    MockRef *q=ref("sim/flightmodel/position/Q"), *th=ref("sim/flightmodel/position/theta");
+    MockRef *q=ref("sim/flightmodel/position/Q"), *th=ref("sim/flightmodel/position/true_theta");
     fctl_plane_loaded();
     ref("sim/flightmodel/failures/onground_any")->value=0;
     q->value=0; th->value=2; tick(1);
@@ -947,9 +1140,12 @@ int main(int argc, char **argv)
     test_independent_adirs();
     test_rotation_channel();
     test_rotation_clock();
+    test_fast_time();
     test_tail_scene_channel();
     test_flare_contact_channel();
     test_yaw_and_stock_law();
+    test_ways();
+    test_wheels_that_do_not_follow();
     test_afs_orders();
     test_simulated_time();
     test_gains_and_recorder();

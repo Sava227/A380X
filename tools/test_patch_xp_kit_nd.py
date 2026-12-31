@@ -8,13 +8,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
 import patch_xp_kit_nd as patcher
 from package_xp_kit_cockpit import reuse_verified_assets
 
-INSTALLED = Path(os.environ.get('A380X_ND_HTML', '/Users/sava/Library/Application Support/Steam/steamapps/common/'
+INSTALLED = Path(os.environ.get('A380X_ND_HTML', Path.home() / 'Library/Application Support/Steam/steamapps/common/'
                                 'X-Plane 12/Aircraft/A380X-XP12 Latest/plugins/A380XAvionics/mac_x64/xp-kit/nd.html'))
 
 
@@ -31,6 +33,7 @@ def original_page():
     return data
 
 
+JSC = Path('/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc')
 PWP_MARKER = patcher.LAYERS[1][1]
 PWP_LAYER = patcher.LAYER_DIR / patcher.LAYERS[1][0]
 BTV_MARKER = patcher.LAYERS[2][1]
@@ -128,6 +131,23 @@ class PatchNdPage(unittest.TestCase):
                              [sha((patcher.LAYER_DIR / name).read_bytes()) for name, _marker in patcher.LAYERS])
             self.assertEqual(json.loads((destination / 'manifest.json').read_text())['nd_html_sha256'], sha(staged))
             self.assertEqual((source / 'nd.html').read_bytes(), original)   # the source is never written
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_airport_map_and_the_page_below_it(self):
+        test = patcher.LAYER_DIR.parent / 'test_oans_cover.mjs'
+        done = subprocess.run(['node', str(test)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    @unittest.skipUnless(JSC.exists(), 'JavaScriptCore not present')
+    def test_traffic_and_messages(self):
+        pages = [patcher.LAYER_DIR.parent / 'xp-kit/bridge.js', patcher.LAYER_DIR / 'native-bridge.js']
+        for name in ('traffic', 'messages'):
+            for side in ('1', '2'):
+                with self.subTest(layer=name, side=side):
+                    done = subprocess.run([str(JSC), str(patcher.ROOT / ('tools/%s_layer_check.js' % name)), '--', side,
+                                           *map(str, pages), str(patcher.LAYER_DIR / (name + '-layer.js'))], capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                    self.assertIn('passed', done.stdout)
 
     def test_fixtures_are_not_patched(self):
         with tempfile.TemporaryDirectory(prefix='a380x-nd-terrain-test-') as temporary:

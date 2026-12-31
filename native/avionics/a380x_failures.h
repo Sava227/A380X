@@ -28,5 +28,5 @@ void a380x_failures_repair_all(void);
 void a380x_failures_update(float wall_dt, const A380XFailureFlight *flight);   /* every frame */
 void a380x_failures_plane_loaded(void);
 void a380x_failures_extinguish(int zone, int released, int bottles, float sim_dt);   /* zone 0..3 engines, 4 APU, 5..7 cargo; every frame */
-void a380x_failures_on_repair(void (*hook)(int id));       /* e.g. refill a leaked hydraulic reservoir */
+void a380x_failures_on_repair(void (*hook)(int id));       /* e.g. refill a leaked hydraulic reservoir; 0: all were repaired */
 #endif

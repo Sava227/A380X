@@ -33,7 +33,7 @@ typedef struct {
     XPLMGetDatavi_f get_vi; XPLMGetDatavf_f get_vf; XPLMSetDatavf_f set_vf; XPLMGetDatab_f get_b;
     void *read_context, *write_context;
 } MockRef;
-typedef struct { char name[128]; XPLMCommandCallback_f callback; void *context; int begun; } MockCommand;
+typedef struct { char name[128], text[96]; XPLMCommandCallback_f callback; void *context; int begun; } MockCommand;
 static MockRef mock_refs[2048];
 static MockCommand mock_commands[256];
 static int ref_count, command_count, plays, mouse_y = 500, plugin_enabled = 1, fail_registration_after = -1;
@@ -129,12 +129,12 @@ XPLMCommandRef XPLMFindCommand(const char *name)
 XPLMCommandRef XPLMCreateCommand(const char *name, const char *description)
 {
     MockCommand *c = XPLMFindCommand(name);
-    (void)description;
     if (c) return c;
     assert(command_count < (int)(sizeof(mock_commands) / sizeof(mock_commands[0])));
     c = &mock_commands[command_count++];
     memset(c, 0, sizeof(*c));
     snprintf(c->name, sizeof(c->name), "%s", name);
+    snprintf(c->text, sizeof(c->text), "%s", description);
     return c;
 }
 void XPLMRegisterCommandHandler(XPLMCommandRef h, XPLMCommandCallback_f callback, int before, void *context)
@@ -177,12 +177,15 @@ FMOD_RESULT XPLMSetAudioPosition(FMOD_CHANNEL *channel, FMOD_VECTOR *position, F
 FMOD_RESULT XPLMSetAudioFadeDistance(FMOD_CHANNEL *channel, float min_distance, float max_distance)
 { (void)channel; (void)min_distance; (void)max_distance; return FMOD_OK; }
 FMOD_RESULT XPLMSetAudioVolume(FMOD_CHANNEL *channel, float volume) { (void)channel; (void)volume; return FMOD_OK; }
+FMOD_RESULT XPLMStopAudio(FMOD_CHANNEL *channel) { (void)channel; return FMOD_OK; }
 
 /* ---- the unity-build neighbours the adapter talks to ---- */
 static struct { XPLMDataRef n1; } refs;
 static A380XAdirsState adirs;
 static struct { int locked; } cockpit_door;
 static struct { int rto_arm; } center_right;
+#include "a380x_flaps.h"
+static A380XFlapsFeed flaps_feed;   /* a380x_flaps.inc: where our flaps and slats are */
 static int spawn_changes, align_now_calls;
 static int adirs_set_mode(int unit, int mode) { adirs.unit[unit].mode = mode; adirs.unit[unit].adr_valid = mode != 0; return 1; }
 static int adirs_align_now(void) { int i; ++align_now_calls; for (i = 0; i < 3; ++i) adirs.unit[i].aligned = 1; return 1; }
@@ -197,6 +200,8 @@ static int wasm_owned(uint32_t bit) { return fbw_owns && bit == A380X_WASM_OWNS_
 static double wasm_get_lvar(const char *name, double fallback) { return fbw_owns && strstr(name, "_BUS_IS_POWERED") ? fbw_bus : fallback; }
 #include "a380x_elec_panel.inc"
 #include "a380x_elec_adapter.inc"
+static int running_up[4];
+static int engs_running_up(int engine) { return running_up[engine]; }
 static void elec_spawn_changed(void) { ++spawn_changes; }
 static int cds_overlay(int du, float x, float y, float w, float h) { (void)du; (void)x; (void)y; (void)w; (void)h; return 0; }
 
@@ -243,7 +248,8 @@ static void stock_world(void)
         "sim/electrical/GPU_on", "sim/electrical/GPU_off", "sim/electrical/APU_start", "sim/systems/avionics_on",
         "sim/starters/engage_starter_1", "sim/starters/engage_starter_2", "sim/starters/engage_starter_3",
         "sim/starters/engage_starter_4", "sim/flight_controls/flaps_down", "a380x/xp12/cockpit_door/lock",
-        "a380x/xp12/center_right/rto_toggle"
+        "a380x/xp12/center_right/rto_toggle", "sim/lights/strobe_lights_on", "sim/lights/strobe_lights_off",
+        "sim/lights/strobe_lights_toggle"
     };
     int i;
     raw("sim/aircraft/electrical/num_batteries")->value = 1;
@@ -450,6 +456,107 @@ static float du_start_s(int *tested)
     return t;
 }
 /* DMC Self Test Time of the flyPad's Realism page */
+/* X-Plane's own strobe commands: our handler looks first, X-Plane switches its lights unless told not to. */
+static void stock_strobe(const char *action)
+{
+    char name[48];
+    MockCommand *c;
+    MockRef *lights = raw("sim/cockpit2/switches/strobe_lights_on");
+    int on = !strcmp(action, "toggle") ? !lights->value : !strcmp(action, "on");
+    snprintf(name, sizeof(name), "sim/lights/strobe_lights_%s", action);
+    c = XPLMFindCommand(name); assert(c);
+    if (!c->callback || c->callback(c, xplm_CommandBegin, c->context)) lights->value = on;
+    if (c->callback) assert(c->callback(c, xplm_CommandContinue, c->context) && c->callback(c, xplm_CommandEnd, c->context));
+}
+/* STROBE switch 0 OFF, 1 AUTO, 2 ON on top of X-Plane's on / off switch; SEAT BELTS and NO MOBILE as X-Plane has them */
+static int strobe_is(int lever, int lit)
+{
+    frames(0.1f);
+    return geti("lights/strobe_switch") == lever && raw("sim/cockpit2/switches/strobe_lights_on")->value == lit;
+}
+static void test_strobe_and_signs(void)
+{
+    MockRef *lights = raw("sim/cockpit2/switches/strobe_lights_on"), *ground = raw("sim/flightmodel/failures/onground_any");
+    MockRef *replay = raw("sim/operation/prefs/replay_mode"), *paused = raw("sim/time/paused");
+    MockRef *belts = raw("sim/cockpit2/switches/fasten_seat_belts"), *smoking = raw("sim/cockpit2/switches/no_smoking");
+    int was_ext = elec_io.ext_connected, i;
+    assert(!eln_left_out && !strstr(log_text, "too many names"));   /* the tables hold every dataref and command */
+    assert(strstr(cmd("a380x/xp12/elec/lights/strobe_up")->text, "STROBE") && strstr(cmd("a380x/xp12/elec/lights/nose_down")->text, "NOSE"));
+    /* the lever: AUTO is dark on the ground and lit in the air */
+    assert(strobe_is(0, 0));
+    ground->value = 0; assert(strobe_is(0, 0)); ground->value = 1;
+    click("lights/strobe_up"); assert(strobe_is(1, 0));
+    ground->value = 0; assert(strobe_is(1, 1));
+    ground->value = 1; assert(strobe_is(1, 0));
+    click("lights/strobe_up"); assert(strobe_is(2, 1));
+    click("lights/strobe_up"); assert(strobe_is(2, 1));
+    click("lights/strobe_down"); assert(strobe_is(1, 0));
+    click("lights/strobe_down"); assert(strobe_is(0, 0));
+    click("lights/strobe_down"); assert(strobe_is(0, 0));
+    XPLMSetDatai(pub("lights/strobe_switch"), 7); assert(strobe_is(2, 1));
+    XPLMSetDatai(pub("lights/strobe_switch"), -3); assert(strobe_is(0, 0));
+    XPLMSetDatai(pub("lights/strobe_switch"), 1); assert(strobe_is(1, 0));
+    /* a key for X-Plane's toggle: always to the other state of the lights */
+    stock_strobe("toggle"); assert(strobe_is(2, 1));
+    stock_strobe("toggle"); assert(strobe_is(0, 0));
+    click("lights/strobe_up"); ground->value = 0; assert(strobe_is(1, 1));
+    stock_strobe("toggle"); assert(strobe_is(0, 0));
+    /* a hardware switch on X-Plane's on and off: the lever follows, also where AUTO has the lights that way already */
+    click("lights/strobe_up"); assert(strobe_is(1, 1));
+    stock_strobe("on"); assert(strobe_is(2, 1));
+    ground->value = 1; assert(strobe_is(2, 1));
+    stock_strobe("off"); assert(strobe_is(0, 0));
+    click("lights/strobe_up"); assert(strobe_is(1, 0));
+    stock_strobe("off"); assert(strobe_is(0, 0));
+    ground->value = 0; assert(strobe_is(0, 0)); ground->value = 1;
+    lights->value = 1; assert(strobe_is(2, 1));   /* written by another plugin */
+    lights->value = 0; assert(strobe_is(0, 0));
+    /* paused: the switch works */
+    paused->value = 1; click("lights/strobe_up"); click("lights/strobe_up"); assert(strobe_is(2, 1)); paused->value = 0;
+    /* replay: the lights belong to the recording, afterwards to the lever again */
+    for (i = 0; i < 3; ++i) {
+        ground->value = 0; XPLMSetDatai(pub("lights/strobe_switch"), i); assert(strobe_is(i, i > 0));
+        replay->value = 1; ground->value = 1; assert(strobe_is(i, i > 0));
+        lights->value = 0; assert(strobe_is(i, 0));
+        lights->value = 1; assert(strobe_is(i, 1));
+        replay->value = 0; assert(strobe_is(i, i == 2));
+    }
+    /* new flight: X-Plane sets its lights as it likes. AUTO stays, OFF and ON follow it as the other light switches do;
+     * a few seconds later a switched light is the pilot's again */
+    XPLMSetDatai(pub("lights/strobe_switch"), 1); assert(strobe_is(1, 0));
+    eln_new_flight(); assert(strobe_is(1, 0));
+    lights->value = 1; assert(strobe_is(1, 0));
+    ground->value = 0; assert(strobe_is(1, 1));
+    lights->value = 0; assert(strobe_is(1, 1)); ground->value = 1;
+    frames(5.0f); assert(strobe_is(1, 0));
+    stock_strobe("toggle"); assert(strobe_is(2, 1));
+    eln_new_flight(); lights->value = 0; assert(strobe_is(0, 0));
+    eln_new_flight(); lights->value = 1; assert(strobe_is(2, 1));
+    frames(5.0f);
+    /* plugin switched off in X-Plane's plugin admin: its own strobe switch works alone; back on, the lever is where the lights are */
+    XPLMSetDatai(pub("lights/strobe_switch"), 1); assert(strobe_is(1, 0));
+    plugin_enabled = 0; eln_disable();
+    stock_strobe("on"); frames(0.1f); assert(lights->value == 1);
+    stock_strobe("off"); frames(0.1f); assert(lights->value == 0);
+    stock_strobe("toggle"); frames(0.1f); assert(lights->value == 1);
+    plugin_enabled = 1; assert(strobe_is(2, 1));
+    /* without X-Plane's dataref the lever still moves */
+    eln.raw[ENR_STROBE] = NULL; click("lights/strobe_down"); frames(0.1f); assert(geti("lights/strobe_switch") == 1);
+    eln.raw[ENR_STROBE] = lights; click("lights/strobe_down"); lights->value = 0; assert(strobe_is(0, 0));
+    /* the flyPad's presets: three positions each, FlyByWire's order turned round */
+    for (i = 0; i < 3; ++i) {
+        eln_preset_set(NULL, A380X_PI_STROBE, 0, i); eln_preset_set(NULL, A380X_PI_SEATBELTS, 0, i); eln_preset_set(NULL, A380X_PI_NO_SMOKING, 0, i);
+        assert(strobe_is(i, i == 2) && belts->value == i && smoking->value == i);
+        assert(eln_preset_get(NULL, A380X_PI_STROBE, 0) == i && eln_preset_get(NULL, A380X_PI_SEATBELTS, 0) == i && eln_preset_get(NULL, A380X_PI_NO_SMOKING, 0) == i);
+    }
+    belts->value = 5; smoking->value = -1;   /* never outside the three */
+    assert(eln_preset_get(NULL, A380X_PI_SEATBELTS, 0) == 2 && eln_preset_get(NULL, A380X_PI_NO_SMOKING, 0) == 0);
+    /* cold & dark: OFF, all three, also from AUTO with the lights dark already */
+    XPLMSetDatai(pub("lights/strobe_switch"), 1); assert(strobe_is(1, 0));
+    smoking->value = 1; eln_secure_cockpit(); assert(strobe_is(0, 0) && !belts->value && !smoking->value);
+    elec_io.ext_connected = was_ext; frames(0.1f);   /* airborne for a moment unplugged the ground power */
+}
+
 static void test_saved_selftest(void)
 {
     int tested;
@@ -478,6 +585,7 @@ static void test_saved_selftest(void)
 static void test_presets_and_reload(void)
 {
     MockRef *strobe = raw("sim/cockpit2/switches/strobe_lights_on"), *pumps = raw("sim/cockpit2/engine/actuators/fuel_pump_on");
+    MockRef *belts = raw("sim/cockpit2/switches/fasten_seat_belts"), *smoking = raw("sim/cockpit2/switches/no_smoking");
     char text[64];
     int frames_run;
     /* reload with engines stopped: cold & dark again (panel reset + network spawn) */
@@ -501,7 +609,8 @@ static void test_presets_and_reload(void)
     assert(!geti("preset/active") && geti("preset/done") == 2);
     assert(geti("pb/bat1") && geti("pb/bat_apu") && geti("ext/connected") && geti("pb/ext1") && geti("pb/ext4"));
     assert(adirs.unit[0].mode == A380X_ADIRS_NAV && adirs.unit[2].mode == A380X_ADIRS_NAV);
-    assert(pumps->vi[0] == 1 && pumps->vi[3] == 1 && strobe->vi[0] == 0 && geti("a380x/xp12/apu/avail"));
+    assert(pumps->vi[0] == 1 && pumps->vi[3] == 1 && geti("a380x/xp12/apu/avail"));
+    assert(geti("lights/strobe_switch") == 1 && !strobe->value && belts->value == 2 && smoking->value == 1);   /* AUTO, ON, AUTO */
     {   /* all of them, EMER EXIT LT ARM, RCDR GND CTL ON, the logo light's switch AUTO; off again with COLD & DARK */
         MockCommand *test = XPLMFindCommand("a380x/xp12/fire/test");
         int i, on = 0;
@@ -518,6 +627,7 @@ static void test_presets_and_reload(void)
         assert(!geti("preset/active") && geti("preset/done") == 1 && on == 0 && pumps->vi[0] == 0 && pumps->vi[3] == 0);
         assert(raw("a380x/xp12/ovhd/pb/rcdr_gnd_ctl")->value == 0 && raw("a380x/xp12/cockpit/emer_exit_lt")->value == 0);
         assert(raw("a380x/xp12/cockpit/logo_lt")->value == 0 && raw("sim/cockpit2/switches/navigation_lights_on")->value == 0);
+        assert(!geti("lights/strobe_switch") && !strobe->value && !belts->value && !smoking->value);
         /* normal loading tests the fire detection once; stopping the preset lets the pushbutton go */
         XPLMSetDatai(pub("preset/expedited"), 0);
         eln_preset_set(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS, 1); assert(test->begun && eln_preset_get(NULL, A380X_PI_FIRE_TEST, A380X_PFT_PRESS) == 1);
@@ -562,6 +672,10 @@ static void test_presets_and_reload(void)
     raw("sim/flightmodel/engine/ENGN_running")->vi[2] = 0;
     assert(eln_eng_running(0) && eln_eng_running(1) && !eln_eng_running(2) && eln_eng_running(3));
     raw("sim/flightmodel/engine/ENGN_running")->vi[2] = 1;
+    running_up[2] = 1;      /* released by its starter, on the way to idle: "Await ENG 3 Avail" still waits */
+    assert(eln_eng_running(2) && !eln_preset_get(NULL, A380X_PI_ENG_RUNNING, 2) && eln_preset_get(NULL, A380X_PI_ENG_RUNNING, 3));
+    running_up[2] = 0;
+    assert(eln_preset_get(NULL, A380X_PI_ENG_RUNNING, 2));
     assert(geti("pb/bat1") && geti("pb/bat2") && geti("bus/ac1_powered") && geti("contactor/990XU1"));
     assert(geti("du/capt_pfd_state") == A380X_ELN_DU_ON && geti("du/ewd_state") == A380X_ELN_DU_ON);
     assert(!getf("lamp/gen1_upper") && raw("sim/cockpit2/electrical/generator_on")->vi[3] == 1);
@@ -689,6 +803,75 @@ static void test_rat(void)
     ground->value = 1; ias->value = 0.0;
 }
 
+/* The FIRE pushbuttons: the engine's generator leaves the network and comes back, the APU stops without its cooldown and
+ * cannot be switched on before the pushbutton is in again. */
+static void test_fire_pushbuttons(void)
+{
+    MockRef *gen = raw("sim/cockpit2/electrical/generator_on"), *apu = raw("sim/cockpit2/electrical/APU_starter_switch");
+    MockRef *engine = new_ref("a380x/xp12/engine/fire_pushbutton"), *apu_pb = new_ref("a380x/xp12/fire/apu_pb");
+    engines(70.0f, 85.0f, 1); raw("sim/flightmodel/failures/onground_any")->value = 0;
+    raw("sim/cockpit2/electrical/APU_running")->value = raw("sim/cockpit2/electrical/APU_N1_percent")->value = apu->value = 0;
+    assert(elec_init() && eln_init()); frames(6.0f);
+    assert(geti("contactor/990XU2") && gen->vi[1] == 1 && geti("bus/ac2_powered"));
+    engine->vi[1] = 1; frames(0.3f);
+    assert(!geti("contactor/990XU2") && gen->vi[1] == 0 && gen->vi[0] == 1 && geti("contactor/990XU1"));
+    assert(geti("pb/gen2") && geti("bus/ac2_powered"));                    /* GEN 2 stays pressed in, the other generators feed AC 2 */
+    engine->vi[1] = 0; frames(3.0f); assert(geti("contactor/990XU2") && gen->vi[1] == 1);
+
+    apu->value = 1; frames(1.0f); assert(geti("a380x/xp12/apu/master_on"));
+    assert(fire("sim/electrical/APU_start") == 0); frames(60.0f);
+    assert(geti("a380x/xp12/apu/avail") && eln.apu.state == A380X_PW980_RUNNING);
+    apu_pb->value = 1; frames(0.1f);
+    assert(apu->value == 0 && !geti("a380x/xp12/apu/master_on") && eln.apu.state == A380X_PW980_STOPPING);
+    frames(5.0f); assert(eln.apu.n < 95.0 && !geti("a380x/xp12/apu/avail"));
+    apu->value = 1; frames(0.1f); assert(apu->value == 0);
+    apu_pb->value = 0; frames(60.0f); apu->value = 1; frames(0.5f); assert(geti("a380x/xp12/apu/master_on") && eln.apu.n < 10.0);
+    apu->value = 0; eln_shutdown(); elec_shutdown();
+    engine->registered = apu_pb->registered = 0; raw("sim/flightmodel/failures/onground_any")->value = 1;
+}
+
+/* What the later presets order while the other modules are at work: the tug, the TCAS, our own flaps */
+static int preset_runs(int preset)              /* the engines do not start; was ground power there at any time? */
+{
+    char name[16];
+    int i, cable = 0;
+    snprintf(name, sizeof(name), "preset/%d", preset); click(name);
+    for (i = 0; i < 2400 && geti("preset/active"); ++i) {
+        frames(0.05f); cable |= geti("ext/connected");
+        if (raw("sim/cockpit2/electrical/APU_starter_switch")->value == 2) raw("sim/cockpit2/electrical/APU_N1_percent")->value = 100.0;
+    }
+    if (geti("preset/active")) click(name);
+    return cable;
+}
+static void test_presets_and_the_others(void)
+{
+    MockRef *xpdr = raw("sim/cockpit2/radios/actuators/transponder_mode");
+    engines(0.0f, 0.0f, 0);
+    assert(elec_init() && eln_init()); elec_plane_loaded(); eln_plane_loaded(); frames(0.2f);
+    XPLMSetDatai(pub("preset/expedited"), 0); xpdr->value = 1;
+    /* a dark aircraft gets ground power whichever preset is chosen; one that the APU feeds needs none, it may be at the tug or on the runway */
+    assert(!geti("ext/connected") && preset_runs(2) && geti("ext/connected") && geti("a380x/xp12/apu/avail"));
+    click("gpu_connect_toggle"); frames(0.2f); assert(!geti("ext/connected") && geti("bus/ac1_powered"));
+    assert(!preset_runs(4) && !geti("ext/connected"));
+    flypad_turnaround = 1; assert(eln_preset_get(NULL, A380X_PI_TURNAROUND, 0) == 1);
+    flypad_turnaround = 0; assert(eln_preset_get(NULL, A380X_PI_TURNAROUND, 0) == 0);
+    /* a transponder that only reports altitude leaves the TCAS in standby for the whole flight */
+    eln_preset_set(NULL, A380X_PI_TRANSPONDER, 0, 1); assert(xpdr->value == 7);
+    eln_preset_set(NULL, A380X_PI_TRANSPONDER, 0, 0); assert(xpdr->value == 1);
+    /* T.O CONFIG is pressed when our flaps and slats are there: X-Plane's, which need half the time, are only asked without ours */
+    raw("sim/cockpit2/controls/flap_handle_request_ratio")->value = raw("sim/cockpit2/controls/flap_system_deploy_ratio")->value = 0.36;
+    assert(eln_preset_get(NULL, A380X_PI_FLAPS_AT, 0) == 1);
+    flaps_feed = (A380XFlapsFeed){.ready = 1, .handle_index = 1, .slat_deg = 8.57, .slat_demand_deg = 20.0, .flap_deg = 0.0, .flap_demand_deg = 8.0};
+    assert(eln_preset_get(NULL, A380X_PI_FLAPS_AT, 0) == -1);
+    flaps_feed.slat_deg = 19.95; assert(eln_preset_get(NULL, A380X_PI_FLAPS_AT, 0) == -1);
+    flaps_feed.flap_deg = 7.95; assert(eln_preset_get(NULL, A380X_PI_FLAPS_AT, 0) == 1);
+    /* on the way in nobody waits for them: the engines are off, so nothing moves them */
+    raw("sim/cockpit2/controls/flap_handle_request_ratio")->value = raw("sim/cockpit2/controls/flap_system_deploy_ratio")->value = 0.0;
+    flaps_feed.slat_demand_deg = flaps_feed.flap_demand_deg = 0.0; assert(eln_preset_get(NULL, A380X_PI_FLAPS_AT, 0) == 0);
+    memset(&flaps_feed, 0, sizeof(flaps_feed));
+    eln_shutdown(); elec_shutdown();
+}
+
 int main(int argc, char **argv)
 {
     int n;
@@ -706,14 +889,17 @@ int main(int argc, char **argv)
     }
     test_cold_dark_power_up();
     test_hardware_failures_pause();
+    test_strobe_and_signs();
     test_saved_selftest();
     test_presets_and_reload();
     test_rat();
+    test_fire_pushbuttons();
+    test_presets_and_the_others();
     /* registration failure: the network stays off, the panel keeps working */
     assert(elec_init());
     fail_registration_after = 5; assert(!eln_init()); fail_registration_after = -1;
     assert(!a380x_power.available && !geti("external_logic"));
     elec_shutdown();
-    puts("A380 ELEC network adapter: spawn, cold & dark power-up, stock slaving, interception, failures, pause, APU, the flyPad's self-test time, presets, reload and the RAT passed");
+    puts("A380 ELEC network adapter: spawn, cold & dark power-up, stock slaving, interception, failures, pause, APU, STROBE and the signs, the flyPad's self-test time, presets, reload, the RAT and the FIRE pushbuttons passed");
     return 0;
 }

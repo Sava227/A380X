@@ -31,6 +31,9 @@ on the existing FeatureCollection schema. No buildings or other geometry were
 invented. Record meanings and source-name semantics follow the
 [X-Plane apt.dat 1200 specification](https://developer.x-plane.com/article/airport-data-apt-dat-12-00-file-format-specification/).
 
+Since December 2026 there are two readers with the same result, this one for Windows and one in JavaScript for the Mac:
+[AIRPORT_MAP_READER.md](AIRPORT_MAP_READER.md). The numbers below are those of October.
+
 ## Local measurements
 
 Measurements used the installed X-Plane Global Airports apt.dat on this machine,

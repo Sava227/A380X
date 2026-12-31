@@ -65,6 +65,11 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(cells), len(set(cells)))
         self.assertFalse(set(cells) & {cell for _t, _c, cell in LEGENDS.values()})
 
+    def test_the_fire_test_lights_the_eng_master_fire_lights(self):
+        source = (ROOT / 'native/avionics/a380x_cockpit_feedback.inc').read_text()
+        key = [c.dataref for c in contract.CONTROLS if c.id == 'fire_test']
+        self.assertEqual(source.count('r->arg : "%s";' % key[0]), 1)
+
     def test_hooked_commands_belong_to_other_modules(self):
         from avionics_provider import KCCU_COMMANDS, SD_COMMANDS
         from ovhd_lamps_contract import COMMANDS as OVHD_COMMANDS
@@ -152,6 +157,16 @@ class Motion(unittest.TestCase):
         self.assertIn('TRIS\t16\t6', out.split('OTHER_SEQ1')[1])          # other quads untouched
         again, done = cf.follow_foreign_quads(out, {'FACE_SEQ1': motion}, face)
         self.assertEqual((again, done), (out, []))                         # re-running is a no-op
+
+    def test_pruned_control_takes_its_guard_along(self):
+        def block(name, *inner):
+            return [f"{cf.MARKER} CLICK {name}", "ANIM_begin", *inner, "ANIM_end"]
+        gone = sorted(cf.REMOVED_CONTROL_IDS)[0]
+        plain, kept = ["\tTRIS\t0\t6"], block("somebody_else", "TRIS\t12\t6")
+        guarded = ["TRIS\t0\t6", "ANIM_begin", "ANIM_hide\t-1\t0.6\ta380x/xp12/guard", "TRIS\t6\t6", "ANIM_end", "ATTR_manip_none"]
+        for inner in (plain, guarded, ["\tANIM_begin", "\tTRIS\t0\t6", "\tANIM_end"]):
+            text, removed = cf.prune_clicks("\n".join(["A", *block(gone, *inner), *kept, "Z"]), [])
+            self.assertEqual((text.split("\n"), removed), (["A", *kept, "Z"], [gone]))
 
 
 @unittest.skipUnless((AIRCRAFT / cf.CONTROLS_OBJ).is_file(), 'installable aircraft not present')

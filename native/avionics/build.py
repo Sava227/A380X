@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -21,6 +22,9 @@ import tempfile
 
 
 HERE = Path(__file__).resolve().parent
+_sys.path.insert(0, str(HERE.parents[1] / "tools"))
+import aircraft_version   # the text of VERSION, for the plugins and the display helpers
+
 PLUGIN = HERE / "a380x_avionics.c"
 CORE = HERE / "a380x_avionics_core.c"
 CORE_HEADER = HERE / "a380x_avionics_core.h"
@@ -182,6 +186,9 @@ WING_FLEX_TEST = HERE / "test_wing_flex.c"
 ENG_WOBBLE_TEST = HERE / "test_eng_wobble.c"
 GL_BATCH_TEST = HERE / "test_gl_batch.c"
 HYD_TEST = HERE / "test_hyd.c"   # A380 hydraulics (a380x_hyd.h)
+# In front of every C file: numbers always with a point, files with any name (docs/PORTABLE_FILES_AND_NUMBERS.md).
+PORTABLE = ["-include", str(HERE / "a380x_portable.h")]
+COMMA_LOCALE = HERE / "test_comma_locale.c"
 ISIS_ADAPTER = HERE / "a380x_isis_adapter.inc"
 ISIS_FONT = HERE / "fonts/ISISFontTemporary.ttf"
 ISIS_FONT_SHA256 = "e936f34e42474d0d084adba49378f672a743e596a9c2e6694f12fce3014e86cc"
@@ -196,9 +203,12 @@ CXX_SOURCES = [*EWD_FADEC_SOURCES, HERE / "a380x_fbw_laws.cpp", *[
 MFD_CORE_SOURCES = [HERE / name for name in (
     "a380x_mfd_draw.c", "a380x_mfd_ui.c", "a380x_mfd.c", "a380x_mfd_formats.c", "a380x_fms_messages.c",
     "a380x_fms_speeds.c", "a380x_fms.c", "a380x_navdata.c", "a380x_fms_fpln.c", "a380x_fmgc_guidance.c",
-    "a380x_mfd_pages.c", "a380x_sd.c")]
+    "a380x_mfd_pages.c", "a380x_sd.c", "a380x_cpdlc.c", "a380x_cpdlc_box.c", "a380x_cpdlc_demo.c")]
 MFD_PAGE_MODULES = ("data", "init", "fuel", "sec", "perf", "fpln", "fpln_rev", "position", "surv",
-                    "atccom", "fcubkup")
+                    "atccom", "cpdlc", "fcubkup")
+# Hoppie's ACARS protocol (docs/CPDLC.md): worker thread, libcurl / WinHTTP. Checked against servers on 127.0.0.1.
+ACARS_NET = HERE / "a380x_acars_net.c"
+ACARS_TESTS = (("test_acars_net", "fake_acars.py"), ("test_acars_flight", "fake_station.py"))
 MFD_ADAPTER_TEST = HERE / "test_mfd_adapter.c"
 # What the flyPad reads from the FMS and the settings the FMS follows: a380x_fms_adapter.inc, mocked SDK.
 FMS_ADAPTER_TEST = HERE / "test_fms_adapter.c"
@@ -208,25 +218,43 @@ SD_DATA_TEST = HERE / "test_sd_data.c"
 MFD_TEST_DATA = HERE / "test_data"
 MFD_FONT_HEADER = HERE / "a380x_mfd_font.h"
 MFD_FONT_GENERATOR = HERE.parent.parent / "tools/build_mfd_font.py"
+# Situations (docs/SITUATIONS.md): the tables of what a file keeps, made from the sources at every build; the whole plugin with the
+# autopilot in a make-believe X-Plane; the finished library, which a start of X-Plane takes out of the memory and puts back.
+SITUATION_TABLES = HERE.parent.parent / "tools/build_situation_table.py"
+SITUATION_TABLES_TEST = HERE.parent.parent / "tools/test_build_situation_table.py"
+SITUATION_TEST = HERE / "test_situation_plugin.c"
+SITUATION_RESTART_TEST = HERE / "test_situation_restart.c"
 # (test source, kind): "core" = pure C unit test, "navdata" = gets the fixture directory,
 # "render" = writes PPM previews into its own directory. Optional page tests run when present.
 MFD_TESTS = (("test_mfd_formats", "core"), ("test_fms_core", "core"), ("test_navdata", "navdata"),
              ("test_fmgc_guidance", "core"),
              ("test_mfd_ui", "core"), ("test_mfd_render", "render"), ("test_sd", "render"))
 MFD_OPTIONAL_TESTS = (("test_mfd_pages_a", "render"), ("test_mfd_page_perf", "render"),
-                      ("test_mfd_page_fpln", "render"), ("test_mfd_pages_h", "render"))
-EXTRA_INPUTS = [TERRAIN_TEST, TERRAIN_ADAPTER_TEST, TAWS_TEST, PFD_ANIMATION_CLOCK, TERRAIN_LAYER, PWP_LAYER, HERE / "xp-kit/bridge.js", HERE / "xp-kit-nd/native-bridge.js",
+                      ("test_mfd_page_fpln", "render"), ("test_mfd_pages_h", "render"),
+                      ("test_mfd_pages_cpdlc", "render"), ("test_sd_mailbox", "render"))
+# Parts of the plugin with one test program each: test_part_<name>.c, found by its name. A line "/* with: a380x_json.c */"
+# in it names more sources of this folder. It runs with an empty folder of its own as its only argument.
+PART_TESTS = sorted(p for p in HERE.glob("test_part_*.c"))
+EXTRA_INPUTS = [*PART_TESTS, ACARS_NET, *[HERE / f"{name}.c" for name, _ in ACARS_TESTS], TERRAIN_TEST, TERRAIN_ADAPTER_TEST, TAWS_TEST, PFD_ANIMATION_CLOCK, TERRAIN_LAYER, PWP_LAYER, HERE / "xp-kit/bridge.js", HERE / "xp-kit-nd/native-bridge.js",
     FMGC_FLIGHT_TEST, EFB_CORE, EFB_CORE_TEST, EFB_FLYPAD_TEST, EFB_ANNOUNCE_TEST, EFB_CHARTS, EFB_CHARTS_TEST, EFB_ADAPTER_TEST, FAILURES, FAILURES_TEST, EFB_SESSION, EFB_PAGE_CHECK, *SIMBRIEF_SOURCES, SIMBRIEF_TEST, SIMBRIEF_FIXTURE, SIMBRIEF_UPLINK_TEST, *PERF_SOURCES, PERF_TEST, HERE / "a380x_perf_adapter.inc", *EFB_PAGE_SOURCES, *FWS_SOURCES, *(test for test, _ in FWS_TESTS.values()), HERE / "test_xpkit_nd_input.c", HERE / "a380x_xpkit_host.m", HERE / "test_xpkit_host.c", HERE / "test_xpkit_zero_copy.c", XPKIT_SURFACE, ADIRS, ADIRS_TEST, ADIRS_ADAPTER_TEST, ADIRS_WINDOW_TEST, ELEC_TEST, ELEC_ADAPTER_TEST, *ELEC_NETWORK_SOURCES, ELEC_NETWORK_TEST, ELEC_NETWORK_ADAPTER_TEST, OVHD_TEST, OVHD_ADAPTER_TEST, LG_GRVTY_TEST, LG_GRVTY_ADAPTER_TEST, THRUST_TEST, THRUST_ADAPTER_TEST, DETENT_CLICK, FLAPS_TEST, FLAPS_ADAPTER_TEST, SPEEDBRAKE_TEST, SPEEDBRAKE_ADAPTER_TEST, *SPEEDBRAKE_SOURCES, FCTL_TEST, FCTL_ADAPTER_TEST, *FCTL_SOURCES, GUIDANCE, GUIDANCE_TEST, *AUTOLAND_SOURCES, AUTOLAND_TEST, AUTOLAND_SIM_TEST, AURALS, AURALS_TEST, BTV_TEST, XPKIT_SUPERVISOR, XPKIT_SUPERVISOR_TEST, XPKIT_PACE, XPKIT_PACE_TEST, FBW_SOUND_TEST, FBW_SOUND_ADAPTER_TEST, PFD_TEST, EFB_TEST, ADAPTER_TEST, CONTROL_LIFECYCLE_TEST, CLOCK_RENDER_TEST, EFIS_TEST, EFIS_ND_TEST, EFIS_AIRPORT_TEST,
     EWD_DATA_TEST, EWD_RENDER_TEST, FCU_MOTION_TEST, FCU_LIGHT_TEST, ISIS_TEST, CONTROL_MOTION_TEST, ENG_FAN_TEST, WING_FLEX_TEST, ENG_WOBBLE_TEST, GL_BATCH_TEST, HYD_TEST,
     HERE.parent / "afs" / "a380x_afs_wire.h",   # A380XAFS wire format (a380x_afs_link.inc)
+    HERE / "test_afs_unit.c",   # A380XAFS as one more source of test_part_panels.c
+    HERE.parent / "afs" / "a380x_spool.h",      # how fast the engines may follow (a380x_thrust.inc, shared with A380XAFS)
+    HERE / "xp-kit-nd/airport-reader.js", HERE / "test_airport_reader.py",   # the NDs' airport map without Python (Mac)
     HERE.parent / "ground" / "a380x_ground_model.h",   # ground services: times, doors (a380x_efb_flypad.h)
+    HERE.parent / "a380x_version.h",   # one version for everything
+    HERE.parent / "ground" / "upper_bridge.h",         # the jet bridge to the upper deck: its plan and its way (a380x_jetway.h)
+    HERE.parent / "ground" / "bridge_room.h",          # room for the ground vehicles beside bridges (a380x_jetway.inc)
     *CXX_SOURCES, *[p for p in HERE.glob("*.h") if not p.name.startswith("._")],
     *[p for p in HERE.glob("*.inc") if not p.name.startswith("._")],
     *MFD_CORE_SOURCES, MFD_ADAPTER_TEST, FMS_ADAPTER_TEST, SD_ADAPTER_TEST, SD_DATA_TEST,
     ND_DATA_TEST, FPLN_LAYER, FPLN_LAYER_CHECK, HERE / "xp-kit-nd/vd-layer.js",
+    SITUATION_TABLES, SITUATION_TABLES_TEST, SITUATION_TEST, SITUATION_RESTART_TEST, HERE.parent / "afs" / "a380x_situation_fmt.h",
+    *HERE.glob("situation_*.txt"),
     *[HERE / f"{name}.c" for name, _ in MFD_TESTS],
     *[p for p in MFD_TEST_DATA.rglob("*") if p.is_file() and not p.name.startswith("._")],
-    *HERE.glob("sounds/*.pcm"),
+    *HERE.glob("sounds/*.pcm"), COMMA_LOCALE,
     *[p for directory in ("vendor/fbw", "vendor/ewd_fadec", "fonts")
       for p in (HERE / directory).glob("*") if p.is_file() and not p.name.startswith("._")]]
 EXPORTS = {"XPluginStart", "XPluginStop", "XPluginEnable", "XPluginDisable",
@@ -288,7 +316,7 @@ def main() -> None:
     headers = sdk / "CHeaders/XPLM"
     framework = sdk / "Libraries/Mac/XPLM.framework/XPLM"
     import_library = sdk / "Libraries/Win/XPLM_64.lib"
-    header_names = ("XPLMDataAccess.h", "XPLMDefs.h", "XPLMDisplay.h",
+    header_names = ("XPLMCamera.h", "XPLMDataAccess.h", "XPLMDefs.h", "XPLMDisplay.h",
                     "XPLMGraphics.h", "XPLMPlugin.h", "XPLMProcessing.h",
                     "XPLMUtilities.h", "XPLMMenus.h", "XPLMSound.h", "XPLMNavigation.h", "XPLMScenery.h", "XPLMPlanes.h")
     inputs = [headers / name for name in header_names]
@@ -324,19 +352,61 @@ def main() -> None:
     recorded_font_hash = re.search(r"Font SHA-256: ([0-9a-f]{64})", EWD_FONT_HEADER.read_text())
     if not recorded_font_hash or recorded_font_hash.group(1) != EWD_FONT_SHA256:
         parser.error("Embedded EWD font atlas does not identify the pinned source font")
+    # A variable nobody has decided about (saved with a flight or not) ends the build here, with its name, its place and what to do.
+    # The autopilot's table is made as well: its plugin is in the test of the situations.
+    tables = subprocess.run([_sys.executable, "-I", str(SITUATION_TABLES), "--sdk", str(sdk), "--write", "--clang", clang,
+                             *(["--datarefs", str(args.datarefs)] if args.datarefs else [])], text=True, capture_output=True)
+    if tables.returncode:
+        raise SystemExit(tables.stderr + tables.stdout)
     output.mkdir(parents=True)
     commands: list[dict[str, object]] = []
 
-    def run(command: list[str]) -> str:
-        completed = subprocess.run(command, text=True, capture_output=True)
-        commands.append({"argv": command, "stdout": completed.stdout,
-                         "stderr": completed.stderr, "returncode": completed.returncode})
+    # The compilers work side by side, on half of the processor's cores: a command that needs a file one of them is still
+    # making (a test program, an object file) waits for it. Everything else runs one after the other, as written here.
+    compilers = concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 2) // 2))
+    making: dict[str, concurrent.futures.Future] = {}
+
+    def execute(command: list[str], row: dict[str, object], needs: list[concurrent.futures.Future]) -> str:
+        for future in needs:
+            future.result()
+        # A test program gets the process that another add-on may leave: with a locale that writes 2,345 (test_comma_locale.c).
+        test = command[0].startswith(f"{output}{os.sep}")
+        completed = subprocess.run(command, text=True, capture_output=True,
+                                   env={**os.environ, "DYLD_INSERT_LIBRARIES": str(comma_locale)} if test else None)
+        row.update(stdout=completed.stdout, stderr=completed.stderr, returncode=completed.returncode)
         if completed.returncode:
             raise RuntimeError(f"Command failed ({completed.returncode}): {command!r}\n"
                                f"{completed.stdout}{completed.stderr}")
         return completed.stdout
 
-    warnings = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
+    def run(command: list[str]) -> str:
+        # Compiled for the warnings only: both compilers say "may not fit" of the library's own snprintf and sscanf alone.
+        if command[0] == mingw and "-c" in command or "-fsyntax-only" in command:
+            command = [word for word in command if word not in PORTABLE]
+        row: dict[str, object] = {"argv": command}
+        commands.append(row)
+        needs = [making[word] for word in command if word in making]
+        if command[0] in (clang, mingw) and "-o" in command:      # their output is only a file
+            making[command[command.index("-o") + 1]] = compilers.submit(execute, command, row, needs)
+            return ""
+        return execute(command, row, needs)
+
+    def beside(command: list[str]) -> concurrent.futures.Future:
+        """A long test, while the others run: its result() is what it prints."""
+        row: dict[str, object] = {"argv": command}
+        commands.append(row)
+        return compilers.submit(execute, command, row, [making[word] for word in command if word in making])
+
+    def compiled() -> None:
+        """Everything the compilers were given is there, or this fails."""
+        for future in making.values():
+            future.result()
+
+    warnings = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *PORTABLE]
+    run([_sys.executable, str(HERE.parent.parent / "tools/check_portable.py")])
+    comma_locale = output / "test_comma_locale.dylib"
+    run([clang, *warnings, "-dynamiclib", str(COMMA_LOCALE), "-o", str(comma_locale)])
+    compiled()
     test_binary = output / "test_avionics_core"
     run([clang, *warnings, str(CORE), str(TEST), "-lm", "-o", str(test_binary)])
     test_result = run([str(test_binary)]).strip()
@@ -485,6 +555,35 @@ def main() -> None:
     mac_laws = compile_laws(clang, ["-arch", "arm64", "-arch", "x86_64",
                                     "-mmacosx-version-min=11.0"], "_mac")
     mac_ewd_fadec = [obj for source, obj in zip(CXX_SOURCES, mac_laws) if source in EWD_FADEC_SOURCES]
+    windows_laws = compile_laws(mingw, [], "_win")
+    # The plugins themselves: they take longest, so the compilers have them while the tests below run.
+    common = [*warnings, "-Wno-deprecated-declarations", "-fvisibility=hidden",
+              "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1", "-DXPLM400=1", "-DXPLM410=1",
+              "-DA380X_XPAP_DEFAULT=0",   # AP/A/THR: the native FCOM / FBW guidance by default (user request 2026-11-30)
+              "-DA380X_XPAP_DATAREF=1",   # a380x/xp12/afs/xplane_autopilot = 1: X-Plane's autopilot (a380x_xpap_bridge.inc)
+              *aircraft_version.flags(), *mfd_page_flags, "-I", str(headers)]
+    mac = output / "mac.xpl"
+    mac_halves = {arch: output / f"mac-{arch}.xpl" for arch in ("arm64", "x86_64")}
+    for arch, half in mac_halves.items():
+        run([clang, *common, *(["-DA380X_XPKIT=1"] if args.xpkit else []), "-DAPL=1", "-arch", arch,
+             "-mmacosx-version-min=11.0", "-dynamiclib", str(PLUGIN), str(CORE), str(EFB), str(FAILURES), str(EFB_CORE), str(EFB_CHARTS), str(GUIDANCE), str(AURALS), str(ADIRS),
+             *([str(XPKIT_SURFACE)] if args.xpkit else []),
+             *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
+             *map(str, MFD_SOURCES), str(ACARS_NET), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *mac_laws, "-lc++", "-lcurl",
+             "-F", str(sdk / "Libraries/Mac"), "-framework", "XPLM",
+             "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "CoreFoundation", "-framework", "CoreGraphics", "-framework", "ImageIO",
+             "-Wl,-install_name,A380XAvionics.xpl",
+             "-o", str(half)])
+    windows = output / "win.xpl"
+    run([mingw, *common, *(["-DA380X_XPKIT=1"] if args.xpkit_windows else []), "-DIBM=1", "-shared", str(PLUGIN), str(CORE), str(EFB), str(FAILURES), str(EFB_CORE), str(EFB_CHARTS), str(GUIDANCE), str(AURALS), str(ADIRS),
+         *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
+         *map(str, MFD_SOURCES), str(ACARS_NET), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *windows_laws, "-static", "-lstdc++", "-lwinpthread",
+         str(import_library), "-lopengl32", "-lwinhttp", "-static-libgcc", "-lm",
+         "-Wl,--exclude-all-symbols", "-o", str(windows)])
+    run([clang, *common, *(["-DA380X_XPKIT=1", str(XPKIT_SURFACE)] if args.xpkit else []), "-DAPL=1", "-fsyntax-only",      # all without the header: does each text fit? (see run)
+         *[word for word in commands[-1]["argv"] if word.endswith(".c")], "-o", str(output / "mac_check")])
+    for source in (PLUGIN, CORE, FAILURES, GUIDANCE, AURALS, ADIRS, ACARS_NET):   # and gcc, those it has not yet looked at
+        run([mingw, *common, *(["-DA380X_XPKIT=1"] if args.xpkit_windows else []), "-DIBM=1", "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
     ewd_data_binary = output / "test_ewd_data"
     run([clang, *warnings, "-DAPL=1", "-DXPLM200=1", "-I", str(headers),
          str(EWD_DATA_TEST), *mac_ewd_fadec, "-lc++", "-lm", "-o", str(ewd_data_binary)])
@@ -492,8 +591,10 @@ def main() -> None:
     thrust_adapter_binary = output / "test_thrust_adapter"
     run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1",
          "-DXPLM301=1", "-DXPLM400=1", f'-DTHRUST_TEST_ROOT="{HERE}"', "-I", str(headers),
-         str(THRUST_ADAPTER_TEST), *mac_ewd_fadec, "-lc++", "-lm", "-o", str(thrust_adapter_binary)])
-    thrust_adapter_result = run([str(thrust_adapter_binary)]).strip()
+         str(THRUST_ADAPTER_TEST), str(EFB_CORE), *mac_ewd_fadec, "-lc++", "-lm", "-o", str(thrust_adapter_binary)])
+    thrust_adapter_files = output / "thrust-adapter-test"
+    thrust_adapter_files.mkdir(exist_ok=True)
+    thrust_adapter_result = run([str(thrust_adapter_binary), str(thrust_adapter_files)]).strip()
     thrust_contracts = run([str(thrust_adapter_binary), "--contracts"]).splitlines()
     ewd_render_binary = output / "test_ewd_render"
     run([clang, *warnings, str(EWD_RENDER_TEST), "-lm", "-o", str(ewd_render_binary)])
@@ -534,6 +635,20 @@ def main() -> None:
          "-DXPLM301=1", "-DXPLM400=1", "-I", str(headers), str(FBW_SOUND_ADAPTER_TEST), "-lm",
          "-o", str(fbw_sound_adapter_binary)])
     fbw_sound_adapter_result = run([str(fbw_sound_adapter_binary), str(fbw_sound_scratch)]).strip().splitlines()[-1]
+    jobs = []
+    for test in PART_TESTS:
+        more = re.search(r"/\* with: ([\w./ ]+) \*/", test.read_text())
+        run([clang, *warnings, "-Wno-deprecated-declarations", "-DAPL=1", "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1", "-DXPLM301=1",
+             "-DXPLM400=1", "-I", str(headers), str(test), *[str(HERE / name) for name in (more.group(1).split() if more else [])],
+             "-lm", "-o", str(output / test.stem)])
+    for test in PART_TESTS:      # some take half a minute: four at a time
+        folder = output / f"{test.stem}-files"
+        folder.mkdir()
+        commands.append({"argv": [str(output / test.stem), str(folder)]})
+        jobs.append((commands[-1]["argv"], commands[-1], [making[str(output / test.stem)]]))
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        part_results = {test.stem.removeprefix("test_part_"): said.strip().splitlines()[-1]
+                        for test, said in zip(PART_TESTS, pool.map(lambda job: execute(*job), jobs))}
     pfd_test_binary = output / "test_pfd_render"
     run([clang, *warnings, str(CORE), str(PFD_TEST), "-lm", "-o", str(pfd_test_binary)])
     pfd_result = run([str(pfd_test_binary), str(output / "pfd-climb.svg"),
@@ -588,6 +703,11 @@ def main() -> None:
     simbrief_result = run([str(simbrief_binary), str(SIMBRIEF_FIXTURE)]).strip()
     for source in (*SIMBRIEF_SOURCES, SIMBRIEF_TEST):   # gcc-only warnings must not first appear at the Windows link
         run([mingw, *warnings, "-c", str(source), "-o", str(output / (source.stem + "_win_check.o"))])
+    acars_results = {}
+    for name, server in ACARS_TESTS:
+        run([clang, *warnings, "-DA380X_ACARS_TEST", str(HERE / f"{name}.c"), str(ACARS_NET), str(HERE / "a380x_cpdlc.c"), "-lcurl", "-lm",
+             "-o", str(output / name)])
+        acars_results[name] = run([_sys.executable, "-B", str(MFD_TEST_DATA / "acars" / server), str(output / name)]).strip().splitlines()[-1]
     toperf_binary = output / "test_toperf"
     run([clang, *warnings, "-I", str(HERE), str(PERF_TEST), *map(str, PERF_SOURCES), str(HERE / "a380x_fms_speeds.c"), "-lm",
          "-o", str(toperf_binary)])
@@ -611,6 +731,34 @@ def main() -> None:
     efb_checks.mkdir()
     efb_adapter_result = run([str(efb_adapter_binary), str(efb_checks)]).strip().splitlines()[-1]
     efb_contracts = run([str(efb_adapter_binary), "--contracts"]).splitlines()
+    # Situations, while the page is looked at below. The functions of X-Plane that the make-believe one does not have do nothing.
+    unused = output / "xplm_unused.c"
+    unused.write_text("".join(f"__attribute__((weak)) long {name}(void) {{ return 0; }}\n" for name in sorted({
+        name for path in headers.glob("*.h") for name in re.findall(r"^XPLM_API\s+[\w\s*]*?\b(XPLM\w+)\s*\(", path.read_text(errors="replace"), re.M)})))
+    test_flags = [clang, *PORTABLE, "-std=gnu11", "-w", "-O0", "-DAPL=1", *(f"-DXPLM{version}=1" for version in (200, 210, 300, 301, 400, 410)),
+                  "-DA380X_XPAP_DEFAULT=0", "-DA380X_XPAP_DATAREF=1", "-DA380X_XPKIT=1", "-DA380X_NET_OFFLINE", *mfd_page_flags, "-I", str(headers)]
+    afs = HERE.parent / "afs"
+    situation_afs = output / "situation_afs.o"
+    run([*test_flags, *(f"-DXPlugin{entry}=afs_XPlugin{entry}" for entry in ("Start", "Stop", "Enable", "Disable", "ReceiveMessage")),
+         "-c", str(afs / "afs_plugin.c"), "-o", str(situation_afs)])
+    situation_binary, situation_files = output / "test_situation_plugin", output / "situation-files"
+    situation_files.mkdir()
+    left_out = {PLUGIN, *(HERE / f"a380x_mfd_page_{name}.c" for name in missing_pages)}
+    run([*test_flags, str(SITUATION_TEST), *(str(p) for p in sorted(HERE.glob("a380x_*.c")) if p not in left_out),
+         *(str(p) for p in sorted(afs.glob("afs_*.c")) if p.name != "afs_plugin.c"), str(situation_afs), str(unused), *mac_laws, "-lc++", "-lcurl",
+         *(word for name in ("OpenGL", "IOSurface", "CoreFoundation", "CoreGraphics", "ImageIO") for word in ("-framework", name)),
+         "-o", str(situation_binary)])
+    situation_test = beside([str(situation_binary), str(situation_files), str(MFD_TEST_DATA / "navdata"), str(args.datarefs or "-")])
+    restart_root = output / "situation-restart"                    # the finished plugin finds its X-Plane where the real one has it
+    restart_xplane = restart_root / "Resources/plugins/XPLM.framework/XPLM"
+    restart_host = restart_root / "a/b/c/host"
+    for path in (restart_xplane, restart_host):
+        path.parent.mkdir(parents=True)
+    run([*test_flags, "-dynamiclib", "-install_name", "@executable_path/../../../Resources/plugins/XPLM.framework/XPLM",
+         str(SITUATION_RESTART_TEST), str(unused), "-framework", "OpenGL", "-o", str(restart_xplane)])
+    run([*test_flags, "-DSITUATION_HOST", str(SITUATION_RESTART_TEST), str(restart_xplane), "-o", str(restart_host)])
+    restart_test = beside([str(restart_host), str(mac_halves[platform.machine()]), str(restart_root), str(MFD_TEST_DATA / "navdata")])
+    situation_tables_test = beside([_sys.executable, "-B", str(SITUATION_TABLES_TEST)])
     # The page itself, on both tablets: every page opens, shows the aircraft's values and logs no error
     _sys.path.insert(0, str(HERE.parent.parent / "tools"))
     from package_xp_kit_cockpit import package_efb
@@ -622,6 +770,15 @@ def main() -> None:
     run([str(efb_session), str(efb_page / "efb.html"), str(efb_adapter_binary), str(efb_page / "prefs"), str(EFB_PAGE_CHECK),
          str(output / "efb-previews")])
     efb_page_result = "every page opened on both tablets without an error"
+    from avionics_provider import SITUATION_COMMANDS
+    if re.findall(r'\{"(a380x/xp12/situation/\w+)", "', (HERE / "a380x_situation_ui.inc").read_text()) != list(SITUATION_COMMANDS):
+        raise RuntimeError("The commands of the situations disagree with tools/avionics_provider.py")
+    situations = {"tables": tables.stdout.strip().splitlines(), "tables_test_result": situation_tables_test.result().strip(),
+                  "whole_plugin_test_result": situation_test.result().strip().splitlines(),
+                  "restart_test_result": restart_test.result().strip().splitlines(), "commands": list(SITUATION_COMMANDS),
+                  "behaviour": "docs/SITUATIONS.md", "simulator_tested": False}
+    for folder in (situation_files, restart_root):
+        shutil.rmtree(folder)
     adapter_test_binary = output / "test_fcu_adapter"
     run([clang, *warnings, "-DAPL=1", "-DXPLM200=1", "-DXPLM300=1", "-I", str(headers), str(ADAPTER_TEST), str(GUIDANCE), str(HERE / "a380x_fms_speeds.c"), str(CORE),
          *mac_laws, "-lc++", "-lm", "-o", str(adapter_test_binary)])
@@ -845,7 +1002,6 @@ def main() -> None:
         if missing_commands:
             raise RuntimeError(f"Missing installed stock commands: {sorted(missing_commands)}")
         installed_commands_verified = str(commands_catalog)
-    windows_laws = compile_laws(mingw, [], "_win")
 
     # Keep package/manipulator declarations identical to the native registry.
     import sys
@@ -1005,30 +1161,18 @@ def main() -> None:
             or fms_dataref_names != set(FMS_DATAREFS) or len(FMS_DATAREFS) != len(set(FMS_DATAREFS))
             or surv_dataref_names != set(SURV_DATAREFS)):
         raise RuntimeError("MFD native registry disagrees with cockpit provider contract")
-    from avionics_provider import EFB_COMMANDS
+    from avionics_provider import EFB_COMMANDS, JETWAY_COMMANDS, JETWAY_DATAREFS, TURNAROUND_COMMANDS
     from efb_cockpit_devices import (EFB_CHANNELS, EFB_COMMANDS as EFB_DEVICE_COMMANDS, EFB_DATAREFS as EFB_DEVICE_DATAREFS,
                                      EFB_DEVICES, EFB_DEVICE_SIZE)
-    if ({line[2:] for line in efb_contracts if line.startswith("C ")} != set(EFB_COMMANDS) | set(EFB_DEVICE_COMMANDS)
+    if ({line[2:] for line in efb_contracts if line.startswith("C ")} != set(EFB_COMMANDS) | set(EFB_DEVICE_COMMANDS) | set(JETWAY_COMMANDS) | set(TURNAROUND_COMMANDS)
             or {line[2:] for line in efb_contracts if line.startswith("D ")}
-            != set(EFB_DEVICE_DATAREFS) | {"a380x/xp12/efb/native_available"}
+            != set(EFB_DEVICE_DATAREFS) | {"a380x/xp12/efb/native_available"} | set(JETWAY_DATAREFS)
             or [line[2:] for line in efb_contracts if line.startswith("V ")] != list(EFB_DEVICES)):
         raise RuntimeError("EFB native registry disagrees with tools/efb_cockpit_devices.py / avionics_provider")
 
-    common = [*warnings, "-Wno-deprecated-declarations", "-fvisibility=hidden",
-              "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1", "-DXPLM400=1", "-DXPLM410=1",
-              "-DA380X_XPAP_DEFAULT=0",   # AP/A/THR: the native FCOM / FBW guidance by default (user request 2026-11-30)
-              "-DA380X_XPAP_DATAREF=1",   # a380x/xp12/afs/xplane_autopilot = 1: X-Plane's autopilot (a380x_xpap_bridge.inc)
-              *mfd_page_flags, "-I", str(headers)]
-    mac = output / "mac.xpl"
-    run([clang, *common, *(["-DA380X_XPKIT=1"] if args.xpkit else []), "-DAPL=1", "-arch", "arm64", "-arch", "x86_64",
-         "-mmacosx-version-min=11.0", "-dynamiclib", str(PLUGIN), str(CORE), str(EFB), str(FAILURES), str(EFB_CORE), str(EFB_CHARTS), str(GUIDANCE), str(AURALS), str(ADIRS),
-         *([str(XPKIT_SURFACE)] if args.xpkit else []),
-         *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
-         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *mac_laws, "-lc++", "-lcurl",
-         "-F", str(sdk / "Libraries/Mac"), "-framework", "XPLM",
-         "-framework", "OpenGL", "-framework", "IOSurface", "-framework", "CoreFoundation", "-framework", "CoreGraphics", "-framework", "ImageIO",
-         "-Wl,-install_name,A380XAvionics.xpl",
-         "-o", str(mac)])
+    run(["lipo", "-create", *map(str, mac_halves.values()), "-output", str(mac)])
+    for half in mac_halves.values():
+        half.unlink()
     run(["codesign", "--force", "--sign", "-", str(mac)])
     run(["codesign", "--verify", "--strict", str(mac)])
     architectures = run(["lipo", "-archs", str(mac)]).split()
@@ -1042,6 +1186,7 @@ def main() -> None:
     xpkit_manifest = None
     nd_input_result = None
     zero_copy_result = None
+    airport_reader_result = None
     if args.xpkit:
         nd_input_binary=output / "test_xpkit_nd_input"
         run([clang,*warnings,"-Wno-unused-function","-Wno-deprecated-declarations","-DAPL=1",
@@ -1052,12 +1197,14 @@ def main() -> None:
         if args.xpkit_assets:reuse_verified_assets(args.xpkit_assets,output/'xp-kit')
         else:package(output / "xp-kit")
         host = output / "A380XDisplayHost"
-        run([clang, *warnings, "-fobjc-arc", "-arch", "arm64", "-arch", "x86_64",
+        run([clang, *warnings, *aircraft_version.flags(), "-fobjc-arc", "-arch", "arm64", "-arch", "x86_64",
              "-mmacosx-version-min=11.0", str(HERE / "a380x_xpkit_host.m"),
              "-framework", "Cocoa", "-framework", "WebKit", "-framework", "CoreGraphics", "-framework", "Accelerate",
-             "-framework", "IOSurface", "-o", str(host)])
+             "-framework", "IOSurface", "-framework", "JavaScriptCore", "-o", str(host)])
         run(["codesign", "--force", "--sign", "-", str(host)])
         run(["codesign", "--verify", "--strict", str(host)])
+        # Its reader of the airport maps against the one in Python, value by value (docs/AIRPORT_MAP_READER.md)
+        airport_reader_result = run([_sys.executable, "-B", str(HERE / "test_airport_reader.py"), str(host)]).strip()
         # Protocol v9 zero-copy frames: the plugin's GL capability probe (a380x_xpkit_surface.h) in a legacy
         # CGL context, success and forced failure. The full helper run is test_xpkit_zero_copy <helper> ...
         zero_copy_binary = output / "test_xpkit_zero_copy"
@@ -1068,12 +1215,6 @@ def main() -> None:
         xpkit_manifest["helper_sha256"] = digest(host)
         xpkit_manifest["architectures"] = run(["lipo", "-archs", str(host)]).split()
 
-    windows = output / "win.xpl"
-    run([mingw, *common, *(["-DA380X_XPKIT=1"] if args.xpkit_windows else []), "-DIBM=1", "-shared", str(PLUGIN), str(CORE), str(EFB), str(FAILURES), str(EFB_CORE), str(EFB_CHARTS), str(GUIDANCE), str(AURALS), str(ADIRS),
-         *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
-         *map(str, MFD_SOURCES), *map(str, SIMBRIEF_SOURCES), *map(str, PERF_SOURCES), *windows_laws, "-static", "-lstdc++", "-lwinpthread",
-         str(import_library), "-lopengl32", "-lwinhttp", "-static-libgcc", "-lm",
-         "-Wl,--exclude-all-symbols", "-o", str(windows)])
     windows_headers = run([objdump, "-p", str(windows)])
     windows_format = run([objdump, "-f", str(windows)])
     if "pei-x86-64" not in windows_format:
@@ -1114,16 +1255,25 @@ def main() -> None:
                "winhttp.dll"}
     if not {name.lower() for name in dlls} <= allowed:
         raise RuntimeError(f"Unexpected Windows dependencies: {dlls}")
+    # With a380x_portable.h in front of every C source the finished plugin calls none of the functions it replaces.
+    around = {"fopen", "rename", "remove", "unlink", "_unlink", "mkdir", "_mkdir", "rmdir", "_rmdir", "access", "_access", "_stat64i32",
+              "strtod", "strtof", "atof"} & {line.split()[-1] for line in windows_headers.splitlines() if line.strip()}
+    if around:
+        raise RuntimeError(f"The Windows plugin goes around a380x_portable.h: {sorted(around)}")
 
     windows_manifest = None
     if args.xpkit_windows:
         from build_windows_display_host import build as build_windows_host
         windows_manifest=build_windows_host(args.webview2_sdk,args.json_header,output/'windows-host',mingw,clang)
 
+    compiled()
     report = {
         "format": 1,
+        "version": aircraft_version.version(),
+        "parts": part_results,
         "xp_kit_nd_input_test_result": nd_input_result,
         "xp_kit_zero_copy_probe_test_result": zero_copy_result,
+        "xp_kit_airport_reader_test_result": airport_reader_result,
         "source_revision": "2baa2b35eadaf4c78e172ce41bbe6b40b4aeafb2",
         "logic_sources": [
             "fbw-a380x/src/systems/instruments/src/PFD/FMADefinitions.ts",
@@ -1315,12 +1465,13 @@ def main() -> None:
                 "core_test_result": efb_core_result, "adapter_test_result": efb_adapter_result,
                 "flypad_test_result": efb_flypad_result, "announce_test_result": efb_announce_result,
                 "charts_test_result": efb_charts_result,
-                "simbrief_test_result": simbrief_result,
+                "simbrief_test_result": simbrief_result, "acars_test_results": acars_results,
                 "page_check_result": efb_page_result, "page_check_engine": "macOS WebKit (tools/efb_session.m)",
                 "raw_inputs": [line[2:] for line in efb_contracts if line.startswith("R ")],
                 "geometry": "tools/efb_cockpit_devices.py (applied by tools/install_xp_kit_cockpit.py)",
                 "design": "FlyByWire A380X flyPad (native/avionics/xp-kit-flypad)", "behaviour": "docs/EFB_DEVELOPMENT.md",
                 "simulator_tested": False},
+        "situations": situations,
         "fcu_adapter_test_result": adapter_result,
         "fcu_mechanical_test_results": fcu_mechanical_results,
         "control_lifecycle_test_result": control_lifecycle_result,

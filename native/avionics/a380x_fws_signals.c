@@ -140,6 +140,7 @@ static int fwss_pulse(FwsPulseNode *n, int input)
 /* phase sets */
 #define PH_CAUT (B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10))                 /* typical FBW caution */
 #define PH_LVL1 (B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11))  /* typical FBW level 1 */
+#define PH_BRK (B(1) | B(4) | B(5) | B(6) | B(7) | B(12))                            /* engines off: no pressure, no fault */
 #define PH_56 (B(5) | B(6))                                                          /* phase56Inhibition */
 #define PH_TO_CFG (B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(12))
 #define PH_TO_SPD (B(1) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(12))
@@ -434,9 +435,9 @@ static const FwsAlertDesc fwss_alerts[] = {
        0, 0),
     EXT(320800001u, "BRAKES A-SKID FAULT ON ALL L/G", 2, B(4) | B(5) | B(6) | B(7), FWS_SD_WHEEL, 2, 0),
     STD(320800008u, "BRAKES A-SKID OFF", 2, B(4) | B(5) | B(6) | B(7), FWS_SD_WHEEL, 2, 0),
-    EXT(320800013u, "BRAKES AUTO BRK FAULT", 2, B(4) | B(5) | B(6) | B(7), FWS_SD_WHEEL, 0, 0),
+    EXT(320800013u, "BRAKES AUTO BRK FAULT", 2, PH_BRK, FWS_SD_WHEEL, 0, 0),
     STD(320800018u, "BRAKES HOT", 2, B(4) | B(5) | B(9) | B(10) | B(11), FWS_SD_WHEEL, 5, 0),
-    EXT(320800020u, "BRAKES NORM BRK FAULT", 2, B(4) | B(5) | B(6) | B(7), FWS_SD_WHEEL, 1, 0),
+    EXT(320800020u, "BRAKES NORM BRK FAULT", 2, PH_BRK, FWS_SD_WHEEL, 1, 0),
     STD(320800022u, "BRAKES PARK BRK ON", 2, PH_LG, FWS_SD_NONE, 1, 0),
     STD(320800030u, "CONFIG PARK BRK ON", 3,
         B(1) | B(2) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10) | B(11) | B(12), FWS_SD_NONE, 0, 0),
@@ -2238,7 +2239,7 @@ static void fwss_eval(const FwsSignals *s, int index, FwsAlertEval *e)
         int jam = in->flaps_jammed, retracted = in->flap_slat_valid && in->flap_angle_deg <= 0.5f;
         ACTIVE(in->flap_sys_fault[0] && in->flap_sys_fault[1]);
         SH(1, jam, jam, 1, in->flaps_handle_index < 3, !in->flap_slat_valid, !retracted, !retracted, 1, 1, 1, 1);
-        CK(0, 0, 0, 0, 0 /* tawsFlapModeOff */, 0 /* tawsGpwsOff */, 0, 0, 0, 0, 0, 0);
+        CK(0, 0, 0, 0, in->taws_flap_off, in->gpws_off, 0, 0, 0, 0, 0, 0);
         break;
     }
     case 272800021u: ACTIVE(in->slat_sys_fault[0]); SH(1); CK(0); break;
@@ -2360,7 +2361,7 @@ static void fwss_eval(const FwsSignals *s, int index, FwsAlertEval *e)
                 all_off = 0;
         ACTIVE(s->green_yellow_lo);
         SH(1, in->flaps_handle_index <= 3, 1, 1, 1, 1, 1, 1, 1, 1, 1);
-        CK(all_off, 0 /* tawsFlapModeOff */, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        CK(all_off, in->taws_flap_off, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         break;
     }
     /* ---------------- ATA 32 ---------------- */
@@ -3119,6 +3120,10 @@ static void fwss_update_memos(FwsSignals *s)
     MEMO(in->gnd_splr_armed && !to_ldg, 0, 271000001u);
     MEMO(s->crossfeed_open_memo, B(3) | B(4) | B(5) | B(6) | B(7), 280000001u);
     MEMO(in->defuel_in_progress, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10), 280000003u);
+    /* FBW has these three texts but no condition; ours are the transfers the pilot has selected */
+    MEMO(in->forward_transfer, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), 280000004u);
+    MEMO(in->jettison_in_progress, 0, 280000006u);
+    MEMO(in->outer_tank_transfer, B(3) | B(4) | B(5) | B(6) | B(7) | B(9) | B(10), 280000007u);
     MEMO(in->refuel_in_progress, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10), 280000009u);
     MEMO(in->refuel_panel_open, B(3) | B(4) | B(5) | B(6) | B(7) | B(8) | B(9) | B(10),
          s->one_eng_running ? 280000011u : 280000010u);
@@ -3150,6 +3155,9 @@ static void fwss_update_memos(FwsSignals *s)
              340003101u + (unsigned)fwss_adirs_row(t, eng_state_running, 1));
     }
     MEMO(in->att_hdg_knob != 1 || in->air_data_knob != 1, 0, 340068001u);
+    MEMO(in->gpws_off, B(1) | B(12), 341000001u);
+    MEMO(in->taws_flap_off, B(1) | B(12), 341000002u);
+    MEMO(in->taws_gs_off, B(1) | B(12), 341000003u);
     MEMO(s->tcas_standby_memo, B(1) | B(12), 343000001u);
     MEMO(!in->xpdr_alt_reporting, B(1) | B(12), 343000002u);
     MEMO(in->xpdr_stby, B(1) | B(12), 343000003u);

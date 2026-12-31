@@ -1,0 +1,11 @@
+LUFTHANSA D-AIMM, OLD LIVERY
+
+Lufthansa Airbus A380, registration D-AIMM, in the airline's former colours, for the A380X-XP12.
+Painter: the preview names "RK" (member of PaintNeo, flightsim.to).
+
+The pictures belong to their painter. Do not pass them on, alone or in another aircraft, without permission.
+"Lufthansa" and its emblem are trademarks of the airline, which has nothing to do with this aircraft.
+
+USE
+Choose "Lufthansa D-AIMM Old Livery" in X-Plane's list of liveries. The A380X Installer can add, update and remove it.
+Surfaces that are not in this folder keep the aircraft's own pictures.

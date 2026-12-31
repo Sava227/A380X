@@ -33,12 +33,58 @@ static FcuAuthorityCommand fcu_authority_commands[]={
     {"sim/autopilot/autothrottle_hard_off",FCUA_ATHR_OFF,NULL},
     {"sim/autopilot/autothrottle_retard",FCUA_UNSUPPORTED,NULL},
 };
+/* The FCU's pushbuttons that toggle. */
+enum { FCUT_AP1, FCUT_AP2, FCUT_ATHR, FCUT_FD, FCUT_APPR, FCUT_TRKFPA, FCUT_STEP, FCUT_COUNT };
 typedef struct {
     XPLMCommandRef ap1,ap2,ap_off,athr,athr_off,native_athr_off;
     XPLMDataRef stock_servos[3],stock_athr;
     int internal,ap_warning,athr_warning;
+    struct { int on; double until; } pressed[FCUT_COUNT];
+    double clock;               /* s, at most 0.1 a picture */
 } FcuAuthority;
 static FcuAuthority fcu_authority;
+
+/* On or off. A380XAFS answers a press one picture later, and panels send several commands at once ("arm" and "on", or an A380
+ * command as well), so the presses of the last 0.3 s, or three pictures when X-Plane is slow, count more than the lights. */
+static int fcu_toggle_is(int which)
+{
+    if (fcu_authority.clock<fcu_authority.pressed[which].until) return fcu_authority.pressed[which].on;
+    switch (which) {
+    case FCUT_AP1: return guidance.ap1!=0;
+    case FCUT_AP2: return guidance.ap2!=0;
+    case FCUT_ATHR: return guidance.athr_armed!=0;
+    case FCUT_FD: return guidance.fd1 || guidance.fd2;
+    case FCUT_APPR: return guidance.approach_selected!=0;
+    case FCUT_TRKFPA: return guidance.trk_fpa_mode!=0;
+    default: return guidance.altitude_increment_1000!=0;
+    }
+}
+static void fcu_toggle_set(int which,int on)
+{
+    fcu_authority.pressed[which].on=on; fcu_authority.pressed[which].until=fcu_authority.clock+0.3;
+}
+/* Every press passes here, by mouse, by hardware and from the standard commands. That AP2 ends AP1 is left to the answer: a
+ * refused AP2 does not, and an "on" that took AP1 for off would switch it off. */
+static void fcu_toggle_pressed(A380XFcuCommand command)
+{
+    static const A380XFcuCommand buttons[FCUT_COUNT]={A380X_FCU_AP1,A380X_FCU_AP2,A380X_FCU_ATHR,A380X_FCU_FD1,A380X_FCU_APPR,
+                                                      A380X_FCU_TRK_FPA,A380X_FCU_ALT_INCREMENT};
+    int i;
+    for (i=0;i<FCUT_COUNT;++i) if (command==buttons[i]) fcu_toggle_set(i,!fcu_toggle_is(i));
+    if (command==A380X_FCU_AP_DISCONNECT) { fcu_toggle_set(FCUT_AP1,0); fcu_toggle_set(FCUT_AP2,0); }
+    if (command==A380X_FCU_ATHR_DISCONNECT) fcu_toggle_set(FCUT_ATHR,0);
+}
+
+/* "On" from a panel, never "off": what is engaged stays. */
+static void fcu_authority_engage(int which,XPLMCommandRef button) { if (!fcu_toggle_is(which)) XPLMCommandOnce(button); }
+
+/* The one AP button of a hardware panel (servos_toggle): an engaged autopilot off, whichever it is, else AP1 on. */
+static void fcu_authority_ap_button(void)
+{
+    int ap1=fcu_toggle_is(FCUT_AP1), ap2=fcu_toggle_is(FCUT_AP2);
+    if (ap1 || !ap2) XPLMCommandOnce(fcu_authority.ap1);
+    if (ap2) XPLMCommandOnce(fcu_authority.ap2);
+}
 
 static int fcu_authority_handler(XPLMCommandRef command,XPLMCommandPhase phase,void *refcon)
 {
@@ -54,12 +100,12 @@ static int fcu_authority_handler(XPLMCommandRef command,XPLMCommandPhase phase,v
          * the FCU AP disconnect here and still reach X-Plane. */
         if (item->action==FCUA_ATHR_OFF) return 1;
         if (phase==xplm_CommandBegin) switch(item->action) {
-        case FCUA_AP1_ON: if (!guidance.ap1) XPLMCommandOnce(fcu_authority.ap1); break;
-        case FCUA_AP2_ON: if (!guidance.ap2) XPLMCommandOnce(fcu_authority.ap2); break;
-        case FCUA_AP1_TOGGLE: XPLMCommandOnce(fcu_authority.ap1); break;
+        case FCUA_AP1_ON: fcu_authority_engage(FCUT_AP1,fcu_authority.ap1); break;
+        case FCUA_AP2_ON: fcu_authority_engage(FCUT_AP2,fcu_authority.ap2); break;
+        case FCUA_AP1_TOGGLE: fcu_authority_ap_button(); break;
         case FCUA_AP2_TOGGLE: XPLMCommandOnce(fcu_authority.ap2); break;
-        case FCUA_AP_OFF: if (guidance.ap1 || guidance.ap2) XPLMCommandOnce(fcu_authority.ap_off); break;
-        case FCUA_ATHR_ON: if (!guidance.athr_armed) XPLMCommandOnce(fcu_authority.athr); break;
+        case FCUA_AP_OFF: XPLMCommandOnce(fcu_authority.ap_off); break;   /* with the AP off already: ends its warning */
+        case FCUA_ATHR_ON: fcu_authority_engage(FCUT_ATHR,fcu_authority.athr); break;
         case FCUA_ATHR_TOGGLE: XPLMCommandOnce(fcu_authority.athr); break;
         default: break;
         }
@@ -68,15 +114,12 @@ static int fcu_authority_handler(XPLMCommandRef command,XPLMCommandPhase phase,v
     if (xpap_on()) return 1;   /* X-Plane AP mode: stock commands pass */
     if (phase==xplm_CommandBegin) {
         switch(item->action) {
-        case FCUA_AP1_ON: if (!guidance.ap1) XPLMCommandOnce(fcu_authority.ap1); break;
-        case FCUA_AP2_ON: if (!guidance.ap2) XPLMCommandOnce(fcu_authority.ap2); break;
-        case FCUA_AP1_TOGGLE: XPLMCommandOnce(fcu_authority.ap1); break;
+        case FCUA_AP1_ON: fcu_authority_engage(FCUT_AP1,fcu_authority.ap1); break;
+        case FCUA_AP2_ON: fcu_authority_engage(FCUT_AP2,fcu_authority.ap2); break;
+        case FCUA_AP1_TOGGLE: fcu_authority_ap_button(); break;
         case FCUA_AP2_TOGGLE: XPLMCommandOnce(fcu_authority.ap2); break;
-        case FCUA_AP_OFF:
-            if (guidance.ap1 || guidance.ap2 || fcu.own_pitch || fcu.own_roll || fcu.own_yaw)
-                XPLMCommandOnce(fcu_authority.ap_off);
-            break;
-        case FCUA_ATHR_ON: if (!guidance.athr_armed) XPLMCommandOnce(fcu_authority.athr); break;
+        case FCUA_AP_OFF: XPLMCommandOnce(fcu_authority.ap_off); break;
+        case FCUA_ATHR_ON: fcu_authority_engage(FCUT_ATHR,fcu_authority.athr); break;
         case FCUA_ATHR_TOGGLE: XPLMCommandOnce(fcu_authority.athr); break;
         case FCUA_ATHR_OFF:
             if (guidance.athr_armed || guidance.athr_active || fcu.own_throttle)

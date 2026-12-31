@@ -15,6 +15,7 @@
 #define A380X_COCKPIT_LEVER_INC
 #include "XPLMSound.h"
 #include "a380x_fmod_doppler.h"   /* positional clicks ride on the aircraft: no Doppler */
+#include "a380x_sound_hold.h"
 
 typedef struct {
     const char *name;
@@ -148,7 +149,7 @@ static int cockpit_sound_load(CockpitSound *s, const char *file)
     fclose(f);
     return ok;
 }
-static void cockpit_sound_free(CockpitSound *s) { free(s->data); memset(s, 0, sizeof(*s)); }
+static void cockpit_sound_free(CockpitSound *s) { a380x_sound_free(s->data, s->data); memset(s, 0, sizeof(*s)); }
 
 /* World (OpenGL local) position of a cockpit point given relative to the eye in aircraft axes
  * (x right, y up, z aft); 0 when it cannot be placed credibly (then the sound plays unplaced). */
@@ -188,13 +189,12 @@ static int cockpit_sound_play(const CockpitSound *s, const float from_eye[3], fl
     FMOD_CHANNEL *channel;
     FMOD_VECTOR position, velocity = {0.0f, 0.0f, 0.0f};
     if (!s->data || !cockpit_sound_allowed()) return 0;
-    channel = XPLMPlayPCMOnBus(s->data, s->bytes, FMOD_SOUND_FORMAT_PCM16, s->rate, 1, 0,
-                               xplm_AudioInterior, NULL, NULL);
+    channel = a380x_sound_play(s->data, s->bytes, s->rate, 1, 0, NULL, NULL);
     if (!channel) return 0;
-    a380x_sound_no_doppler(channel);
     /* Sounds start on the next audio refresh, so placing them now is valid. */
     if (cockpit_sound_world(from_eye, &position)) {
         XPLMSetAudioPosition(channel, &position, &velocity);
+        a380x_sound_no_doppler(channel);
         XPLMSetAudioFadeDistance(channel, 0.5f, 12.0f);
     }
     XPLMSetAudioVolume(channel, volume);

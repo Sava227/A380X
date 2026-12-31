@@ -39,6 +39,27 @@ assert.equal(Math.floor(host.getVar('L:A32NX_EFIS_R_MRP_LAT')/2**32),3);
 host.snapshot();assert.equal(host.getVar('E:SIMULATION RATE'),0);
 assert.equal(host.getVar('E:ABSOLUTE TIME'),62135596800+32000);
 assert.equal(host.magVar(),8);
+{ // one north for everything on a page. IR 2: heading 55, track 58 magnetic, variation 8 east, wind 280 true, 100 selected in the FCU's window
+  const words=new Uint32Array(1),floats=new Float32Array(words.buffer),turn=(a,b)=>Math.abs(((a-b+540)%360+360)%360-180);
+  const word=(name)=>{const raw=host.getVar('L:A32NX_'+name);words[0]=raw%2**32;return Math.floor(raw/2**32)===3?floats[0]:NaN;};
+  const ir=(name)=>word('ADIRS_IR_2_'+name),near=(a,b,why)=>assert.ok(turn(a,b)<.01,`${why}: ${a}, not ${b}`);
+  const show=(heading,variation,truth,window,selected)=>{
+    for(let n=1;n<=3;n++){state.values[`a380x/xp12/adirs/ir${n}_heading_deg`]=heading;state.values[`a380x/xp12/adirs/ir${n}_track_deg`]=heading+3;}
+    Object.assign(state.nav,{magVar:variation,selectedHeading:selected,headingShown:window,radios:[{},{valid:true,ident:'ILS',course:110}]});
+    state.numbers={'L:A32NX_PUSH_TRUE_REF':truth,'NAV HAS NAV:4':1,'NAV OBS:4':(110+(truth?variation:0)+360)%360};context.__a380xTrial.apply(state);};
+  for(const variation of [13,-13,16,0,-60,8])for(let heading=0;heading<360;heading+=15)for(const truth of [0,1]){
+    show(heading,variation,truth,1,(heading+45)%360);
+    near(ir('TRUE_HEADING'),heading+variation,'true heading');near(ir('TRUE_TRACK'),heading+3+variation,'true track');
+    assert.ok(ir('TRUE_HEADING')>=0&&ir('TRUE_HEADING')<360&&ir('TRUE_TRACK')>=0&&ir('TRUE_TRACK')<360,'0..360');
+    near(ir('WIND_DIRECTION_BNR'),280,'the ND turns its wind arrow by the true heading and shows the digits as they come');
+    near(ir('HEADING'),heading+(truth?variation:0),'PFD scale');near(ir('TRACK'),heading+3+(truth?variation:0),'PFD track');
+    near(host.getVar('L:A32NX_FM_LS_COURSE')-(truth?ir('TRUE_HEADING'):ir('HEADING')),110-heading,'ILS course on the rose');
+    assert.equal(host.getVar('L:A320_FCU_SHOW_SELECTED_HEADING'),1);
+    assert.equal(host.getVar('L:A32NX_FCU_HEADING_SELECTED'),(heading+45)%360);assert.equal(host.getVar('AUTOPILOT HEADING LOCK DIR:1'),(heading+45)%360);
+  }
+  show(55,8,0,0,100);assert.equal(host.getVar('L:A320_FCU_SHOW_SELECTED_HEADING'),0,'dashes in the window: no bug');
+  state.numbers['NAV HAS NAV:4']=0;context.__a380xTrial.apply(state);assert.equal(host.getVar('L:A32NX_FM_LS_COURSE'),-1,'no ILS: no course mark');
+}
 context.__a380Nd.onUpdate(owner.bus,owner);
 assert.equal(owner.cursorVisible.get(),false);assert.equal(owner.position,undefined,'Native cursor must not repaint the WebKit view');
 assert.equal(events[0].type,'mousemove');
@@ -69,5 +90,5 @@ assert.equal(context.__a380xTrial.state.ok,false);assert.equal(owner.cursorVisib
   assert.equal(first,second);const request=messages.find((m)=>m.type==='a380x-airport');assert.equal(request.icao,'UAAA');
   context.__a380Nd.airportResult(request.id,null,{source:'local apt.dat'});assert.equal((await first).source,'local apt.dat');
   await assert.rejects(context.__a380Nd.airport('../private'),/Invalid airport identifier/);
-  console.log('Native ND bridge: side/source routing, ARINC map centre, live clock, power, filters, route, yellow-cursor inputs, ordered clicks, map panel, stale-feed cancellation and local scenery request boundary passed');
+  console.log('Native ND bridge: side/source routing, ARINC map centre, live clock, power, filters, route, yellow-cursor inputs, ordered clicks, map panel, one north, stale-feed cancellation and local scenery request boundary passed');
 })().catch((e)=>{console.error(e);process.exitCode=1;});

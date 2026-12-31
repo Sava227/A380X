@@ -439,6 +439,27 @@ static void efb_ann_update(float dt);
 static void efb_ann_json(A380XEfbJson *j);
 static void efb_ann_shutdown(void);
 
+/* Other parts of the plugin with something on the tablets (a380x_efb.h) */
+#define EFB_MAX_PARTS 24
+static const A380XEfbPart *efb_parts[EFB_MAX_PARTS];
+static int efb_part_count;
+int a380x_efb_add_part(const A380XEfbPart *part)
+{
+    int i;
+    for (i = 0; i < efb_part_count; ++i) if (!strcmp(efb_parts[i]->key, part->key)) return efb_parts[i] == part;
+    if (efb_part_count == EFB_MAX_PARTS) return 0;
+    efb_parts[efb_part_count++] = part;
+    return 1;
+}
+void a380x_efb_touch(void) { efb_changed(); }
+int a380x_efb_shown(void) { return (efb_web_live(0) && tablets[0].screen_on) || (efb_web_live(1) && tablets[1].screen_on); }
+void a380x_efb_tell(A380XEfbTell kind, const char *text)
+{
+    if (kind == A380X_EFB_REFUSAL) set_refusal("%s", text);
+    else if (kind == A380X_EFB_NOTICE) set_notice("%s", text);
+    else set_status("%s", text);
+}
+
 static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
 {
     const char *v = a->verb;
@@ -454,6 +475,12 @@ static int efb_execute(EfbTablet *t, const A380XEfbAction *a)
         efb_changed();
         return 1;
     }
+    for (n = 0; n < efb_part_count; ++n)
+        if (!strcmp(v, efb_parts[n]->key)) {
+            if (!efb_parts[n]->action || !efb_parts[n]->action((int)(t - tablets), a)) return 0;
+            efb_changed();
+            return 1;
+        }
     if (!strcmp(v, "adirsalign")) {
         efb_adirs_quick_align();
     } else if (!strcmp(v, "emerops")) {
@@ -570,7 +597,7 @@ static double efb_ref_or_nan(XPLMDataRef ref, int is_int)
     return is_int ? (double)XPLMGetDatai(ref) : (double)XPLMGetDataf(ref);
 }
 
-static void efb_json_frame(A380XEfbJson *j, int index)
+static void efb_json_frame(A380XEfbJson *j, int index, int parts)
 {
     EfbTablet *t = &tablets[index];
     float doors[A380X_EFB_DOORS], xp_fuel[9] = {0}, ratios[9] = {0};
@@ -653,7 +680,7 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_number(j, "altFt", refs.altitude ? efb_round(altitude, 10) : NAN, 0);
     a380x_efbj_number(j, "lat", refs.latitude ? get_double(refs.latitude) : NAN, 4);
     a380x_efbj_number(j, "lon", refs.longitude ? get_double(refs.longitude) : NAN, 4);
-    a380x_efbj_number(j, "parkBrake", refs.parking_brake ? get_float(refs.parking_brake) : NAN, 2);
+    a380x_efbj_number(j, "parkBrake", refs.parking_brake ? parking_brake_set() : NAN, 0);
     a380x_efbj_bool(j, "beacon", refs.beacon && get_int(refs.beacon) > 0);
     a380x_efbj_end(j, '}');
 
@@ -774,17 +801,30 @@ static void efb_json_frame(A380XEfbJson *j, int index)
     a380x_efbj_end(j, ']');
     a380x_efbj_string(j, "gpwsVoice", a380x_efb_gpws_voice() ? "old" : "new");
 
+    for (i = 0; parts && i < efb_part_count; ++i) {
+        a380x_efbj_object(j, efb_parts[i]->key);
+        efb_parts[i]->json(j, index);
+        a380x_efbj_end(j, '}');
+    }
+
     fp_json(j, index);   /* last: a text in transfer fills what is left of the frame */
     a380x_efbj_end(j, '}');
 }
 
 long a380x_efb_frame_json(int tablet, char *out, size_t cap)
 {
+    static int told;
     A380XEfbJson j;
+    long size;
     if (tablet < 0 || tablet > 1 || out == NULL) return -1;
     efb_sounds_bind();
     a380x_efbj_init(&j, out, cap);
-    efb_json_frame(&j, tablet);
+    efb_json_frame(&j, tablet, 1);
+    if ((size = a380x_efbj_finish(&j)) >= 0 || !efb_part_count) return size;
+    /* Too much for one frame: without the parts the page still gets its settings, confirms them, and the next frame has room. */
+    if (!told) { told = 1; XPLMDebugString("A380X EFB: a tablet frame was too long, it goes out without the added pages\n"); }
+    a380x_efbj_init(&j, out, cap);
+    efb_json_frame(&j, tablet, 0);
     return a380x_efbj_finish(&j);
 }
 
@@ -859,6 +899,7 @@ static void efb_web_shutdown(void)
     int i;
     fp_shutdown();
     efb_ann_shutdown();
+    efb_part_count = 0;
     for (i = 0; i < A380X_EFB_SLIDES; ++i) {
         if (door_intercepts[i]) XPLMUnregisterCommandHandler(door_intercepts[i], efb_door_intercept, 1, (void *)(intptr_t)i);
         door_intercepts[i] = NULL;

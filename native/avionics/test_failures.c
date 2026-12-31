@@ -19,7 +19,8 @@ int XPLMGetDatavi(XPLMDataRef r, int *o, int at, int n) { memcpy(o, ((Ref *)r)->
 void XPLMSetDatavi(XPLMDataRef r, int *in, int at, int n) { memcpy(((Ref *)r)->v + at, in, (size_t)n * sizeof *in); }
 XPLMCommandRef XPLMFindCommand(const char *n) { return !strcmp(n, "sim/operation/fix_all_systems") ? (XPLMCommandRef)(void *)&fixes : NULL; }
 void XPLMCommandOnce(XPLMCommandRef c) { int i; (void)c; ++fixes; for (i = 0; i < n_refs; ++i) if (!strncmp(refs[i].name, "sim/", 4)) refs[i].v[0] = 0; }
-static void hook(int id) { if (id == 29000 || id == 29001) ++refill[id - 29000]; }
+static int everything;                                    /* the hook's id 0: "Repair all" has ended */
+static void hook(int id) { if (id == 29000 || id == 29001) ++refill[id - 29000]; if (!id) ++everything; }
 static int st(int id) { return a380x_failure_state(a380x_failure_find(id)); }
 static int set(int id, int f) { return a380x_failure_set(a380x_failure_find(id), f); }
 int main(void)
@@ -33,14 +34,14 @@ int main(void)
         CHECK(a380x_failure_set(i, 1) && a380x_failed(d->id)); n = a380x_failures_active(ids, 256); CHECK(n == 1 && ids[0] == d->id);
         if (d->ref) CHECK(find(d->ref)->v[d->index >= 0 ? d->index : 0] == d->on);
         CHECK(a380x_failure_set(i, 0) && a380x_failures_active(ids, 256) == 0); }
-    CHECK(refill[0] == 1 && refill[1] == 1);
+    CHECK(refill[0] == 1 && refill[1] == 1 && everything == 0);
     /* a failure set outside (X-Plane's own window) appears at the next scan, value 2 is "armed" */
     find("sim/operation/failures/rel_engfir1")->v[0] = 6; find("sim/operation/failures/rel_genera2")->v[0] = 2; rev = a380x_failures_revision(); for (i = 0; i < 20; ++i) a380x_failures_update(0.02f, &f);
     CHECK(st(26002) == A380X_FAIL_ACTIVE && st(24022) == A380X_FAIL_ARMED && a380x_failures_revision() != rev);
     /* FlyByWire's ids without repeats */
     set(29500, 1); set(29514, 1); set(24020, 1); n = a380x_failures_fbw(fbw, 64); { int c = 0, k; for (k = 0; k < n; ++k) c += fbw[k] == 29010; CHECK(c == 1 && n == 6); }
     /* repair all */
-    set(29001, 1); set(27000, 1); set(31501, 1); refill[1] = 0; a380x_failures_repair_all(); CHECK(fixes == 1 && a380x_failures_active(ids, 256) == 0 && refill[1] == 1 && a380x_failures_fbw(fbw, 64) == 0); for (i = 0, n = 0; i < n_refs; ++i) { int k; for (k = 0; k < 8; ++k) n += refs[i].v[k]; } CHECK(n == 0);
+    set(29001, 1); set(27000, 1); set(31501, 1); refill[1] = 0; a380x_failures_repair_all(); CHECK(fixes == 1 && a380x_failures_active(ids, 256) == 0 && refill[1] == 1 && everything == 1 && a380x_failures_fbw(fbw, 64) == 0); for (i = 0, n = 0; i < n_refs; ++i) { int k; for (k = 0; k < 8; ++k) n += refs[i].v[k]; } CHECK(n == 0);
     /* armed: time (sim time only), speed, altitude crossing */
     CHECK(a380x_failure_arm(a380x_failure_find(72500), A380X_ARM_AFTER_S, 2.0f) && st(72500) == A380X_FAIL_ARMED); f.sim_dt = 0; for (i = 0; i < 500; ++i) a380x_failures_update(0.02f, &f); CHECK(st(72500) == A380X_FAIL_ARMED); f.sim_dt = 0.02f; for (i = 0; i < 99; ++i) a380x_failures_update(0.02f, &f); CHECK(st(72500) == A380X_FAIL_ARMED); for (i = 0; i < 5; ++i) a380x_failures_update(0.02f, &f); CHECK(st(72500) == A380X_FAIL_ACTIVE); set(72500, 0);
     a380x_failure_arm(a380x_failure_find(72501), A380X_ARM_ABOVE_KT, 140); f.ias_kt = 0; a380x_failures_update(0.02f, &f); CHECK(st(72501) == A380X_FAIL_ARMED); f.ias_kt = 141; a380x_failures_update(0.02f, &f); CHECK(st(72501) == A380X_FAIL_ACTIVE); set(72501, 0);

@@ -1,7 +1,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -114,6 +114,19 @@ pub struct MsfsModule {
 }
 
 const EPOCH_TICK: Duration = Duration::from_millis(10);
+
+/// All modules share one engine and so one clock, but each of them has a ticker thread: only the first one after a tick
+/// moves the clock. Until 2026-12-24 all of them did, and with four modules a call had a quarter of its budget.
+static LAST_TICK: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn tick_is_due() -> bool {
+    let mut last = LAST_TICK.lock().unwrap_or_else(|e| e.into_inner());
+    let due = last.is_none_or(|t| t.elapsed() >= EPOCH_TICK);
+    if due {
+        *last = Some(Instant::now());
+    }
+    due
+}
 
 impl Drop for MsfsModule {
     fn drop(&mut self) {
@@ -258,7 +271,9 @@ impl MsfsModule {
             std::thread::Builder::new().name("wasm-epoch".into()).spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(EPOCH_TICK);
-                    engine.increment_epoch();
+                    if tick_is_due() {
+                        engine.increment_epoch();
+                    }
                 }
             })?
         };
@@ -477,6 +492,10 @@ impl MsfsModule {
     /// every gauge's update.
     pub fn update(&mut self, dt: f32) -> Result<()> {
         self.time += dt as f64;
+        if !self.gauges.is_empty() && self.gauges.iter().all(|g| !g.alive) {
+            self.store.data_mut().simconnect.queue.clear();
+            return Ok(()); // it has stopped for good: nobody would read its messages
+        }
         self.deliver_world();
         {
             let st = self.store.data_mut();
@@ -488,6 +507,7 @@ impl MsfsModule {
         }
         self.pump()?;
         self.dispatch_registered();
+        self.store.data_mut().simconnect.forget_unread();
         for i in 0..self.gauges.len() {
             if !self.gauges[i].alive {
                 continue;

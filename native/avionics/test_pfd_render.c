@@ -212,6 +212,8 @@ int a380x_fpln_leg_path(const A380XFlightPlans *fp, int plan, int altn, int idx,
     return 1;
 }
 #include "a380x_pfd_render.inc"
+static unsigned gpws_word;
+static unsigned aurals_gpws_word(void) { return gpws_word; }
 /* FCU LCD text: capture each string (the GL atlas path is a380x_fcu_font.inc,
  * covered pixel-for-pixel by test_fcu_render.c). */
 #include "a380x_fcu_font.h"
@@ -773,6 +775,58 @@ static void test_nd_fbw_arc(void) {
     refs.side[0].display_valid = 1;
     fmsa_fpln = NULL;
 }
+/* One north on the ND: the rose is magnetic, so are the track and the FCU's heading; the map and the wind's digits are true. The point
+ * of the track diamond and a corner of the blue mark have to be where the rose has their numbers. */
+static int nd_drawn(float x, float y, float cy, float deg, Color color) {
+    float a = deg * (float)M_PI / 180, dx = x - ND_FBW_CX, dy = y - cy, sx = ND_FBW_CX + dx * cosf(a) - dy * sinf(a), sy = NDY(cy + dx * sinf(a) + dy * cosf(a));
+    int i;
+    for (i = 0; i < vertex_count; ++i) if (color_is(vertices[i].color, color) && fabsf(vertices[i].x - sx) < .05f && fabsf(vertices[i].y - sy) < .05f) return 1;
+    return 0;
+}
+/* The number `n` of the rose stands `deg` degrees from the nose (or is out of the picture in ARC). */
+static int nd_rose_at(int arc, int n, float deg) {
+    char text[8]; int i, seen = 0;
+    snprintf(text, sizeof(text), "%d", n);
+    if (arc && fabsf(remainderf(deg, 360)) > 45) return 1;
+    for (i = 0; i < label_count; ++i) if (!strcmp(labels[i].value, text)) {
+        float at = atan2f(labels[i].x - ND_FBW_CX, labels[i].y - NDY(arc ? ND_FBW_CY : ND_FBW_ROSE_CY)) * 180 / (float)M_PI;
+        seen |= fabsf(remainderf(at - deg, 360)) < 5;
+    }
+    return seen;
+}
+static void test_nd_one_north(void) {
+    static const float variation[] = {13, -13, 16, 0, -60};
+    int k, heading, arc;
+    float x = 0, y = 0;
+    for (k = 0; k < 5; ++k) for (heading = 0; heading < 360; heading += 20) {
+        nd_fbw_arc_state();
+        nd_data.magnetic_variation = variation[k]; nd_data.true_heading = fmodf(heading + variation[k] + 360, 360);
+        refs.side[0].heading_value = (float)heading; ground_track_degrees = fmodf(heading + 4.f, 360); ground_speed_knots = 300;
+        pfd_guidance.heading_managed = 0; pfd_guidance.selected_heading_deg = fmod(heading + 350., 360);
+        for (arc = 0; arc < 2; ++arc) {
+            refs.side[0].nd_mode = arc ? 3 : 2; clear_capture(); draw_nd_fbw(&refs.side[0], 0);
+            assert(nd_drawn(384, arc ? 128 : 134, arc ? ND_FBW_CY : ND_FBW_ROSE_CY, 4, GREEN) && nd_drawn(370, 99, arc ? ND_FBW_CY : ND_FBW_ROSE_CY, -10, CYAN));
+            assert(has_label("270") && !has_label("TRUE") && nd_rose_at(arc, 0, (float)-heading));
+            /* TRUE on the FCU: true numbers on the ring, and every mark where it was */
+            pfd_guidance.true_heading = 1; pfd_guidance.heading_reference_offset_deg = variation[k]; clear_capture(); draw_nd_fbw(&refs.side[0], 0);
+            assert(nd_drawn(384, arc ? 128 : 134, arc ? ND_FBW_CY : ND_FBW_ROSE_CY, 4, GREEN) && nd_drawn(370, 99, arc ? ND_FBW_CY : ND_FBW_ROSE_CY, -10, CYAN));
+            assert(has_label("TRUE") && nd_rose_at(arc, 0, -nd_data.true_heading));
+            pfd_guidance.true_heading = 0; pfd_guidance.heading_reference_offset_deg = 0;
+        }
+        pfd_guidance.selected_heading_deg = NAN; clear_capture(); draw_nd_fbw(&refs.side[0], 0); assert(!nd_drawn(370, 99, ND_FBW_CY, -10, CYAN));      /* dashes in the window */
+        /* the small ND of the atlas: the green line points along the track, seen from the map's true heading */
+        fmsa_fpln = NULL; nd_test_state(); refs.side[0].nd_mode = 3; refs.side[0].nd_range_nm = 40;
+        nd_data.magnetic_variation = variation[k]; nd_data.true_heading = fmodf(heading + variation[k] + 360, 360);
+        refs.side[0].heading_value = (float)heading; ground_track_degrees = fmodf(heading + 4.f, 360); ground_speed_knots = 300;
+        clear_capture(); draw_nd(&refs.side[0], 0, 0, "CAPT");
+        for (arc = 0; arc < vertex_count; ++arc) if (color_is(vertices[arc].color, GREEN)) {
+            if (color_is(vertices[arc + 1].color, GREEN)) { x = vertices[arc + 1].x - vertices[arc].x; y = vertices[arc + 1].y - vertices[arc].y; }
+            break;
+        }
+        assert(fabsf(atan2f(x, y) * 180 / (float)M_PI - 4) < .05f);
+    }
+    fmsa_fpln = NULL;
+}
 static void test_nd_fbw_rose_plan(void) {
     /* ROSE NAV: full heading ring (180 visible behind), range/2 and range/4 labels, VD present. */
     nd_fbw_arc_state(); refs.side[0].nd_mode = 2;
@@ -994,6 +1048,26 @@ static void test_pfd_boundaries(void) {
     clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");assert(has_label("STALL")&&!has_label("PULL UP"));
     nd_data.gpws_pull_up=0;pfd_guidance.stall_warning=0;
     clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");assert(!has_label("PULL UP")&&!has_label("TERRAIN"));
+    /* The amber GPWS alerts, below all of these. */
+    {
+        static const struct { unsigned bit; const char *text; } amber[]={{GPWS_LOW_TERRAIN,"TOO LOW TERRAIN"},{GPWS_LOW_GEAR,"TOO LOW GEAR"},
+            {GPWS_LOW_FLAPS,"TOO LOW FLAPS"},{GPWS_SINK_RATE,"SINK RATE"},{GPWS_DONT_SINK,"DONT SINK"},{GPWS_GLIDE_SLOPE,"GLIDE SLOPE"}};
+        size_t i,k;
+        for(i=0;i<sizeof(amber)/sizeof(amber[0]);++i){
+            gpws_word=amber[i].bit;
+            clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");
+            for(k=0;k<sizeof(amber)/sizeof(amber[0]);++k)assert(has_label(amber[k].text)==(k==i));
+            assert(find_label(amber[i].text)->color.r==AMBER.r&&find_label(amber[i].text)->color.g==AMBER.g);
+            nd_data.taws_caution=1;
+            clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");assert(has_label("TERRAIN")&&!has_label(amber[i].text));
+            nd_data.taws_caution=0;pfd_guidance.stall_warning=1;
+            clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");assert(has_label("STALL")&&!has_label(amber[i].text));
+            pfd_guidance.stall_warning=0;
+        }
+        gpws_word=0;
+        clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");
+        for(k=0;k<sizeof(amber)/sizeof(amber[0]);++k)assert(!has_label(amber[k].text));
+    }
 }
 static void test_fms_flap_speeds(void) {
     /* FBW PRIM rule: S in CONF 1 and 1+F, F in CONF 2 and 3, neither clean or FULL. */
@@ -1023,7 +1097,7 @@ int main(int argc,char **argv) {
     PfdCanvas canvas=pfd_canvas(0,32);
     test_fms_flap_speeds();
     test_nd_fms_route();
-    test_nd_fbw_arc();
+    test_nd_one_north(); test_nd_fbw_arc();
     test_nd_fbw_rose_plan();
     test_vd_terrain();
     test_nd_fbw_terrain();
@@ -1131,8 +1205,13 @@ int main(int argc,char **argv) {
     efis[0].baro_inhg=1;refs.side[0].baro_hpa_value=1013.2075f;
     clear_capture();draw_baro(&canvas,&refs.side[0]);assert(has_label("29.92"));
     clear_capture();draw_baro(&canvas,&refs.side[1]);assert(has_label("1013"));
-    efis[0].taxi_requested=1;
-    clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");assert(has_label("ETACS NOT AVAILABLE"));
+    /* TAXI: the camera and its message lie over the finished PFD (a380x_etacs.inc); the PFD itself does not change. */
+    clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");
+    {
+        int plain=vertex_count,labels=label_count;
+        efis[0].taxi_requested=1;
+        clear_capture();draw_pfd(&refs.side[0],0,32,"CAPT");assert(vertex_count==plain&&label_count==labels&&!has_label("ETACS NOT AVAILABLE"));
+    }
     memset(efis,0,sizeof(efis));
     /* Unpowered: dark bed only (upper row, five lower cells, baro) per side. */
     clear_capture();draw_efis_cp();assert(vertex_count==2*7*4&&label_count==0);

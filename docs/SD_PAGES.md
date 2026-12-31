@@ -25,7 +25,8 @@ feeds the SDv2 bus, and draws FBW's own permanent-data area instead of the place
 ```
 X-Plane datarefs ─┐
 native modules ───┤ (published datarefs: a380x/xp12/elec, apu, adirs, fms, avionics/flight_phase,
-                  │  efis, hydraulics surface state; native FWS status lists, EWD idle N1)
+                  │  efis, hyd, hydraulics surface state, wb; air, fuel, fire: SWITCH_EFFECTS.md;
+                  │  native FWS status lists, EWD idle N1)
                   ▼
 a380x_sd_data.inc  sdd_emit()  ──► frame.vars["L:A32NX_..."], frame.vars["ev:<topic>"]
                   (inside xpkit_sd_publish: 0.25 s throttle, FNV hash dedupe, XPKIT_SD_CAP 64 KiB)
@@ -72,14 +73,22 @@ fixture is left alone. Edits:
    native side delivers the surface data.
 5. **CRUISE** (the bundle's native CRUISE page): FU per engine, FU TOTAL, LDG ELEVN and the upper/main
    deck zone ranges are read from the FBW variables with FBW `CruisePage` rounding (FU to 50 kg,
-   LDG ELEV to 50 ft from FM1 then FM2 when normal operation).
+   LDG ELEV to 50 ft from FM1 then FM2 when normal operation). Edit 7 replaces the AIR half of this page.
 6. **Lower area**: the placeholder footer (black box, amber `XX / AMBER: SYSTEM DATA INCOMPLETE` /
    `FULL FWS NOT AVAILABLE`, `<PAGE> · AIRCRAFT LIVE INPUTS`) is replaced by FBW's SDv2
    `PermanentData` (`SDv2/StatusArea.tsx`) at FBW's coordinates and classes: separator lines at
    y 667/765 and x 257/512, TAT/SAT (sign prefix, amber `XX` when the ADR word is invalid), ISA when
    baro STD is selected, amber G LOAD outside 0.7..1.4 g, the UTC clock `HH:MM:` + `SS` + `GPS`,
-   GW / GWCG / FOB (100 kg rounding, `--` cyan for no computed data). The ATC mailbox area below
-   y 768 stays black (no datalink in the port).
+   GW / GWCG / FOB (100 kg rounding, `--` cyan for no computed data). The ATC mailbox is below
+   y 768.
+7. **Switches** (version 5, marker `/*A380X-SD-SWITCHES v1*/`, [SWITCH_EFFECTS.md](SWITCH_EFFECTS.md)): what a switch or a failure
+   moves here but FBW's pages leave constant. FUEL: `JETTISON` in white while the pilot jettisons (`L:A380X_FUEL_JETTISON`; FBW: false,
+   TODO). COND: `SMOKE` in each of the three holds (`L:A380X_CARGO_SMOKE_FWD`, `_AFT`, `_BULK`; FBW: two hidden texts, one of them on the
+   wall between the aft and the bulk hold). CAB PRESS and COND: the avionics
+   overboard valve (`L:A380X_AVNCS_OVBD_VALVE_OPEN`; FBW: always closed); CAB PRESS: the cabin air extract valve
+   (`L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN`, which FBW's COND page reads already). CRUISE: the whole AIR part as in FBW's
+   `CruisePressure.tsx` and `CruiseCond.tsx`, from the CPCS words instead of X-Plane's cabin. Style sheet: FBW's class `hide` works
+   like `Hide` (it had no effect here, so an amber `XX` lay over the number of DELTA P).
 
 The patch is applied by `reuse_verified_assets()` (the `build.py --xpkit --xpkit-assets` path) right
 after the byte-verified copy; the staged `manifest.json` then records the patched hash in
@@ -101,54 +110,49 @@ With no item the page shows FBW's green `NORMAL`; without a running FWS FBW's ow
 ## Derived values (no direct port source)
 
 * **Engines.** X-Plane models two spools; its N2 is the HP core and is FBW's N3, exactly as FBW's
-  FADEC does (`simN3 = simEngineN2`); FBW N2 = N3 + 0.7. ENGINE_STATE: starter running = 2
-  STARTING, running = 1 ON, else 0 OFF (SHUTTING is not distinguished). Oil pressure uses FBW's
-  `Polynomial_A380X::oilPressure(N3)`; oil quantity FBW's model (18.5 qt total, middle of FBW's
-  17-20 qt, x X-Plane oil ratio x (1 - FBW oil gulp(thrust))). X-Plane has no vibration model: 0.0.
-  ENG MODE SEL (not in the port's cockpit) reads IGN/START while a starter or igniter runs.
-* **Pneumatics.** PRV = X-Plane engine bleed SOV and engine running, closed while the APU bleed valve
-  is open (FBW). Regulated pressure = FBW PRV target 40 psi x X-Plane duct availability of that side;
-  precooler outlet = FBW fan-air-valve setpoint 200 C while the PRV flows, else OAT; HP valve open
-  below N3 80 % (FBW: IP pressure below 33.5 psi). X-Plane has two isolation valves: L, R live,
-  centre = both. APU bleed container pressure: FBW PW980 (40 psi + 14.696 psia running).
-* **Air conditioning.** Pack flow valves open with the pack pb, duct pressure and AC power; CPIOM B
-  AGS/TCS/VCS words carry pack-operating, hot-air-valve and fan/isolation-valve bits (pbs not bound
-  stay in FBW's default ON). The port has no cabin thermal model: every zone relaxes (first order,
-  tau 10 min) to FBW's default selection (cabin/cockpit 24 C, cargo 15 C) while a pack operates,
-  otherwise to OAT; pack outlet temperature shows the 24 C setpoint.
-* **Hydraulics.** This ACF's hydraulic model runs at 3000 psi nominal; the A380 at 5000 psi (FBW
-  5250 target, SD green above 2900). Displayed pressure = X-Plane x 5000/3000; pressure switches use
-  FBW's hysteresis (on 3700, off 2900 psi); reservoir = X-Plane fluid ratio x FBW normal fill
-  (12.0 / 12.7 gal), low below FBW's 5 l. Engine pump pbs follow X-Plane's engine pump switches;
-  X-Plane electric pump 1/2 = GREEN A / YELLOW A.
+  FADEC does (`simN3 = simEngineN2`); FBW N2 = N3 + 0.7. ENGINE_STATE: start in progress = 2
+  STARTING, running = 1 ON, else 0 OFF (SHUTTING is not distinguished). N1 on the A380's scale, oil
+  temperature and pressure, the vibration of the three shafts and the nacelle temperature come from
+  the aircraft's own engine readings ([ENGINE_BEHAVIOUR.md](ENGINE_BEHAVIOUR.md)); without them
+  X-Plane's N1 and oil temperature, FBW's `Polynomial_A380X::oilPressure(N3)`, no vibration and
+  FBW's fixed 240 C. Oil quantity: FBW's model (18.5 qt total, middle of FBW's 17-20 qt, x X-Plane
+  oil ratio x (1 - FBW oil gulp(thrust))).
+  ENG MODE SEL is the ENG START selector of the cockpit; at NORM it reads IGN/START while a starter or igniter runs
+  (an engine started by X-Plane's own commands).
+* **Pneumatics, air conditioning.** The model behind the switches (`a380x_air.h`, datarefs `a380x/xp12/air/`,
+  [SWITCH_EFFECTS.md](SWITCH_EFFECTS.md)): PR, HP, crossbleed, APU bleed, pack, hot air, ram air and extract valves, duct pressure (40 psi
+  behind an open PR valve, FBW's target), pack flow and outlet temperature, 18 zone temperatures that follow the knobs, and the CPIOM B
+  AGS/TCS/VCS words. If its datarefs are missing, the older rules apply: PRV = X-Plane engine bleed SOV and engine running, closed
+  while the APU bleed valve is open; HP valve open below N3 80 %; crossbleed L and R = X-Plane's two isolation valves, centre = both;
+  every zone relaxes (tau 10 min) to 24 C (cargo 15 C) while a pack operates, otherwise to OAT. APU bleed container pressure: FBW PW980
+  (40 psi + 14.696 psia running).
+* **Cabin pressure.** X-Plane's cabin in AUTO, the model's in MAN and with CABIN AIR EXTRACT (`air/cabin_*`).
+* **Hydraulics.** The A380 model `a380x/xp12/hyd/` ([HYDRAULICS.md](HYDRAULICS.md)). Without it X-Plane's systems scaled from 3000 to 5000
+  psi (pressure switches with FBW's hysteresis, on 3700, off 2900 psi; reservoir = fluid ratio x FBW normal fill, low below 5 l;
+  electric pump 1/2 = GREEN A / YELLOW A).
 * **Fuel.** The ACF has 8 tanks (747 layout); the A380 FQMS 11. Mapping: FEED 1/4 = main 1/4; FEED 2/3
   = main 2/3 up to FBW's feed capacity (7753.2 gal x 3.0387 kg/gal), the remainder is LEFT/RIGHT
   INNER (inner-to-feed transfer keeps feeds full); centre wing / 2 = LEFT/RIGHT MID; reserve 2/3 =
-  LEFT/RIGHT OUTER; horizontal stab = TRIM. FQMS and both FQDC words carry the same value. Fuel used
-  integrates FF over simulated time and resets on a ground start (FBW FADEC). Feed MAIN pumps = the
-  bound FEED pbs (X-Plane engine fuel pumps) with AC; transfer pumps = the mapped X-Plane tank pump;
-  STBY pumps are not modelled. LP valves = ENG MASTER (mixture) and fire pb; crossfeed = X-Plane
-  crossfeed selector; APU valves = APU MASTER; the port has no A380 transfer/trim/jettison model, so
-  those valves read closed (no transfer ever happens). No APU fuel-flow source: APU FU is NCD and the
-  FUEL page totals the engines only (FBW's invalid path).
+  LEFT/RIGHT OUTER; horizontal stab = TRIM. An inner or mid tank whose pumps are off keeps its fuel in this split, and where FBW's
+  systems have the fuel their own tanks are shown. FQMS and both FQDC words carry the same value. Fuel used
+  integrates FF over simulated time and resets on a ground start (FBW FADEC). The 20 pumps, their switches (`CIRCUIT CONNECTION
+  ON:n`, 0 draws the pump amber) and the 59 valves come from `a380x_fuel_panel.h` (`a380x/xp12/fuel/`); without it feed MAIN = X-Plane's
+  engine fuel pumps, transfer pumps = X-Plane's tank pumps, LP valves = ENG MASTER and fire pb, crossfeed = X-Plane's selector, all
+  other valves closed. No APU fuel-flow source: APU FU is NCD and the FUEL page totals the engines only (FBW's invalid path).
 * **Wheel / doors.** Gear position per side = the lower of wing and body gear; gear doors share the
   gear animation, so they read open while that gear is in transit. Brake temperature = OAT + 1000 C x
   X-Plane `brake_absorbed_rat` (1.0 = X-Plane brake failure) of the wheel's gear. Doors use the same
-  `door_open_ratio` indexes as the cockpit animation (M1L..M5R, U1L..U3R, cargo 17/18). Sliding
-  windows are not animated: closed.
+  `door_open_ratio` indexes as the cockpit animation (M1L..M5R, U1L..U3R, cargo 17/18). The sliding windows are the ones the pilot
+  opens in the cockpit.
 * **F/CTL.** Surfaces use the exterior surface state (`a380x/xp12/hydraulics/*`, ratio 1 = 30 deg;
   left ratio + = TE down, right + = TE up, which is FBW's normalised convention), with fallbacks to the
   A380XAileronDatarefs visual ratios and X-Plane's commanded ratios; spoilers 1-2/3-4/5-6/7-8 on the
   inboard/inner/middle/outer groups (deg / 50). THS = X-Plane trim ratio x ACF stab travel (radians,
   + UP). Rudder trim = X-Plane rudder trim x ACF trim limit x 30 deg (FBW + = LEFT). PRIM/SEC healthy
   with DC power and no port failure input; SEC 1 engages the rudder trim (SEC 3 if SEC 1 is lost).
-* **Fixed controls.** Pushbuttons the port does not bind read FBW's normal position: RAM AIR off,
-  MAN ALT / MAN V/S CTL AUTO, HYD electric pump pbs AUTO, FADEC GND PWR released, engine fire pbs in
-  (unless `a380x/xp12/engine/fire_pushbutton` exists). "Never written by FBW" variables
+* **Fixed controls.** A pushbutton whose dataref is missing reads FBW's normal position (RAM AIR off, MAN ALT and MAN V/S CTL
+  AUTO, HYD electric pumps AUTO, FADEC GND PWR released, engine fire pushbuttons in). "Never written by FBW" variables
   (`..._B0`, `REPORTED_BRAKE_TEMPERATURE_17..20/null`) are published as 0, which is what MSFS returns.
-
-Not published (honest absence): the fuel pump `CIRCUIT CONNECTION ON:n` reads (no circuit model; the
-bundle's `GetSimVarValue` returns undefined, so no pump fault is drawn).
 
 ## Census
 
@@ -164,80 +168,80 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | ENGINE | 21 | 33 | 0 | 0 | 1 | 0 | 55 |
 | APU | 20 | 4 | 1 | 0 | 1 | 0 | 26 |
-| BLEED | 5 | 45 | 0 | 0 | 0 | 0 | 50 |
-| COND | 0 | 40 | 0 | 0 | 1 | 0 | 41 |
-| CAB PRESS | 45 | 31 | 0 | 0 | 0 | 0 | 76 |
-| DOOR | 20 | 6 | 0 | 0 | 0 | 0 | 26 |
+| BLEED | 4 | 46 | 0 | 0 | 0 | 0 | 50 |
+| COND | 2 | 38 | 0 | 0 | 1 | 0 | 41 |
+| CAB PRESS | 47 | 29 | 0 | 0 | 0 | 0 | 76 |
+| DOOR | 22 | 4 | 0 | 0 | 0 | 0 | 26 |
 | ELEC AC | 63 | 4 | 0 | 0 | 0 | 0 | 67 |
 | ELEC DC | 42 | 0 | 0 | 0 | 0 | 2 | 44 |
-| FUEL | 19 | 88 | 1 | 21 | 2 | 0 | 131 |
-| WHEEL | 6 | 26 | 0 | 0 | 0 | 0 | 32 |
-| HYD | 14 | 46 | 0 | 0 | 0 | 0 | 60 |
+| FUEL | 39 | 88 | 1 | 1 | 2 | 0 | 131 |
+| WHEEL | 8 | 24 | 0 | 0 | 0 | 0 | 32 |
+| HYD | 60 | 0 | 0 | 0 | 0 | 0 | 60 |
 | F/CTL | 35 | 12 | 0 | 0 | 0 | 0 | 47 |
-| CRUISE | 21 | 31 | 0 | 0 | 2 | 0 | 54 |
+| CRUISE | 23 | 29 | 0 | 0 | 2 | 0 | 54 |
 | STATUS | 30 | 0 | 0 | 0 | 0 | 0 | 30 |
-| PERMANENT DATA | 9 | 0 | 1 | 0 | 0 | 0 | 10 |
-| **all** | 350 | 366 | 3 | 21 | 7 | 2 | 749 |
+| PERMANENT DATA | 10 | 0 | 0 | 0 | 0 | 0 | 10 |
+| **all** | 426 | 311 | 2 | 1 | 7 | 2 | 749 |
 
 ### ENGINE
 
 | FBW variable | read as | class | port source |
 | --- | --- | --- | --- |
-| `L:XMLVAR_ENG_MODE_SEL` | useSimVar (@instruments/common/simVars) `Enum` | derived | no ENG MODE selector in the port: IGN/START (2) while a starter/igniter runs, else NORM (1) |
-| `L:A32NX_ENGINE_STATE:1` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_ENGINE_STATE:2` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_ENGINE_STATE:3` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_ENGINE_STATE:4` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:XMLVAR_ENG_MODE_SEL` | useSimVar (@instruments/common/simVars) `Enum` | derived | `a380x/xp12/eng_start/selector` (0 CRANK, 1 NORM, 2 IGN START); at NORM 2 while a starter/igniter runs |
+| `L:A32NX_ENGINE_STATE:1` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:2` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:3` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:4` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
 | `CONFIG_USING_METRIC_UNIT` | usePersistentSetting (NXDataStore setting, NOT a simvar) + NXUnits.metricWeight | bundle | flyPad setting shim in the bundle (metric, KG) |
 | `L:A32NX_ENGINE_N2:1` | useSimVar (@instruments/common/simVars) `number` | derived | FBW FADEC: N3 + 0.7 (0 when stopped) |
 | `L:A32NX_ENGINE_N3:1` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
 | `L:A32NX_PNEU_ENG_1_STARTER_VALVE_OPEN` | useSimVar (@instruments/common/simVars) `number` | live | `sim/flightmodel2/engines/starter_is_running` |
-| `L:A32NX_OVHD_FADEC_1` | useSimVar (@instruments/common/simVars) `bool` | derived | FADEC GND PWR pb not bound: released (0) |
+| `L:A32NX_OVHD_FADEC_1` | useSimVar (@instruments/common/simVars) `bool` | live | FADEC GND PWR pb `a380x/xp12/ovhd/pb/fadecN` |
 | `L:A32NX_FIRE_BUTTON_ENG1` | useSimVar (@instruments/common/simVars) `bool` | derived | `a380x/xp12/engine/fire_pushbutton` when a producer exists, else in (0) |
 | `L:A32NX_ENGINE_FF:1` | useSimVar (@instruments/common/simVars) `number` | live | `fuel_flow_kg_sec` x 3600 (kg/h) |
-| `TURB ENG VIBRATION:1` | useSimVar (@instruments/common/simVars) `number` | derived | X-Plane has no vibration model: 0.0 |
+| `TURB ENG VIBRATION:1` | useSimVar (@instruments/common/simVars) `number` | derived | `a380x/xp12/engine/vibration_n1` (docs/ENGINE_BEHAVIOUR.md; N2, N3 and the nacelle as `L:A380X_ENGINE_...`), without it 0.0 |
 | `L:A32NX_ENGINE_OIL_QTY:1` | useSimVar (@instruments/common/simVars) `number` | derived | FBW: 18.5 qt total x X-Plane `oil_quantity_ratio` x (1 - FBW oil gulp(thrust)) |
-| `GENERAL ENG OIL TEMPERATURE:1` | useSimVar (@instruments/common/simVars) `celsius` | live | `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
+| `GENERAL ENG OIL TEMPERATURE:1` | useSimVar (@instruments/common/simVars) `celsius` | derived | `a380x/xp12/engine/oil_temperature_c`, without it X-Plane `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
 | `L:A32NX_ENGINE_N2:2` | useSimVar (@instruments/common/simVars) `number` | derived | FBW FADEC: N3 + 0.7 (0 when stopped) |
 | `L:A32NX_ENGINE_N3:2` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
 | `L:A32NX_PNEU_ENG_2_STARTER_VALVE_OPEN` | useSimVar (@instruments/common/simVars) `number` | live | `sim/flightmodel2/engines/starter_is_running` |
-| `L:A32NX_OVHD_FADEC_2` | useSimVar (@instruments/common/simVars) `bool` | derived | FADEC GND PWR pb not bound: released (0) |
+| `L:A32NX_OVHD_FADEC_2` | useSimVar (@instruments/common/simVars) `bool` | live | FADEC GND PWR pb `a380x/xp12/ovhd/pb/fadecN` |
 | `L:A32NX_FIRE_BUTTON_ENG2` | useSimVar (@instruments/common/simVars) `bool` | derived | `a380x/xp12/engine/fire_pushbutton` when a producer exists, else in (0) |
 | `L:A32NX_ENGINE_FF:2` | useSimVar (@instruments/common/simVars) `number` | live | `fuel_flow_kg_sec` x 3600 (kg/h) |
-| `TURB ENG VIBRATION:2` | useSimVar (@instruments/common/simVars) `number` | derived | X-Plane has no vibration model: 0.0 |
+| `TURB ENG VIBRATION:2` | useSimVar (@instruments/common/simVars) `number` | derived | `a380x/xp12/engine/vibration_n1` (docs/ENGINE_BEHAVIOUR.md; N2, N3 and the nacelle as `L:A380X_ENGINE_...`), without it 0.0 |
 | `L:A32NX_ENGINE_OIL_QTY:2` | useSimVar (@instruments/common/simVars) `number` | derived | FBW: 18.5 qt total x X-Plane `oil_quantity_ratio` x (1 - FBW oil gulp(thrust)) |
-| `GENERAL ENG OIL TEMPERATURE:2` | useSimVar (@instruments/common/simVars) `celsius` | live | `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
+| `GENERAL ENG OIL TEMPERATURE:2` | useSimVar (@instruments/common/simVars) `celsius` | derived | `a380x/xp12/engine/oil_temperature_c`, without it X-Plane `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
 | `L:A32NX_ENGINE_N2:3` | useSimVar (@instruments/common/simVars) `number` | derived | FBW FADEC: N3 + 0.7 (0 when stopped) |
 | `L:A32NX_ENGINE_N3:3` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
 | `L:A32NX_PNEU_ENG_3_STARTER_VALVE_OPEN` | useSimVar (@instruments/common/simVars) `number` | live | `sim/flightmodel2/engines/starter_is_running` |
-| `L:A32NX_OVHD_FADEC_3` | useSimVar (@instruments/common/simVars) `bool` | derived | FADEC GND PWR pb not bound: released (0) |
+| `L:A32NX_OVHD_FADEC_3` | useSimVar (@instruments/common/simVars) `bool` | live | FADEC GND PWR pb `a380x/xp12/ovhd/pb/fadecN` |
 | `L:A32NX_FIRE_BUTTON_ENG3` | useSimVar (@instruments/common/simVars) `bool` | derived | `a380x/xp12/engine/fire_pushbutton` when a producer exists, else in (0) |
 | `L:A32NX_ENGINE_FF:3` | useSimVar (@instruments/common/simVars) `number` | live | `fuel_flow_kg_sec` x 3600 (kg/h) |
-| `TURB ENG VIBRATION:3` | useSimVar (@instruments/common/simVars) `number` | derived | X-Plane has no vibration model: 0.0 |
+| `TURB ENG VIBRATION:3` | useSimVar (@instruments/common/simVars) `number` | derived | `a380x/xp12/engine/vibration_n1` (docs/ENGINE_BEHAVIOUR.md; N2, N3 and the nacelle as `L:A380X_ENGINE_...`), without it 0.0 |
 | `L:A32NX_ENGINE_OIL_QTY:3` | useSimVar (@instruments/common/simVars) `number` | derived | FBW: 18.5 qt total x X-Plane `oil_quantity_ratio` x (1 - FBW oil gulp(thrust)) |
-| `GENERAL ENG OIL TEMPERATURE:3` | useSimVar (@instruments/common/simVars) `celsius` | live | `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
+| `GENERAL ENG OIL TEMPERATURE:3` | useSimVar (@instruments/common/simVars) `celsius` | derived | `a380x/xp12/engine/oil_temperature_c`, without it X-Plane `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
 | `L:A32NX_ENGINE_N2:4` | useSimVar (@instruments/common/simVars) `number` | derived | FBW FADEC: N3 + 0.7 (0 when stopped) |
 | `L:A32NX_ENGINE_N3:4` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
 | `L:A32NX_PNEU_ENG_4_STARTER_VALVE_OPEN` | useSimVar (@instruments/common/simVars) `number` | live | `sim/flightmodel2/engines/starter_is_running` |
-| `L:A32NX_OVHD_FADEC_4` | useSimVar (@instruments/common/simVars) `bool` | derived | FADEC GND PWR pb not bound: released (0) |
+| `L:A32NX_OVHD_FADEC_4` | useSimVar (@instruments/common/simVars) `bool` | live | FADEC GND PWR pb `a380x/xp12/ovhd/pb/fadecN` |
 | `L:A32NX_FIRE_BUTTON_ENG4` | useSimVar (@instruments/common/simVars) `bool` | derived | `a380x/xp12/engine/fire_pushbutton` when a producer exists, else in (0) |
 | `L:A32NX_ENGINE_FF:4` | useSimVar (@instruments/common/simVars) `number` | live | `fuel_flow_kg_sec` x 3600 (kg/h) |
-| `TURB ENG VIBRATION:4` | useSimVar (@instruments/common/simVars) `number` | derived | X-Plane has no vibration model: 0.0 |
+| `TURB ENG VIBRATION:4` | useSimVar (@instruments/common/simVars) `number` | derived | `a380x/xp12/engine/vibration_n1` (docs/ENGINE_BEHAVIOUR.md; N2, N3 and the nacelle as `L:A380X_ENGINE_...`), without it 0.0 |
 | `L:A32NX_ENGINE_OIL_QTY:4` | useSimVar (@instruments/common/simVars) `number` | derived | FBW: 18.5 qt total x X-Plane `oil_quantity_ratio` x (1 - FBW oil gulp(thrust)) |
-| `GENERAL ENG OIL TEMPERATURE:4` | useSimVar (@instruments/common/simVars) `celsius` | live | `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
-| `L:A32NX_ENGINE_N1:1` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N1_percent` |
-| `L:A32NX_ENGINE_N1:2` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N1_percent` |
-| `L:A32NX_ENGINE_N1:3` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N1_percent` |
-| `L:A32NX_ENGINE_N1:4` | useSimVar (@instruments/common/simVars) `number` | live | `sim/cockpit2/engine/indicators/N1_percent` |
+| `GENERAL ENG OIL TEMPERATURE:4` | useSimVar (@instruments/common/simVars) `celsius` | derived | `a380x/xp12/engine/oil_temperature_c`, without it X-Plane `oil_temperature_deg_C` (F -> C when `acf_oilT_is_C` = 0) |
+| `L:A32NX_ENGINE_N1:1` | useSimVar (@instruments/common/simVars) `number` | live | `a380x/xp12/engine/n1_percent` (A380 scale, docs/ENGINE_BEHAVIOUR.md), without it X-Plane `N1_percent` |
+| `L:A32NX_ENGINE_N1:2` | useSimVar (@instruments/common/simVars) `number` | live | `a380x/xp12/engine/n1_percent` (A380 scale, docs/ENGINE_BEHAVIOUR.md), without it X-Plane `N1_percent` |
+| `L:A32NX_ENGINE_N1:3` | useSimVar (@instruments/common/simVars) `number` | live | `a380x/xp12/engine/n1_percent` (A380 scale, docs/ENGINE_BEHAVIOUR.md), without it X-Plane `N1_percent` |
+| `L:A32NX_ENGINE_N1:4` | useSimVar (@instruments/common/simVars) `number` | live | `a380x/xp12/engine/n1_percent` (A380 scale, docs/ENGINE_BEHAVIOUR.md), without it X-Plane `N1_percent` |
 | `L:A32NX_ENGINE_IDLE_N1` | useSimVar (@instruments/common/simVars) `number` | live | native EWD/FADEC idle N1 (`sda.warnings`) |
-| `ENG OIL PRESSURE:1` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW Polynomial_A380X::oilPressure(N3) |
-| `ENG OIL PRESSURE:2` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW Polynomial_A380X::oilPressure(N3) |
-| `ENG OIL PRESSURE:3` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW Polynomial_A380X::oilPressure(N3) |
-| `ENG OIL PRESSURE:4` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW Polynomial_A380X::oilPressure(N3) |
-| `L:A32NX_PNEU_ENG_1_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
-| `L:A32NX_PNEU_ENG_2_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
-| `L:A32NX_PNEU_ENG_3_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
-| `L:A32NX_PNEU_ENG_4_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
+| `ENG OIL PRESSURE:1` | useSimVar (@instruments/common/simVars) `psi` | derived | `a380x/xp12/engine/oil_pressure_psi`, without it FBW Polynomial_A380X::oilPressure(N3) |
+| `ENG OIL PRESSURE:2` | useSimVar (@instruments/common/simVars) `psi` | derived | `a380x/xp12/engine/oil_pressure_psi`, without it FBW Polynomial_A380X::oilPressure(N3) |
+| `ENG OIL PRESSURE:3` | useSimVar (@instruments/common/simVars) `psi` | derived | `a380x/xp12/engine/oil_pressure_psi`, without it FBW Polynomial_A380X::oilPressure(N3) |
+| `ENG OIL PRESSURE:4` | useSimVar (@instruments/common/simVars) `psi` | derived | `a380x/xp12/engine/oil_pressure_psi`, without it FBW Polynomial_A380X::oilPressure(N3) |
+| `L:A32NX_PNEU_ENG_1_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
+| `L:A32NX_PNEU_ENG_2_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
+| `L:A32NX_PNEU_ENG_3_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
+| `L:A32NX_PNEU_ENG_4_REGULATED_TRANSDUCER_PRESSURE` | useSimVar (@instruments/common/simVars) `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
 
 ### APU
 
@@ -256,7 +260,7 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `L:A32NX_ELEC_CONTACTOR_990XS2_IS_CLOSED` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/contactor/<id>` (`.` written `_`) |
 | `APU GENERATOR SWITCH:2` | useSimVar `number` | live | ELEC panel `a380x/xp12/elec/pb/apu_gen_a\|b` |
 | `L:A32NX_OVHD_PNEU_APU_BLEED_PB_IS_ON` | useSimVar `Bool` | live | `sim/cockpit2/bleedair/actuators/apu_bleed` (bound APU BLEED pb) |
-| `L:A32NX_APU_BLEED_AIR_VALVE_OPEN` | useSimVar `Bool` | derived | FBW: valve opens with APU BLEED on and APU AVAIL |
+| `L:A32NX_APU_BLEED_AIR_VALVE_OPEN` | useSimVar `Bool` | derived | switch model `a380x/xp12/air/apu_bleed_open`: APU BLEED on, APU AVAIL, APU FIRE pushbutton in; 1 s |
 | `L:A32NX_PNEU_APU_BLEED_CONTAINER_PRESSURE` | useSimVar `PSI` | derived | FBW PW980 model: 40 psi + ISA 14.696 psia running, 14.696 otherwise |
 | `L:A32NX_ATT_HDG_SWITCHING_KNOB` | useSimVar `Position` | live | native ADIRS `captain\|first_officer_adr_source` (0 CAPT 3, 1 NORM, 2 F/O 3) |
 | `L:A32NX_ADIRS_ADR_1_CORRECTED_AVERAGE_STATIC_PRESSURE` | useArinc429Var `number` | live | `sim/weather/aircraft/barometer_current_pas` / 100 (hPa), SSM from `a380x/xp12/adirs/adrN_valid` |
@@ -274,52 +278,52 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 
 | FBW variable | read as | class | port source |
 | --- | --- | --- | --- |
-| `L:A32NX_COND_CPIOM_B1_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_COND_CPIOM_B2_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_COND_CPIOM_B3_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_COND_CPIOM_B4_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_COND_CPIOM_B1_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_COND_CPIOM_B2_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_COND_CPIOM_B3_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_COND_CPIOM_B4_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_APU_BLEED_AIR_VALVE_OPEN` | useSimVar `bool` | derived | FBW: valve opens with APU BLEED on and APU AVAIL |
+| `L:A32NX_COND_CPIOM_B1_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_COND_CPIOM_B2_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_COND_CPIOM_B3_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_COND_CPIOM_B4_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_COND_CPIOM_B1_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_COND_CPIOM_B2_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_COND_CPIOM_B3_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_COND_CPIOM_B4_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_APU_BLEED_AIR_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/apu_bleed_open`: APU BLEED on, APU AVAIL, APU FIRE pushbutton in; 1 s |
 | `L:A32NX_OVHD_APU_MASTER_SW_PB_IS_ON` | useSimVar `bool` | live | native APU ECB `a380x/xp12/apu/master_on` |
-| `L:A32NX_PNEU_XBLEED_VALVE_L_OPEN` | useSimVar `bool` | live | `sim/cockpit2/bleedair/actuators/isol_valve_left\|right` |
-| `L:A32NX_PNEU_XBLEED_VALVE_C_OPEN` | useSimVar `bool` | derived | X-Plane has two isolation valves: centre open when both are |
-| `L:A32NX_PNEU_XBLEED_VALVE_R_OPEN` | useSimVar `bool` | live | `sim/cockpit2/bleedair/actuators/isol_valve_left\|right` |
-| `L:A32NX_ENGINE_STATE:1` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_PNEU_ENG_1_PR_VALVE_OPEN` | useSimVar `bool` | derived | X-Plane `engine_bleed_sov` and engine running; FBW closes it while the APU bleed valve is open |
-| `L:A32NX_PNEU_ENG_1_HP_VALVE_OPEN` | useSimVar `bool` | derived | PRV open and N3 < 80 % (FBW: HP stage while IP pressure < 33.5 psi) |
-| `L:A32NX_PNEU_ENG_1_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | FBW fan-air-valve setpoint 200 C while the PRV flows, else OAT |
-| `L:A32NX_PNEU_ENG_1_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
-| `L:A32NX_ENGINE_STATE:2` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_PNEU_ENG_2_PR_VALVE_OPEN` | useSimVar `bool` | derived | X-Plane `engine_bleed_sov` and engine running; FBW closes it while the APU bleed valve is open |
-| `L:A32NX_PNEU_ENG_2_HP_VALVE_OPEN` | useSimVar `bool` | derived | PRV open and N3 < 80 % (FBW: HP stage while IP pressure < 33.5 psi) |
-| `L:A32NX_PNEU_ENG_2_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | FBW fan-air-valve setpoint 200 C while the PRV flows, else OAT |
-| `L:A32NX_PNEU_ENG_2_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
-| `L:A32NX_ENGINE_STATE:3` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_PNEU_ENG_3_PR_VALVE_OPEN` | useSimVar `bool` | derived | X-Plane `engine_bleed_sov` and engine running; FBW closes it while the APU bleed valve is open |
-| `L:A32NX_PNEU_ENG_3_HP_VALVE_OPEN` | useSimVar `bool` | derived | PRV open and N3 < 80 % (FBW: HP stage while IP pressure < 33.5 psi) |
-| `L:A32NX_PNEU_ENG_3_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | FBW fan-air-valve setpoint 200 C while the PRV flows, else OAT |
-| `L:A32NX_PNEU_ENG_3_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
-| `L:A32NX_ENGINE_STATE:4` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_PNEU_ENG_4_PR_VALVE_OPEN` | useSimVar `bool` | derived | X-Plane `engine_bleed_sov` and engine running; FBW closes it while the APU bleed valve is open |
-| `L:A32NX_PNEU_ENG_4_HP_VALVE_OPEN` | useSimVar `bool` | derived | PRV open and N3 < 80 % (FBW: HP stage while IP pressure < 33.5 psi) |
-| `L:A32NX_PNEU_ENG_4_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | FBW fan-air-valve setpoint 200 C while the PRV flows, else OAT |
-| `L:A32NX_PNEU_ENG_4_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | FBW PRV target 40 psi x X-Plane duct `bleed_available_left\|right` |
-| `L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_COND_PACK_1_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_COND_PACK_2_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_COND_PACK_2_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_PNEU_PACK_1_FLOW_VALVE_1_FLOW_RATE` | useSimVar `number` | derived | 0.5 kg/s x duct availability while open |
-| `L:A32NX_PNEU_PACK_1_FLOW_VALVE_2_FLOW_RATE` | useSimVar `number` | derived | 0.5 kg/s x duct availability while open |
-| `L:A32NX_PNEU_PACK_2_FLOW_VALVE_1_FLOW_RATE` | useSimVar `number` | derived | 0.5 kg/s x duct availability while open |
-| `L:A32NX_PNEU_PACK_2_FLOW_VALVE_2_FLOW_RATE` | useSimVar `number` | derived | 0.5 kg/s x duct availability while open |
-| `L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON` | useSimVar `bool` | derived | RAM AIR pb not bound: off |
-| `L:A32NX_COND_PACK_1_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | no ACM model: FBW default zone selection 24 C |
+| `L:A32NX_PNEU_XBLEED_VALVE_L_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/crossbleed_open[3]`: X BLEED selector CLOSE, AUTO, OPEN; 1 s |
+| `L:A32NX_PNEU_XBLEED_VALVE_C_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/crossbleed_open[3]`: X BLEED selector CLOSE, AUTO, OPEN; 1 s |
+| `L:A32NX_PNEU_XBLEED_VALVE_R_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/crossbleed_open[3]`: X BLEED selector CLOSE, AUTO, OPEN; 1 s |
+| `L:A32NX_ENGINE_STATE:1` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_PNEU_ENG_1_PR_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/prv_open[n]`: ENG BLEED pb, engine running, FIRE pb in; closed while the APU supplies the duct |
+| `L:A32NX_PNEU_ENG_1_HP_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/hpv_open[n]`: PR valve open near idle (FBW: HP stage while IP pressure < 33.5 psi) |
+| `L:A32NX_PNEU_ENG_1_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/precooler_c[n]`: 200 C while the engine gives air, 141 C near idle, cools to OAT without |
+| `L:A32NX_PNEU_ENG_1_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
+| `L:A32NX_ENGINE_STATE:2` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_PNEU_ENG_2_PR_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/prv_open[n]`: ENG BLEED pb, engine running, FIRE pb in; closed while the APU supplies the duct |
+| `L:A32NX_PNEU_ENG_2_HP_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/hpv_open[n]`: PR valve open near idle (FBW: HP stage while IP pressure < 33.5 psi) |
+| `L:A32NX_PNEU_ENG_2_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/precooler_c[n]`: 200 C while the engine gives air, 141 C near idle, cools to OAT without |
+| `L:A32NX_PNEU_ENG_2_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
+| `L:A32NX_ENGINE_STATE:3` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_PNEU_ENG_3_PR_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/prv_open[n]`: ENG BLEED pb, engine running, FIRE pb in; closed while the APU supplies the duct |
+| `L:A32NX_PNEU_ENG_3_HP_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/hpv_open[n]`: PR valve open near idle (FBW: HP stage while IP pressure < 33.5 psi) |
+| `L:A32NX_PNEU_ENG_3_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/precooler_c[n]`: 200 C while the engine gives air, 141 C near idle, cools to OAT without |
+| `L:A32NX_PNEU_ENG_3_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
+| `L:A32NX_ENGINE_STATE:4` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_PNEU_ENG_4_PR_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/prv_open[n]`: ENG BLEED pb, engine running, FIRE pb in; closed while the APU supplies the duct |
+| `L:A32NX_PNEU_ENG_4_HP_VALVE_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/hpv_open[n]`: PR valve open near idle (FBW: HP stage while IP pressure < 33.5 psi) |
+| `L:A32NX_PNEU_ENG_4_PRECOOLER_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/precooler_c[n]`: 200 C while the engine gives air, 141 C near idle, cools to OAT without |
+| `L:A32NX_PNEU_ENG_4_REGULATED_TRANSDUCER_PRESSURE` | useSimVar `psi` | derived | switch model `a380x/xp12/air/duct_psi[n]`: 40 psi behind the PR valve or an open crossbleed valve; an engine duct without a source empties |
+| `L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_COND_PACK_1_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_COND_PACK_2_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_COND_PACK_2_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_PNEU_PACK_1_FLOW_VALVE_1_FLOW_RATE` | useSimVar `number` | derived | switch model `a380x/xp12/air/pack_flow[4]`: AIR FLOW selector, more through one pack or one valve alone, 0.5 = normal |
+| `L:A32NX_PNEU_PACK_1_FLOW_VALVE_2_FLOW_RATE` | useSimVar `number` | derived | switch model `a380x/xp12/air/pack_flow[4]`: AIR FLOW selector, more through one pack or one valve alone, 0.5 = normal |
+| `L:A32NX_PNEU_PACK_2_FLOW_VALVE_1_FLOW_RATE` | useSimVar `number` | derived | switch model `a380x/xp12/air/pack_flow[4]`: AIR FLOW selector, more through one pack or one valve alone, 0.5 = normal |
+| `L:A32NX_PNEU_PACK_2_FLOW_VALVE_2_FLOW_RATE` | useSimVar `number` | derived | switch model `a380x/xp12/air/pack_flow[4]`: AIR FLOW selector, more through one pack or one valve alone, 0.5 = normal |
+| `L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON` | useSimVar `bool` | live | RAM AIR pb `a380x/xp12/ovhd/pb/ram_air` |
+| `L:A32NX_COND_PACK_1_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/pack_outlet_c[2]`: the coldest air a zone asks for; without flow slowly to between cabin and skin |
 | `L:A32NX_COND_FDAC_1_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_COND_FDAC_1_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
-| `L:A32NX_COND_PACK_2_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | no ACM model: FBW default zone selection 24 C |
+| `L:A32NX_COND_PACK_2_OUTLET_TEMPERATURE` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/pack_outlet_c[2]`: the coldest air a zone asks for; without flow slowly to between cabin and skin |
 | `L:A32NX_COND_FDAC_2_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_COND_FDAC_2_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_LGCIU_1_LEFT_GEAR_COMPRESSED` | useSimVar `bool` | live | `sim/flightmodel2/gear/on_ground[1]` (left wing gear) |
@@ -330,46 +334,46 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | FBW variable | read as | class | port source |
 | --- | --- | --- | --- |
 | `CONFIG_USING_METRIC_UNIT` | usePersistentSetting | bundle | flyPad setting shim in the bundle (metric, KG) |
-| `L:A32NX_COND_CPIOM_B1_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13-17 cargo isolation/extract fans and cabin fans ON with AC (pbs not bound); no fan/heater failure |
-| `L:A32NX_COND_CPIOM_B2_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13-17 cargo isolation/extract fans and cabin fans ON with AC (pbs not bound); no fan/heater failure |
-| `L:A32NX_COND_CPIOM_B3_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13-17 cargo isolation/extract fans and cabin fans ON with AC (pbs not bound); no fan/heater failure |
-| `L:A32NX_COND_CPIOM_B4_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13-17 cargo isolation/extract fans and cabin fans ON with AC (pbs not bound); no fan/heater failure |
-| `L:A32NX_COND_CPIOM_B1_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_COND_CPIOM_B2_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_COND_CPIOM_B3_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_COND_CPIOM_B4_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 15/16 hot-air valves open with their pack (HOT AIR pbs not bound: ON) |
-| `L:A32NX_COND_CPIOM_B1_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_COND_CPIOM_B2_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_COND_CPIOM_B3_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_COND_CPIOM_B4_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | bits 13/14 pack 1/2 operating (pack pb, duct pressure, AC); SSM NO with DC power |
-| `L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN` | useSimVar `bool` | derived | closed (no overpressure model) |
-| `L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON` | useSimVar `bool` | derived | RAM AIR pb not bound: off |
+| `L:A32NX_COND_CPIOM_B1_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/vcs_word`: bits 13-16 cargo isolation valves and extraction fans, 17 cabin fans (CAB FANS pb), 22 bulk heater |
+| `L:A32NX_COND_CPIOM_B2_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/vcs_word`: bits 13-16 cargo isolation valves and extraction fans, 17 cabin fans (CAB FANS pb), 22 bulk heater |
+| `L:A32NX_COND_CPIOM_B3_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/vcs_word`: bits 13-16 cargo isolation valves and extraction fans, 17 cabin fans (CAB FANS pb), 22 bulk heater |
+| `L:A32NX_COND_CPIOM_B4_VCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/vcs_word`: bits 13-16 cargo isolation valves and extraction fans, 17 cabin fans (CAB FANS pb), 22 bulk heater |
+| `L:A32NX_COND_CPIOM_B1_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_COND_CPIOM_B2_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_COND_CPIOM_B3_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_COND_CPIOM_B4_TCS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/tcs_word`: bits 15/16 hot air valves (HOT AIR 1/2 pbs, a running pack) |
+| `L:A32NX_COND_CPIOM_B1_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_COND_CPIOM_B2_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_COND_CPIOM_B3_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_COND_CPIOM_B4_AGS_DISCRETE_WORD` | useArinc429Var `number` | derived | switch model `a380x/xp12/air/ags_word`: bits 13/14 pack 1/2 operating; SSM NO with DC power |
+| `L:A32NX_VENT_OVERPRESSURE_RELIEF_VALVE_IS_OPEN` | useSimVar `bool` | live | switch model `a380x/xp12/air/extract_open`: CAB AIR EXTRACT OVRD pb |
+| `L:A32NX_OVHD_COND_RAM_AIR_PB_IS_ON` | useSimVar `bool` | live | RAM AIR pb `a380x/xp12/ovhd/pb/ram_air` |
 | `L:A32NX_VENT_FWD_VCM_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_VENT_FWD_VCM_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_VENT_AFT_VCM_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_VENT_AFT_VCM_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
-| `L:A32NX_COND_CKPT_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_1_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_2_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_3_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_4_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_5_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_6_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_7_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_8_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_1_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_2_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_3_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_4_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_5_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_6_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_7_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
+| `L:A32NX_COND_CKPT_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_1_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_2_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_3_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_4_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_5_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_6_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_7_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_8_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_1_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_2_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_3_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_4_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_5_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_6_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_7_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
 | `L:A32NX_COND_TADD_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_COND_TADD_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
-| `L:A32NX_COND_CARGO_FWD_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_CARGO_BULK_TEMP` | useSimVar `celsius` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_COND_PACK_2_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
+| `L:A32NX_COND_CARGO_FWD_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_CARGO_BULK_TEMP` | useSimVar `celsius` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_COND_PACK_2_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
 
 ### CAB PRESS
 
@@ -379,90 +383,90 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `L:A32NX_COND_CPIOM_B2_CPCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bit 11 CPCS fault clear; SSM NO with DC power |
 | `L:A32NX_COND_CPIOM_B3_CPCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bit 11 CPCS fault clear; SSM NO with DC power |
 | `L:A32NX_COND_CPIOM_B4_CPCS_DISCRETE_WORD` | useArinc429Var `number` | derived | bit 11 CPCS fault clear; SSM NO with DC power |
-| `L:A32NX_PRESS_MAN_CABIN_ALTITUDE` | useSimVar `feet` | live | X-Plane pressurization indicators (delta P in psi) |
+| `L:A32NX_PRESS_MAN_CABIN_ALTITUDE` | useSimVar `feet` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi` (delta P in psi) |
 | `L:A32NX_PRESS_CABIN_ALTITUDE_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
 | `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B1` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B1` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B2` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B2` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B3` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B3` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B4` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B4` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO` | useSimVar `bool` | derived | MAN pbs not bound: AUTO |
-| `L:A32NX_PRESS_MAN_CABIN_VS` | useSimVar `feet per minute` | live | X-Plane pressurization indicators (delta P in psi) |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO` | useSimVar `bool` | live | CABIN ALT MODE and CABIN V/S MODE pbs `a380x/xp12/ovhd/pb/press_man_alt\|press_man_vs` (in = MAN) |
+| `L:A32NX_PRESS_MAN_CABIN_VS` | useSimVar `feet per minute` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi` (delta P in psi) |
 | `L:A32NX_PRESS_CABIN_VS_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
 | `L:A32NX_PRESS_CABIN_VS_TARGET_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_CABIN_VS_B1` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_TARGET_B1` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_PRESS_CABIN_VS_B2` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_TARGET_B2` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_PRESS_CABIN_VS_B3` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_TARGET_B3` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_PRESS_CABIN_VS_B4` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_TARGET_B4` | useArinc429Var `number` | live | X-Plane `pressurization/actuators/cabin_altitude_ft\|cabin_vvi_fpm` |
-| `L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO` | useSimVar `bool` | derived | MAN pbs not bound: AUTO |
-| `L:A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE` | useSimVar `feet` | live | X-Plane pressurization indicators (delta P in psi) |
+| `L:A32NX_PRESS_CABIN_VS_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_TARGET_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_PRESS_CABIN_VS_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_TARGET_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_PRESS_CABIN_VS_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_TARGET_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_PRESS_CABIN_VS_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_TARGET_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_alt_target_ft\|cabin_vs_target_fpm`: X-Plane's targets, or the MAN ones of the TRGT knobs |
+| `L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO` | useSimVar `bool` | live | CABIN ALT MODE and CABIN V/S MODE pbs `a380x/xp12/ovhd/pb/press_man_alt\|press_man_vs` (in = MAN) |
+| `L:A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE` | useSimVar `feet` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi` (delta P in psi) |
 | `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B1` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B2` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B3` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B4` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
 | `L:A32NX_FM1_LANDING_ELEVATION` | useArinc429Var `number` | live | native FMS `a380x/xp12/fms/landing_elevation_ft` (NCD without a destination) |
 | `L:A32NX_FWC_FLIGHT_PHASE` | useSimVar `enum` | live | native FWS flight phase `a380x/xp12/avionics/flight_phase` |
-| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_1_OPEN_PERCENTAGE` | useSimVar `percent` | live | X-Plane `outflow_valve` x 100 |
+| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_1_OPEN_PERCENTAGE` | useSimVar `percent` | live | switch model `a380x/xp12/air/outflow_open` x 100 |
 | `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_1_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
 | `L:A32NX_PRESS_OCSM_1_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_1_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_1_AUTO_PARTITION_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
-| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_2_OPEN_PERCENTAGE` | useSimVar `percent` | live | X-Plane `outflow_valve` x 100 |
+| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_2_OPEN_PERCENTAGE` | useSimVar `percent` | live | switch model `a380x/xp12/air/outflow_open` x 100 |
 | `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_2_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
 | `L:A32NX_PRESS_OCSM_2_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_2_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_2_AUTO_PARTITION_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
-| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_3_OPEN_PERCENTAGE` | useSimVar `percent` | live | X-Plane `outflow_valve` x 100 |
+| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_3_OPEN_PERCENTAGE` | useSimVar `percent` | live | switch model `a380x/xp12/air/outflow_open` x 100 |
 | `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_3_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
 | `L:A32NX_PRESS_OCSM_3_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_3_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_3_AUTO_PARTITION_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
-| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_4_OPEN_PERCENTAGE` | useSimVar `percent` | live | X-Plane `outflow_valve` x 100 |
+| `L:A32NX_PRESS_MAN_OUTFLOW_VALVE_4_OPEN_PERCENTAGE` | useSimVar `percent` | live | switch model `a380x/xp12/air/outflow_open` x 100 |
 | `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B0` | useArinc429Var `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
-| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | X-Plane `pressurization/indicators/outflow_valve` x 100 (one valve: all four) |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B1` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B2` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B3` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
+| `L:A32NX_PRESS_OUTFLOW_VALVE_4_OPEN_PERCENTAGE_B4` | useArinc429Var `number` | live | switch model `a380x/xp12/air/outflow_open` x 100: X-Plane's one valve for all four; 0 with DITCHING or EXTRACT OVRD |
 | `L:A32NX_PRESS_OCSM_4_CHANNEL_1_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_4_CHANNEL_2_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
 | `L:A32NX_PRESS_OCSM_4_AUTO_PARTITION_FAILURE` | useSimVar `bool` | derived | no failure (not simulated; never invented) |
-| `L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_COND_PACK_1_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_COND_PACK_2_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
-| `L:A32NX_COND_PACK_2_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | pack pb (X-Plane `pack_left\|right`) with duct pressure and AC |
+| `L:A32NX_COND_PACK_1_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_COND_PACK_1_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_COND_PACK_2_FLOW_VALVE_1_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
+| `L:A32NX_COND_PACK_2_FLOW_VALVE_2_IS_OPEN` | useSimVar `bool` | derived | switch model `a380x/xp12/air/pack_valve_open[4]`: PACK pb, pressure in that duct, AC, DITCHING pb out |
 
 ### DOOR
 
 | FBW variable | read as | class | port source |
 | --- | --- | --- | --- |
-| `L:CPT_SLIDING_WINDOW` | useSimVar (@instruments/common/simVars) `number` | derived | sliding windows are not animated: closed |
-| `L:FO_SLIDING_WINDOW` | useSimVar (@instruments/common/simVars) `number` | derived | sliding windows are not animated: closed |
+| `L:CPT_SLIDING_WINDOW` | useSimVar (@instruments/common/simVars) `number` | live | cockpit windows `a380x/xp12/cockpit/captain_sliding_window\|first_officer_sliding_window` x 100 |
+| `L:FO_SLIDING_WINDOW` | useSimVar (@instruments/common/simVars) `number` | live | cockpit windows `a380x/xp12/cockpit/captain_sliding_window\|first_officer_sliding_window` x 100 |
 | `LIGHT BEACON ON` | useSimVar (@instruments/common/simVars) `bool` | live | `sim/cockpit2/switches/beacon_on` |
-| `L:A32NX_ENGINE_STATE:1` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_ENGINE_STATE:2` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_ENGINE_STATE:3` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
-| `L:A32NX_ENGINE_STATE:4` | useSimVar (@instruments/common/simVars) `enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:1` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:2` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:3` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:4` | useSimVar (@instruments/common/simVars) `enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
 | `L:A32NX_FWD_DOOR_CARGO_LOCKED` | useSimVar (@instruments/common/simVars) `bool` | live | `door_open_ratio[17\|18]` < 0.01 |
 | `L:A32NX_AFT_DOOR_CARGO_LOCKED` | useSimVar (@instruments/common/simVars) `bool` | live | `door_open_ratio[17\|18]` < 0.01 |
 | `INTERACTIVE POINT OPEN:0` | useSimVar (@flybywiresim/fbw-sdk-react) `percent` | live | `sim/flightmodel2/misc/door_open_ratio[n]` x 100 (cockpit door animation indexes) |
@@ -522,22 +526,22 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `L:A32NX_ELEC_ENG_GEN_1_LOAD` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/gen/potential\|load_pct[n]` |
 | `L:A32NX_ELEC_CONTACTOR_990XU1_IS_CLOSED` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/contactor/<id>` (`.` written `_`) |
 | `GENERAL ENG MASTER ALTERNATOR:1` | useSimVar `number` | live | ELEC panel `a380x/xp12/elec/pb/genN` |
-| `L:A32NX_ENGINE_STATE:1` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:1` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
 | `L:A32NX_ELEC_ENG_GEN_2_POTENTIAL` | useSimVar `volts` | live | native A380 network `a380x/xp12/elec/gen/potential\|load_pct[n]` |
 | `L:A32NX_ELEC_ENG_GEN_2_LOAD` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/gen/potential\|load_pct[n]` |
 | `L:A32NX_ELEC_CONTACTOR_990XU2_IS_CLOSED` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/contactor/<id>` (`.` written `_`) |
 | `GENERAL ENG MASTER ALTERNATOR:2` | useSimVar `number` | live | ELEC panel `a380x/xp12/elec/pb/genN` |
-| `L:A32NX_ENGINE_STATE:2` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:2` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
 | `L:A32NX_ELEC_ENG_GEN_3_POTENTIAL` | useSimVar `volts` | live | native A380 network `a380x/xp12/elec/gen/potential\|load_pct[n]` |
 | `L:A32NX_ELEC_ENG_GEN_3_LOAD` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/gen/potential\|load_pct[n]` |
 | `L:A32NX_ELEC_CONTACTOR_990XU3_IS_CLOSED` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/contactor/<id>` (`.` written `_`) |
 | `GENERAL ENG MASTER ALTERNATOR:3` | useSimVar `number` | live | ELEC panel `a380x/xp12/elec/pb/genN` |
-| `L:A32NX_ENGINE_STATE:3` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:3` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
 | `L:A32NX_ELEC_ENG_GEN_4_POTENTIAL` | useSimVar `volts` | live | native A380 network `a380x/xp12/elec/gen/potential\|load_pct[n]` |
 | `L:A32NX_ELEC_ENG_GEN_4_LOAD` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/gen/potential\|load_pct[n]` |
 | `L:A32NX_ELEC_CONTACTOR_990XU4_IS_CLOSED` | useSimVar `number` | live | native A380 network `a380x/xp12/elec/contactor/<id>` (`.` written `_`) |
 | `GENERAL ENG MASTER ALTERNATOR:4` | useSimVar `number` | live | ELEC panel `a380x/xp12/elec/pb/genN` |
-| `L:A32NX_ENGINE_STATE:4` | useSimVar `Enum` | derived | X-Plane starter running -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
+| `L:A32NX_ENGINE_STATE:4` | useSimVar `Enum` | derived | `a380x/xp12/eng_start/starting` (without it X-Plane's starter) -> 2 STARTING, ENGN_running -> 1 ON, else 0 OFF |
 | `L:A32NX_ELEC_EXT_PWR_POTENTIAL` | useSimVar `volts` | live | native A380 network `a380x/xp12/elec/ext\|emer_gen\|stat_inv/...` |
 | `L:A32NX_ELEC_EXT_PWR_FREQUENCY` | useSimVar `volts` | live | native A380 network `a380x/xp12/elec/ext\|emer_gen\|stat_inv/...` |
 | `L:A32NX_EXT_PWR_AVAIL:1` | useSimVar `number` | live | ELEC panel `a380x/xp12/elec/ext/availN` (GPU connected) |
@@ -621,115 +625,115 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `FUELSYSTEM VALVE OPEN:2` | useSimVar `Percent over 100` | live | LP valve = ENG MASTER (`mixture_ratio` >= 0.5) and fire pb in |
 | `FUELSYSTEM VALVE OPEN:3` | useSimVar `Percent over 100` | live | LP valve = ENG MASTER (`mixture_ratio` >= 0.5) and fire pb in |
 | `FUELSYSTEM VALVE OPEN:4` | useSimVar `Percent over 100` | live | LP valve = ENG MASTER (`mixture_ratio` >= 0.5) and fire pb in |
-| `L:A32NX_FQMS_LEFT_FUEL_PUMP_RUNNING_WORD` | useArinc429Var `number` | derived | feed MAIN = X-Plane engine `fuel_pump_on` (bound FEED pbs) with AC; transfer pumps = mapped X-Plane tank pump; STBY not modelled |
-| `L:A32NX_FQMS_RIGHT_FUEL_PUMP_RUNNING_WORD` | useArinc429Var `number` | derived | feed MAIN = X-Plane engine `fuel_pump_on` (bound FEED pbs) with AC; transfer pumps = mapped X-Plane tank pump; STBY not modelled |
-| `BUS LOOKUP INDEX` | SimVar.SetSimVarValue `Number` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:2` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:3` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:64` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:65` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:66` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:67` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:68` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:69` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:70` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:71` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:72` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:73` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:78` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:75` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:76` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:77` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:74` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:79` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:80` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `CIRCUIT CONNECTION ON:81` | SimVar.GetSimVarValue `Bool` | missing | no pump circuit model: GetSimVarValue returns undefined, so no pump fault is drawn |
-| `FUELSYSTEM VALVE OPEN:46` | useSimVar `Percent over 100` | live | crossfeed = X-Plane `fuel_crossfeed_selector` != 0 |
-| `FUELSYSTEM VALVE OPEN:47` | useSimVar `Percent over 100` | live | crossfeed = X-Plane `fuel_crossfeed_selector` != 0 |
-| `FUELSYSTEM VALVE OPEN:48` | useSimVar `Percent over 100` | live | crossfeed = X-Plane `fuel_crossfeed_selector` != 0 |
-| `FUELSYSTEM VALVE OPEN:49` | useSimVar `Percent over 100` | live | crossfeed = X-Plane `fuel_crossfeed_selector` != 0 |
-| `FUELSYSTEM VALVE OPEN:52` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:53` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:56` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:54` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:55` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:5` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:11` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:6` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:8` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:12` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:14` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:7` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:9` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:13` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:15` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:10` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:16` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:17` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:18` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:19` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:20` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:21` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:22` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:23` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:27` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:24` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:28` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:25` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:29` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:26` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:30` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:33` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:39` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:32` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:38` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:31` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:37` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:34` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:40` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:35` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:41` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:36` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:42` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:43` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:59` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:44` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:45` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:57` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `FUELSYSTEM VALVE OPEN:58` | useSimVar `Percent over 100` | derived | no A380 transfer/trim/jettison model: closed |
-| `L:A32NX_FQMS_LEFT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_LEFT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_LEFT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_FEED_1_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_FEED_1_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_FEED_1_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_LEFT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_LEFT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_LEFT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_LEFT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_LEFT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_LEFT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_FEED_2_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_FEED_2_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_FEED_2_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_FEED_3_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_FEED_3_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_FEED_3_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_RIGHT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_RIGHT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_RIGHT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_RIGHT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_RIGHT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_RIGHT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_FEED_4_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_FEED_4_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_FEED_4_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_RIGHT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_RIGHT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_RIGHT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQMS_TRIM_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_1_TRIM_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
-| `L:A32NX_FQDC_2_TRIM_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim |
+| `L:A32NX_FQMS_LEFT_FUEL_PUMP_RUNNING_WORD` | useArinc429Var `number` | derived | `a380x/xp12/fuel/pump_running[20]`: pb on, power, fuel in the tank; STBY starts when its MAIN pump does not run |
+| `L:A32NX_FQMS_RIGHT_FUEL_PUMP_RUNNING_WORD` | useArinc429Var `number` | derived | `a380x/xp12/fuel/pump_running[20]`: pb on, power, fuel in the tank; STBY starts when its MAIN pump does not run |
+| `BUS LOOKUP INDEX` | SimVar.SetSimVarValue `Number` | missing | written by the page before it reads a circuit; the port publishes the circuits directly |
+| `CIRCUIT CONNECTION ON:2` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:3` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:64` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:65` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:66` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:67` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:68` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:69` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:70` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:71` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:72` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:73` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:78` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:75` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:76` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:77` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:74` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:79` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:80` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `CIRCUIT CONNECTION ON:81` | SimVar.GetSimVarValue `Bool` | live | pump pbs `a380x/xp12/fuel/pump_on[20]` (0 = OFF, the page draws the pump amber) |
+| `FUELSYSTEM VALVE OPEN:46` | useSimVar `Percent over 100` | live | CROSSFEED 1-4 pbs: `a380x/xp12/fuel/valve_open[46..49]` |
+| `FUELSYSTEM VALVE OPEN:47` | useSimVar `Percent over 100` | live | CROSSFEED 1-4 pbs: `a380x/xp12/fuel/valve_open[46..49]` |
+| `FUELSYSTEM VALVE OPEN:48` | useSimVar `Percent over 100` | live | CROSSFEED 1-4 pbs: `a380x/xp12/fuel/valve_open[46..49]` |
+| `FUELSYSTEM VALVE OPEN:49` | useSimVar `Percent over 100` | live | CROSSFEED 1-4 pbs: `a380x/xp12/fuel/valve_open[46..49]` |
+| `FUELSYSTEM VALVE OPEN:52` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:53` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:56` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:54` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:55` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:5` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:11` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:6` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:8` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:12` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:14` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:7` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:9` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:13` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:15` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:10` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:16` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:17` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:18` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:19` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:20` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:21` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:22` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:23` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:27` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:24` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:28` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:25` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:29` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:26` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:30` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:33` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:39` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:32` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:38` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:31` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:37` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:34` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:40` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:35` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:41` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:36` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:42` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:43` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:59` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:44` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:45` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:57` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `FUELSYSTEM VALVE OPEN:58` | useSimVar `Percent over 100` | derived | fuel panel model `a380x/xp12/fuel/valve_open[n]` (docs/SWITCH_EFFECTS.md): AUTO transfers as the pumps run, MAN, EMER and JETTISON pbs |
+| `L:A32NX_FQMS_LEFT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_LEFT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_LEFT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_FEED_1_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_FEED_1_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_FEED_1_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_LEFT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_LEFT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_LEFT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_LEFT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_LEFT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_LEFT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_FEED_2_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_FEED_2_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_FEED_2_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_FEED_3_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_FEED_3_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_FEED_3_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_RIGHT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_RIGHT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_RIGHT_INNER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_RIGHT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_RIGHT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_RIGHT_MID_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_FEED_4_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_FEED_4_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_FEED_4_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_RIGHT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_RIGHT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_RIGHT_OUTER_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQMS_TRIM_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_1_TRIM_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
+| `L:A32NX_FQDC_2_TRIM_TANK_QUANTITY` | useArinc429Var `number` | derived | ACF tanks -> A380 tanks: feed 1/4 = main 1/4, feed 2/3 = main 2/3 up to the FBW feed capacity, rest inner; centre wing / 2 = mids; reserves = outers; stab = trim (`a380x/xp12/fuel/tank_kg[11]`; FlyByWire's own quantities while it owns the fuel) |
 | `L:A32NX_ENGINE_N3:1` | useSimVar `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
 | `L:A32NX_ENGINE_N3:2` | useSimVar `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
 | `L:A32NX_ENGINE_N3:3` | useSimVar `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
@@ -750,8 +754,8 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `L:A32NX_GEAR_DOOR_CENTER_POSITION` | useSimVar (@flybywiresim/fbw-sdk-react) `number` | derived | doors share the gear animation: 100 while that gear is in transit, else 0 |
 | `L:A32NX_GEAR_DOOR_LEFT_POSITION` | useSimVar (@flybywiresim/fbw-sdk-react) `number` | derived | doors share the gear animation: 100 while that gear is in transit, else 0 |
 | `L:A32NX_GEAR_DOOR_RIGHT_POSITION` | useSimVar (@flybywiresim/fbw-sdk-react) `number` | derived | doors share the gear animation: 100 while that gear is in transit, else 0 |
-| `L:A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar (@flybywiresim/fbw-sdk-react) `boolean` | derived | FBW pressure switch: on >= 3700 psi, off < 2900 psi |
-| `L:A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar (@flybywiresim/fbw-sdk-react) `boolean` | derived | FBW pressure switch: on >= 3700 psi, off < 2900 psi |
+| `L:A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar (@flybywiresim/fbw-sdk-react) `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/pressure_switch`; without it FBW: on >= 3700 psi, off < 2900 psi |
+| `L:A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar (@flybywiresim/fbw-sdk-react) `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/pressure_switch`; without it FBW: on >= 3700 psi, off < 2900 psi |
 | `L:A32NX_ELEC_AC_2_BUS_IS_POWERED` | useSimVar (@flybywiresim/fbw-sdk-react) `boolean` | live | native A380 network `a380x/xp12/elec/bus/<bus>_powered` (FBW AC_ESS_SHED = AC ESS 400XP, AC_ESS = AC EMER 491XP, 247XP = AC EHA, 309PP = DC APU) |
 | `L:A32NX_ELEC_AC_3_BUS_IS_POWERED` | useSimVar (@flybywiresim/fbw-sdk-react) `boolean` | live | native A380 network `a380x/xp12/elec/bus/<bus>_powered` (FBW AC_ESS_SHED = AC ESS 400XP, AC_ESS = AC EMER 491XP, 247XP = AC EHA, 309PP = DC APU) |
 | `L:A32NX_ELEC_AC_4_BUS_IS_POWERED` | useSimVar (@flybywiresim/fbw-sdk-react) `boolean` | live | native A380 network `a380x/xp12/elec/bus/<bus>_powered` (FBW AC_ESS_SHED = AC ESS 400XP, AC_ESS = AC EMER 491XP, 247XP = AC EHA, 309PP = DC APU) |
@@ -782,65 +786,65 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | FBW variable | read as | class | port source |
 | --- | --- | --- | --- |
 | `L:A32NX_ENGINE_N3:1` | useSimVar `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
-| `L:A32NX_HYD_ENG_1AB_PUMP_DISC` | useSimVar `boolean` | derived | no disconnection (not simulated) |
+| `L:A32NX_HYD_ENG_1AB_PUMP_DISC` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/edp_disconnected[n]`: the guarded DISC pushbutton |
 | `L:A32NX_ENGINE_N3:2` | useSimVar `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
-| `L:A32NX_HYD_ENG_2AB_PUMP_DISC` | useSimVar `boolean` | derived | no disconnection (not simulated) |
+| `L:A32NX_HYD_ENG_2AB_PUMP_DISC` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/edp_disconnected[n]`: the guarded DISC pushbutton |
 | `L:A32NX_ENGINE_N3:3` | useSimVar `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
-| `L:A32NX_HYD_ENG_3AB_PUMP_DISC` | useSimVar `boolean` | derived | no disconnection (not simulated) |
+| `L:A32NX_HYD_ENG_3AB_PUMP_DISC` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/edp_disconnected[n]`: the guarded DISC pushbutton |
 | `L:A32NX_ENGINE_N3:4` | useSimVar `number` | live | `sim/cockpit2/engine/indicators/N2_percent` (X-Plane HP core = FBW N3, as in FBW FADEC) |
-| `L:A32NX_HYD_ENG_4AB_PUMP_DISC` | useSimVar `boolean` | derived | no disconnection (not simulated) |
-| `L:A32NX_HYD_GREEN_PUMP_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_1A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_GREEN_PUMP_2_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_1B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_GREEN_PUMP_1_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_GREEN_PUMP_2_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_GREEN_PUMP_3_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_2A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_GREEN_PUMP_4_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_2B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_GREEN_PUMP_3_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_GREEN_PUMP_4_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_YELLOW_PUMP_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_3A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_YELLOW_PUMP_2_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_3B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_YELLOW_PUMP_1_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_YELLOW_PUMP_2_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_YELLOW_PUMP_3_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_4A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_YELLOW_PUMP_4_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | engine pump on, N3 > 50 % and system switch |
-| `L:A32NX_OVHD_HYD_ENG_4B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | X-Plane `hydraulics/actuators/engine_pump\|engine_pumpA\|B[n]` |
-| `L:A32NX_HYD_YELLOW_PUMP_3_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_YELLOW_PUMP_4_FIRE_VALVE_OPENED` | useSimVar `boolean` | derived | open unless the engine fire pb is released |
-| `L:A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE` | useSimVar `psi` | derived | X-Plane `hydraulic_pressure_1\|2` x 5000/3000 (ACF 3000 psi, A380 5000 psi) |
-| `L:A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | FBW pressure switch: on >= 3700 psi, off < 2900 psi |
-| `L:A32NX_HYD_GREEN_RESERVOIR_LEVEL` | useSimVar `gallon` | derived | X-Plane `hydraulic_fluid_ratio_1\|2` x FBW normal fill (12.0 / 12.7 gal) |
-| `L:A32NX_HYD_GREEN_RESERVOIR_LEVEL_IS_LOW` | useSimVar `boolean` | derived | level below FBW 5 l |
-| `L:A32NX_HYD_GREEN_RESERVOIR_AIR_PRESSURE_IS_LOW` | useSimVar `boolean` | derived | no failure (not simulated) |
-| `L:A32NX_HYD_GREEN_RESERVOIR_OVHT` | useSimVar `boolean` | derived | no failure (not simulated) |
-| `L:A32NX_HYD_GREEN_PUMP_5_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | electric pump active and system switch |
-| `L:A32NX_HYD_GREEN_PUMP_6_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | electric pump active and system switch |
-| `L:A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE` | useSimVar `psi` | derived | X-Plane `hydraulic_pressure_1\|2` x 5000/3000 (ACF 3000 psi, A380 5000 psi) |
-| `L:A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | FBW pressure switch: on >= 3700 psi, off < 2900 psi |
-| `L:A32NX_HYD_YELLOW_RESERVOIR_LEVEL` | useSimVar `gallon` | derived | X-Plane `hydraulic_fluid_ratio_1\|2` x FBW normal fill (12.0 / 12.7 gal) |
-| `L:A32NX_HYD_YELLOW_RESERVOIR_LEVEL_IS_LOW` | useSimVar `boolean` | derived | level below FBW 5 l |
-| `L:A32NX_HYD_YELLOW_RESERVOIR_AIR_PRESSURE_IS_LOW` | useSimVar `boolean` | derived | no failure (not simulated) |
-| `L:A32NX_HYD_YELLOW_RESERVOIR_OVHT` | useSimVar `boolean` | derived | no failure (not simulated) |
-| `L:A32NX_HYD_YELLOW_PUMP_5_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | electric pump active and system switch |
-| `L:A32NX_HYD_YELLOW_PUMP_6_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | derived | electric pump active and system switch |
-| `L:A32NX_HYD_GA_EPUMP_ACTIVE` | useSimVar `boolean` | live | X-Plane `electric_hydraulic_pump_on` (GREEN A) / `pump2_on` (YELLOW A), AC powered |
-| `L:A32NX_OVHD_HYD_EPUMPGA_OFF_PB_IS_AUTO` | useSimVar `boolean` | derived | pbs not bound: AUTO |
-| `L:A32NX_HYD_GA_EPUMP_OVHT` | useSimVar `boolean` | derived | no failure (not simulated) |
-| `L:A32NX_HYD_GB_EPUMP_ACTIVE` | useSimVar `boolean` | derived | X-Plane has one electric pump per system: B pumps off |
-| `L:A32NX_OVHD_HYD_EPUMPGB_OFF_PB_IS_AUTO` | useSimVar `boolean` | derived | pbs not bound: AUTO |
-| `L:A32NX_HYD_GB_EPUMP_OVHT` | useSimVar `boolean` | derived | no failure (not simulated) |
-| `L:A32NX_HYD_YA_EPUMP_ACTIVE` | useSimVar `boolean` | live | X-Plane `electric_hydraulic_pump_on` (GREEN A) / `pump2_on` (YELLOW A), AC powered |
-| `L:A32NX_OVHD_HYD_EPUMPYA_OFF_PB_IS_AUTO` | useSimVar `boolean` | derived | pbs not bound: AUTO |
-| `L:A32NX_HYD_YA_EPUMP_OVHT` | useSimVar `boolean` | derived | no failure (not simulated) |
-| `L:A32NX_HYD_YB_EPUMP_ACTIVE` | useSimVar `boolean` | derived | X-Plane has one electric pump per system: B pumps off |
-| `L:A32NX_OVHD_HYD_EPUMPYB_OFF_PB_IS_AUTO` | useSimVar `boolean` | derived | pbs not bound: AUTO |
-| `L:A32NX_HYD_YB_EPUMP_OVHT` | useSimVar `boolean` | derived | no failure (not simulated) |
+| `L:A32NX_HYD_ENG_4AB_PUMP_DISC` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/edp_disconnected[n]`: the guarded DISC pushbutton |
+| `L:A32NX_HYD_GREEN_PUMP_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_1A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_GREEN_PUMP_2_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_1B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_GREEN_PUMP_1_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_GREEN_PUMP_2_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_GREEN_PUMP_3_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_2A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_GREEN_PUMP_4_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_2B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_GREEN_PUMP_3_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_GREEN_PUMP_4_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_YELLOW_PUMP_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_3A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_YELLOW_PUMP_2_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_3B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_YELLOW_PUMP_1_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_YELLOW_PUMP_2_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_YELLOW_PUMP_3_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_4A_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_YELLOW_PUMP_4_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[0..3]`: the engine pump delivers |
+| `L:A32NX_OVHD_HYD_ENG_4B_PUMP_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_engNa\|b` |
+| `L:A32NX_HYD_YELLOW_PUMP_3_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_YELLOW_PUMP_4_FIRE_VALVE_OPENED` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/fire_valve_open[n]`: closed by the ENG FIRE pushbutton |
+| `L:A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE` | useSimVar `psi` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/pressure_psi`; without it X-Plane x 5000/3000 |
+| `L:A32NX_HYD_GREEN_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/pressure_switch`; without it FBW: on >= 3700 psi, off < 2900 psi |
+| `L:A32NX_HYD_GREEN_RESERVOIR_LEVEL` | useSimVar `gallon` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_level_l`; without it X-Plane's fluid ratio x FBW normal fill |
+| `L:A32NX_HYD_GREEN_RESERVOIR_LEVEL_IS_LOW` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_level_low`; without it below FBW 5 l |
+| `L:A32NX_HYD_GREEN_RESERVOIR_AIR_PRESSURE_IS_LOW` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_air_low\|overheat` |
+| `L:A32NX_HYD_GREEN_RESERVOIR_OVHT` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_air_low\|overheat` |
+| `L:A32NX_HYD_GREEN_PUMP_5_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[4..5]`: the electric pump delivers |
+| `L:A32NX_HYD_GREEN_PUMP_6_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[4..5]`: the electric pump delivers |
+| `L:A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE` | useSimVar `psi` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/pressure_psi`; without it X-Plane x 5000/3000 |
+| `L:A32NX_HYD_YELLOW_SYSTEM_1_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/pressure_switch`; without it FBW: on >= 3700 psi, off < 2900 psi |
+| `L:A32NX_HYD_YELLOW_RESERVOIR_LEVEL` | useSimVar `gallon` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_level_l`; without it X-Plane's fluid ratio x FBW normal fill |
+| `L:A32NX_HYD_YELLOW_RESERVOIR_LEVEL_IS_LOW` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_level_low`; without it below FBW 5 l |
+| `L:A32NX_HYD_YELLOW_RESERVOIR_AIR_PRESSURE_IS_LOW` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_air_low\|overheat` |
+| `L:A32NX_HYD_YELLOW_RESERVOIR_OVHT` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/reservoir_air_low\|overheat` |
+| `L:A32NX_HYD_YELLOW_PUMP_5_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[4..5]`: the electric pump delivers |
+| `L:A32NX_HYD_YELLOW_PUMP_6_SECTION_PRESSURE_SWITCH` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/green\|yellow/section_switch[4..5]`: the electric pump delivers |
+| `L:A32NX_HYD_GA_EPUMP_ACTIVE` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_active[n]`: ON pushbuttons, HSMU automatic |
+| `L:A32NX_OVHD_HYD_EPUMPGA_OFF_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_g\|y_elec_a\|b` |
+| `L:A32NX_HYD_GA_EPUMP_OVHT` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_ovht[n]` |
+| `L:A32NX_HYD_GB_EPUMP_ACTIVE` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_active[n]`: ON pushbuttons, HSMU automatic |
+| `L:A32NX_OVHD_HYD_EPUMPGB_OFF_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_g\|y_elec_a\|b` |
+| `L:A32NX_HYD_GB_EPUMP_OVHT` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_ovht[n]` |
+| `L:A32NX_HYD_YA_EPUMP_ACTIVE` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_active[n]`: ON pushbuttons, HSMU automatic |
+| `L:A32NX_OVHD_HYD_EPUMPYA_OFF_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_g\|y_elec_a\|b` |
+| `L:A32NX_HYD_YA_EPUMP_OVHT` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_ovht[n]` |
+| `L:A32NX_HYD_YB_EPUMP_ACTIVE` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_active[n]`: ON pushbuttons, HSMU automatic |
+| `L:A32NX_OVHD_HYD_EPUMPYB_OFF_PB_IS_AUTO` | useSimVar `boolean` | live | HYD panel `a380x/xp12/ovhd/pb/hyd_g\|y_elec_a\|b` |
+| `L:A32NX_HYD_YB_EPUMP_OVHT` | useSimVar `boolean` | live | hydraulic model `a380x/xp12/hyd/emp_ovht[n]` |
 
 ### F/CTL
 
@@ -909,11 +913,11 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `CONFIG_USING_METRIC_UNIT` | NXDataStore.getSetting | bundle | flyPad setting shim in the bundle (metric, KG) |
 | `L:A32NX_FM1_LANDING_ELEVATION` | bus:fmLandingElevation_1 `number` | live | native FMS `a380x/xp12/fms/landing_elevation_ft` (NCD without a destination) |
 | `L:A32NX_FM2_LANDING_ELEVATION` | bus:fmLandingElevation_2 `number` | live | native FMS `a380x/xp12/fms/landing_elevation_ft` (NCD without a destination) |
-| `L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO` | bus:cabinAltitudeIsAuto `Bool` | derived | MAN pbs not bound: AUTO |
-| `L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO` | bus:cabinVerticalSpeedIsAuto `Bool` | derived | MAN pbs not bound: AUTO |
-| `L:A32NX_PRESS_MAN_CABIN_ALTITUDE` | bus:manCabinAltitude `number` | live | X-Plane pressurization indicators (delta P in psi) |
-| `L:A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE` | bus:manCabinDeltaPressure `number` | live | X-Plane pressurization indicators (delta P in psi) |
-| `L:A32NX_PRESS_MAN_CABIN_VS` | bus:manCabinVerticalSpeed `number` | live | X-Plane pressurization indicators (delta P in psi) |
+| `L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO` | bus:cabinAltitudeIsAuto `Bool` | live | CABIN ALT MODE and CABIN V/S MODE pbs `a380x/xp12/ovhd/pb/press_man_alt\|press_man_vs` (in = MAN) |
+| `L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO` | bus:cabinVerticalSpeedIsAuto `Bool` | live | CABIN ALT MODE and CABIN V/S MODE pbs `a380x/xp12/ovhd/pb/press_man_alt\|press_man_vs` (in = MAN) |
+| `L:A32NX_PRESS_MAN_CABIN_ALTITUDE` | bus:manCabinAltitude `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi` (delta P in psi) |
+| `L:A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE` | bus:manCabinDeltaPressure `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi` (delta P in psi) |
+| `L:A32NX_PRESS_MAN_CABIN_VS` | bus:manCabinVerticalSpeed `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi` (delta P in psi) |
 | `L:A32NX_COND_CPIOM_B1_CPCS_DISCRETE_WORD` | bus:cpcsBxDiscreteWord_1 `number` | derived | bit 11 CPCS fault clear; SSM NO with DC power |
 | `L:A32NX_COND_CPIOM_B2_CPCS_DISCRETE_WORD` | bus:cpcsBxDiscreteWord_2 `number` | derived | bit 11 CPCS fault clear; SSM NO with DC power |
 | `L:A32NX_COND_CPIOM_B3_CPCS_DISCRETE_WORD` | bus:cpcsBxDiscreteWord_3 `number` | derived | bit 11 CPCS fault clear; SSM NO with DC power |
@@ -921,36 +925,36 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `L:A32NX_PRESS_CABIN_ALTITUDE_B0` | bus:pressCabinAltitude_0 `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
 | `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B0` | bus:pressCabinDeltaPressure_0 `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
 | `L:A32NX_PRESS_CABIN_VS_B0` | bus:pressCabinVerticalSpeed_0 `number` | derived | never written by FBW (MSFS unset LVar = 0): raw 0 |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B1` | bus:pressCabinAltitude_1 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B1` | bus:pressCabinDeltaPressure_1 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_B1` | bus:pressCabinVerticalSpeed_1 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B2` | bus:pressCabinAltitude_2 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B2` | bus:pressCabinDeltaPressure_2 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_B2` | bus:pressCabinVerticalSpeed_2 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B3` | bus:pressCabinAltitude_3 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B3` | bus:pressCabinDeltaPressure_3 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_B3` | bus:pressCabinVerticalSpeed_3 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_ALTITUDE_B4` | bus:pressCabinAltitude_4 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B4` | bus:pressCabinDeltaPressure_4 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_PRESS_CABIN_VS_B4` | bus:pressCabinVerticalSpeed_4 `number` | live | X-Plane `pressurization/indicators/cabin_altitude_ft\|cabin_vvi_fpm\|pressure_diffential_psi` |
-| `L:A32NX_COND_CKPT_TEMP` | bus:cockpitCabinTemp `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_CARGO_FWD_TEMP` | bus:fwdCargoTemp `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_CARGO_BULK_TEMP` | bus:aftCargoTemp `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_1_TEMP` | bus:condMainDeckTemp_1 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_2_TEMP` | bus:condMainDeckTemp_2 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_3_TEMP` | bus:condMainDeckTemp_3 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_4_TEMP` | bus:condMainDeckTemp_4 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_5_TEMP` | bus:condMainDeckTemp_5 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_6_TEMP` | bus:condMainDeckTemp_6 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_7_TEMP` | bus:condMainDeckTemp_7 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_MAIN_DECK_8_TEMP` | bus:condMainDeckTemp_8 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_1_TEMP` | bus:condUpperDeckTemp_1 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_2_TEMP` | bus:condUpperDeckTemp_2 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_3_TEMP` | bus:condUpperDeckTemp_3 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_4_TEMP` | bus:condUpperDeckTemp_4 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_5_TEMP` | bus:condUpperDeckTemp_5 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_6_TEMP` | bus:condUpperDeckTemp_6 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
-| `L:A32NX_COND_UPPER_DECK_7_TEMP` | bus:condUpperDeckTemp_7 `number` | derived | first-order zone model: to FBW default selection (cabin 24 C, cargo 15 C) while a pack operates, else to OAT, tau 10 min |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B1` | bus:pressCabinAltitude_1 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B1` | bus:pressCabinDeltaPressure_1 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_B1` | bus:pressCabinVerticalSpeed_1 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B2` | bus:pressCabinAltitude_2 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B2` | bus:pressCabinDeltaPressure_2 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_B2` | bus:pressCabinVerticalSpeed_2 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B3` | bus:pressCabinAltitude_3 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B3` | bus:pressCabinDeltaPressure_3 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_B3` | bus:pressCabinVerticalSpeed_3 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_ALTITUDE_B4` | bus:pressCabinAltitude_4 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B4` | bus:pressCabinDeltaPressure_4 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_PRESS_CABIN_VS_B4` | bus:pressCabinVerticalSpeed_4 `number` | live | switch model `a380x/xp12/air/cabin_altitude_ft\|cabin_vs_fpm\|cabin_diff_psi`: X-Plane's cabin, or the one MAN ALT, MAN V/S or EXTRACT OVRD asks for |
+| `L:A32NX_COND_CKPT_TEMP` | bus:cockpitCabinTemp `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_CARGO_FWD_TEMP` | bus:fwdCargoTemp `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_CARGO_BULK_TEMP` | bus:aftCargoTemp `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_1_TEMP` | bus:condMainDeckTemp_1 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_2_TEMP` | bus:condMainDeckTemp_2 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_3_TEMP` | bus:condMainDeckTemp_3 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_4_TEMP` | bus:condMainDeckTemp_4 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_5_TEMP` | bus:condMainDeckTemp_5 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_6_TEMP` | bus:condMainDeckTemp_6 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_7_TEMP` | bus:condMainDeckTemp_7 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_MAIN_DECK_8_TEMP` | bus:condMainDeckTemp_8 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_1_TEMP` | bus:condUpperDeckTemp_1 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_2_TEMP` | bus:condUpperDeckTemp_2 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_3_TEMP` | bus:condUpperDeckTemp_3 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_4_TEMP` | bus:condUpperDeckTemp_4 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_5_TEMP` | bus:condUpperDeckTemp_5 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_6_TEMP` | bus:condUpperDeckTemp_6 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
+| `L:A32NX_COND_UPPER_DECK_7_TEMP` | bus:condUpperDeckTemp_7 `number` | derived | switch model `a380x/xp12/air/zone_c[18]`: CKPT, CABIN, FWD CARGO and BULK knobs, trim air, isolation valves, heater; walls follow the outside |
 | `L:A32NX_ECAM_SD_PAGE_TO_SHOW` | bus:sdPageToShow `Enum` | bundle | frame `page` (SD page controller) |
 
 ### STATUS
@@ -1000,7 +1004,7 @@ Every variable read by the pages, with the class (see `tools/sd_pages_census.py`
 | `L:A32NX_ADIRS_IR_1_BODY_NORMAL_ACC` | bus `number` | live | `sim/flightmodel/forces/g_nrml`, SSM from the IR attitude validity |
 | `L:A32NX_FQMS_TOTAL_FUEL_ON_BOARD` | bus `number` | live | `sim/flightmodel/weight/m_fuel_total\|m_total` |
 | `L:A32NX_FQMS_GROSS_WEIGHT` | bus `number` | live | `sim/flightmodel/weight/m_fuel_total\|m_total` |
-| `L:A32NX_FQMS_CENTER_OF_GRAVITY_MAC` | bus `number` | ncd | X-Plane publishes no gross-weight CG in %MAC: NCD ("--") |
+| `L:A32NX_FQMS_CENTER_OF_GRAVITY_MAC` | bus `number` | live | weight and balance `a380x/xp12/wb/gw_cg_pct` (NCD, "--", while it has no result) |
 | `E:ZULU TIME` | bus `number` | live | frame input `sim/time/zulu_time_sec` |
 
 <!-- sd-census:end -->
@@ -1015,7 +1019,8 @@ original bundle) makes each CabinDoor prefer that value; without it the FBW prox
 ATC mailbox (2026-11-23, user check against FBW's APU page): the bundle had no lower area, so the
 bottom quarter of every page was empty. The version 3 edit (marker `/*A380X-SD-MAILBOX v1*/`) draws
 FBW's SDv2 `AtcMailbox` frame (13 % / auto / 18 % columns from y 768) with RECALL, CLOSE and PRINT in
-FBW's `.mfd-button` colours; as in FBW they do nothing (the yellow X in FBW screenshots is its cursor).
+FBW's `.mfd-button` colours (the yellow X in FBW screenshots is its cursor). The plugin draws its own mailbox with
+messages and keys over this frame ([CPDLC.md](CPDLC.md)).
 Still different from FBW on the APU page: N2 repeats N1 (X-Plane's APU is single-spool) and APU FU is
 NCD (no APU fuel-flow source).
 

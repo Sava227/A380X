@@ -1487,3 +1487,40 @@ void fws_ecl_compose_wd(const FwsEcl *e, const FwsEclCoreLists *lists, const Fws
     out->overflow_down = (unsigned char)(out->total_lines > FWS_WD_NUM_LINES &&
                                          out->total_lines - FWS_WD_NUM_LINES > out->show_from_line);
 }
+
+/* ============================================================================================== */
+/* A loaded situation (a380x_situation.inc)                                                        */
+/* ============================================================================================== */
+/* The numbers are those of the file, the pointers still those of the engine as it was. They are set again as the functions
+ * above set them, from the numbers of the procedures. */
+static void relink_lines(FwsProcLines *g, FwsProcedureType type)
+{
+    g->procedure = g->procedure_id ? fws_lines_find_procedure(type, g->procedure_id) : NULL;
+}
+
+void fws_ecl_relink(FwsEcl *e, FwsEclCoreLists *lists)
+{
+    int i;
+    for (i = 0; i < FWS_ECL_MAX_PROCS + 1; ++i) {
+        FwsProcLines *g = &e->abn[i].gen;
+        relink_lines(g, FWS_PROC_ABNORMAL);
+        g->item_checked_callback = abn_item_checked;
+        g->procedure_cleared_or_reset_callback = abn_cleared_or_reset;
+        g->procedure_completed_callback = NULL;
+        g->selected_changed = i == e->abn_active ? abn_selected_hook : NULL;
+        if (e->abn[i].alive && !g->procedure) e->abn[i].alive = 0;   /* a procedure this version does not know */
+    }
+    for (i = 0; i < FWS_ECL_MAX_PROCS; ++i) {
+        FwsProcLines *g = &e->deferred_gens[i];
+        relink_lines(g, FWS_PROC_DEFERRED);
+        g->item_checked_callback = g->procedure_completed_callback = deferred_item_checked;
+        g->procedure_cleared_or_reset_callback = deferred_cleared_or_reset;
+        g->selected_changed = i == e->normal_active ? normal_selected_hook : NULL;
+    }
+    relink_lines(&e->normal_gen, FWS_PROC_NORMAL);
+    e->normal_gen.item_checked_callback = normal_item_checked;
+    e->normal_gen.procedure_cleared_or_reset_callback = normal_cleared_or_reset;
+    e->normal_gen.procedure_completed_callback = normal_completed;
+    e->normal_gen.selected_changed = e->normal_active == -1 ? normal_selected_hook : NULL;
+    ecl_bind(e, lists, NULL);
+}

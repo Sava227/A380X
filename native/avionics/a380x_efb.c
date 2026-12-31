@@ -31,12 +31,14 @@
 #include "XPLMGraphics.h"
 #include "XPLMUtilities.h"
 
+#include "a380x_live_refs.h"
 #include "a380x_avionics_core.h"
 #include "a380x_efb.h"
 #include "a380x_failures.h"
 #include "a380x_efb_core.h"
 #include "a380x_simbrief_net.h"
 #include "a380x_prefs_file.h"
+#include "a380x_signs.h"
 
 #define ARRAY_LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define EFB_LEFT 152.0f
@@ -91,7 +93,7 @@ typedef struct {
     XPLMDataRef generators, engines, fuel, tank_ratio, doors;
     XPLMDataRef oat, qnh, wind_direction, wind_speed;
     XPLMDataRef com1, com1_standby, transponder, transponder_mode, transponder_ident;
-    XPLMDataRef avionics, seatbelts, beacon, gear, speedbrake, parking_brake;
+    XPLMDataRef avionics, seatbelts, n1, beacon, gear, speedbrake, parking_brake;
 } EfbRefs;
 
 static EfbRefs refs;
@@ -130,7 +132,7 @@ static const CheckItem checklist_items[10][8] = {
      {"EFBs", "OFF", CHECK_MANUAL}, {"BATTERIES", "OFF", CHECK_BATTERIES_OFF}}
 };
 
-typedef enum { COMMAND_PAGE, COMMAND_ACTION, COMMAND_POWER, COMMAND_NEXT, COMMAND_SLIDES, COMMAND_POPUP, COMMAND_EMER_OPS } CommandKind;
+typedef enum { COMMAND_PAGE, COMMAND_ACTION, COMMAND_POWER, COMMAND_NEXT, COMMAND_SLIDES, COMMAND_POPUP, COMMAND_EMER_OPS, COMMAND_JETWAY, COMMAND_TURN } CommandKind;
 typedef struct {
     const char *name;
     const char *description;
@@ -139,7 +141,7 @@ typedef struct {
     XPLMCommandRef ref;
 } EfbCommand;
 
-static EfbCommand commands[PAGE_COUNT + 14];
+static EfbCommand commands[PAGE_COUNT + 24];
 static int command_count;
 static EfbPage active_page = PAGE_DASHBOARD;
 static int powered = 1;
@@ -205,17 +207,31 @@ static void set_status(const char *format, ...)
 }
 
 /* A status the pilot must see on the tablet page as a message (a380x_efb_flypad.inc): a request that was refused,
- * or news of something that happens out of sight. */
+ * or news of something that happens out of sight. The page takes it at the end of the frame; what others say in the same
+ * frame comes behind it, as long as there is room. */
 static unsigned note_serial;
 static int note_refusal;
+static char note_text[sizeof(status_message)];
+static void note_status(int refusal)
+{
+    size_t n = strlen(note_text), add = strlen(status_message);
+    if (n + add + 3 > sizeof(note_text)) n = 0;
+    if (!n || !strstr(note_text, status_message)) {
+        size_t at = n;
+        if (at && note_text[at - 1] != '.') note_text[at++] = '.';
+        if (at) note_text[at++] = ' ';
+        memcpy(note_text + at, status_message, add + 1);
+    }
+    note_refusal = refusal || (n && note_refusal);
+    ++note_serial;
+}
 static void set_refusal(const char *format, ...)
 {
     va_list args;
     va_start(args, format);
     vsnprintf(status_message, sizeof(status_message), format, args);
     va_end(args);
-    note_refusal = 1;
-    ++note_serial;
+    note_status(1);
 }
 
 static void set_notice(const char *format, ...)
@@ -224,8 +240,7 @@ static void set_notice(const char *format, ...)
     va_start(args, format);
     vsnprintf(status_message, sizeof(status_message), format, args);
     va_end(args);
-    note_refusal = 0;
-    ++note_serial;
+    note_status(0);
 }
 
 /* a380x_efb_web.inc, a380x_efb_flypad.inc */
@@ -240,6 +255,8 @@ static void fp_checklist_press(void);
 static int efb_page_live(void);
 static void fp_set_metric(int on);
 static void fp_set_brightness(int percent);
+static void jetway_command(int upper);       /* a380x_jetway.inc */
+static void turn_command(int key);           /* a380x_turnaround.inc */
 
 static int read_native_available(void *refcon)
 {
@@ -561,14 +578,32 @@ static void action_failures(int action)
     else if (action == 5) set_page(PAGE_CHECKLISTS);
 }
 
+/* The lit sign, not the switch: FlyByWire's checklists ask for it, and the ECAM shows it (a380x_fws_adapter.inc, same inputs) */
+static int seat_belt_sign(void)
+{
+    static XPLMDataRef slats;   /* FLAPS module (other translation unit) */
+    float n1[4] = {0}, gear[5] = {0}, highest = 0.0f;
+    int i;
+    if (refs.seatbelts == NULL) return 0;
+    if (refs.n1 != NULL) XPLMGetDatavf(refs.n1, n1, 0, 4);
+    if (refs.gear != NULL) XPLMGetDatavf(refs.gear, gear, 0, 5);
+    for (i = 0; i < 4; ++i) if (n1[i] > highest) highest = n1[i];
+    return a380x_seat_belt_sign(a380x_sign_position(get_int(refs.seatbelts)), highest,
+                                get_float(native_lookup(&slats, "a380x/xp12/flaps/slat_angle_deg")),
+                                (gear[1] >= 0.99f && gear[3] >= 0.99f) || (gear[2] >= 0.99f && gear[4] >= 0.99f));
+}
+
+/* As on the ECAM: key B and most joystick buttons set the brake only partly. */
+static int parking_brake_set(void) { return refs.parking_brake && get_float(refs.parking_brake) > 0.1f; }
+
 static int checklist_condition_met(CheckCondition condition)
 {
     int batteries[2] = {0};
     float gear[5] = {0};
     int i;
     switch (condition) {
-    case CHECK_SEATBELTS: return refs.seatbelts && get_int(refs.seatbelts) > 0;
-    case CHECK_PARKING_BRAKE: return refs.parking_brake && get_float(refs.parking_brake) > 0.8f;
+    case CHECK_SEATBELTS: return seat_belt_sign();
+    case CHECK_PARKING_BRAKE: return parking_brake_set();
     case CHECK_BEACON: return refs.beacon && get_int(refs.beacon) > 0;
     case CHECK_GEAR_DOWN:
         if (!refs.gear || XPLMGetDatavf(refs.gear, gear, 0, 5) < 5) return 0;
@@ -685,6 +720,8 @@ static int command_handler(XPLMCommandRef command, XPLMCommandPhase phase, void 
     else if (entry->kind == COMMAND_SLIDES) efb_slides_set_all(entry->value);
     else if (entry->kind == COMMAND_POPUP) efb_toggle_popup(entry->value);
     else if (entry->kind == COMMAND_EMER_OPS) efb_emergency_ops_set(!emergency_ops);
+    else if (entry->kind == COMMAND_JETWAY) jetway_command(entry->value);
+    else if (entry->kind == COMMAND_TURN) turn_command(entry->value);
     efb_changed();
     return 1;
 }
@@ -1076,8 +1113,8 @@ static void draw_atc(void)
              get_int(refs.transponder), get_int(refs.transponder_mode));
     efb_text(260, 802, text, EFB_HIGHLIGHT);
     efb_line(260, 776, 838, 776, EFB_ACCENT, 2);
-    efb_text(260, 744, "No online ATC messages", EFB_UNSELECTED);
-    efb_text(260, 716, "Hoppie connectivity requires an external client", EFB_UNSELECTED);
+    efb_text(260, 744, "CPDLC: MFD ATCCOM pages and the ATC mailbox", EFB_UNSELECTED);
+    efb_text(260, 716, "Service and code: flyPad settings, ATSU / AOC", EFB_UNSELECTED);
 }
 
 static void draw_failures(void)
@@ -1179,8 +1216,11 @@ void a380x_efb_draw(void)
 #include "a380x_efb_web.inc"
 #include "a380x_efb_announce.inc"   /* flyPad ANNOUNCEMENTS: pilot / purser / ground recordings */
 #include "a380x_efb_flypad.inc"     /* FlyByWire's flyPad page: cabin and boarding, saved settings, pushback, text for the page */
+#include "a380x_jetway.inc"         /* jet bridges to both decks */
+#include "a380x_turnaround.inc"     /* the turnaround at one press */
 #include "a380x_efb_device.inc"
 
+int a380x_efb_turnaround(void) { return turn_running(); }
 void a380x_efb_update(float dt_seconds)
 {
     int was_blank = efb_tablet_blank();
@@ -1233,6 +1273,7 @@ int a380x_efb_init(void)
     refs.transponder_ident = optional_ref("sim/cockpit2/radios/indicators/transponder_id");
     refs.avionics = optional_ref("sim/cockpit2/switches/avionics_power_on");
     refs.seatbelts = optional_ref("sim/cockpit2/switches/fasten_seat_belts");
+    refs.n1 = optional_ref("sim/cockpit2/engine/indicators/N1_percent");
     refs.beacon = optional_ref("sim/cockpit2/switches/beacon_on");
     refs.gear = optional_ref("sim/flightmodel2/gear/deploy_ratio");
     refs.speedbrake = optional_ref("sim/cockpit2/controls/speedbrake_ratio");
@@ -1267,13 +1308,20 @@ int a380x_efb_init(void)
             || !add_command("a380x/xp12/efb/emergency_ops_toggle",
                             "A380X EFB: EMERGENCY OPS on/off (armed doors then open and deploy their slides)", COMMAND_EMER_OPS, 0)
             || !add_command("a380x/xp12/efb/captain/popup", "A380X EFB: captain tablet pop-up", COMMAND_POPUP, 0)
-            || !add_command("a380x/xp12/efb/first_officer/popup", "A380X EFB: first officer tablet pop-up", COMMAND_POPUP, 1)) {
+            || !add_command("a380x/xp12/efb/first_officer/popup", "A380X EFB: first officer tablet pop-up", COMMAND_POPUP, 1)
+            || !add_command("a380x/xp12/jetway/call_or_send", "A380X jet bridges: call them to the doors, or send them away", COMMAND_JETWAY, 0)
+            || !add_command("a380x/xp12/jetway/upper_deck_toggle", "A380X jet bridges: upper deck bridge on/off", COMMAND_JETWAY, 1)
+            || !add_command("a380x/xp12/turnaround/departure", "A380X turnaround: make the aircraft ready for departure", COMMAND_TURN, 0)
+            || !add_command("a380x/xp12/turnaround/arrival", "A380X turnaround: passengers and cargo leave after the flight", COMMAND_TURN, 1)
+            || !add_command("a380x/xp12/turnaround/stop", "A380X turnaround: stop", COMMAND_TURN, 2)) {
         return 0;
     }
     if (!efb_datarefs_register()) return 0;
     if (!efb_window_init()) return 0;
     /* Before X-Plane loads the cockpit OBJs that reference the tablets (ATTR_cockpit_device). */
     efb_devices_create();
+    jetway_init();
+    turn_init();
     XPLMDebugString("A380X control panel: native window and tablet touch commands registered.\n");
     return 1;
 }
@@ -1281,6 +1329,7 @@ int a380x_efb_init(void)
 void a380x_efb_shutdown(void)
 {
     int i;
+    jetway_shutdown();
     efb_devices_destroy();
     efb_datarefs_unregister();
     efb_web_shutdown();
@@ -1298,3 +1347,7 @@ void a380x_efb_shutdown(void)
         native_available_ref = NULL;
     }
 }
+
+#ifndef A380X_SITUATION_TABLE_PASS   /* tools/build_situation_table.py reads the variables of everything above */
+#include "a380x_efb_situation.inc"
+#endif

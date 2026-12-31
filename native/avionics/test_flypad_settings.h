@@ -35,6 +35,8 @@ const char *a380x_efb_setting(const char *key, const char *fallback)
     return fallback;
 }
 unsigned a380x_efb_settings_revision(void) { return flypad_revision; }
+static int flypad_turnaround;            /* the turnaround at one press is not over */
+int a380x_efb_turnaround(void) { return flypad_turnaround; }
 int a380x_efb_set_setting(const char *key, const char *value)
 {
     ++flypad_saves;

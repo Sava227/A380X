@@ -14,8 +14,8 @@ For each fuselage object (a380x_fuse1..5) and each livery's copy of its colour m
 - gloss / metal: texels within 90 of the gloss map's own clean estimate take it (weathering, streaks, the
   window starbursts, the matte door-outline bands), so the paint has one even gloss across livery colours;
   different materials (120+ apart) keep theirs.
-cleaned-paint.json records each result, so a re-run changes nothing. Afterwards re-run
-tools/convert_textures_to_dds.py so the DDS copies follow.
+cleaned-paint.json records each result, so a re-run changes nothing. Afterwards run
+tools/texture_sets.py everyone (docs/TEXTURES.md).
 
     python3 tools/clean_fuselage_paint.py --aircraft "<X-Plane>/Aircraft/A380X-XP12" --backup <dir>
 """
@@ -135,7 +135,7 @@ def main():
                 state[rel] = sha256(path)
                 print(f"{rel}: {kind} cleaned")
     state_path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
-    print("now re-run tools/convert_textures_to_dds.py on the aircraft so the DDS copies follow")
+    print("now run tools/texture_sets.py everyone on the aircraft (docs/TEXTURES.md)")
 
 
 if __name__ == "__main__":

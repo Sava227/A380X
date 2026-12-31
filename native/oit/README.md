@@ -51,3 +51,4 @@ description (EASA A380 EFB/OIS evaluation, ATA 46).
 | `src/oit_soft.c` | Software backend, used for tests |
 | `tools/make_font.py` | Font atlas: Manrope and JetBrains Mono, SIL OFL (`fonts/OFL.txt`) |
 | `test/test_oit.c` | Offline tests; page renders in `test/out/*.png` |
+| `test/test_oit_n1.c` | Offline test of `oit_xplm.c`: the ENGINES page shows the N1 of the E/WD |

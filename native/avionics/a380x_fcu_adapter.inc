@@ -6,13 +6,14 @@
  * The yaw (rudder pedal / nosewheel) lease is taken only in LAND ALIGN and ROLL OUT
  * (a380x_autoland.inc) with the same ownership and release rules as pitch/roll.
  */
+#include "a380x_magvar.h"
 #include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (adapter tests) */
 #include "a380x_afs_stub.h"    /* A380XAFS link: no-ops when built without the plugin (adapter tests) */
 #include "a380x_elec_power.h"
 #include "a380x_hyd_view.h"
 #include "a380x_fbw_laws.h"
 typedef struct {
-    XPLMDataRef paused, replay, magvar, tas, pitch_rate, roll_rate, yaw_rate;
+    XPLMDataRef paused, replay, tas, pitch_rate, roll_rate, yaw_rate;
     XPLMDataRef alpha, beta, weight, vmax, mmo, pressure_altitude;
     XPLMDataRef g_axial, g_side, g_normal, gs_angle[2];
     XPLMDataRef override_pitch, override_roll, override_throttle, override_all, override_heading;
@@ -108,11 +109,12 @@ static int controls_available(void)
 
 /* Cockpit AFS diagnostics (docs/AUTOPILOT_DEVELOPMENT.md, "When AP or A/THR will not engage"): when an AP
  * or the A/THR does not engage, or disconnects, the reason is shown in the simulator window
- * (XPLMSpeakString) and written to Log.txt as "A380X AFS: ..."; an "A380X AFS status" line is logged
+ * (XPLMSpeakString) and on both tablets and written to Log.txt as "A380X AFS: ..."; an "A380X AFS status" line is logged
  * every 10 s in flight while AP/FD/A-THR are in use. Nothing here changes the guidance. */
 #include <stdarg.h>
 static char afs_last_notice[256];
 static float afs_last_notice_time=-100.0f, afs_athr_check_at=-1.0f, afs_status_at;
+static float afs_spoken_until=-100.0f;   /* the computer's voice reads our sentences until then; the co-pilot waits (a380x_copilot.inc) */
 static int afs_override_axis=-1;
 static float afs_override_value;
 /* Own copy of the AFS lines, kept beyond X-Plane's Log.txt rotation: Output/A380X-XP12_AFS.log (this
@@ -144,6 +146,15 @@ static void afs_log(const char *format, ...)
     va_start(args,format); vsnprintf(text,sizeof(text),format,args); va_end(args);
     snprintf(line,sizeof(line),"A380X AFS: %s\n",text); XPLMDebugString(line); afs_file_write(line);
 }
+static void afs_show(const char *text)   /* where the pilot sees it, and our own log */
+{
+    char line[300];
+    snprintf(line,sizeof(line),"A380X AFS: %s\n",text); afs_file_write(line);
+    XPLMSpeakString(text);
+    /* 13 letters a second: the Mac's voice says 14 to 17. One after the other, in case X-Plane lets the first one finish. */
+    afs_spoken_until=fmaxf(afs_spoken_until,XPLMGetElapsedTime())+0.5f+(float)strlen(text)/13.0f;
+    a380x_efb_tell(A380X_EFB_REFUSAL,text);
+}
 static void afs_notice(const char *format, ...)
 {
     char text[256], line[300];
@@ -152,8 +163,8 @@ static void afs_notice(const char *format, ...)
     va_start(args,format); vsnprintf(text,sizeof(text),format,args); va_end(args);
     if (!strcmp(text,afs_last_notice) && now-afs_last_notice_time<5.0f) return;
     snprintf(afs_last_notice,sizeof(afs_last_notice),"%s",text); afs_last_notice_time=now;
-    snprintf(line,sizeof(line),"A380X AFS: %s\n",text); XPLMDebugString(line); afs_file_write(line);
-    XPLMSpeakString(text);
+    snprintf(line,sizeof(line),"A380X AFS: %s\n",text); XPLMDebugString(line);
+    afs_show(text);
 }
 static double afs_max_lever(void)
 {
@@ -344,7 +355,7 @@ static void guidance_from_afs(void)
     int b1 = w->fma_b1;
     guidance.selected_speed_knots = w->sel_speed_kt;
     guidance.selected_mach = w->sel_mach;
-    guidance.selected_heading_deg = w->sel_heading_deg;
+    guidance.selected_heading_deg = normalized_heading(w->sel_heading_deg + (guidance.true_heading ? a380x_magvar_here() : 0.0f));   /* the AFS knows magnetic only */
     guidance.selected_altitude_ft = w->sel_altitude_ft;
     guidance.selected_vs_fpm = w->sel_vs_fpm;
     guidance.selected_fpa_deg = w->sel_fpa_deg;
@@ -420,6 +431,56 @@ static void guidance_after_afs(void)
     release_guidance_controls();
 }
 
+/* An FCU window (A380X_AFS_SET_*) to a value: typed on the MFD's FCU backup page or set by a hardware panel. A380XAFS takes
+ * the value; the fallback guidance gets the difference in detents (0 first: like a first detent it ends the dashes). */
+static void fcu_set_value(int which, double target)
+{
+    static const A380XFcuCommand knob[A380X_AFS_SET_COUNT]={A380X_FCU_SPD_ROTATE,A380X_FCU_SPD_ROTATE,A380X_FCU_HDG_ROTATE,
+        A380X_FCU_ALT_ROTATE,A380X_FCU_VS_ROTATE,A380X_FCU_VS_ROTATE};
+    double detents;
+    if (which<0 || which>=A380X_AFS_SET_COUNT || !isfinite(target) || !guidance_inputs.powered) return;
+    if (afsl_active()) afsl_set(which,which==A380X_AFS_SET_HEADING && guidance.true_heading ? normalized_heading((float)target-a380x_magvar_here()) : target);
+    else {
+        if (which<=A380X_AFS_SET_MACH && (guidance.mach_mode!=0)!=(which==A380X_AFS_SET_MACH))
+            a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_SPD_MACH,0);
+        if (which>=A380X_AFS_SET_VS && (guidance.trk_fpa_mode!=0)!=(which==A380X_AFS_SET_FPA)) return;   /* not the window in use */
+        a380x_guidance_command(&guidance,&guidance_inputs,knob[which],0);
+        switch (which) {
+        case A380X_AFS_SET_SPEED: detents=round(target-guidance.selected_speed_knots); break;
+        case A380X_AFS_SET_MACH: detents=round((target-guidance.selected_mach)*100.0); break;
+        case A380X_AFS_SET_HEADING: detents=round(fmod(target-guidance.selected_heading_deg+540.0,360.0)-180.0); break;
+        case A380X_AFS_SET_ALTITUDE:
+            detents=(target-guidance.selected_altitude_ft)/(guidance.altitude_increment_1000?1000.0:100.0); break;
+        case A380X_AFS_SET_VS: detents=round((target-guidance.selected_vs_fpm)/50.0); break;
+        default: detents=round((target-guidance.selected_fpa_deg)*10.0); break;
+        }
+        a380x_guidance_command(&guidance,&guidance_inputs,knob[which],detents);
+    }
+    if (fcu_command_observer) fcu_command_observer(knob[which]);
+}
+
+/* What the fallback guidance refuses without a word (A380XAFS has its own sentences). `was`: before the command. */
+static void afs_refused(A380XFcuCommand c, const A380XGuidanceState *was)
+{
+    int approach=c==A380X_FCU_APPR, managed=c==A380X_FCU_SPD_PUSH || c==A380X_FCU_HDG_PUSH || c==A380X_FCU_ALT_PUSH;
+    if (!guidance_inputs.powered) return;
+    if (was->land.land_active && (approach || managed || c==A380X_FCU_LOC || c==A380X_FCU_HDG_PULL || c==A380X_FCU_ALT_PULL
+            || c==A380X_FCU_VS_PULL || c==A380X_FCU_ALT_HOLD || c==A380X_FCU_ATHR)) {
+        if (!guidance_inputs.on_ground)
+            afs_notice("LAND is active: the FCU modes are locked until the landing. To go around, set the thrust levers to TOGA.");
+    } else if (c==A380X_FCU_ATHR && !was->athr_armed && !guidance.athr_armed && !guidance_inputs.athr_inhibited)
+        afs_notice("Autothrust not engaged: %s",guidance_inputs.on_ground
+                   ? "on the ground it arms by itself when you set take-off thrust." : "it engages above 100 ft.");
+    else if ((c==A380X_FCU_LOC || approach) && !was->loc_armed && !was->approach_selected && !guidance.loc_armed
+             && !guidance.approach_selected && was->lateral_mode!=A380X_C1_LOC && was->lateral_mode!=A380X_C1_LOC_STAR)
+        afs_notice("%s not armed: it needs HDG or NAV as the lateral mode and at least 400 ft above the ground.",approach?"APPR":"LOC");
+    else if (c==A380X_FCU_HDG_PULL && (guidance_inputs.on_ground || was->airborne_seconds<5))
+        afs_notice("%s not engaged: it is available 5 seconds after lift-off.",guidance.trk_fpa_mode?"TRACK":"HDG");
+    else if (managed && guidance.managed_unavailable && guidance.unavailable_seconds>=5)
+        afs_notice(c==A380X_FCU_SPD_PUSH ? "Managed speed is not available: the FMS has no speed target. Enter the performance data on the MFD."
+                                         : "Managed guidance is not available: enter a flight plan on the MFD, or pull the knob.");
+}
+
 static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, void *refcon)
 {
     FcuCommand *c=(FcuCommand *)refcon;
@@ -431,6 +492,7 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     if (!plugin_enabled || phase==xplm_CommandEnd) return 1;
     if (phase==xplm_CommandContinue && (c->amount==0 || now<c->next_repeat)) return 1;
     c->next_repeat=now+(phase==xplm_CommandBegin ? 0.4f : 0.08f);
+    if (phase==xplm_CommandBegin && (afsl_active() || wasm_owned(A380X_WASM_OWNS_AUTOPILOT))) fcu_toggle_pressed(c->command);   /* they answer later */
     if (afsl_active()) {   /* A380XAFS handles the same command itself (a380x/xp12/fcu/...): only the local FCU functions */
         switch (c->command) {
         case A380X_FCU_LS1: case A380X_FCU_LS2: case A380X_FCU_METRIC_ALT:
@@ -464,8 +526,10 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     if ((c->command==A380X_FCU_AP1 && !guidance.ap1) || (c->command==A380X_FCU_AP2 && !guidance.ap2)) {
         Side *side=&refs.side[c->command==A380X_FCU_AP2 ? 1 : 0];
         if (!controls_available()) {
-            afs_notice("AP%d not engaged: the flight controls are held by another add-on (override_joystick %d, pitch %d, roll %d)",
-                       ap_request,XPLMGetDatai(fcu.override_all),XPLMGetDatai(fcu.override_pitch),XPLMGetDatai(fcu.override_roll));
+            afs_notice("AP%d not engaged: the flight controls are held by another add-on. Switch that add-on off, then press AP%d again.",
+                       ap_request,ap_request);
+            afs_log("override_joystick %d, pitch %d, roll %d",XPLMGetDatai(fcu.override_all),XPLMGetDatai(fcu.override_pitch),
+                    XPLMGetDatai(fcu.override_roll));
             return 1;
         }
         /* Engagement is evaluated against the requested channel, before the
@@ -476,7 +540,7 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
         command_inputs.altitude_ft=side->altitude_value; command_inputs.vertical_speed_fpm=side->vertical_speed_value;
         command_inputs.pitch_deg=side->pitch_value; command_inputs.roll_deg=side->roll_value;
         command_inputs.heading_deg=side->heading_value;
-        command_inputs.true_heading_deg=normalized_heading(side->heading_value+XPLMGetDataf(fcu.magvar));
+        command_inputs.true_heading_deg=normalized_heading(side->heading_value+a380x_magvar_here());
         command_inputs.radio_height_ft=side->radio_altitude_valid ? side->radio_altitude_value : 0;
         /* Native servos must not add a second actuator controller. This one-
          * shot only disconnects stock servos; no native AP mode is engaged. */
@@ -486,11 +550,13 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     }
     if (c->command==A380X_FCU_ATHR && !guidance.athr_armed
         && XPLMGetDatai(fcu.override_throttle) && !fcu.own_throttle && !fcu_thrust_link.lease) {
-        afs_notice("A/THR not armed: the throttles are held by another controller (override_throttles set, no thrust-lever lease)");
+        afs_notice("A/THR not armed: the throttles are held by another add-on. Switch that add-on off, then press A/THR again.");
         return 1;
     }
     if (c->command==A380X_FCU_ATHR && !guidance.athr_armed) fcu_authority_prepare_athr();
+    A380XGuidanceState was=guidance;
     a380x_guidance_command(&guidance,&command_inputs,c->command,c->amount);
+    afs_refused(c->command,&was);
     if (ap_request && !(ap_request==1 ? guidance.ap1 : guidance.ap2)) {
         char why[220];   /* FCOM engagement conditions (DSC-22-FG-40-20) */
         a380x_guidance_engage_problems(&guidance,&command_inputs,why,sizeof(why));
@@ -501,7 +567,8 @@ static int fcu_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, v
     if (c->command==A380X_FCU_ATHR) {
         if (guidance.athr_armed && !guidance.athr_active) afs_athr_check_at=now+2.0f;
         else if (!guidance.athr_armed && command_inputs.athr_inhibited)
-            afs_notice("A/THR not armed: A/THR disabled (instinctive disconnect held more than 15 s) until the FMGC resets on the ground");
+            afs_notice("A/THR not armed: it is off for this flight, the disconnect button was held for 15 seconds. "
+                       "It is available again after the landing.");
     }
     a380x_fcu_motion_applied(&fcu_motion,c->command,c->amount);
     if (fcu_command_observer) fcu_command_observer(c->command);
@@ -560,7 +627,7 @@ static void read_guidance_inputs(float dt)
 {
     int i, side_index=guidance.ap2 && !guidance.ap1 ? 1 : 0;
     Side *s=&refs.side[side_index];
-    float variation=XPLMGetDataf(fcu.magvar);
+    float variation=a380x_magvar_here();
     memset(&guidance_inputs,0,sizeof(guidance_inputs));
     /* Managed speed target from the native FMS only (spec 07 section 10.2); the stock X-Plane
      * FMS/autopilot state is never consumed. */
@@ -598,7 +665,7 @@ static void read_guidance_inputs(float dt)
     guidance_inputs.thr_red_alt_ft=fms_feed.valid?fms_feed.thr_red_alt_ft:0;
     guidance_inputs.noise_end_ft=fms_feed.valid?fms_feed.noise_end_ft:0;
     guidance_inputs.noise_n1_pct=fms_feed.valid?fms_feed.noise_n1_pct:0;
-    ground_track_degrees=normalized_heading(XPLMGetDataf(refs.ground_track)-variation);
+    ground_track_degrees=a380x_track_here(1);
     /* FCU channel 1 on 108PH, channel 2 on DC 2 (FBWI:2372); stock avionics master without the network. */
     guidance_inputs.powered=a380x_power_fcu(XPLMGetDatai(refs.avionics_power)!=0);
     guidance_inputs.paused=XPLMGetDatai(fcu.paused)||XPLMGetDatai(fcu.replay);
@@ -616,7 +683,7 @@ static void read_guidance_inputs(float dt)
     guidance_inputs.pitch_deg=s->pitch_value; guidance_inputs.roll_deg=s->roll_value;
     guidance_inputs.heading_deg=s->heading_value; guidance_inputs.track_deg=ground_track_degrees;
     guidance_inputs.true_heading_deg=normalized_heading(s->heading_value+variation);
-    guidance_inputs.true_track_deg=XPLMGetDataf(refs.ground_track);
+    guidance_inputs.true_track_deg=a380x_track_here(0);
     guidance_inputs.pitch_rate_deg_s=XPLMGetDataf(fcu.pitch_rate);
     guidance_inputs.roll_rate_deg_s=XPLMGetDataf(fcu.roll_rate);
     guidance_inputs.yaw_rate_deg_s=XPLMGetDataf(fcu.yaw_rate);
@@ -757,8 +824,9 @@ static void publish_guidance(void)
     COPY(fd_pitch_error_deg); COPY(fd_roll_error_deg);
     COPY(true_heading); COPY(managed_unavailable); COPY(mode_reversion); COPY(disconnect_warning);
 #undef COPY
-    pfd_guidance.heading_reference_offset_deg=guidance.true_heading ? XPLMGetDataf(fcu.magvar) : 0;
+    pfd_guidance.heading_reference_offset_deg=guidance.true_heading ? a380x_magvar_here() : 0;
     pfd_guidance.selected_heading_deg=normalized_heading((float)(guidance.selected_heading_deg-pfd_guidance.heading_reference_offset_deg));
+    if(guidance.heading_dashes) pfd_guidance.selected_heading_deg=NAN;   /* dashes in the window: no blue mark on the scales */
     pfd_guidance.selected_speed_knots=guidance.speed_target_knots;
     pfd_guidance.guidance_fault=guidance.vertical_guidance_selected && (guidance.fd1||guidance.fd2) && guidance_inputs.powered
         && !guidance_inputs.paused && !guidance_inputs.on_ground && !guidance.guidance_valid;
@@ -788,6 +856,7 @@ static void update_guidance(float dt)
 {
     float thrust[4]; int i;
     afs_dt=dt;
+    if (dt>0.0f) fcu_authority.clock+=fminf(dt,0.1f);
     a380x_fcu_motion_update(&fcu_motion,dt,XPLMGetElapsedTime(),guidance.altitude_increment_1000);
     read_guidance_inputs(dt);
     if (afsl_active()) {
@@ -816,6 +885,10 @@ static void update_guidance(float dt)
         }
         publish_guidance();
         published.fma_a3=afsl_state()->fma_a3;
+        {
+            char text[A380X_AFS_NOTICE_BYTES];
+            if (afsl_note(text,sizeof(text))) afs_show(text);
+        }
         return;
     }
     if (afsl_released()) guidance_after_afs();
@@ -853,13 +926,14 @@ static void update_guidance(float dt)
         || (fcu.own_roll && !XPLMGetDatai(fcu.override_roll))
         || (fcu.own_yaw && !XPLMGetDatai(fcu.override_heading)))) {
         int which=guidance.ap1?1:2;
-        if (!controls_available()) afs_notice("AP%d disconnected: the flight controls were taken by another add-on",which);
-        else if (pilot_override()) {
-            if (afs_override_axis>=0)
-                afs_notice("AP%d disconnected: joystick axis %d (pitch/roll/yaw) at %.2f, more than 20%% off centre - "
-                           "centre the stick/rudder or recalibrate it",which,afs_override_axis,afs_override_value);
-            else afs_notice("AP%d disconnected: rudder pedal input",which);
-        } else afs_notice("AP%d disconnected: control lease lost",which);
+        if (controls_available() && pilot_override()) {
+            if (afs_override_axis>=0) {
+                afs_notice("AP%d disconnected: the sidestick or the rudder pedals were moved. If you did not touch them, "
+                           "calibrate them in X-Plane's settings.",which);
+                afs_log("joystick axis %d at %.2f",afs_override_axis,afs_override_value);
+            } else afs_notice("AP%d disconnected: the rudder was moved.",which);
+        } else afs_notice("AP%d disconnected: another add-on took the flight controls. Switch that add-on off, then press AP%d again.",
+                          which,which);
         a380x_guidance_command(&guidance,&guidance_inputs,A380X_FCU_AP_DISCONNECT,0);
     }
     if ((guidance.athr_armed || guidance.athr_active)
@@ -874,8 +948,8 @@ static void update_guidance(float dt)
             char why[220];
             const char *law=a380x_fbw_laws_fault(guidance.fbw_laws);
             a380x_guidance_engage_problems(&guidance,&guidance_inputs,why,sizeof(why));
-            afs_notice("AP disconnected by the guidance: %s%s%s",why[0]?why:a380x_guidance_drop_text(guidance.drop_reason),
-                       law[0]?" - ":"",law);
+            afs_notice("AP disconnected: %s.",why[0]?why:a380x_guidance_drop_text(guidance.drop_reason));
+            if (law[0]) afs_log("guidance laws: %s",law);
             afs_log("AP drop snapshot: IAS %.0f TAS %.0f ALT %.0f RA %.0f V/S %.0f pitch %.1f roll %.1f alpha %.1f HDG %.0f TRK %.0f "
                     "| sel HDG %.0f ALT %.0f | lat %d vert %d vsel %d FD %d/%d | dt %.3f",
                     guidance_inputs.ias_knots,guidance_inputs.tas_knots,guidance_inputs.altitude_ft,guidance_inputs.radio_height_ft,
@@ -885,10 +959,15 @@ static void update_guidance(float dt)
         } else if ((guidance.ap1||guidance.ap2) && !guidance.guidance_valid && guidance.guidance_fault_seconds>0
                    && guidance.guidance_fault_seconds<=dt+1e-6) {
             const char *law=a380x_fbw_laws_fault(guidance.fbw_laws);
-            afs_notice("AP guidance fault (%s%s%s): AP kept, law restarting",a380x_guidance_drop_text(guidance.drop_reason),
-                       law[0]?" - ":"",law);
+            afs_log("AP guidance fault (%s%s%s): AP kept, law restarting",a380x_guidance_drop_text(guidance.drop_reason),
+                    law[0]?" - ":"",law);
         }
-        if (athr_before && !guidance.athr_armed) afs_notice("A/THR disconnected");
+        if (athr_before && !guidance.athr_armed && !guidance_inputs.athr_inhibited && !guidance_inputs.on_ground)
+            afs_notice("A/THR disconnected: %s",!guidance_inputs.powered
+                       ? "the FCU has lost its electrical power. Set the thrust with the levers."
+                       : afs_max_lever()<=guidance_inputs.idle_detent_ratio
+                       ? "the thrust levers are at IDLE. To use it again, move them to CL and press A/THR."
+                       : "its speed data are lost. Set the thrust with the levers and check the ADIRS.");
         if (afs_athr_check_at>0.0f && now>=afs_athr_check_at) {
             afs_athr_check_at=-1.0f;
             if (guidance.athr_armed && !guidance.athr_active) afs_athr_reason();
@@ -983,7 +1062,7 @@ static int fcu_init(void)
     memset(&fcu,0,sizeof(fcu));
 #define RAW(field,name) fcu.field=find_required(name,&ok)
     RAW(paused,"sim/time/paused"); RAW(replay,"sim/time/is_in_replay");
-    RAW(magvar,"sim/flightmodel/position/magnetic_variation"); RAW(tas,"sim/flightmodel/position/true_airspeed");
+    RAW(tas,"sim/flightmodel/position/true_airspeed");
     RAW(pitch_rate,"sim/flightmodel/position/Q"); RAW(roll_rate,"sim/flightmodel/position/P");
     RAW(yaw_rate,"sim/flightmodel/position/R"); RAW(alpha,"sim/flightmodel/position/alpha"); RAW(beta,"sim/flightmodel/position/beta");
     RAW(weight,"sim/flightmodel/weight/m_total"); RAW(vmax,"sim/aircraft/view/acf_Vno");
@@ -1036,7 +1115,7 @@ static int fcu_init(void)
     if(!fcu_motion_init()){ fcu_shutdown();return 0; }
     if(!pfd_outputs_init()){ fcu_shutdown();return 0; }
     for (i=0;i<ARRAY_LEN(fcu_commands);++i) {
-        fcu_commands[i].handle=XPLMCreateCommand(fcu_commands[i].name,fcu_commands[i].name+15);
+        fcu_commands[i].handle=XPLMCreateCommand(fcu_commands[i].name,a380x_fcu_command_text(fcu_commands[i].name));
         if (!fcu_commands[i].handle) { fcu_shutdown(); return 0; }
         XPLMRegisterCommandHandler(fcu_commands[i].handle,fcu_command_handler,1,&fcu_commands[i]);
     }

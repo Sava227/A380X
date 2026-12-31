@@ -12,8 +12,8 @@ material boundaries stay.
 The cockpit, cabin, gear, tyres and fans are left alone: their broad shading is intended (fabric, padding,
 knobs, cables, grime). smoothed-maps.json in the aircraft folder records each processed file's result, so a
 re-run skips maps already smoothed (only a fresh export is processed again). Normal maps stay PNG
-(normal-map-manifest.json is updated so halve_normal_maps.py leaves them alone); afterwards re-run
-tools/convert_textures_to_dds.py so the gloss maps' DDS copies follow.
+(normal-map-manifest.json is updated so halve_normal_maps.py leaves them alone); afterwards run
+tools/texture_sets.py everyone (docs/TEXTURES.md).
 
     python3 tools/smooth_exterior_maps.py --aircraft "<X-Plane>/Aircraft/A380X-XP12" \\
         --fbw-textures ~/Downloads/texture --backup <dir>
@@ -125,7 +125,7 @@ def main():
     state_path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
     if manifest is not None:
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-    print("now re-run tools/convert_textures_to_dds.py on the aircraft so the gloss DDS copies follow")
+    print("now run tools/texture_sets.py everyone on the aircraft (docs/TEXTURES.md)")
 
 
 if __name__ == "__main__":

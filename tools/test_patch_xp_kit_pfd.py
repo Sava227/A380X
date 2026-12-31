@@ -16,7 +16,7 @@ import unittest
 import patch_xp_kit_pfd as patcher
 from package_xp_kit_cockpit import reuse_verified_assets
 
-INSTALLED = Path(os.environ.get('A380X_PFD_HTML', '/Users/sava/Library/Application Support/Steam/steamapps/common/'
+INSTALLED = Path(os.environ.get('A380X_PFD_HTML', Path.home() / 'Library/Application Support/Steam/steamapps/common/'
                                 'X-Plane 12/Aircraft/A380X-XP12 Latest/plugins/A380XAvionics/mac_x64/xp-kit/pfd.html'))
 JSC = Path('/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc')
 

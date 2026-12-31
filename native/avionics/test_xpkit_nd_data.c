@@ -38,12 +38,85 @@ static struct {
     double cond_max, s, v;
     int oans_cond, on_ground;
     unsigned clear_generation;
+    XPLMDataRef lat, lon, gs, tpsi;
 } btva;
 #define XpKitNd __typeof__(xpkit_nd[0])
 #define XpKitNdEvent __typeof__(xpkit_nd[0].events[0])
+/* X-Plane's TCAS: the mock above has only four values for each name. A handle is the place in tcr_names + 1. */
+static struct {
+    float f[6][64], band[6], rate;
+    int i[3][64], advisory, paused, replay, readings, said;
+    double own_m;
+    unsigned missing;                                    /* a bit for each name that this X-Plane does not have */
+} sky;
+static int fwsa_tcas_ra;                                 /* a380x_fws_adapter.inc */
+static int panel_written[2];
+static void efis_sync_side(int side) { ++panel_written[side]; }   /* a380x_efis.inc: EFIS panel -> X-Plane */
+static XPLMDataRef sky_find(const char *name);
+static int sky_vf(XPLMDataRef ref, float *out, int at, int n);
+static int sky_vi(XPLMDataRef ref, int *out, int at, int n);
+static int sky_geti(XPLMDataRef ref);
+static float sky_getf(XPLMDataRef ref);
+static double sky_getd(XPLMDataRef ref);
+#define XPLMFindDataRef sky_find
+#define XPLMGetDatavf sky_vf
+#define XPLMGetDatavi sky_vi
+#define XPLMGetDatai sky_geti
+#define XPLMGetDataf sky_getf
+#define XPLMGetDatad sky_getd
+#define XPLMDebugString(text) ((void)(text), ++sky.said)
+#include "a380x_tcas.inc"
+#undef XPLMFindDataRef
+#undef XPLMGetDatavf
+#undef XPLMGetDatavi
+#undef XPLMGetDataf
+#undef XPLMGetDatad
+#undef XPLMDebugString
+static XPLMDataRef sky_find(const char *name)
+{
+    int i;
+    for (i = 0; i < TCR_COUNT; ++i) if (!strcmp(name, tcr_names[i])) return sky.missing >> i & 1 ? NULL : (XPLMDataRef)(intptr_t)(i + 1);
+    assert(0);
+    return NULL;
+}
+static int sky_vf(XPLMDataRef ref, float *out, int at, int n)
+{
+    int r = (int)(intptr_t)ref - 1;
+    assert(at == 0);
+    if (r == TCR_BANDS) { assert(n == 6); memcpy(out, sky.band, sizeof(sky.band)); return 6; }
+    assert(r >= 0 && r < TCR_FLOATS && n == 64);
+    sky.readings += r == TCR_LAT;
+    memcpy(out, sky.f[r], sizeof(sky.f[r]));
+    return n;
+}
+static int sky_vi(XPLMDataRef ref, int *out, int at, int n)
+{
+    int r = (int)(intptr_t)ref - 1 - TCR_ID;
+    assert(r >= 0 && r < 3 && at == 0 && n == 64);
+    memcpy(out, sky.i[r], sizeof(sky.i[r]));
+    return n;
+}
+static int sky_geti(XPLMDataRef ref)
+{
+    assert((intptr_t)ref == TCR_ADVISORY + 1 || (intptr_t)ref == TCR_PAUSED + 1 || (intptr_t)ref == TCR_REPLAY + 1);
+    return (intptr_t)ref == TCR_PAUSED + 1 ? sky.paused : (intptr_t)ref == TCR_REPLAY + 1 ? sky.replay : sky.advisory;
+}
+static float sky_getf(XPLMDataRef ref)
+{
+    assert((intptr_t)ref == TCR_RATE + 1 || (intptr_t)ref == TCR_OWN_HEADING + 1);
+    return (intptr_t)ref == TCR_RATE + 1 ? sky.rate : (float)raw_of("sim/flightmodel/position/true_psi")->v[0];
+}
+static double sky_getd(XPLMDataRef ref)
+{
+    int r = (int)(intptr_t)ref - 1;
+    assert(r >= TCR_OWN_LAT && r <= TCR_OWN_ELE);
+    return r == TCR_OWN_ELE ? sky.own_m : raw_of(tcr_names[r])->v[0];
+}
+#include "a380x_nd_lines.inc"
+#undef XPLMGetDatai
 #include "a380x_xpkit_nd_data.inc"
 /* land rising to the north from 800 ft at 50.2 N, the sea from 51 N, no scenery loaded from 51.3 N */
-static struct { XPLMDataRef hpath, groundspeed; } terrain;
+static struct { XPLMDataRef groundspeed; } terrain;
 static int terrain_taws_available(void) { return 1; }
 static int terrain_probe(void *ctx, double lat, double lon, float *ft, int *wet)
 {
@@ -256,6 +329,220 @@ static void test_vd_terrain(void)
     CHECK(starts("[{\"on\":0}"));               /* no VD in PLAN */
 }
 
+/* The airport of the airport map: the one nearest to the aircraft, not to the place where the list was made (up to 5 nm and one
+ * scan before: after a landing at Los Angeles from the east that would be Hawthorne). */
+static void test_nearest_airport(void)
+{
+    static const EfisNdNavPoint list[2] = {{33.9228, -118.3352, 1.0f, "KHHR"}, {33.9425, -118.4081, 3.0f, "KLAX"}};
+    memcpy(nd_data.nav[0], list, sizeof(list)); nd_data.nav_count[0] = 2;
+    fly(33.9420, -118.4100, 263, 130, 0, 20);
+    publish(NULL);
+    CHECK(rows("airports") == 2 && !strcmp(a380x_json_str(&nav, at(0, "airport")), "KLAX"));
+    fly(33.9300, -118.3300, 263, 900, 0, 140);
+    publish(NULL);
+    CHECK(!strcmp(a380x_json_str(&nav, at(0, "airport")), "KHHR"));
+    fly(34.5, -118.4100, 263, 9000, 0, 250);   /* 33 nm away */
+    publish(NULL);
+    CHECK(!a380x_json_str(&nav, at(0, "airport"))[0]);
+    nd_data.nav_count[0] = 0;
+}
+
+/* TCAS, the title and RWY AHEAD: what the two layers of the page get (traffic-layer.js, messages-layer.js). */
+/* One aircraft of X-Plane's list, nm away on a true bearing from us and feet above; kt and fpm 0: an add-on that does not say. */
+static void sky_put(int slot, double nm, double bearing, double feet, double kt, double fpm, int threat)
+{
+    const double lat = raw_of("sim/flightmodel/position/latitude")->v[0], d = 0.0174532925199433;
+    sky.f[TCR_LAT][slot] = (float)(lat + nm / 60.0 * cos(bearing * d));
+    sky.f[TCR_LON][slot] = (float)(raw_of("sim/flightmodel/position/longitude")->v[0] + nm / 60.0 * sin(bearing * d) / cos(lat * d));
+    sky.f[TCR_ELE][slot] = (float)(sky.own_m + feet * 0.3048);
+    sky.f[TCR_DISTANCE][slot] = (float)(nm * 1852.0);
+    sky.f[TCR_SPEED][slot] = (float)(kt * 0.514444); sky.f[TCR_VS][slot] = (float)fpm;
+    sky.i[0][slot] = 0x400000 + slot; sky.i[TCR_THREAT - TCR_ID][slot] = threat;
+}
+static int tcas_rows(void) { return a380x_json_items(&nav, at(at(0, "tcas"), "list")); }
+static double tcas_item(int row, int i) { return item(a380x_json_item(&nav, at(at(0, "tcas"), "list"), row), i); }
+static int pfd_has(const char *text) { numbers.size = 0; tcas_pfd_numbers(&numbers); return strstr(numbers.data, text) != NULL; }
+
+static void test_traffic(void)
+{
+    double now = 5000.0;
+    int i, t, k;
+    memset(&sky, 0, sizeof(sky));
+    sky.own_m = 3048.0; sky.rate = 1.0f;
+    fly(50.2, 8.75, 25, 10000, 0, 320);
+    mfda_powered = 1; survh_defaults(0);
+    for (i = 0; i < 3; ++i) adirs.unit[i].heading_valid = adirs.unit[i].adr_valid = 1;
+    adirs.ir_source[1] = adirs.adr_source[1] = 1;
+    refs.side[0].radio_altitude_valid = refs.side[1].radio_altitude_valid = 1; refs.side[0].radio_altitude_value = refs.side[1].radio_altitude_value = 9000;
+    guidance_inputs.on_ground = 0;
+    efis[0].traf = 1; efis[1].traf = 0;
+    /* nobody around */
+    tcas_refresh(now); publish(NULL);
+    t = at(0, "tcas");
+    CHECK(num(t, "mode") == 2 && num(t, "ta") == 0 && num(t, "fault") == 0 && item(at(t, "on"), 0) == 1 && item(at(t, "on"), 1) == 0);
+    CHECK(tcas_rows() == 0 && sky.said == 0);
+    /* five aircraft and one far above; the worst threat is the last one, so that it is drawn on top */
+    sky_put(1, 5, 60, 800, 390, -600, 0); sky_put(2, 5, 30, 19000, 400, 0, 0); sky_put(3, 17, 10, -1500, 310, 1200, 0);
+    sky_put(4, 4, 330, -400, 280, 900, 4); sky_put(5, 6, 50, 200, 300, 0, 2); sky_put(63, 12, 350, 2400, 420, 10, -1);
+    now += 1.0; tcas_refresh(now); publish("traffic");
+    CHECK(tcas_rows() == 5);
+    CHECK(tcas_item(4, 0) == 4 && tcas_item(4, 5) == 3 && tcas_item(4, 3) == -4 && tcas_item(4, 4) == 900 && tcas_item(3, 0) == 5 && tcas_item(3, 5) == 2);
+    CHECK(tcas_item(2, 0) == 1 && tcas_item(2, 5) == 1 && tcas_item(2, 3) == 8 && tcas_item(2, 4) == -600 && tcas_item(1, 0) == 63 && tcas_item(0, 0) == 3);
+    CHECK(fabs(tcas_item(4, 1) - sky.f[TCR_LAT][4]) < 2e-6 && fabs(tcas_item(4, 2) - sky.f[TCR_LON][4]) < 2e-6);
+    CHECK(pfd_has("\"L:A32NX_TCAS_STATE\":0,") && pfd_has("\"L:A32NX_TCAS_RA_CORRECTIVE\":0,") && pfd_has("\"L:A32NX_TCAS_FAULT\":0,") && !fwsa_tcas_ra);
+    /* a traffic advisory selects TRAF on both panels, once; the pilot may switch it off again, a replay and a panel without
+     * power leave it as it is */
+    CHECK(!panel_written[0] && !panel_written[1] && efis[0].traf && !efis[1].traf);
+    sky.advisory = 1; tcas_refresh(now); CHECK(efis[0].traf && efis[1].traf && !panel_written[0] && panel_written[1] == 1);
+    efis[0].traf = 0; tcas_refresh(now); CHECK(!efis[0].traf && pfd_has("\"L:A32NX_TCAS_STATE\":1,"));
+    sky.advisory = 0; tcas_refresh(now); sky.advisory = 1; sky.replay = 1; tcas_refresh(now); CHECK(!efis[0].traf);
+    sky.advisory = 0; sky.replay = 0; tcas_refresh(now); sky.advisory = 1; efis[0].powered = 0; tcas_refresh(now); CHECK(!efis[0].traf);
+    sky.advisory = 0; tcas_refresh(now); sky.advisory = 1; efis[0].powered = 1; tcas_refresh(now); CHECK(efis[0].traf && panel_written[0] == 1);
+    sky.advisory = 0; tcas_refresh(now); efis[1].traf = 0;
+    /* a resolution advisory: descend out of the red zone; it is there at once, the list once a second */
+    sky.advisory = 2; k = sky.readings;
+    { static const float band[6] = {0, 0, -2000, -1500, -1500, 6000}; memcpy(sky.band, band, sizeof(band)); }
+    tcas_refresh(now + 0.02);
+    CHECK(sky.readings == k && fwsa_tcas_ra);
+    CHECK(pfd_has("\"L:A32NX_TCAS_STATE\":2,") && pfd_has("\"L:A32NX_TCAS_RA_CORRECTIVE\":1,\"L:A32NX_TCAS_VSPEED_RED:1\":-1500,\"L:A32NX_TCAS_VSPEED_RED:2\":6000,") &&
+          pfd_has("\"L:A32NX_TCAS_VSPEED_GREEN:1\":-2000,\"L:A32NX_TCAS_VSPEED_GREEN:2\":-1500,"));
+    /* PULL UP comes first */
+    nd_data.gpws_pull_up = 1; tcas_refresh(now + 0.04); publish(NULL);
+    CHECK(num(at(0, "tcas"), "ta") == 1 && pfd_has("\"L:A32NX_TCAS_STATE\":1,") && pfd_has("\"L:A32NX_TCAS_VSPEED_RED:2\":0,") && !fwsa_tcas_ra);
+    nd_data.gpws_pull_up = 0;
+    /* STBY on MFD SURV, in each of the three ways: the message, no aircraft, no advisory */
+    for (i = 0; i < 3; ++i) {
+        static const int off[3] = {SURV_TCAS_LEVEL, SURV_XPDR_AUTO, SURV_ALT_RPTG};
+        survh_state[off[i]] = 0; tcas_refresh(now + 0.1); publish(NULL);
+        CHECK(num(at(0, "tcas"), "mode") == 0 && num(at(0, "tcas"), "fault") == 0 && tcas_rows() == 0 && pfd_has("\"L:A32NX_TCAS_STATE\":0,"));
+        survh_defaults(0);
+    }
+    /* SYS 1 without its heading: amber TCAS, SYS 2 helps; no altitude, no radio altimeter, no power */
+    adirs.unit[0].heading_valid = 0; tcas_refresh(now + 0.2); publish(NULL);
+    CHECK(num(at(0, "tcas"), "fault") == 1 && num(at(0, "tcas"), "mode") == 0 && tcas_rows() == 0 && pfd_has("\"L:A32NX_TCAS_FAULT\":1,"));
+    survh_state[SURV_XPDR_TCAS_SYS] = 2; tcas_refresh(now + 0.2); CHECK(!tcasa.t.fault);
+    adirs.unit[1].adr_valid = 0; tcas_refresh(now + 0.2); CHECK(tcasa.t.fault);
+    adirs.adr_source[1] = 2; tcas_refresh(now + 0.2); CHECK(!tcasa.t.fault);   /* AIR DATA on F/O 3 */
+    adirs.unit[0].heading_valid = adirs.unit[1].adr_valid = 1; adirs.adr_source[1] = 1; survh_state[SURV_XPDR_TCAS_SYS] = 1;
+    refs.side[0].radio_altitude_valid = 0; tcas_refresh(now + 0.2); CHECK(!tcasa.t.fault && !tcasa.t.ta_only);
+    refs.side[1].radio_altitude_value = 600; tcas_refresh(now + 0.2); CHECK(tcasa.t.ta_only);
+    refs.side[1].radio_altitude_valid = 0; tcas_refresh(now + 0.2); CHECK(tcasa.t.fault);
+    refs.side[0].radio_altitude_valid = refs.side[1].radio_altitude_valid = 1; refs.side[1].radio_altitude_value = 9000;
+    mfda_powered = 0; tcas_refresh(now + 0.2); CHECK(tcasa.t.fault);
+    mfda_powered = 1; sky.advisory = 0;
+    /* paused: nothing is read, ABV still works */
+    tcas_refresh(now += 1.0); k = sky.readings; sky.paused = 1;
+    survh_state[SURV_TCAS_ALT_SELECT] = 1; sky_put(2, 5, 30, 8000, 400, 0, 0);
+    tcas_refresh(now += 1.0); CHECK(sky.readings == k && tcasa.t.count == 5);
+    sky.paused = 0; tcas_refresh(now += 1.0); CHECK(sky.readings == k + 1 && tcasa.t.count == 6);
+    survh_state[SURV_TCAS_ALT_SELECT] = 0;
+    /* an add-on that only moves its aircraft: seen from the second reading on, at twice the simulator's speed too */
+    memset(sky.f, 0, sizeof(sky.f)); memset(sky.i, 0, sizeof(sky.i));
+    tcas_refresh(now += 1.0); CHECK(tcasa.t.count == 0);                     /* all gone at once */
+    sky_put(7, 10, 0, 500, 0, 0, 0); tcas_refresh(now += 1.0); CHECK(tcasa.t.count == 0);
+    sky.rate = 2.0f;
+    sky_put(7, 10.25, 0, 550, 0, 0, 0); tcas_refresh(now += 1.0);
+    CHECK(tcasa.t.count == 1 && fabs(tcasa.list[7].speed_kt - 450) < 5 && abs(tcasa.t.shown[0].vs - 1500) < 5);
+    /* we are put to another place, and so are they */
+    fly(52.0, 4.0, 90, 10000, 0, 320); sky_put(7, 10.5, 90, 500, 0, 0, 0);
+    tcas_refresh(now += 1.0); CHECK(tcasa.t.count == 0);
+    sky_put(7, 10.6, 90, 500, 0, 0, 0); tcas_refresh(now += 1.0); CHECK(tcasa.t.count == 1 && fabs(tcasa.t.shown[0].nm - 10.6) < 0.1);
+    fly(50.2, 8.75, 25, 10000, 0, 320);
+    sky.rate = 1.0f;
+    /* sixty aircraft: eight are drawn, the nearest */
+    for (i = 1; i <= 60; ++i) sky_put(i, 3 + i * 0.8, 25, -2000 + 60 * i, 350, 0, 0);
+    tcas_refresh(now += 1.0); publish(NULL);
+    CHECK(tcas_rows() == 8 && tcas_item(7, 0) == 1 && tcas_item(0, 0) == 8);
+    /* an X-Plane without the lesser names still shows them; without the positions it says so once and shows none */
+    for (i = 0; i < TCR_COUNT; ++i) {
+        int own = i == TCR_OWN_LAT || i == TCR_OWN_LON || i == TCR_OWN_ELE || i == TCR_OWN_HEADING;
+        sky.missing = 1u << i; tcasa.bound = 0; sky.said = 0;
+        sky.f[TCR_LAT][1] += 0.002f; tcas_refresh(now += 1.0); sky.f[TCR_LAT][1] += 0.002f; tcas_refresh(now += 1.0);
+        CHECK(sky.said == (i <= TCR_ELE || i == TCR_ADVISORY) && (tcasa.t.count > 0) == !(i <= TCR_ELE || own));
+    }
+    sky.missing = 0; tcasa.bound = 0;
+    memset(sky.f, 0, sizeof(sky.f)); memset(sky.i, 0, sizeof(sky.i));
+    tcas_refresh(now += 1.0); CHECK(tcasa.t.count == 0);
+}
+
+static double lines_now = 200.0;
+static const char *title(void) { ndl_refresh(lines_now += 1.0); publish(NULL); return a380x_json_str(&nav, at(0, "title")); }
+static double rnp(void)   /* as both NDs get it */
+{
+    const char *l, *r;
+    ndl_refresh(lines_now += 1.0); numbers.size = 0; ndl_numbers(&numbers);
+    l = strstr(numbers.data, "\"L:A32NX_FMGC_L_RNP\":"); r = strstr(numbers.data, "\"L:A32NX_FMGC_R_RNP\":");
+    CHECK(l && r && strtod(l + 21, NULL) == strtod(r + 21, NULL));
+    return l ? strtod(l + 21, NULL) : NAN;
+}
+static void test_lines(void)
+{
+    A380XFplnPlan *p = &fmsa_fpln->plan[A380X_PLAN_ACTIVE];
+    __typeof__(p->pri.el[0]) *leg = &p->pri.el[p->active_leg_index];
+    A380XFplnSegment segment = leg->segment;
+    int phase = fmsa_fms.phase;
+    double was;
+
+    /* the title: the SID while it is flown, the approach from the descent on */
+    snprintf(p->pri.sid, sizeof(p->pri.sid), "MARUN1M");
+    snprintf(p->pri.approach, sizeof(p->pri.approach), "I28R");
+    leg->segment = A380X_SEG_SID; fmsa_fms.phase = A380X_FMS_PHASE_CLIMB;
+    CHECK(!strcmp(title(), "MARUN1M"));
+    leg->segment = A380X_SEG_ENROUTE;
+    CHECK(!title()[0]);
+    fmsa_fms.phase = A380X_FMS_PHASE_CRUISE;
+    CHECK(!title()[0]);                                  /* more than 250 NM to go */
+    fmsa_fms.phase = A380X_FMS_PHASE_DESCENT;
+    CHECK(!title()[0]);                                  /* no runway chosen yet */
+    snprintf(p->pri.dest_rwy, sizeof(p->pri.dest_rwy), "RW28R");
+    CHECK(!strcmp(title(), "I28R"));                     /* the test data has no such approach: its ident */
+    snprintf(p->pri.approach, sizeof(p->pri.approach), "RNV28R");
+    CHECK(!strcmp(title(), "RNAV28R"));                  /* the whole word, as FlyByWire's ND */
+    p->pri.dest_rwy[0] = p->pri.sid[0] = p->pri.approach[0] = 0;
+    leg->segment = segment; fmsa_fms.phase = phase;
+
+    /* taxiing at 20 kt to a runway across the way, then on it */
+    btva.lat = XPLMFindDataRef("sim/flightmodel/position/latitude"); btva.lon = XPLMFindDataRef("sim/flightmodel/position/longitude");
+    btva.gs = XPLMFindDataRef("sim/flightmodel/position/true_airspeed"); btva.tpsi = XPLMFindDataRef("sim/flightmodel/position/true_psi");
+    btva.apt.n_rwys = 1; btva.apt.rwy_width[0] = 60;
+    snprintf(btva.apt.rwy[0][0].id, 8, "27R"); btva.apt.rwy[0][0].lat = 50.0010; btva.apt.rwy[0][0].lon = 8.62;
+    snprintf(btva.apt.rwy[0][1].id, 8, "09L"); btva.apt.rwy[0][1].lat = 50.0010; btva.apt.rwy[0][1].lon = 8.58;
+    guidance_inputs.on_ground = 1;
+    fly(50.0, 8.60, 0, 300, 0, 20);
+    ndl_refresh(lines_now += 1.0); publish("rwy_ahead");
+    CHECK(ndl_is_rwy_ahead() && !strcmp(a380x_json_str(&nav, at(0, "rwyAhead")), "09L - 27R"));
+    /* the pilot pauses for a minute: it is still there; after 30 s of taxiing it is not */
+    was = ndl.rwy.since; sky.paused = 1;
+    ndl_refresh(lines_now += 30.0); ndl_refresh(lines_now += 30.0); CHECK(ndl_is_rwy_ahead() && ndl.rwy.since == was + 60.0);
+    sky.paused = 0; ndl_refresh(lines_now += 29.0); CHECK(ndl_is_rwy_ahead());
+    ndl_refresh(lines_now += 2.0); CHECK(!ndl_is_rwy_ahead());
+    fly(50.0010, 8.60, 0, 300, 0, 20);
+    ndl_refresh(lines_now += 0.3); publish(NULL);
+    CHECK(!ndl_is_rwy_ahead() && !a380x_json_str(&nav, at(0, "rwyAhead"))[0]);
+    fly(50.0, 8.60, 180, 300, 0, 20);                    /* away from it */
+    ndl_refresh(lines_now += 0.3);
+    CHECK(!ndl_is_rwy_ahead());
+    /* put to another airport while the old one is still loaded: nothing */
+    fly(51.0, 7.0, 0, 300, 0, 20); ndl_refresh(lines_now += 0.3); CHECK(!ndl_is_rwy_ahead());
+    btva.apt.n_rwys = 0; guidance_inputs.on_ground = 0;
+
+    /* the FM's messages for the lower edge of the ND, and the PFD's */
+    fmsa_msg_hold = 1; numbers.size = 0; ndl_numbers(&numbers);
+    CHECK(strstr(numbers.data, "\"L:A32NX_PFD_MSG_SET_HOLD_SPEED\":1,") && strstr(numbers.data, "\"L:A32NX_EFIS_L_ND_FM_MESSAGE_FLAGS\":") &&
+          strstr(numbers.data, "\"L:A32NX_EFIS_R_ND_FM_MESSAGE_FLAGS\":"));
+    fmsa_msg_hold = 0;
+    /* the RNP: up to 0.3 NM the ND gives the cross-track error in hundredths, so an ILS (0.5) stays calm */
+    segment = leg->segment; leg->segment = A380X_SEG_APPROACH;
+    snprintf(p->pri.approach, sizeof(p->pri.approach), "I28R"); CHECK(rnp() == 0.5);
+    snprintf(p->pri.approach, sizeof(p->pri.approach), "RNV28R"); CHECK(rnp() == 0.3);
+    leg->rnp_nm = 0.125f; CHECK(rnp() == 0.125);         /* the procedure's own */
+    leg->rnp_nm = 0.3f; CHECK(rnp() <= 0.3 + 2.2e-16);   /* the page's question for the hundredths: a float's 0.3 is a little more */
+    leg->rnp_nm = 0.11f; CHECK(rnp() == 0.11);
+    fmsa_rnp_pilot = 0.25; CHECK(rnp() == 0.25);         /* the pilot's own, MFD POSITION */
+    fmsa_rnp_pilot = NAN; leg->rnp_nm = NAN; p->pri.approach[0] = 0; leg->segment = A380X_SEG_ENROUTE; CHECK(rnp() >= 1.0);
+    leg->segment = segment;
+}
+
 #ifndef ND_DATA_FIXTURE_ONLY
 /* The data of the FMS adapter test with 240 waypoints around EDDF and three airports north of it, one of them with a
  * runway too short for the ND. */
@@ -290,6 +577,9 @@ int main(int argc, char **argv)
     fms_start();
     test_plan();
     test_vd_terrain();
+    test_nearest_airport();
+    test_traffic();
+    test_lines();
     fms_stop();
     a380x_json_free(&nav);
     if (g_fail) { printf("test_xpkit_nd_data: %d of %d checks FAILED\n", g_fail, g_checks); return 1; }

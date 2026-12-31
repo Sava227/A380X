@@ -2,6 +2,7 @@
  * Native ADIRS source selection and manual ATT magnetic-heading entry.
  * Included after the ADIRS state and guarded control helpers in the adapter.
  */
+#include "a380x_monitor.h"
 #include "XPLMDisplay.h"
 #include "XPLMGraphics.h"
 #include "XPLMMenus.h"
@@ -388,7 +389,7 @@ static int adirs_window_init(void)
     int left, top, right, bottom;
     if (adirs_native_window) return 1;
     memset(&window, 0, sizeof(window));
-    XPLMGetScreenBoundsGlobal(&left, &top, &right, &bottom);
+    a380x_monitor_bounds(&left, &top, &right, &bottom);
     window.structSize = sizeof(window);
     window.left = left + (right - left - 650) / 2;
     window.bottom = bottom + (top - bottom - 460) / 2;

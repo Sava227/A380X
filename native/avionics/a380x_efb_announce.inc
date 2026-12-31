@@ -109,7 +109,7 @@ static int efb_ann_load(int k)
 /* XPLMSound exists from XPLM400 (X-Plane 12); without it (offline render tests) the page and the purser logic run and
  * nothing plays. */
 #if defined(XPLM400)
-#include "XPLMSound.h"
+#include "a380x_sound_hold.h"
 static void efb_ann_done(void *refcon, FMOD_RESULT status)
 {
     (void)status;
@@ -117,15 +117,16 @@ static void efb_ann_done(void *refcon, FMOD_RESULT status)
 }
 static void *efb_ann_audio_play(const EfbAnnClip *c)
 {
-    FMOD_CHANNEL *ch = XPLMPlayPCMOnBus((void *)c->data, c->bytes, FMOD_SOUND_FORMAT_PCM16, c->rate, c->channels, 0,
-                                        xplm_AudioInterior, efb_ann_done, (void *)(uintptr_t)efb_ann.generation);
+    FMOD_CHANNEL *ch = a380x_sound_play(c->data, c->bytes, c->rate, c->channels, 0, efb_ann_done, (void *)(uintptr_t)efb_ann.generation);
     if (ch) XPLMSetAudioVolume(ch, 0.9f);
     return ch;
 }
-static void efb_ann_audio_stop(void *c) { XPLMStopAudio((FMOD_CHANNEL *)c); }
+static void efb_ann_audio_stop(void *c) { a380x_sound_stop((FMOD_CHANNEL *)c); }
+static void efb_ann_free(EfbAnnClip *c) { a380x_sound_free(c->file, c->data); }
 #else
 static void *efb_ann_audio_play(const EfbAnnClip *c) { (void)c; return NULL; }
 static void efb_ann_audio_stop(void *c) { (void)c; }
+static void efb_ann_free(EfbAnnClip *c) { free(c->file); }
 #endif
 static void efb_ann_stop(void)
 {
@@ -135,6 +136,7 @@ static void efb_ann_stop(void)
     ++efb_ann.generation;
     if (c) efb_ann_audio_stop(c);
 }
+void a380x_efb_sound_gone(void) { efb_ann_stop(); }
 static int efb_ann_play(int k)
 {
     const EfbAnnClip *c;
@@ -230,6 +232,6 @@ static void efb_ann_shutdown(void)
 {
     int k;
     efb_ann_stop();
-    for (k = 0; k < A380X_ANN_CLIPS; ++k) { free(efb_ann.clip[k].file); memset(&efb_ann.clip[k], 0, sizeof(efb_ann.clip[k])); }
+    for (k = 0; k < A380X_ANN_CLIPS; ++k) { efb_ann_free(&efb_ann.clip[k]); memset(&efb_ann.clip[k], 0, sizeof(efb_ann.clip[k])); }
 }
 #endif

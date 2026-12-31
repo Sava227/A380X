@@ -79,6 +79,8 @@ class Actions(unittest.TestCase):
         verbs = web[web.index('static int efb_execute('):web.index('void a380x_efb_web_action(')] + pad
         announce = (NATIVE / 'a380x_efb_announce.inc').read_text()
         known = set(re.findall(r'!strcmp\(v, "([a-z_]+)"\)', verbs)) | set(re.findall(r'!strcmp\(a->verb, "([a-z_]+)"\)', announce))
+        # the parts outside a380x_efb.c (A380XEfbPart): the key is the verb
+        known |= {key for path in NATIVE.glob('a380x_*.inc') for key in re.findall(r'\bA380XEfbPart \w+ = \{"([a-z_]+)"', path.read_text())}
         variables = set(re.findall(r'!strcmp\(name, "([a-z0-9]+)"\)', pad)) | set(
             re.findall(r'"(svc[a-z]+)"', pad))
         return known, variables

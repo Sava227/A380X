@@ -10,6 +10,9 @@
 * 27 have no ECAM text, as on FlyByWire's aircraft: display units, ice protection, probe and window heat, VHF, engine bleeds,
   cockpit smoke, weather radar, APU, Battery ESS.
 
+Packs, hot air and isolation valves, cabin and cargo fans, bulk heater, bleeds, feed pumps and cargo smoke also change the SD
+pages: a failed pack closes its valves and the cabin gets warmer or colder ([SWITCH_EFFECTS.md](SWITCH_EFFECTS.md)).
+
 | Part | File |
 | --- | --- |
 | The list: identifier, name, what is written, FlyByWire's identifiers, first alert | `native/avionics/a380x_failures_table.h`, **the one place to edit** |
@@ -33,15 +36,16 @@
 ## What the page does
 
 * Pick a failure: it acts at once. Pick it again: repaired. Repair All repairs everything, also what X-Plane or another
-  tool failed (`sim/operation/fix_all_systems`), and refills the reservoirs. Loading an aircraft clears the inputs of our own
-  systems.
+  tool failed (`sim/operation/fix_all_systems`), and refills the reservoirs. Loading an aircraft or starting a new flight
+  repairs our own systems and takes away what is armed.
 * "Random: 1 in N h": in flight, one healthy system of the list fails on average once in N flight hours (never the rapid
   decompression). Off when X-Plane starts.
 * `fail_arm <id> <mode> <value>` arms a failure: 1 after s, 2 above kt, 3 above ft, 4 below ft. The limit has to be crossed.
   There are no controls for it on the page yet.
 * An engine or APU fire goes out 10 s after a bottle is discharged into it with the FIRE pushbutton released, 5 s with both.
-  Cargo smoke goes out 10 s after its CARGO SMOKE pushbutton is pressed (aft and bulk share one). A bottle puts out one fire:
-  for the next one press the pushbutton off and on again, or use AGENT 2.
+  Cargo smoke goes out 10 s after its CARGO SMOKE pushbutton is pressed (aft and bulk share one). A bottle puts out one fire
+  and stays empty: for the next one use AGENT 2. "Repair All" and a new flight bring new bottles.
+  The lights and pushbuttons of these panels: [SWITCH_EFFECTS.md](SWITCH_EFFECTS.md).
 
 ## Seen on the ECAM
 
@@ -58,4 +62,4 @@ comes back from them (`eln_failed_buses_off`).
 An A380XWasm built before 2026-12-20 does not have this message. Then our own models decide while such a failure is active: a
 hydraulic system with a failure has at most the pressure of our model (`a380x_hyd.inc`), no bus has power that our electrical
 network lost (`eln_update`), and the HYD and ELEC pages show our values (`wasm_display_value`). FlyByWire's own gear, flaps,
-steering and fuel do not feel the failure until the new A380XWasm is installed.
+steering and fuel do not feel the failure there. The owner's aircraft has a newer one since 2026-12-31.

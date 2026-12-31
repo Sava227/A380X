@@ -306,9 +306,12 @@ phase.
 
 ## When AP or A/THR will not engage
 
-The FCU adapter reports every refusal and every automatic disconnect in the simulator window
-(`XPLMSpeakString`; spoken too when X-Plane's text-to-speech is on). It also writes the same text to
-`Log.txt` as `A380X AFS: ...`. The same text repeats at most once every 5 s. The AFS lines, AP/A/THR
+The autopilot in use, the plugin A380XAFS, says every refusal and every disconnection that the pilot did not order in one
+sentence with the measured value and what to do (`a380x/afs/notice`, native/afs/README.md). The FCU adapter shows it in the
+simulator window (`XPLMSpeakString`; spoken too when X-Plane's text-to-speech is on) and on both tablets, and `Log.txt` has it
+as `A380X AFS: ...`. The same refusal repeats at most once every 5 s, AP1 and AP2 each for themselves; what dropped out is told
+at once. The list below is for this plugin's own guidance, which flies only when A380XAFS is missing; its refusals are shown in
+the same way. The AFS lines, AP/A/THR
 pushbutton results and status lines are also written to `Output/A380X-XP12_AFS.log` (this X-Plane
 session) and `Output/A380X-XP12_AFS.previous.log` (the session before). X-Plane keeps only a few
 `Log.txt` archives, so these files keep the evidence of the last A380 flight.

@@ -118,7 +118,7 @@ static void surv_default_settings(MfdPageContext *ctx, const SurvData *d, int te
         surv_cmd(ctx, A380X_SURV_TCAS_ALERT_LEVEL, 2.0);
         surv_cmd(ctx, A380X_SURV_TCAS_ALT_SELECT, 0.0);
     }
-    /* WXR failed in the port (no weather radar image): WXR defaults never applied [FBW]. */
+    /* WXR: no defaults to apply, the radar is switched on the EFIS panel and sets itself. */
     if (!terr_failed) surv_cmd(ctx, A380X_SURV_TERR_SYS_OFF, 0.0);
     if (!gpws_failed) {
         surv_cmd(ctx, A380X_SURV_GPWS_SYS_OFF, 0.0);
@@ -185,7 +185,7 @@ static void surv_controls_page(MfdPageContext *ctx)
     mfd_draw_fill_rect(dl, mfd_rect(766.0f, 138.0f, 2.0f, 207.0f), MFD_COL_LIGHT_GREY);
     mfd_draw_fill_rect(dl, mfd_rect(0.0f, 426.0f, 768.0f, 2.0f), MFD_COL_LIGHT_GREY);
 
-    /* ---- Section 2: WXR (438..733), failed in the port [FBW wxrFailed = true] ---- */
+    /* ---- Section 2: WXR (438..733), drawn as failed [FBW wxrFailed = true]: the radar has no settings here ---- */
     surv_heading(ui, 188.9f, 460.4f, "WXR", 1);
     mfd_text(ui, 39.95f, 565.2f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_WHITE, "ELEVN/TILT");
     mfd_radio_group(ui, CID(7), 49.95f, 570.0f, 130.5f, elevn, 3, 0, 0x7u, MFD_COL_GREEN, 10.0f);

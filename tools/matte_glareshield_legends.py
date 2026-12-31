@@ -10,8 +10,8 @@ restored material is matte (gloss 20/255).
 
 In the legend atlas, each PUSH_GLARESHIELD_* face's texel rectangle (its own; no other face shares
 it) gets the panel's gloss: material_gloss green = GLOSS, and normal-map alpha (the legacy, pre-
-NORMAL_METALNESS gloss) = 0. Every other legend keeps its material. Idempotent. Re-run
-convert_textures_to_dds.py afterwards: X-Plane loads the material map's DDS.
+NORMAL_METALNESS gloss) = 0. Every other legend keeps its material. Idempotent. Afterwards run
+texture_sets.py everyone (docs/TEXTURES.md).
 
     python3 tools/matte_glareshield_legends.py --aircraft "<X-Plane>/Aircraft/A380X-XP12"
 """

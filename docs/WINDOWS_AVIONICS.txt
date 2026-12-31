@@ -17,16 +17,15 @@ WHAT IS INCLUDED
   are reused; no website, server, Web API or external demo feed drives avionics.
 - Official x64 WebView2Loader.dll and an isolated official Python 3.14.8 runtime
   for reading the same X-Plane airport scenery as the Mac host.
-- A380XAileronDatarefs.xpl and the required aileron/hydraulic Lua drivers.
+- A380XAileronDatarefs.xpl, which moves the ailerons and the hydraulic surfaces, and
+  the older Lua drivers it was made from (not needed).
 - Build reports, hashes and corresponding project sources.
 
-REQUIRED EXTERNAL RUNTIMES
+REQUIRED EXTERNAL RUNTIME
 1. Microsoft Edge WebView2 Evergreen Runtime (x64). Usually present on Windows
    11; the installer checks the actual loader API, not just a registry guess.
    https://developer.microsoft.com/microsoft-edge/webview2/
-2. FlyWithLua NG for X-Plane 12, installed under Resources/plugins/FlyWithLua.
-   https://github.com/X-Friese/FlyWithLua/releases
-   The package does not silently install or upgrade a global third-party plugin.
+FlyWithLua is not needed.
 No separate Python or MinGW/C++ runtime installation is needed.
 These are unsigned developer builds, not a signed commercial release.
 Old A380X_XP12_Avionics.lua, A380X_XP12_Autopilot.lua and A380X_XP12_EFB.lua

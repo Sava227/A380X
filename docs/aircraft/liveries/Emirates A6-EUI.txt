@@ -1,0 +1,12 @@
+EMIRATES A6-EUI
+
+Emirates Airbus A380, registration A6-EUI, for the A380X-XP12.
+Painter: not named in the files that the A380X project was given.
+One picture (textures/exterior/wings/image-015.png) was scaled from 4096 to 1024 pixels, the aircraft's own size.
+
+The pictures belong to their painter. Do not pass them on, alone or in another aircraft, without permission.
+"Emirates" and its emblem are trademarks of the airline, which has nothing to do with this aircraft.
+
+USE
+Choose "Emirates A6-EUI" in X-Plane's list of liveries. The A380X Installer can add, update and remove it.
+Surfaces that are not in this folder keep the aircraft's own pictures.

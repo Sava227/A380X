@@ -52,6 +52,34 @@ int afs_take_log(AfsState *a, char out[][160], int max)
     return n;
 }
 
+/* A sentence for the pilot (afs_core.h, AFS_NOTE_*), and the same line in the log. What dropped out goes before the refusals
+ * that still wait, and takes the place of the last of them when there is no other. */
+static void tell(AfsState *a, AfsNote id, const char *fmt, ...)
+{
+    char text[AFS_NOTE_LEN];
+    int lost = id == AFS_NOTE_LOST, at = lost ? a->note_lost : a->note_count, i;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    lg(a, "%s", text);
+    if (at >= AFS_NOTE_MAX || (!lost && a->wall < a->note_next[id])) return;
+    if (!lost) a->note_next[id] = a->wall + AFS_NOTE_HOLD;
+    if (a->note_count < AFS_NOTE_MAX) ++a->note_count;
+    for (i = a->note_count - 1; i > at; --i) memcpy(a->note[i], a->note[i - 1], AFS_NOTE_LEN);
+    memcpy(a->note[at], text, sizeof(text));
+    a->note_lost += lost;
+}
+
+int afs_take_note(AfsState *a, char out[AFS_NOTE_LEN])
+{
+    if (a->note_count <= 0) return 0;
+    memcpy(out, a->note[0], AFS_NOTE_LEN);
+    memmove(a->note[0], a->note[1], (size_t)--a->note_count * AFS_NOTE_LEN);
+    if (a->note_lost > 0) --a->note_lost;
+    return 1;
+}
+
 const char *afs_lat_name(AfsLat m)
 {
     static const char *n[] = { "-", "RWY", "RWY TRK", "NAV", "HDG", "TRACK", "LOC*", "LOC", "ROLL OUT", "GA TRK" };
@@ -188,15 +216,51 @@ static void clear_modes(AfsState *a, const char *why)
 /* ---------------------------------------------------------------------------------------------- */
 /* Engagement                                                                                       */
 /* ---------------------------------------------------------------------------------------------- */
-static void ap_disengage(AfsState *a, int which, int warn, const char *why)
+static const char *ap_name(int which) { return which == 3 ? "AP1 and AP2" : which == 2 ? "AP2" : "AP1"; }
+
+/* The engaged ones of these APs (bit 0 AP1, bit 1 AP2) off; returns them. */
+static int ap_off(AfsState *a, int which)
 {
-    int was = (which & 1 ? a->ap1 : 0) | (which & 2 ? a->ap2 : 0);
-    if (!was) return;
-    if (which & 1) a->ap1 = 0;
-    if (which & 2) a->ap2 = 0;
-    if (warn) { a->ap_disc_warn = 1; a->ap_disc_warn_t = 0.0; }
-    lg(a, "AP%s disengaged (%s)%s", which == 3 ? "" : (which == 1 ? "1" : "2"), why, warn ? " - warning" : "");
+    int was = which & ((a->ap1 ? 1 : 0) | (a->ap2 ? 2 : 0));
+    if (was & 1) a->ap1 = 0;
+    if (was & 2) a->ap2 = 0;
+    return was;
 }
+
+/* Off by the pilot's order or as a normal change: nothing to explain. */
+static void ap_disengage(AfsState *a, int which, const char *why)
+{
+    which = ap_off(a, which);
+    if (which) lg(a, "%s disengaged (%s)", ap_name(which), why);
+}
+
+/* "AP1 not engaged: ..." and "AP1 disconnected: ..." */
+static void tell_ap(AfsState *a, AfsNote id, int which, const char *what, const char *fmt, va_list ap)
+{
+    char why[AFS_NOTE_LEN];
+    vsnprintf(why, sizeof(why), fmt, ap);
+    tell(a, id, "%s %s: %s", ap_name(which), what, why);
+}
+
+/* Off by itself: the AP OFF warning, and the pilot is told why. An AP that leaves the other one flying warns nobody. */
+static void ap_drop(AfsState *a, int which, const char *fmt, ...)
+{
+    va_list ap;
+    which = ap_off(a, which);
+    if (!which) return;
+    if (!is_ap(a)) { a->ap_disc_warn = 1; a->ap_disc_warn_t = 0.0; }
+    va_start(ap, fmt);
+    tell_ap(a, AFS_NOTE_LOST, which, "disconnected", fmt, ap);
+    va_end(ap);
+}
+
+static double off_centre(double deflection) { return fabs(deflection) * 200.0; }     /* % of the travel */
+static double stick_off_centre(const AfsSensors *s) { return off_centre(fmax(fabs(s->joy_pitch), fabs(s->joy_roll))); }
+/* What disconnects an AP in flight also refuses it (manual p.14). */
+static int stick_moved(const AfsState *a, const AfsSensors *s) { return s->joy_valid && fmax(fabs(s->joy_pitch), fabs(s->joy_roll)) > a->g.takeover_stick; }
+static int pedals_moved(const AfsState *a, const AfsSensors *s) { return s->joy_valid && !s->on_ground && fabs(s->joy_yaw) > a->g.takeover_pedal; }
+static int too_fast(const AfsState *a, const AfsSensors *s) { return a->vmo_ias > 0 && s->ias > a->vmo_ias + a->g.ap_off_overspeed; }
+static int near_stall(const AfsState *a, const AfsSensors *s) { return a->law.aoa > (s->flap_handle > 0.05 ? a->g.afloor_aoa_flaps : a->g.afloor_aoa_clean) + 1.0; }
 
 static int dual_ap_allowed(const AfsState *a)
 {
@@ -206,28 +270,51 @@ static int dual_ap_allowed(const AfsState *a)
            a->vert == AFS_VERT_FLARE || a->vert == AFS_VERT_SRS_GA || a->lat == AFS_LAT_GA_TRK;
 }
 
-static int ap_engage_ok(const AfsState *a, const AfsSensors *s, int which, const char **why)
+static int ap_refuse(AfsState *a, AfsNote id, int which, const char *fmt, ...)
 {
-    if (!s->powered || s->ap_dark[which - 1]) { *why = "no power"; return 0; }
-    if (s->controls_taken) { *why = "another add-on holds the flight controls"; return 0; }
-    if (s->on_ground) { *why = "on ground (manual p.14: 5 s after lift-off)"; return 0; }
-    if (s->law_present && !s->law_ready) { *why = "the flight controls are not in normal law (ADIRS off or not aligned, or the fly-by-wire law is switched off)"; return 0; }
-    if (a->airborne_t < 5.0) { *why = "less than 5 s after lift-off (manual p.14)"; return 0; }
+    va_list ap;
+    va_start(ap, fmt);
+    tell_ap(a, which == 2 ? id + AFS_NOTE_COUNT : id, which, "not engaged", fmt, ap);
+    va_end(ap);
+    return 0;
+}
+
+static int ap_engage_ok(AfsState *a, const AfsSensors *s, int which)
+{
+    if (s->ap_dark[which - 1])
+        return ap_refuse(a, AFS_NOTE_AP_SIDE, which, "its side has no electrical power. Use %s.", ap_name(3 - which));
+    if (s->controls_taken)
+        return ap_refuse(a, AFS_NOTE_AP_HELD, which, "another add-on holds the flight controls. Switch that add-on off, then press AP%d again.", which);
+    if (s->on_ground)      /* manual p.14 */
+        return ap_refuse(a, AFS_NOTE_AP_GROUND, which, "the aircraft is on the ground. The autopilot is available 5 seconds after lift-off.");
+    if (s->law_present && !s->law_ready)
+        return ap_refuse(a, AFS_NOTE_AP_LAW, which, "the flight controls are not in normal law. Set the ADIRS to NAV, let them align, and switch off add-ons that fly the aircraft.");
+    if (a->airborne_t < 5.0)
+        return ap_refuse(a, AFS_NOTE_AP_EARLY, which, "it is available 5 seconds after lift-off. Press it again in a moment.");
     /* TODO: the attitude / stick limits for engagement are not in the manual */
-    if (fabs(s->roll) > 45.0 || s->pitch > 25.0 || s->pitch < -13.0) { *why = "attitude out of limits"; return 0; }
-    if (s->joy_valid && (fabs(s->joy_pitch) > a->g.takeover_stick || fabs(s->joy_roll) > a->g.takeover_stick)) {
-        *why = "sidestick not neutral";
-        return 0;
-    }
+    if (fabs(s->roll) > 45.0)
+        return ap_refuse(a, AFS_NOTE_AP_BANK, which, "the bank angle is %.0f degrees, the limit is 45. Level the wings, then press AP%d again.", fabs(s->roll), which);
+    if (s->pitch > 25.0 || s->pitch < -13.0)
+        return ap_refuse(a, AFS_NOTE_AP_PITCH, which, "the pitch is %.0f degrees %s, the limit is %d. Bring the nose to the horizon, then press AP%d again.",
+                         fabs(s->pitch), s->pitch > 0 ? "up" : "down", s->pitch > 0 ? 25 : 13, which);
+    if (stick_moved(a, s))
+        return ap_refuse(a, AFS_NOTE_AP_STICK, which, "the sidestick is %.0f %% off centre. Let it go and press AP%d again. If you do not touch it, calibrate it in X-Plane's settings.",
+                         stick_off_centre(s), which);
+    if (pedals_moved(a, s))
+        return ap_refuse(a, AFS_NOTE_AP_PEDALS, which, "the rudder pedals are %.0f %% off centre. Let them go and press AP%d again. If you do not touch them, calibrate them in X-Plane's settings.",
+                         off_centre(s->joy_yaw), which);
+    if (too_fast(a, s))
+        return ap_refuse(a, AFS_NOTE_AP_SPEED, which, "the speed is %.0f kt above the maximum. Slow down, then press AP%d again.", s->ias - a->vmo_ias, which);
+    if (near_stall(a, s))
+        return ap_refuse(a, AFS_NOTE_AP_STALL, which, "the aircraft is close to the stall, angle of attack %.0f degrees. Lower the nose and add thrust.", a->law.aoa);
     return 1;
 }
 
 static void ap_engage(AfsState *a, const AfsSensors *s, int which)
 {
-    const char *why = "";
     int other = which == 1 ? a->ap2 : a->ap1;
-    if (!ap_engage_ok(a, s, which, &why)) { lg(a, "AP%d not engaged: %s", which, why); return; }
-    if (other && !dual_ap_allowed(a)) ap_disengage(a, which == 1 ? 2 : 1, 0, "last selected AP is the engaged AP (manual p.22)");
+    if (!ap_engage_ok(a, s, which)) return;
+    if (other && !dual_ap_allowed(a)) ap_disengage(a, 3 - which, "last selected AP is the engaged AP (manual p.22)");
     if (which == 1) a->ap1 = 1; else a->ap2 = 1;
     a->ap_last = which;
     a->ap_disc_warn = 0;
@@ -239,13 +326,28 @@ static void ap_engage(AfsState *a, const AfsSensors *s, int which)
 
 static void athr_engage(AfsState *a, const AfsSensors *s, const char *why)
 {
-    if (a->athr) return;
-    if (a->athr_inhibit) { lg(a, "A/THR not engaged: inhibited (instinctive pb held > 15 s)"); return; }
-    if (!s->powered || running(s) == 0) { lg(a, "A/THR not engaged: no engine / no power"); return; }
+    if (a->athr || running(s) == 0) return;
+    if (a->athr_inhibit) { lg(a, "A/THR stays off: locked out (%s)", why); return; }
     a->athr = 1;
     a->thr_lk = 0;
     a->athr_disc_warn = 0;
     lg(a, "A/THR engaged (%s)", why);
+}
+
+/* The A/THR pb while the A/THR is off. */
+static void athr_press(AfsState *a, const AfsSensors *s)
+{
+    if (running(s) == 0) {
+        tell(a, AFS_NOTE_ATHR_ENGINES, "Autothrust not engaged: no engine is running.");
+    } else if (a->athr_inhibit) {
+        tell(a, AFS_NOTE_ATHR_LOCKED, "Autothrust not engaged: it is off for this flight, the disconnect button was held for 15 seconds. It is available again after the landing.");
+    } else if (all_idle(s) && !a->afloor) {     /* manual p.15 */
+        tell(a, AFS_NOTE_ATHR_IDLE, s->on_ground ? "Autothrust not engaged: the thrust levers are at IDLE. On the ground it arms by itself when you set take-off thrust."
+                                                 : "Autothrust not engaged: the thrust levers are at IDLE. Move them to CL, then press A/THR again.");
+    } else {
+        athr_engage(a, s, "FCU A/THR pb");
+        a->athr_press_t = 2.0;
+    }
 }
 
 static void athr_disengage(AfsState *a, int lock, int warn, const char *why)
@@ -265,6 +367,14 @@ static void athr_disengage(AfsState *a, int lock, int warn, const char *why)
     for (i = 0; i < 4; ++i) a->thr_lk_tla[i] = NAN;
     if (warn) { a->athr_disc_warn = 1; a->athr_disc_warn_t = 0.0; }
     lg(a, "A/THR disengaged (%s)%s%s", why, a->thr_lk ? " - THR LK" : "", warn ? " - warning" : "");
+}
+
+/* What the flight plan does at the TO leg when NAV cannot go on. */
+static const char *plan_stops(const AfsState *a, const AfsPlan *p)
+{
+    int i = a->ln.to_leg;
+    if (!p->valid || p->count <= 0) return "is gone";
+    return i >= 0 && i < p->count && afs_leg_is_disco(&p->leg[i]) ? "has a discontinuity here" : "ends here";
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -323,6 +433,51 @@ static int land_locked(const AfsState *a)
     return a->land || a->flare || a->lat == AFS_LAT_ROLLOUT;
 }
 
+/* An FCU button that has no effect now: the pilot is told, and the caller leaves the modes alone. */
+static int locked(AfsState *a, const AfsSensors *s)
+{
+    if (!land_locked(a)) return 0;
+    if (s->on_ground) tell(a, AFS_NOTE_ROLLOUT, "ROLL OUT is active: the FCU modes are locked. Press the autopilot disconnect button to take over.");
+    else tell(a, AFS_NOTE_LAND, "LAND is active: the FCU modes are locked until the landing. To go around, set the thrust levers to TOGA.");
+    return 1;
+}
+
+static int in_flight_only(AfsState *a, const AfsSensors *s, const char *what)
+{
+    if (locked(a, s)) return 0;
+    if (!s->on_ground) return 1;
+    tell(a, AFS_NOTE_GROUND, "%s only in flight. On the ground the FCU values can be set, the modes follow with take-off thrust.", what);
+    return 0;
+}
+
+/* FD and AP are off: the next step clears the mode that was just asked for. */
+static void nobody_flies(AfsState *a)
+{
+    if (!a->fd && !is_ap(a))
+        tell(a, AFS_NOTE_ALL_OFF, "The flight directors and the autopilot are off, so this FCU button has no effect. Press FD or an AP button first.");
+}
+
+/* LOC or APPR was just armed: it waits for ever when nothing is received, or nobody flies. Then it stays armed for the FD or the
+ * AP to come, and a second press would disarm it: not a button without effect. */
+static void armed_for_ils(AfsState *a, const AfsSensors *s, const char *what)
+{
+    if (!a->fd && !is_ap(a))
+        tell(a, AFS_NOTE_ALL_OFF, "The flight directors and the autopilot are off: %s is armed, but nobody flies it. Press FD or an AP button.", what);
+    else if (!s->loc_valid)
+        tell(a, AFS_NOTE_NO_LOC, "%s is armed, but no localizer is received yet. Check the ILS on the MFD. For an approach without ILS use NAV and V/S.", what);
+}
+
+/* A new FCU altitude (knob or typed). */
+static void set_fcu_altitude(AfsState *a, const AfsSensors *s, double ft)
+{
+    double old = a->fcu_alt;
+    a->fcu_alt = afs_clamp(ft, 100.0, 45000.0);
+    if (a->vert == AFS_VERT_ALT_CPT && !a->alt_target_is_cst && fabs(a->fcu_alt - old) > 1.0) {
+        /* TODO: an FCU altitude change during ALT* reverts to V/S (Airbus; manual silent) */
+        basic_vertical(a, s, "FCU altitude changed during ALT*");
+    }
+}
+
 static void leave_approach(AfsState *a, const AfsSensors *s, const char *why)
 {
     int lat_appr = a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC;
@@ -337,17 +492,29 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
 {
     double v;
     if (!a->initialized) first_frame(a, s);
-    if (!s->powered && ev != AFS_EV_AP_INSTINCTIVE && ev != AFS_EV_ATHR_INSTINCTIVE) return;
+    if (!s->powered && ev != AFS_EV_AP_INSTINCTIVE && ev != AFS_EV_ATHR_INSTINCTIVE) {
+        int turned = ev == AFS_EV_SPD_ROTATE || ev == AFS_EV_HDG_ROTATE || ev == AFS_EV_ALT_ROTATE || ev == AFS_EV_VS_ROTATE || ev >= AFS_EV_SPD_SET;
+        if (!turned) tell(a, AFS_NOTE_POWER, "The FCU has no electrical power. Switch on external power, the APU generator or an engine generator.");
+        return;
+    }
     switch (ev) {
     /* ---- speed / Mach (manual p.22: pulled = selected, pushed = managed) ---- */
     case AFS_EV_SPD_ROTATE:
         if (a->spd_managed && a->spd_preview_t <= 0.0) {
             /* TODO: preview of the selected value while managed - 10 s (manual silent) */
-            if (a->mach_mode) a->sel_mach = rnd(a->speed_target_mach ? a->mach_target : ias_to_mach(s, spd_target_now(a)), 0.01);
+            a->mach_mode = a->speed_target_mach;    /* the window shows the managed target: turn that one */
+            if (a->mach_mode) a->sel_mach = rnd(a->mach_target, 0.01);
             else a->sel_spd = rnd(spd_target_now(a), 1.0);
         }
         if (a->mach_mode) a->sel_mach = afs_clamp(a->sel_mach + 0.01 * amount, 0.10, 0.99);
         else a->sel_spd = afs_clamp(a->sel_spd + amount, 100.0, 399.0);
+        if (a->spd_managed) a->spd_preview_t = 10.0;
+        break;
+    case AFS_EV_SPD_SET:
+    case AFS_EV_MACH_SET:
+        a->mach_mode = ev == AFS_EV_MACH_SET;
+        if (a->mach_mode) a->sel_mach = afs_clamp(rnd(amount * 0.001, 0.01), 0.10, 0.99);
+        else a->sel_spd = afs_clamp(amount, 100.0, 399.0);
         if (a->spd_managed) a->spd_preview_t = 10.0;
         break;
     case AFS_EV_SPD_PULL:
@@ -364,7 +531,7 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
     case AFS_EV_SPD_PUSH:
         if (!(p->fm_valid && p->managed_valid)) {
             a->managed_unavail_t = 5.0;
-            lg(a, "managed speed not available (no FM speed)");
+            tell(a, AFS_NOTE_SPEED, "Managed speed is not available: the FMS has no speed target. Enter the flight plan and the performance data on the MFD, or pull the speed knob.");
             break;
         }
         a->spd_managed = 1;
@@ -382,8 +549,12 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
         a->sel_hdg = rnd_hdg(a->sel_hdg + amount);
         if (a->hdg_dashes) a->hdg_preview_t = 10.0;   /* TODO: preview time */
         break;
+    case AFS_EV_HDG_SET:
+        a->sel_hdg = rnd_hdg(amount);
+        if (a->hdg_dashes) a->hdg_preview_t = 10.0;
+        break;
     case AFS_EV_HDG_PULL:
-        if (land_locked(a)) break;
+        if (locked(a, s)) break;
         if (a->hdg_dashes && a->hdg_preview_t <= 0.0) a->sel_hdg = rnd_hdg(to_mag(a->trk_fpa ? cur_trk(s) : s->hdg_true, s));
         a->hdg_dashes = 0;
         a->hdg_preview_t = 0.0;
@@ -391,49 +562,73 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
         if (s->on_ground) { lg(a, "heading preset %03.0f", a->sel_hdg); break; }   /* engaged at 30 ft */
         if (a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC) leave_approach(a, s, "HDG pulled");
         set_lat(a, a->trk_fpa ? AFS_LAT_TRK : AFS_LAT_HDG, "FCU knob pulled");
+        nobody_flies(a);
         break;
     case AFS_EV_HDG_PUSH:
-        if (land_locked(a) || a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC) break;
-        if (!p->valid || p->count <= 0) { a->managed_unavail_t = 5.0; lg(a, "NAV not available: no flight plan"); break; }
+        if (locked(a, s)) break;
+        if (a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC) {
+            tell(a, AFS_NOTE_ON_LOC, "The localizer is captured: pushing the heading knob has no effect. Pull it to leave the localizer, then push it for NAV.");
+            break;
+        }
+        if (!p->valid || p->count <= 0) {
+            a->managed_unavail_t = 5.0;
+            tell(a, AFS_NOTE_NAV, "NAV is not available: there is no flight plan. Enter one on the MFD, or pull the heading knob to fly a heading.");
+            break;
+        }
         a->hdg_dashes = 1;
         a->hdg_preview_t = 0.0;
-        if (a->lat != AFS_LAT_NAV) { a->nav_armed = 1; lg(a, "NAV armed"); }
-        break;
-    /* ---- altitude ---- */
-    case AFS_EV_ALT_ROTATE: {
-        double step = a->alt_step_1000 ? 1000.0 : 100.0, old = a->fcu_alt;
-        v = a->alt_step_1000 ? (amount > 0 ? floor(a->fcu_alt / 1000.0 + 1e-6) * 1000.0 + 1000.0 * amount
-                                           : ceil(a->fcu_alt / 1000.0 - 1e-6) * 1000.0 + 1000.0 * amount)
-                             : a->fcu_alt + step * amount;
-        a->fcu_alt = afs_clamp(v, 100.0, 45000.0);
-        if (a->vert == AFS_VERT_ALT_CPT && !a->alt_target_is_cst && fabs(a->fcu_alt - old) > 1.0) {
-            /* TODO: an FCU altitude change during ALT* reverts to V/S (Airbus; manual silent) */
-            basic_vertical(a, s, "FCU altitude changed during ALT*");
+        if (a->lat != AFS_LAT_NAV) {
+            a->nav_armed = 1;
+            lg(a, "NAV armed");
+            if (!s->on_ground && a->ln.end_of_route && !a->ln.valid)
+                tell(a, AFS_NOTE_NAV_STOPS, "NAV is armed but cannot start: the flight plan %s. Use DIR TO on the MFD.", plan_stops(a, p));
         }
         break;
-    }
+    /* ---- altitude ---- */
+    case AFS_EV_ALT_ROTATE:
+        v = a->alt_step_1000 ? (amount > 0 ? floor(a->fcu_alt / 1000.0 + 1e-6) * 1000.0 + 1000.0 * amount
+                                           : ceil(a->fcu_alt / 1000.0 - 1e-6) * 1000.0 + 1000.0 * amount)
+                             : a->fcu_alt + 100.0 * amount;
+        set_fcu_altitude(a, s, v);
+        break;
+    case AFS_EV_ALT_SET:
+        set_fcu_altitude(a, s, rnd(amount, 100.0));
+        break;
     case AFS_EV_ALT_STEP:
         a->alt_step_1000 = !a->alt_step_1000;
         break;
     case AFS_EV_ALT_PULL:
-        if (s->on_ground || land_locked(a)) break;
-        if (a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS) leave_approach(a, s, "ALT pulled");
-        if (a->fcu_alt > s->alt + 50.0) set_vert(a, AFS_VERT_OP_CLB, "FCU ALT pulled");
-        else if (a->fcu_alt < s->alt - 50.0) set_vert(a, AFS_VERT_OP_DES, "FCU ALT pulled");
-        break;
-    case AFS_EV_ALT_PUSH:
-        if (s->on_ground || land_locked(a)) break;
-        if (a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS) break;
+    case AFS_EV_ALT_PUSH: {
+        int push = ev == AFS_EV_ALT_PUSH, climb = a->fcu_alt > s->alt;
+        if (!in_flight_only(a, s, "The altitude knob engages climb and descent")) break;
+        if (a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS) {
+            if (push) {
+                tell(a, AFS_NOTE_ON_GS, "The glide slope is captured: pushing the altitude knob has no effect. Pull it, or press APPR, to leave the approach.");
+                break;
+            }
+            leave_approach(a, s, "ALT pulled");
+        }
+        if (fabs(a->fcu_alt - s->alt) <= 50.0) {
+            tell(a, AFS_NOTE_ALTITUDE, "The FCU altitude is your present altitude of %.0f ft: no climb or descent. Turn the altitude knob first.", a->fcu_alt);
+            break;
+        }
         /* TODO: CLB / DES need NAV (Airbus); without NAV the push gives OP CLB / OP DES (manual silent) */
-        if (a->fcu_alt > s->alt + 50.0) set_vert(a, a->lat == AFS_LAT_NAV ? AFS_VERT_CLB : AFS_VERT_OP_CLB, "FCU ALT pushed");
-        else if (a->fcu_alt < s->alt - 50.0) set_vert(a, a->lat == AFS_LAT_NAV ? AFS_VERT_DES : AFS_VERT_OP_DES, "FCU ALT pushed");
+        if (push && a->lat == AFS_LAT_NAV) set_vert(a, climb ? AFS_VERT_CLB : AFS_VERT_DES, "FCU ALT pushed");
+        else set_vert(a, climb ? AFS_VERT_OP_CLB : AFS_VERT_OP_DES, push ? "FCU ALT pushed" : "FCU ALT pulled");
+        if (push && a->lat != AFS_LAT_NAV && (a->fd || is_ap(a)))
+            tell(a, AFS_NOTE_MANAGED, "A managed %s needs NAV. The aircraft flies an open %s, without the altitude constraints.%s",
+                 climb ? "climb" : "descent", climb ? "climb" : "descent",
+                 a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC ? "" : a->nav_armed ? " NAV is only armed: push again when it is engaged." : " Push the heading knob for NAV.");
+        nobody_flies(a);
         break;
+    }
     case AFS_EV_ALT_HOLD:
-        if (s->on_ground || land_locked(a)) break;
+        if (!in_flight_only(a, s, "ALT holds the altitude")) break;
         if (a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS) leave_approach(a, s, "ALT hold");
         a->alt_target = rnd(s->alt, 10.0);
         a->alt_target_is_cst = 0;
         set_vert(a, AFS_VERT_ALT, "ALT hold");
+        nobody_flies(a);
         break;
     /* ---- V/S / FPA ---- */
     case AFS_EV_VS_ROTATE:
@@ -445,8 +640,14 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
         else a->sel_vs = afs_clamp(a->sel_vs + 100.0 * amount, -6000.0, 6000.0);
         if (a->vert != AFS_VERT_VS && a->vert != AFS_VERT_FPA) a->vs_preview_t = 10.0;   /* TODO: preview time */
         break;
+    case AFS_EV_VS_SET:
+    case AFS_EV_FPA_SET:
+        if (ev == AFS_EV_FPA_SET) a->sel_fpa = afs_clamp(rnd(amount * 0.01, 0.1), -9.9, 9.9);
+        else a->sel_vs = afs_clamp(rnd(amount, 100.0), -6000.0, 6000.0);
+        if (a->vert != AFS_VERT_VS && a->vert != AFS_VERT_FPA) a->vs_preview_t = 10.0;
+        break;
     case AFS_EV_VS_PULL:
-        if (s->on_ground || land_locked(a)) break;
+        if (!in_flight_only(a, s, "The V/S knob engages V/S")) break;
         if (a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS) leave_approach(a, s, "V/S pulled");
         if (a->vs_preview_t <= 0.0 && a->vert != AFS_VERT_VS && a->vert != AFS_VERT_FPA) {
             if (a->trk_fpa) a->sel_fpa = afs_clamp(rnd(s->fpa, 0.1), -9.9, 9.9);
@@ -455,15 +656,17 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
         a->vs_preview_t = 0.0;
         a->vs_dashes = 0;
         set_vert(a, a->trk_fpa ? AFS_VERT_FPA : AFS_VERT_VS, "FCU V/S pulled");
+        nobody_flies(a);
         break;
     case AFS_EV_VS_PUSH:      /* TODO: push = level off (V/S 0) - Airbus; manual silent */
-        if (s->on_ground || land_locked(a)) break;
+        if (!in_flight_only(a, s, "The V/S knob levels off")) break;
         if (a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS) leave_approach(a, s, "V/S pushed");
         a->sel_vs = 0.0;
         a->sel_fpa = 0.0;
         a->vs_preview_t = 0.0;
         a->vs_dashes = 0;
         set_vert(a, a->trk_fpa ? AFS_VERT_FPA : AFS_VERT_VS, "FCU V/S pushed (level off)");
+        nobody_flies(a);
         break;
     case AFS_EV_TRK_FPA:
         a->trk_fpa = !a->trk_fpa;
@@ -474,7 +677,7 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
         break;
     /* ---- approach ---- */
     case AFS_EV_LOC:
-        if (land_locked(a) || s->on_ground) break;
+        if (!in_flight_only(a, s, "LOC can be armed")) break;
         if (a->loc_armed || a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC || a->appr_pb) {
             leave_approach(a, s, "LOC pb");
             lg(a, "LOC disarmed");
@@ -482,30 +685,36 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
             a->loc_armed = 1;
             a->loc_pb = 1;
             lg(a, "LOC armed");
+            armed_for_ils(a, s, "LOC");
         }
         break;
     case AFS_EV_APPR:
-        if (land_locked(a) || s->on_ground) break;
+        if (!in_flight_only(a, s, "APPR can be armed")) break;
         if (a->appr_pb) {
             leave_approach(a, s, "APPR pb");
             lg(a, "APPR disarmed");
-            if (a->ap1 && a->ap2) ap_disengage(a, a->ap_last == 1 ? 2 : 1, 0, "one AP outside approach (manual p.14)");
+            if (a->ap1 && a->ap2) ap_disengage(a, a->ap_last == 1 ? 2 : 1, "one AP outside approach (manual p.14)");
         } else {
             a->appr_pb = 1;
             a->loc_pb = 0;
             if (a->lat != AFS_LAT_LOC_CPT && a->lat != AFS_LAT_LOC) a->loc_armed = 1;
             a->gs_armed = 1;
             lg(a, "APPR: LOC and G/S armed");
+            armed_for_ils(a, s, "APPR");
         }
         break;
     /* ---- engagement ---- */
     case AFS_EV_AP1:
     case AFS_EV_AP2: {
         int which = ev == AFS_EV_AP1 ? 1 : 2;
-        if (which == 1 ? a->ap1 : a->ap2) ap_disengage(a, which, 0, "FCU AP pb");
+        if (which == 1 ? a->ap1 : a->ap2) ap_disengage(a, which, "FCU AP pb");
         else ap_engage(a, s, which);
         break;
     }
+    case AFS_EV_AP_BUTTON:
+        if (is_ap(a)) ap_disengage(a, 3, "AP button");
+        else ap_engage(a, s, 1);
+        break;
     case AFS_EV_FD:
         a->fd = !a->fd;
         lg(a, "FD %s", a->fd ? "on" : "off");
@@ -516,11 +725,13 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
         break;
     case AFS_EV_ATHR:
         if (a->athr) athr_disengage(a, 1, 0, "FCU A/THR pb");
-        else if (all_idle(s) && !a->afloor) lg(a, "A/THR not engaged: all levers at idle (manual p.15)");
-        else athr_engage(a, s, "FCU A/THR pb");
+        else athr_press(a, s);
+        break;
+    case AFS_EV_ATHR_ON:
+        if (!a->athr) athr_press(a, s);
         break;
     case AFS_EV_AP_INSTINCTIVE:
-        if (is_ap(a)) ap_disengage(a, 3, 0, "instinctive disconnect pb");
+        ap_disengage(a, 3, "instinctive disconnect pb");
         a->ap_disc_warn = 0;
         break;
     case AFS_EV_ATHR_INSTINCTIVE:
@@ -538,8 +749,8 @@ void afs_event(AfsState *a, const AfsSensors *s, const AfsPlan *p, AfsEventType 
 /* ---------------------------------------------------------------------------------------------- */
 static void takeoff_modes(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
-    if (p->v2 > 0.0) set_vert(a, AFS_VERT_SRS, "takeoff thrust");
-    else lg(a, "SRS not available: no V2 in the FM (manual p.22: V1/VR/V2 prepared)");
+    if (p->v2 > 0.0) set_vert(a, AFS_VERT_SRS, "takeoff thrust");     /* manual p.22: V1 / VR / V2 prepared */
+    else tell(a, AFS_NOTE_LOST, "No SRS for this take-off: V1, VR and V2 are not entered on the MFD PERF page. The flight directors give no pitch order.");
     a->rwy_course = s->hdg_true;
     if (s->loc_valid && fabs(afs_wrap180(s->loc_course - s->hdg_true)) < 20.0) {
         set_lat(a, AFS_LAT_RWY, "takeoff thrust, localizer on the runway");
@@ -623,6 +834,7 @@ static void touchdown(AfsState *a, const AfsSensors *s, double air_t)
         return;
     }
     if (bounced(a)) { lg(a, "touchdown after the bounce, %.0f fpm", s->vs); return; }
+    if (a->go_around && a->vert == AFS_VERT_SRS_GA && tla_max(s) >= AFS_TLA_FLX - TOL) { lg(a, "wheels touched in the go-around: SRS / GA TRK stay"); return; }
     lg(a, "touchdown");
     a->landed = 1;
     a->takeoff = 0;
@@ -666,11 +878,16 @@ static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
         a->airborne_t = -1.0;
     }
     if (!a->was_on_ground && s->on_ground) touchdown(a, s, air_t);
+    if (s->on_ground && a->go_around && !a->landed && a->vert == AFS_VERT_SRS_GA && mx < AFS_TLA_FLX - TOL) {   /* the levers came back on the runway: a landing after all */
+        ap_drop(a, 3, "the go-around was given up on the runway. Brake and steer by hand.");
+        touchdown(a, s, -1.0);
+        a->go_around = 0;
+    }
     a->was_on_ground = s->on_ground;
 
     /* takeoff thrust on ground (manual p.22) */
     if (s->on_ground && !a->takeoff && running(s) > 0 && mx >= AFS_TLA_FLX - TOL && (s->gs < 100.0 || a->landed)) {
-        if (a->landed && is_ap(a)) ap_disengage(a, 3, 1, "take-off thrust after touchdown");
+        if (a->landed) ap_drop(a, 3, "take-off thrust was set after the touchdown. Fly by hand and press AP1 again after the lift-off.");
         if (a->landed) clear_modes(a, "take-off thrust after touchdown");   /* ROLL OUT and RETARD must not go into the air */
         a->takeoff = 1;
         a->thr_red_done = a->acc_done = 0;
@@ -681,6 +898,8 @@ static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
         if (a->fd || is_ap(a)) takeoff_modes(a, s, p);
     }
     if (a->flex_active && (mx < AFS_TLA_FLX - TOL || mx > AFS_TLA_FLX + TOL)) a->flex_active = 0;
+    if (mx < AFS_TLA_TOGA - TOL) a->toga_flown = 0;
+    else if (a->go_around || (a->takeoff && !a->acc_done)) a->toga_flown = 1;
 
     /* stopped on ground: new phase */
     if (s->on_ground && s->gs < 30.0 && all_idle(s) && !is_ap(a) &&
@@ -716,8 +935,9 @@ static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
         }
     }
 
-    /* go-around: TOGA in flight with slats/flaps out in approach (TODO: arming conditions not in manual) */
-    if (!s->on_ground && mx >= AFS_TLA_TOGA - TOL && a->vert != AFS_VERT_SRS && a->vert != AFS_VERT_SRS_GA &&
+    /* go-around: TOGA in flight with slats/flaps out in approach (TODO: arming conditions not in manual). Levers that simply
+     * stay there past the acceleration altitude, gear still down, are not another one: its track would be the present one. */
+    if (!s->on_ground && mx >= AFS_TLA_TOGA - TOL && !a->toga_flown && a->vert != AFS_VERT_SRS && a->vert != AFS_VERT_SRS_GA &&
         !(a->takeoff && !a->acc_done) && s->flap_handle > 0.05 &&
         (a->appr_pb || a->land || a->flare || s->gear_down || a->lat == AFS_LAT_LOC_CPT || a->lat == AFS_LAT_LOC ||
          a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS))
@@ -728,6 +948,19 @@ static int phase_update(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 /* ---------------------------------------------------------------------------------------------- */
 /* A/THR logic                                                                                      */
 /* ---------------------------------------------------------------------------------------------- */
+/* Where the A/THR begins: what the engines get, or the order of the levers they are still coming up to (TOGA for a
+ * second, then CL: THR CLB would take a quarter of a minute from where the engines happen to be). */
+static double thrust_start(const AfsState *a, const AfsSensors *s)
+{
+    double sum = 0.0;
+    int i, n = 0;
+    for (i = 0; i < neng(s); ++i) if (s->eng_running[i]) {
+        sum += s->lever_thr_valid && !a->thr_lk ? fmax(s->thr_use[i], s->lever_thr[i]) : s->thr_use[i];
+        ++n;
+    }
+    return n ? sum / n : 0.0;
+}
+
 static void athr_logic(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
     const AfsGains *g = &a->g;
@@ -739,7 +972,7 @@ static void athr_logic(AfsState *a, const AfsSensors *s, const AfsPlan *p)
         a->athr_inhibit = 1;
         if (a->athr) athr_disengage(a, 0, 0, "instinctive pb held");
         a->afloor = a->toga_lk = 0;
-        lg(a, "A/THR and alpha floor inhibited (instinctive pb held > 15 s)");
+        tell(a, AFS_NOTE_ATHR_LOCKED, "Autothrust and alpha floor are off until the landing: the autothrust disconnect button was held for 15 seconds.");
     }
 
     /* alpha floor (manual p.10: FE detects, FG commands TOGA on all engines through the A/THR) */
@@ -755,13 +988,20 @@ static void athr_logic(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     if (a->afloor && a->law.aoa < aoa_lim - 2.0) {
         a->afloor = 0;
         a->toga_lk = 1;   /* TODO: TOGA LK after alpha floor until the A/THR is disconnected (Airbus) */
-        lg(a, "alpha floor condition lost: TOGA LK");
+        tell(a, AFS_NOTE_TOGA_LK, "TOGA LK: after alpha floor the thrust stays at TOGA, whatever the levers say. Press the autothrust disconnect button to end it.");
     }
 
     if (a->athr) {
-        if (!s->powered || running(s) == 0) athr_disengage(a, 0, 1, "failure: no power / no engine");
-        else if (inner_reverse(s)) athr_disengage(a, 0, 0, "both inner levers in reverse (manual p.15)");
-        else if (all_idle(s) && !a->afloor && !a->toga_lk) athr_disengage(a, 0, 0, "all levers at idle (manual p.15)");
+        if (running(s) == 0) {
+            athr_disengage(a, 0, 1, "failure: no engine");
+            tell(a, AFS_NOTE_LOST, "Autothrust disconnected: no engine is running.");
+        } else if (inner_reverse(s)) {
+            athr_disengage(a, 0, 0, "both inner levers in reverse (manual p.15)");
+        } else if (all_idle(s) && !a->afloor && !a->toga_lk) {
+            athr_disengage(a, 0, 0, "all levers at idle (manual p.15)");
+            if (!s->on_ground && s->ra > 200.0 && !a->land)     /* lower down it is the landing */
+                tell(a, AFS_NOTE_LOST, "Autothrust disconnected: the thrust levers are at IDLE. To use it again, move them to CL and press A/THR.");
+        }
     }
 
     /* active: levers at or below CL (manual p.15: engaged-not-active = thrust by the lever) */
@@ -769,18 +1009,19 @@ static void athr_logic(AfsState *a, const AfsSensors *s, const AfsPlan *p)
                                  (mx <= AFS_TLA_CL + TOL && !all_idle(s)) ||
                                  (eo && !s->on_ground && mx <= AFS_TLA_FLX + TOL && !all_idle(s)));   /* TODO: engine out MCT */
     if (a->athr_active && !prev) {
-        double sum = 0.0;
-        int n = 0;
-        for (i = 0; i < neng(s); ++i) if (s->eng_running[i]) { sum += s->thr_use[i]; ++n; }
-        a->law.throttle = n ? sum / n : 0.0;
+        a->law.throttle = thrust_start(a, s);
         a->thr_lk = 0;
         lg(a, "A/THR active");
     } else if (!a->athr_active && prev && a->athr) {
         lg(a, "A/THR engaged, not active (levers above CL)");
     }
+    if (a->athr_press_t > 0.0 && (a->athr_press_t -= s->dt) <= 0.0 && a->athr && !a->athr_active) {
+        const char *detent = eo && !s->on_ground ? "FLX/MCT" : "CL";
+        tell(a, AFS_NOTE_ATHR_LEVERS, "Autothrust is armed but not active: the thrust levers are above %s. Move them to %s.", detent, detent);
+    }
 
     a->lvr_clb = a->athr && !a->athr_active && !s->on_ground && a->thr_red_done && mx > AFS_TLA_CL + TOL && !eo;
-    a->lvr_mct = a->athr && eo && !s->on_ground && a->thr_red_done &&
+    a->lvr_mct = a->athr && eo && !s->on_ground && a->thr_red_done && ((a->takeoff && !a->acc_done) || a->go_around || s->ra > 100.0) &&     /* lower down they go to IDLE */
                  (mx < AFS_TLA_FLX - TOL || mx > AFS_TLA_FLX + TOL);                     /* TODO */
     a->lvr_asym = a->athr_active && !a->afloor && !a->toga_lk && (mx - mn) > 3.0 && !eo;  /* TODO */
 
@@ -795,35 +1036,52 @@ static void athr_logic(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 /* ---------------------------------------------------------------------------------------------- */
 /* AP automatic disconnection (manual p.14)                                                        */
 /* ---------------------------------------------------------------------------------------------- */
-static void ap_monitor(AfsState *a, const AfsSensors *s)
+static void ap_monitor(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
-    const AfsGains *g = &a->g;
-    double aoa_lim = (s->flap_handle > 0.05 ? g->afloor_aoa_flaps : g->afloor_aoa_clean) + 1.0;
+    double off, moved;
+    int i;
     if (s->law_present && !s->law_ready) a->law_lost_t += s->dt; else a->law_lost_t = 0.0;
+    if (!is_ap(a)) { a->bank_from = s->roll; a->bank_t = 0.0; return; }
+    for (i = 1; i <= 2; ++i) {
+        if (!(i == 1 ? a->ap1 : a->ap2) || !s->ap_dark[i - 1]) continue;
+        if (a->ap1 && a->ap2) ap_drop(a, i, "its side has lost its electrical power. %s stays engaged.", ap_name(3 - i));
+        else ap_drop(a, i, "its side has lost its electrical power. Press %s.", ap_name(3 - i));
+    }
     if (!is_ap(a)) return;
-    if (!s->powered) { ap_disengage(a, 3, 1, "failure: no power"); return; }
-    if (a->ap1 && s->ap_dark[0]) ap_disengage(a, 1, !a->ap2 || s->ap_dark[1], "failure: no power");
-    if (a->ap2 && s->ap_dark[1]) ap_disengage(a, 2, !a->ap1, "failure: no power");
-    if (!is_ap(a)) return;
-    if (a->law_lost_t > 0.5) { ap_disengage(a, 3, 1, "the flight controls are no longer in normal law"); return; }
-    if (s->controls_taken) { ap_disengage(a, 3, 1, "another add-on took the flight controls"); return; }
-    if (s->joy_valid && (fabs(s->joy_pitch) > g->takeover_stick || fabs(s->joy_roll) > g->takeover_stick)) {
-        ap_disengage(a, 3, 1, "sidestick movement (manual p.14)");
+    if (a->law_lost_t > 0.5) { ap_drop(a, 3, "the flight controls are no longer in normal law. Fly by hand and check the ADIRS."); return; }
+    if (s->controls_taken) { ap_drop(a, 3, "another add-on took the flight controls. Switch that add-on off, then press AP%d again.", a->ap_last); return; }
+    if (stick_moved(a, s)) {     /* manual p.14 */
+        ap_drop(a, 3, "the sidestick was moved, %.0f %% off centre. If you did not touch it, calibrate it in X-Plane's settings.", stick_off_centre(s));
         return;
     }
-    if (s->joy_valid && fabs(s->joy_yaw) > g->takeover_pedal && !s->on_ground) {
-        ap_disengage(a, 3, 1, "pedal movement (manual p.14)");
+    if (pedals_moved(a, s)) {
+        ap_drop(a, 3, "the rudder pedals were moved, %.0f %% off centre. If you did not touch them, calibrate them in X-Plane's settings.", off_centre(s->joy_yaw));
         return;
     }
     if (!s->on_ground) {
-        if (a->vmo_ias > 0 && s->ias > a->vmo_ias + g->ap_off_overspeed) { ap_disengage(a, 3, 1, "overspeed protection (manual p.14)"); return; }
+        if (too_fast(a, s)) {
+            ap_drop(a, 3, "the speed is %.0f kt above the maximum. Slow down, then press AP%d again.", s->ias - a->vmo_ias, a->ap_last);
+            return;
+        }
         /* TODO: attitude / AoA limits not in the manual */
-        if (fabs(s->roll) > 45.0) { ap_disengage(a, 3, 1, "bank angle > 45 deg"); return; }
-        if (s->pitch > 25.0 || s->pitch < -13.0) { ap_disengage(a, 3, 1, "pitch attitude limit"); return; }
-        if (a->law.aoa > aoa_lim) { ap_disengage(a, 3, 1, "angle-of-attack protection"); return; }
+        if (fabs(s->roll) > 45.0) { ap_drop(a, 3, "the bank angle is %.0f degrees, more than 45. Level the wings, then press AP%d again.", fabs(s->roll), a->ap_last); return; }
+        if (s->pitch > 25.0 || s->pitch < -13.0) {
+            ap_drop(a, 3, "the pitch is %.0f degrees %s. Bring the nose to the horizon, then press AP%d again.", fabs(s->pitch), s->pitch > 0 ? "up" : "down", a->ap_last);
+            return;
+        }
+        if (near_stall(a, s)) { ap_drop(a, 3, "the aircraft is close to the stall, angle of attack %.0f degrees. Lower the nose and add thrust.", a->law.aoa); return; }
+        /* Both engines of one side out, slow, the others at TOGA: rudder and ailerons at their stops do not hold the aircraft. Only
+         * the pilot can take thrust away, so he has to know it while the bank is small. */
+        off = a->bank_cmd - s->roll;
+        moved = (s->roll - a->bank_from) * (off < 0.0 ? -1.0 : 1.0);
+        if (fabs(off) < 20.0 || moved > 1.0 || !afs_thrust_uneven(s, p)) { a->bank_from = s->roll; a->bank_t = 0.0; }
+        else if ((a->bank_t += s->dt) > 4.0 || moved < -6.0) {
+            ap_drop(a, 3, "the ailerons cannot hold the bank against the uneven thrust. Take thrust off or lower the nose for more speed.");
+            return;
+        }
     }
     if (a->ap1 && a->ap2 && !dual_ap_allowed(a))
-        ap_disengage(a, a->ap_last == 1 ? 2 : 1, 0, "one AP outside approach / go-around (manual p.14)");
+        ap_disengage(a, a->ap_last == 1 ? 2 : 1, "one AP outside approach / go-around (manual p.14)");
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -833,27 +1091,32 @@ static void speed_target(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
     const AfsGains *g = &a->g;
     double tgt = s->ias, mach_t = 0.0;
-    int is_mach = 0, eo = engine_out(s, p);
+    int is_mach = 0, eo = engine_out(s, p), managed_ok = p->fm_valid && p->managed_valid;
+
+    if (!eo) a->eo_ias = s->ias;
 
     a->vmo_ias = fmin(g->vmo_kt, mach_to_ias(s, g->mmo));
     a->vmax = p->vmax > 0 ? fmin(p->vmax, a->vmo_ias) : a->vmo_ias;
     a->vls = p->vls > 0 ? p->vls : 0.0;
 
     /* managed speed lost in flight: selected (TODO: Airbus reversion; manual silent) */
-    if (a->spd_managed && !(p->fm_valid && p->managed_valid) && !s->on_ground &&
+    if (a->spd_managed && !managed_ok && !s->on_ground &&
         a->vert != AFS_VERT_SRS && a->vert != AFS_VERT_SRS_GA) {
         a->spd_managed = 0;
         a->mach_mode = 0;
         a->sel_spd = afs_clamp(rnd(s->ias, 1.0), 100.0, 399.0);
         a->managed_unavail_t = 5.0;
         reversion(a, "managed speed lost: selected speed = present speed");
+        if (a->had_managed || a->athr)      /* without either nobody waits for it: a start in the air without FMS data */
+            tell(a, AFS_NOTE_LOST, "No managed speed: the FMS has no speed target. The present speed, %.0f kt, is selected now.", a->sel_spd);
     }
+    a->had_managed = managed_ok;
     if (a->vert == AFS_VERT_SRS) {
-        /* TODO: SRS target V2 + 10 all engines, V2 engine out (Airbus; manual p.22 only names V2) */
-        tgt = (p->v2 > 0 ? p->v2 : s->ias) + (eo ? 0.0 : g->srs_speed_add);
+        /* V2 + 10; an engine out: the speed it had then, V2 at least, V2 + 15 at most (Airbus; manual p.22 only names V2) */
+        tgt = (p->v2 > 0 ? p->v2 : s->ias) + (!eo ? g->srs_speed_add : p->v2 > 0 ? afs_clamp(a->eo_ias - p->v2, 0.0, 15.0) : 0.0);
     } else if (a->vert == AFS_VERT_SRS_GA) {
         tgt = a->ga_spd;
-    } else if (a->spd_managed && p->fm_valid && p->managed_valid) {
+    } else if (a->spd_managed && managed_ok) {
         if (p->managed_is_mach && p->managed_mach > 0.2) { is_mach = 1; mach_t = p->managed_mach; }
         else tgt = p->managed_kt;
     } else if (a->mach_mode) {
@@ -1014,7 +1277,6 @@ static void lateral_modes(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
     const AfsGains *g = &a->g;
     int fd_or_ap = a->fd || is_ap(a);
-    (void)p;
     if (s->on_ground) return;
 
     /* 30 ft after takeoff (TODO: the 30 ft RA NAV engagement height is Airbus, not in the manual) */
@@ -1035,6 +1297,8 @@ static void lateral_modes(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     if (a->lat == AFS_LAT_NAV && (a->ln.end_of_route || !a->ln.valid)) {
         basic_lateral(a, s, a->ln.end_of_route ? "flight-plan discontinuity / end" : "no flight plan");
         reversion(a, "NAV -> HDG");
+        tell(a, AFS_NOTE_LOST, "NAV has stopped: the flight plan %s. %s %03.0f is flown now. Use DIR TO on the MFD, or turn the heading knob.",
+             plan_stops(a, p), a->trk_fpa ? "Track" : "Heading", a->sel_hdg);
     }
     /* LOC capture */
     if (a->loc_armed && s->loc_valid && a->lat != AFS_LAT_LOC_CPT && a->lat != AFS_LAT_LOC &&
@@ -1061,6 +1325,10 @@ static void lateral_modes(AfsState *a, const AfsSensors *s, const AfsPlan *p)
         if (a->loc_lost_t > 2.0 && !a->land) {
             basic_lateral(a, s, "localizer lost");
             reversion(a, "LOC -> HDG");
+            /* the whole ILS gone in the same moment: one sentence, approach_vertical() stays quiet */
+            tell(a, AFS_NOTE_LOST, "The %s signal is lost. %s %03.0f %s flown now. Go around, or land by hand if you see the runway.",
+                 a->gs_lost_t + s->dt > 2.0 && !s->gs_valid ? "ILS" : "localizer", a->trk_fpa ? "Track" : "Heading", a->sel_hdg,
+                 a->gs_lost_t + s->dt > 2.0 && !s->gs_valid ? "and the present vertical speed are" : "is");
         }
     } else {
         a->loc_lost_t = 0.0;
@@ -1091,7 +1359,11 @@ static void approach_vertical(AfsState *a, const AfsSensors *s)
     }
     if ((a->vert == AFS_VERT_GS_CPT || a->vert == AFS_VERT_GS) && !s->gs_valid) {
         a->gs_lost_t += s->dt;
-        if (a->gs_lost_t > 2.0 && !a->land) { basic_vertical(a, s, "glide slope lost"); reversion(a, "G/S -> V/S"); }
+        if (a->gs_lost_t > 2.0 && !a->land) {
+            basic_vertical(a, s, "glide slope lost");
+            reversion(a, "G/S -> V/S");
+            if (a->loc_lost_t <= 2.0) tell(a, AFS_NOTE_LOST, "The glide slope signal is lost. The present vertical speed is flown now. Go around, or land by hand if you see the runway.");
+        }
     } else {
         a->gs_lost_t = 0.0;
     }
@@ -1122,7 +1394,9 @@ static void approach_vertical(AfsState *a, const AfsSensors *s)
             set_vert(a, AFS_VERT_FLARE, "flare height");
         }
     }
-    if (s->ra > 450.0) a->land_t = 0.0;
+    if (s->ra > 450.0) a->land_t = a->no_land_t = 0.0;
+    if (!a->land && a->appr_pb && is_ap(a) && s->ra < 350.0 && s->vs < 0.0 && a->no_land_t <= 2.5 && (a->no_land_t += s->dt) > 2.5)
+        tell(a, AFS_NOTE_LOST, "No automatic landing: at %.0f ft the aircraft is not steady on the localizer and the glide slope. Go around or land by hand.", s->ra);
     if (a->flare) a->flare_t += s->dt;
     if (a->land && !a->align && s->ra < g->align_height && is_ap(a)) { a->align = 1; lg(a, "ALIGN"); }
     if ((a->land || a->flare) && !a->retard && s->ra < g->retard_height && is_ap(a) && a->athr_active) {
@@ -1202,6 +1476,14 @@ static double vertical_law(AfsState *a, const AfsSensors *s, double *nz, double 
     case AFS_VERT_ALT_CPT:
         vs = afs_law_alt_capture_vs(s, g, a->alt_target, a->alt_cpt_vs0);
         fpa = afs_law_vs_to_fpa(vs, s->gs);
+        /* A fast descent is caught thousands of feet above the altitude, and at idle that path is too steep once the speed brakes
+         * are in: the aircraft would pass VMO + 6, where the autopilot leaves, and fall through the altitude. So the path is flatter
+         * where the speed would run into its limit; never steeper, and never away from the altitude. */
+        {
+            const double path = fpa, limit = fpa < 0.0 ? a->vmax : a->vls;
+            if (limit > 0.0) fpa = afs_clamp(afs_law_speed_fpa(&a->law, s, g, limit), fmin(path, 0.0), fmax(path, 0.0));
+            if (path < 0.0 && fpa > path + 0.1) { *nz = g->nz_max_capture; *rate = g->nz_rate_capture; }     /* there is no time to lose */
+        }
         break;
     case AFS_VERT_ALT:
         fpa = afs_law_vs_to_fpa(afs_law_alt_hold_vs(s, g, a->alt_target), s->gs);
@@ -1260,10 +1542,31 @@ static double loc_bank(const AfsState *a, const AfsSensors *s, double lim)
     return afs_law_track_bank(s, g->trk_tau + w * (g->land_trk_tau - g->trk_tau), trk, 0.0, lim);
 }
 
-static double lateral_law(AfsState *a, const AfsSensors *s)
+/* With an engine out the rudder also pushes the aircraft sideways: it flies straight with 1 deg of bank on the approach, with 4 in
+ * a go-around. A law that only knows its error needs one for them (4 m beside the localizer, 7 deg of track): the bank that does
+ * not turn the aircraft is measured and added. On four engines what is below a degree stays out (gusts, a little sideslip). */
+static double side_bank(AfsState *a, const AfsSensors *s, const AfsPlan *p)
+{
+    AfsLaws *l = &a->law;
+    const double small = afs_thrust_uneven(s, p) ? 0.0 : 1.0;
+    double turn;
+    if (s->on_ground || s->gs < 60.0) { l->side_init = 0; l->side_b = 0.0; return 0.0; }
+    if (s->dt > 0.0) {
+        turn = l->side_init ? afs_clamp(afs_wrap180(s->trk_true - l->side_trk) / s->dt, -6.0, 6.0) : 0.0;
+        if (l->side_init && !a->align)
+            l->side_b = afs_lag(l->side_b, afs_clamp(s->roll - atan(s->gs * AFS_KT * turn * AFS_D2R / AFS_G) * AFS_R2D, -10.0, 10.0), 3.0, s->dt);
+        l->side_trk = s->trk_true;
+        l->side_init = 1;
+    }
+    return afs_clamp(l->side_b - afs_clamp(l->side_b, -small, small), -5.0, 5.0);
+}
+
+static double lateral_law(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 {
     const AfsGains *g = &a->g;
-    double lim = afs_bank_limit(s, &a->g), bank = 0.0, trk_cmd = cur_trk(s);
+    double lim = afs_bank_limit(s, p, g), bank = 0.0, trk_cmd = cur_trk(s), side = side_bank(a, s, p);
+    if ((a->lat == AFS_LAT_RWY_TRK || a->lat == AFS_LAT_GA_TRK) && afs_thrust_uneven(s, p)) lim = fmin(lim, 8.0);   /* close to the ground: 10 deg with the overshoot */
+    if (a->lat == AFS_LAT_LOC_CPT) lim = g->bank_max;   /* its turn starts where 25 deg are enough; with the thrust of an approach the rudder has some left */
     switch (a->lat) {
     case AFS_LAT_HDG:
         trk_cmd = to_true(a->sel_hdg, s);
@@ -1317,7 +1620,7 @@ static double lateral_law(AfsState *a, const AfsSensors *s)
         break;
     }
     a->trk_cmd = trk_cmd;
-    return afs_clamp(bank, -lim, lim);
+    return afs_clamp(bank + (a->lat == AFS_LAT_NONE ? 0.0 : side), -lim, lim);
 }
 
 /* ALIGN through the flight law: the sideslip that puts the nose on the runway course, whatever the aircraft has
@@ -1332,20 +1635,24 @@ static void align_law(AfsState *a, const AfsSensors *s)
 
 /* ROLL OUT: rudder and nose wheel, as a pedal. The nose points at the centreline rollout_tlook seconds ahead; the
  * yaw-rate term damps it. In the air (only for a law that reads the pedals) the rudder sets a sideslip, so the
- * decrab needs an integral instead. TODO (manual silent): ALIGN / ROLL OUT laws. */
+ * decrab needs an integral instead. TODO (manual silent): ALIGN / ROLL OUT laws.
+ * GA TRK (the wheels touch with an engine out): the track is held and above all the yaw stopped. The nose stays where the wind
+ * has it, because the aircraft flies again within seconds. */
 static double pedal_law(AfsState *a, const AfsSensors *s, int with_dev)
 {
     const AfsGains *g = &a->g;
+    const int ga = a->lat == AFS_LAT_GA_TRK;
     double crs, xtk, e, out, v = fmax(s->gs, 1.0) * AFS_KT;
-    if (!centreline(s, &crs, &xtk)) { crs = a->rwy_course; xtk = 0.0; }
-    e = afs_wrap180(crs - s->hdg_true);
+    if (ga) { crs = a->ga_trk; xtk = 0.0; }
+    else if (!centreline(s, &crs, &xtk)) { crs = a->rwy_course; xtk = 0.0; }
+    e = afs_wrap180(crs - (ga ? s->trk_true : s->hdg_true));
     if (!s->on_ground) {
         a->law.align_i = afs_clamp(a->law.align_i + g->align_ki * e * s->dt, -0.8, 0.8);
         return afs_clamp(g->rollout_k_hdg * e + a->law.align_i - (with_dev ? g->rollout_k_dev * xtk : 0.0), -1.0, 1.0);
     }
     a->law.align_i = 0.0;
     if (with_dev) e -= afs_clamp(atan2(xtk, fmax(v * g->rollout_tlook, 45.0)) * AFS_R2D, -12.0, 12.0);
-    out = g->rollout_k_hdg * e - g->rollout_k_r * s->r + a->law.roll_i;
+    out = g->rollout_k_hdg * e - (ga ? 2.0 : 1.0) * g->rollout_k_r * s->r + a->law.roll_i;
     /* The fin turns the aircraft into a crosswind all the way down: the integral holds the pedal for it. */
     if (with_dev && (fabs(out) < 1.0 || out * e < 0.0))
         a->law.roll_i = afs_clamp(a->law.roll_i + g->rollout_ki * afs_clamp(e, -4.0, 4.0) * s->dt, -0.8, 0.8);
@@ -1449,7 +1756,7 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     AfsGains *g = &a->g;
     AfsOutputs *o = &a->out;
     double dt = s->dt, fpa_cmd, bank_cmd, nz_lim = 0.0, nz_rate = 0.0, k = 0.0, ki = 0.0, int_max = 0.0, sp = 0.0, sr = 0.0;
-    int force_leg, i, fd_orders, ap, fly, near_ground;
+    int force_leg, i, fd_orders, ap, fly, near_ground, steer;
 
     if (!a->initialized) first_frame(a, s);
     afs_gains_clamp(g);
@@ -1458,9 +1765,13 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     /* power (manual p.14: FD engaged at power-up; AP / A/THR lost on failure) */
     if (!s->powered) {
         if (a->was_powered) {
-            ap_disengage(a, 3, 1, "failure: no power");
+            int aps = ap_off(a, 3), athr = a->athr;
+            if (aps) { a->ap_disc_warn = 1; a->ap_disc_warn_t = 0.0; }
             athr_disengage(a, 0, 1, "failure: no power");
             a->thr_lk = 0;
+            if (aps || athr)
+                tell(a, AFS_NOTE_LOST, "%s%s%s disconnected: the FCU has lost its electrical power. Fly by hand and set the thrust with the levers.",
+                     aps ? ap_name(aps) : "", aps && athr ? " and autothrust" : "", !aps ? "Autothrust" : "");
             lg(a, "AFS unpowered");
         }
         a->was_powered = 0;
@@ -1493,7 +1804,7 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
 
     /* engagement and modes */
     athr_logic(a, s, p);
-    ap_monitor(a, s);
+    ap_monitor(a, s, p);
     if (!a->fd && !is_ap(a) && (a->lat != AFS_LAT_NONE || a->vert != AFS_VERT_NONE) && !s->on_ground)
         clear_modes(a, "FD off and AP off");
     lateral_modes(a, s, p);
@@ -1508,7 +1819,7 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     fly = ap && !s->on_ground;
     if (fly && a->align) align_law(a, s); else a->law.align_b = 0.0;
     fpa_cmd = vertical_law(a, s, &nz_lim, &nz_rate, &k, &ki, &int_max);
-    bank_cmd = lateral_law(a, s);
+    bank_cmd = lateral_law(a, s, p);
     a->fpa_cmd = fpa_cmd;
     a->bank_cmd = bank_cmd;
 
@@ -1536,9 +1847,11 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
     a->law.stick_roll = ap ? afs_rate_limit(a->law.stick_roll, sr, 2.0, dt) : 0.0;
     o->stick_pitch = a->law.stick_pitch;
     o->stick_roll = a->law.stick_roll;
-    o->yaw_controls = ap && (a->align || a->lat == AFS_LAT_ROLLOUT);
+    /* The wheels touch in a go-around with an engine out: until they leave the runway only rudder and nose wheels keep it there. */
+    steer = a->lat == AFS_LAT_ROLLOUT || (a->lat == AFS_LAT_GA_TRK && s->on_ground && afs_thrust_uneven(s, p));
+    o->yaw_controls = ap && (a->align || steer);
     if (!o->yaw_controls) a->law.align_i = a->law.roll_i = 0.0;
-    a->law.pedals = o->yaw_controls ? afs_rate_limit(a->law.pedals, pedal_law(a, s, a->lat == AFS_LAT_ROLLOUT), 2.0, dt) : 0.0;
+    a->law.pedals = o->yaw_controls ? afs_rate_limit(a->law.pedals, pedal_law(a, s, steer), 2.0, dt) : 0.0;
     o->pedals = a->law.pedals;
 
     /* A/THR */
@@ -1550,11 +1863,8 @@ void afs_step(AfsState *a, const AfsSensors *s, const AfsPlan *p)
         o->athr_controls = 1;
         for (i = 0; i < 4; ++i) o->throttle[i] = i < neng(s) ? a->thr_lk_value : 0.0;
     } else {
-        double sum = 0.0;
-        int n = 0;
         a->thr = AFS_THR_NONE;
-        for (i = 0; i < neng(s); ++i) if (s->eng_running[i]) { sum += s->thr_use[i]; ++n; }
-        a->law.throttle = n ? sum / n : 0.0;   /* bumpless start */
+        a->law.throttle = thrust_start(a, s);   /* bumpless start */
         for (i = 0; i < 4; ++i) o->throttle[i] = 0.0;
     }
 
@@ -1667,7 +1977,7 @@ void afs_fill_state_wire(const AfsState *a, const AfsSensors *s, const AfsPlan *
     w->speed_managed = a->spd_managed;
     w->heading_managed = a->lat == AFS_LAT_NAV || a->nav_armed || a->hdg_dashes;
     w->altitude_managed = a->vert == AFS_VERT_CLB || a->vert == AFS_VERT_DES || (a->vert == AFS_VERT_ALT && a->alt_cst);
-    w->mach_mode = a->spd_managed ? a->speed_target_mach : a->mach_mode;
+    w->mach_mode = a->spd_managed && a->spd_preview_t <= 0.0 ? a->speed_target_mach : a->mach_mode;
     w->trk_fpa = a->trk_fpa;
     w->alt_increment_1000 = a->alt_step_1000;
     w->speed_dashes = a->spd_managed && a->spd_preview_t <= 0.0;
@@ -1727,7 +2037,7 @@ void afs_fill_state_wire(const AfsState *a, const AfsSensors *s, const AfsPlan *
     w->law_beta_deg = (float)a->out.law_beta;
     w->law_flare = a->out.law_flare;
     w->law_derotate = a->out.law_derotate;
-    w->law_yaw = a->lat == AFS_LAT_ROLLOUT && a->out.yaw_controls;
+    w->law_yaw = (a->lat == AFS_LAT_ROLLOUT || a->lat == AFS_LAT_GA_TRK) && a->out.yaw_controls;
     w->law_pedals = (float)a->out.pedals;
     w->speed_target_kt = (float)a->speed_target;
     w->altitude_target_ft = (float)alt_tgt;

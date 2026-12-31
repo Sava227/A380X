@@ -299,7 +299,23 @@ static void xpkit_stop(void) {
     memset(xpkit_requested,0,sizeof(xpkit_requested));
     memset(xpkit_waiting_since,0,sizeof(xpkit_waiting_since));
     xpkit_logged=0;
-    xpkit_web=XPKIT_WEB_NONE; memset(&xpkit_sup,0,sizeof(xpkit_sup)); xpkit_hold_native=0;
+    xpkit_web=XPKIT_WEB_NONE; a380x_xpkit_sup_reset(&xpkit_sup); xpkit_hold_native=0;
+}
+/* The web displays cannot run here: the pilot reads once why and what helps, as soon as the flight has begun (nobody sees a
+ * line while X-Plane loads). The simple tablet shows it too. */
+static const char *xpkit_advice, *xpkit_advised;   /* what is to be said, what has been said: the flyPad's Aircraft Check shows it */
+static const char *xpkit_advice;
+#if IBM
+#define XPKIT_ADVICE(status) a380x_xpkit_sup_advice(1,status)
+#else
+#define XPKIT_ADVICE(status) a380x_xpkit_sup_advice(0,status)
+#endif
+static void xpkit_advise(void) {
+    static int said;
+    if(!xpkit_advice || !xpkit_clock || XPLMGetDataf(xpkit_clock)<10.0f) return;
+    if(!said) { said=1; XPLMSpeakString(xpkit_advice); a380x_efb_tell(A380X_EFB_NOTICE,xpkit_advice); }
+    xpkit_advised=xpkit_advice; xpkit_advice=NULL;
+    xpkit_advice=NULL;
 }
 static void xpkit_start(void) {
     char plugin[2048], *slash;
@@ -320,14 +336,16 @@ static void xpkit_start(void) {
     snprintf(helper,sizeof(helper),"%s/A380XDisplayHost.exe",plugin);
     snprintf(assets,sizeof(assets),"%s/xp-kit",plugin);
     XPLMGetSystemPath(system);
-    if(!xpkit_windows_start(helper,assets,system)) {
+    if(!xpkit_windows_start(helper,assets,system,a380x_xpkit_sup_png(&xpkit_sup))) {
         XPLMDebugString("A380X xp-kit: Windows helper could not start; native PFD/ND (inspect aircraft plugin files and display-host.log).\n");
+        xpkit_advice=XPKIT_ADVICE(0);
         xpkit_stop();return;
     }
 #else
     snprintf(xpkit_helper_path,sizeof(xpkit_helper_path),"%s/A380XDisplayHost",plugin);
     snprintf(xpkit_assets_path,sizeof(xpkit_assets_path),"%s/xp-kit",plugin);
     if(!xpkit_prepare_helper(xpkit_helper_path)) {
+        xpkit_advice=XPKIT_ADVICE(0);
         XPLMDebugString("A380X xp-kit: display helper absent; native PFD/ND.\n"); return;
     }
     xpkit_shared_fd=xpkit_shm_create(sizeof(A380XXpKitShared));
@@ -353,7 +371,7 @@ static void xpkit_start(void) {
         xpkit_stop(); return;
     }
 #endif
-    xpkit_web=XPKIT_WEB_RUNNING; memset(&xpkit_sup,0,sizeof(xpkit_sup)); xpkit_hold_native=0;
+    xpkit_web=XPKIT_WEB_RUNNING; a380x_xpkit_sup_reset(&xpkit_sup); xpkit_hold_native=0;
     xpkit_health[0]=1; xpkit_last_state=xpkit_last_slow=0; xpkit_loop_time=0;
     a380x_xpkit_sup_spawned(&xpkit_sup,xpkit_now(),0,0.0);
     XPLMDebugString("A380X xp-kit: aircraft-local display renderer started (no web server).\n");
@@ -431,10 +449,11 @@ static XpKitFd xpkit_fd_orders(void) {
 /* Plain L:vars and A:vars only: this is the state's "numbers" object. An ARINC word (xpkit_word) put here reaches the page as
  * an array and is never valid; words go into xpkit_pfd_words. */
 static void xpkit_pfd_inputs(XpKitJson *j) {
-    static XPLMDataRef burning,psi,theta,phi,vx,vy,vz,ax,ay,az,aoa,trim,trim_up,trim_dn,hpath,om,mm,im,lat,lon,nav_hz,
+    static XPLMDataRef burning,psi,theta,phi,vx,vy,vz,ax,ay,az,aoa,trim,trim_up,trim_dn,true_psi,om,mm,im,lat,lon,nav_hz,
         nav_dme,nav_has_dme,yoke_roll,yoke_pitch;
     char name[64];
     double d=3.14159265358979323846/180.0, p,t,r,right,fwd,v;
+    const double north=guidance.true_heading?a380x_magvar_here():0;   /* the pages' scales are true while TRUE is selected (bridge.js) */
     int i,mode;
     for(i=0;i<4;++i) {
         snprintf(name,sizeof(name),"GENERAL ENG COMBUSTION:%d",i+1);
@@ -462,8 +481,9 @@ static void xpkit_pfd_inputs(XpKitJson *j) {
         if(!(range>0.5)) range=12.0;
         xpkit_number(j,"ELEVATOR TRIM POSITION",v*range*d);
     }
-    if(isfinite(p)) xpkit_number(j,"GPS GROUND TRUE HEADING",fmod(p/d+360.0,360.0));
-    xpkit_number(j,"GPS GROUND TRUE TRACK",fmod(xpkit_pfd_f(&hpath,"sim/flightmodel/position/hpath",0)+360.0,360.0));
+    xpkit_number(j,"GPS GROUND TRUE HEADING",fmod(xpkit_pfd_f(&true_psi,"sim/flightmodel/position/true_psi",0)+360.0,360.0));
+    xpkit_number(j,"GPS GROUND TRUE TRACK",a380x_track_here(0));
+    xpkit_number(j,"L:A32NX_PUSH_TRUE_REF",guidance.true_heading);
     xpkit_number(j,"MARKER BEACON STATE",xpkit_pfd_f(&im,"sim/cockpit2/radios/indicators/inner_marker_lit",0)>0?3:
                  xpkit_pfd_f(&mm,"sim/cockpit2/radios/indicators/middle_marker_lit",0)>0?2:
                  xpkit_pfd_f(&om,"sim/cockpit2/radios/indicators/outer_marker_lit",0)>0?1:0);
@@ -489,7 +509,7 @@ static void xpkit_pfd_inputs(XpKitJson *j) {
 #define XPN(simvar,value) do { snprintf(name,sizeof(name),simvar ":%d",n); xpkit_number(j,name,value); } while(0)
         XPN("NAV ACTIVE FREQUENCY",s->nav_frequency_mhz);
         XPN("NAV HAS NAV",s->loc_valid);
-        XPN("NAV OBS",s->loc_valid && isfinite(ls->course_deg)?fmod(ls->course_deg+360.0,360.0):0);
+        XPN("NAV OBS",s->loc_valid && isfinite(ls->course_deg)?fmod(ls->course_deg+north+360.0,360.0):0);
         XPN("NAV RADIAL ERROR",s->loc_valid?s->loc_dots*0.8:0);
         if(i) { XPN("NAV HAS DME",s->nav_dme_valid); XPN("NAV DME",s->nav_dme_valid?s->nav_dme_nm:0); }
 #undef XPN
@@ -532,7 +552,7 @@ static void xpkit_pfd_inputs(XpKitJson *j) {
     /* LS course pointer on the heading scale (-1: none) and the L/DEV scale (LS pb, a non-ILS FMS approach) */
     for(i=0;i<2;++i) {
         const A380XIlsInputs *ils=&guidance_inputs.ils[i];
-        if(i==0) xpkit_number(j,"L:A32NX_FM_LS_COURSE",ils->valid && isfinite(ils->course_deg) ? fmod(ils->course_deg+360.0,360.0) : -1);
+        if(i==0) xpkit_number(j,"L:A32NX_FM_LS_COURSE",ils->valid && isfinite(ils->course_deg) ? fmod(ils->course_deg+north+360.0,360.0) : -1);
         xpkit_number(j,i?"L:A32NX_FMGC_R_LDEV_REQUEST":"L:A32NX_FMGC_L_LDEV_REQUEST",
                      (i?guidance.ls2:guidance.ls1) && !ils->valid && fms_feed.valid && fms_feed.route_valid &&
                      fms_feed.phase==A380X_FMS_PHASE_APPROACH);
@@ -578,6 +598,7 @@ static void xpkit_word(XpKitJson *j,const char *prefix,const char *suffix,double
                  valid && isfinite(value)?"true":"false");
 }
 #define XPKIT_BIT(n,condition) ((condition)?(UINT32_C(1)<<((n)-1)):0)
+static int ndl_is_rwy_ahead(void);   /* a380x_nd_lines.inc */
 /* The PFD's ARINC 429 words beside the guidance words (the state's "words" object). */
 static void xpkit_pfd_words(XpKitJson *j) {
     const A380XFmsOutputs *fms=fmsa_initialized?a380x_fms_outputs(&fmsa_fms):NULL;
@@ -590,7 +611,7 @@ static void xpkit_pfd_words(XpKitJson *j) {
         xpkit_word(j,prefix,"LANDING_ELEVATION",elevation?fms->landing_elevation_ft:0,elevation);   /* band on the altitude tape */
         xpkit_word(j,prefix,"NAV_DISCRETE",0,fms_feed.valid);   /* no manual tuning: the ND's ident without the RMP "R" */
     }
-    xpkit_word(j,"L:A32NX_OANS_","WORD_1",0,1);   /* RWY AHEAD bit 11: no runway-ahead model, a valid empty word */
+    xpkit_word(j,"L:A32NX_OANS_","WORD_1",XPKIT_BIT(11,ndl_is_rwy_ahead()),1);
     for(int unit=1;unit<=2;++unit) {   /* FWC word 126: 17 stall warning, 28 on ground (STALL on the PFD, the rudder trim's failed-engine case) */
         char prefix[40]; snprintf(prefix,sizeof(prefix),"L:A32NX_FWC_%d_",unit);
         xpkit_word(j,prefix,"DISCRETE_WORD_126",XPKIT_BIT(17,pfd_guidance.stall_warning && !guidance_inputs.on_ground)|XPKIT_BIT(28,guidance_inputs.on_ground),1);
@@ -634,14 +655,14 @@ static void xpkit_guidance_words(XpKitJson *j) {
     /* ALT CST(*) / ALT CRZ(*) qualifiers of ALT / ALT* (bit 28 also makes an armed ALT magenta). */
     d3|=XPKIT_BIT(28,g->alt_constraint)|XPKIT_BIT(29,g->alt_cruise&&!g->alt_constraint);
     switch(g->lateral_mode) {
-        case A380X_C1_RWY:d4=XPKIT_BIT(11,1);break;
+        case A380X_C1_RWY:d4=XPKIT_BIT(11,1)|XPKIT_BIT(18,1);break;   /* the page shows RWY for both together */
         case A380X_C1_NAV:d4=XPKIT_BIT(12,1);break;
         case A380X_C1_LOC_STAR:d4=XPKIT_BIT(13,1);break;
         case A380X_C1_LOC:d4=XPKIT_BIT(14,1);break;
         case A380X_C1_GA_TRK:d4=XPKIT_BIT(15,1);break;
         case A380X_C1_HDG:d4=XPKIT_BIT(16,1);break;
         case A380X_C1_TRACK:d4=XPKIT_BIT(17,1);break;
-        case A380X_C1_RWY_TRK:d4=XPKIT_BIT(19,1);break;
+        case A380X_C1_RWY_TRK:d4=XPKIT_BIT(11,1)|XPKIT_BIT(19,1);break;
         default:break;
     }
     {
@@ -685,8 +706,8 @@ static void xpkit_guidance_words(XpKitJson *j) {
         XPW("PFD_SELECTED_SPEED",g->speed_target_knots,g->initialized);
         XPW("SELECTED_AIRSPEED",g->selected_speed_knots,g->initialized);
         XPW("SELECTED_MACH",g->selected_mach,g->initialized);
-        XPW("SELECTED_HEADING",g->selected_heading_deg,g->initialized);
-        XPW("SELECTED_TRACK",g->selected_heading_deg,g->initialized);
+        XPW("SELECTED_HEADING",g->selected_heading_deg,g->initialized && !g->heading_dashes);   /* dashes in the window: no blue mark */
+        XPW("SELECTED_TRACK",g->selected_heading_deg,g->initialized && !g->heading_dashes);
         XPW("SELECTED_ALTITUDE",g->selected_altitude_ft,g->initialized);
         XPW("SELECTED_VERTICAL_SPEED",g->selected_vs_fpm,g->initialized);
         XPW("SELECTED_FPA",g->selected_fpa_deg,g->initialized);
@@ -785,6 +806,8 @@ static void xpkit_guidance_words(XpKitJson *j) {
     }
 }
 #undef XPKIT_BIT
+#include "a380x_tcas.inc"             /* TCAS on ND and PFD */
+#include "a380x_nd_lines.inc"         /* ND title, FM messages, RWY AHEAD */
 #include "a380x_xpkit_nd_data.inc"
 #include "a380x_xpkit_terrain.inc"   /* TERRAIN on ND rasters for the web NDs */
 #include "a380x_xpkit_vd.inc"        /* the terrain on their vertical display */
@@ -792,7 +815,7 @@ static void xpkit_guidance_words(XpKitJson *j) {
 #include "a380x_xpkit_mfd.inc"
 #include "a380x_xpkit_sd.inc"
 /* ---- helper supervision ---- */
-static void xpkit_helper_lost(double now,const char *what,int permanent) {
+static void xpkit_helper_lost(double now,const char *what,int permanent) {   /* permanent: its exit status when it cannot run here */
     char line[360];
     int quick=0;
     double delay=a380x_xpkit_sup_lost(&xpkit_sup,now,permanent,&quick);
@@ -803,7 +826,7 @@ static void xpkit_helper_lost(double now,const char *what,int permanent) {
     xpkit_pid=0; xpkit_health[0]=xpkit_health[1]=xpkit_health[2]=xpkit_health[6]=xpkit_health[7]=xpkit_health[13]=xpkit_health[14]=xpkit_health[17]=0;
     xpkit_health[XPKIT_EFB_HEALTH]=xpkit_health[XPKIT_EFB_HEALTH+1]=0;
     if(delay<0) {
-        xpkit_web=XPKIT_WEB_NONE;
+        xpkit_web=XPKIT_WEB_NONE; xpkit_advice=XPKIT_ADVICE(permanent);
         snprintf(line,sizeof(line),"A380X xp-kit: display helper %s: it cannot run here; native PFD/ND and flyPad until the plugin is re-enabled.\n",what);
     } else if(quick) {
         xpkit_web=XPKIT_WEB_RESTARTING; xpkit_restart_at=now+delay;
@@ -832,13 +855,13 @@ static void xpkit_restart(double now) {
         if(seq&1) { atomic_store(&s->frame_seq[v],seq+1); xpkit_uploaded[v]=seq+1; }
     }
 #if IBM
-    started=s && xpkit_windows_spawn();
+    started=s && xpkit_windows_spawn(a380x_xpkit_sup_png(&xpkit_sup));
 #else
     started=s && xpkit_spawn();
 #endif
     if(!started) {   /* no process (a busy Mac): the next try follows the same back-off */
         xpkit_web=XPKIT_WEB_RUNNING;
-        xpkit_helper_lost(now,s?"could not be started":"has no shared memory",!s);
+        xpkit_helper_lost(now,s?"could not be started":"has no shared memory",s?0:3);
         return;
     }
     xpkit_web=XPKIT_WEB_RUNNING; xpkit_health[0]=1;
@@ -848,6 +871,7 @@ static void xpkit_restart(double now) {
     XPLMDebugString(line);
 }
 static void xpkit_supervise(double now) {
+    xpkit_advise();
     if(xpkit_web==XPKIT_WEB_RUNNING && xpkit_pid) {
         char what[112];
         int exited, permanent=0;
@@ -857,14 +881,14 @@ static void xpkit_supervise(double now) {
         if(exited) {
             if(WIFSIGNALED(status)) snprintf(what,sizeof(what),"exited (signal %d)",WTERMSIG(status));
             else snprintf(what,sizeof(what),"exited (status %d)",WIFEXITED(status)?WEXITSTATUS(status):-1);
-            permanent=WIFEXITED(status) && a380x_xpkit_sup_permanent_exit(WEXITSTATUS(status));
+            permanent=WIFEXITED(status) && a380x_xpkit_sup_permanent_exit(WEXITSTATUS(status)) ? WEXITSTATUS(status) : 0;
         }
 #else
         DWORD code=0;
         exited=WaitForSingleObject(xpkit_pid,0)!=WAIT_TIMEOUT;
         if(exited) {
             GetExitCodeProcess(xpkit_pid,&code); snprintf(what,sizeof(what),"exited (code %lu)",(unsigned long)code);
-            permanent=a380x_xpkit_sup_permanent_exit((int)code);
+            permanent=a380x_xpkit_sup_permanent_exit((int)code) ? (int)code : 0;
         }
 #endif
         if(!exited && xpkit_shared) {
@@ -887,7 +911,13 @@ static void xpkit_supervise(double now) {
                 a380x_efb_needs_drawing(0); a380x_efb_needs_drawing(1);
             }
         }
-        if(exited) xpkit_helper_lost(now,what,permanent);
+        if(exited) {
+#if IBM
+            if(!permanent && a380x_xpkit_sup_ended(&xpkit_sup))
+                XPLMDebugString("A380X xp-kit: the display helper was lost twice; until X-Plane is started again it takes its pictures the slower way (PNG, about 5 a second).\n");
+#endif
+            xpkit_helper_lost(now,what,permanent);
+        }
     }
     if(xpkit_web==XPKIT_WEB_RESTARTING && now>=xpkit_restart_at) xpkit_restart(now);
     xpkit_hold_native=xpkit_web!=XPKIT_WEB_NONE && a380x_xpkit_sup_hold_expired(&xpkit_sup,now);
@@ -1030,10 +1060,25 @@ static int xpkit_view_live(int view,double now) {
     A380XXpKitShared *s=xpkit_shared;
     return s && atomic_load(&s->ready[view]) && atomic_load(&s->frame_seq[view])>0 && now-s->frame_time[view]<1.0;
 }
+/* An airport the NDs have no map of: one line in the log with the page's reason (docs/AIRPORT_MAP_READER.md) */
+static void xpkit_log_airport(void) {
+    static char said[160];
+    static int errors;
+    char text[sizeof(said)],line[200];
+    if(!xpkit_shared || errors==xpkit_health[3]) return;
+    errors=xpkit_health[3];
+    snprintf(text,sizeof(text),"%.*s",(int)sizeof(text)-1,xpkit_shared->error);
+    if(strncmp(text,"Airport map ",12) || !strcmp(text,said)) return;
+    strcpy(said,text);
+    for(char *p=text;*p;++p) if(*p<32||*p>126) *p='?';
+    snprintf(line,sizeof(line),"A380X xp-kit: %s\n",text);
+    XPLMDebugString(line);
+}
 static void xpkit_present_poll(double now) {
     int web=xpkit_pfd_nd_web();
     display_native_pfd_nd=!web;   /* the native ND's VD terrain profile (a380x_efis_nd.inc) */
     if(xpkit_shared) xpkit_health[3]=(int)atomic_load_explicit(&xpkit_shared->errors,memory_order_acquire);
+    xpkit_log_airport();
     for(int i=0;i<2;++i) xpkit_health[i+1]=xpkit_health[0] && xpkit_view_live(i,now);
     for(int i=0;i<2;++i) xpkit_health[i+6]=xpkit_health[0] && xpkit_view_live(i+2,now);
     for(int i=0;i<2;++i) {
@@ -1067,6 +1112,7 @@ static void xpkit_present_poll(double now) {
 }
 static void xpkit_publish_state(double now) {
     static XpKitJson j; j.size=0;j.failed=0; float bus[1]={0};
+    ndl_refresh(now);
     XPLMGetDatavf(adirs_raw[AR_BUS],bus,0,1);
     xpkit_append(&j,"{\"ok\":true,\"mode\":\"native\",\"values\":{");
     xpkit_append(&j,"\"sim/cockpit2/electrical/bus_volts\":[%.5g],",isfinite(bus[0])?bus[0]:0);
@@ -1139,6 +1185,7 @@ static void xpkit_publish_state(double now) {
     xpkit_pfd_inputs(&j);
     wasm_display_emit_list(j.data,&j.size,sizeof(j.data),&j.failed,wasm_pfd_fbw_names,
                            sizeof(wasm_pfd_fbw_names)/sizeof(wasm_pfd_fbw_names[0]));   /* owns & DISPLAYS */
+    tcas_pfd_numbers(&j); ndl_numbers(&j);
     xpkit_nd_fma_numbers(&j);   /* behind that list, the last value counts: fbw.wasm's own autopilot does not fly (A380XAFS) */
     {   /* text simvars (animation-clock.js and fpln-layer.js put them in the bridge's text map): the LS ident on the PFD and
          * on the first officer's ND, and MMR 2's for the captain's ND */
@@ -1193,9 +1240,17 @@ static void xpkit_btv_poll(void) {
                          isfinite(copy.manual_m)?copy.manual_m:0.0);
     }
 }
+/* Seconds between two publications without a rate from the flyPad: PFD and ND are painted once for each of them, so this is
+ * what the helper costs. (The page still counts as live for 1 s, a380x_xpkit_supervisor.h waits 15 s.) */
+static double xpkit_state_period(void) {
+    int away=1;
+    for(int s=0;s<2;++s) away&=screen_away(xpkit_pfd[s].device)&&screen_away(xpkit_nd[s].device);
+    return away?SCREEN_AWAY_PERIOD:XPKIT_STATE_PERIOD;
+}
 static void xpkit_update(void) {
     double now=xpkit_now();
     xpkit_supervise(now);
+    tcas_refresh(now);
     xpkit_nd_poll();
     xpkit_btv_poll();
     if(xpkit_shared&&xpkit_pid)wxr_update();
@@ -1207,8 +1262,7 @@ static void xpkit_update(void) {
             xpkit_efb_drain();
             xpkit_efb_publish();
         }
-        /* 0.5 ms tolerance: a 75 Hz simulator frame publishes every frame despite timer jitter. */
-        if(now-xpkit_last_state>=XPKIT_STATE_PERIOD-.0005) { xpkit_last_state=now; xpkit_publish_state(now); }
+        if(screen_due(now,xpkit_last_state,xpkit_state_period())) { xpkit_last_state=now; xpkit_publish_state(now); }
     }
     xpkit_present_poll(now);
 }

@@ -11,24 +11,26 @@
 (() => {
   const source = window.__a380NdSource;
   if (typeof source !== 'string') return;
+  // renderScale .25: this map is covered by oans-xwb-layer.js and only seen should that fail; at 1 its canvases take
+  // some 300 MB for a middle-sized airport
   const layers = 'var LAYER_SPECIFICATIONS={'
-    + '0:{renderScale:1,zoomLevelVisibilities:[true,true,true,true,true],styleRules:['
+    + '0:{renderScale:.25,zoomLevelVisibilities:[true,true,true,true,true],styleRules:['
     + '{forFeatureTypes:[15],styles:{doStroke:true,doFill:false,strokeStyle:"#833b21",lineWidth:9,maxPx:6}},'
     + '{forFeatureTypes:[21],styles:{doStroke:false,doFill:true,fillStyle:"#393943"}},'
     + '{forFeatureTypes:[14],styles:{doStroke:false,doFill:true,fillStyle:"#9c9eb5"}},'
     + '{forFeatureTypes:[0,1,33,9,8],styles:{doStroke:false,doFill:true,fillStyle:"#9c9eb5"}},'
     + '{forFeatureTypes:[3],styles:{doStroke:false,doFill:true,fillStyle:"#ffffff"}}]},'
-    + '1:{renderScale:1,zoomLevelVisibilities:[true,true,true,true,true],styleRules:['
+    + '1:{renderScale:.25,zoomLevelVisibilities:[true,true,true,true,true],styleRules:['
     + '{forFeatureTypes:[27],forPolygonStructureTypes:[1],styles:{doStroke:false,doFill:true,fillStyle:"#00bece"}},'
     + '{forFeatureTypes:[27],forPolygonStructureTypes:[4],styles:{doStroke:false,doFill:true,fillStyle:"#008eff"}}]},'
     // never shown: only the runway advisory (updateRwyAheadAdvisory) reads this layer's runways
     + '2:{renderScale:.25,zoomLevelVisibilities:[false,false,false,false,false],styleRules:['
     + '{forFeatureTypes:[0,1,9,8],unionBy:"all",simplify:.1,styles:{doStroke:false,doFill:true,fillStyle:"#ffffff"}}]},'
-    + '3:{renderScale:1,zoomLevelVisibilities:[true,true,false,false,false],styleRules:['
+    + '3:{renderScale:.25,zoomLevelVisibilities:[true,true,false,false,false],styleRules:['
     + '{forFeatureTypes:[17],styles:{doStroke:true,doFill:false,strokeStyle:"#dfd26c",lineWidth:1,maxPx:1.5,lineDash:[3,3]}},'
     + '{forFeatureTypes:[16,19,22],styles:{doStroke:true,doFill:false,strokeStyle:"#dfd26c",lineWidth:4}},'
     + '{forFeatureTypes:[18],styles:{doStroke:true,doFill:false,strokeStyle:"#e62828",lineWidth:2}}]},'
-    + '4:{renderScale:1,zoomLevelVisibilities:[true,true,true,true,true],styleRules:[]}};';
+    + '4:{renderScale:.25,zoomLevelVisibilities:[true,true,true,true,true],styleRules:[]}};';
   const edits = [
     ['var a380EfisZoomRangeSettings=[.05,.1,.2,.5,1,2,5];', 'var a380EfisZoomRangeSettings=[.2,.5,1,2,5];'],
     ['{type:range>=2?"none":range>=1?"major":"null"}', '{type:range>=1?"major":"null"}'],

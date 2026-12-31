@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Independent captain/first-officer EFIS controls. Stock EFIS datarefs mirror
  * physical selector positions; our native PFD/ND renderers consume this state.
- * WX and ETACS selections are recorded for an explicit INOP annunciation only.
+ * The WX selection is recorded for an explicit INOP annunciation only; TAXI selects the taxi camera (a380x_etacs.inc),
+ * which drops the selection above 60 kt and in the air.
  * WX and TERR select the ND's one surveillance overlay (FBW A380FcuComputer pSurvFilter NONE/WX/TERR):
  * pressing the selected one deselects it, pressing the other replaces it (docs/ND_TERRAIN.md).
  * From the flyPad's settings: the pressure unit both panels start with, and whether a change on one panel is set on
@@ -155,7 +156,7 @@ static void efis_sync_side(int side)
 #undef EFIS_WRITE
     XPLMSetDatai(b->vor1, s->vor1 ? 2 : 1);
     XPLMSetDatai(b->vor2, s->vor2 ? 2 : 1);
-    XPLMSetDatai(b->wx, 0); /* No weather image provider exists in this port. */
+    XPLMSetDatai(b->wx, 0); /* X-Plane's own weather picture stays off: the ND page draws ours (a380x_wxr.inc). */
     XPLMSetDatai(b->range, s->range_index);
     b->written_baro_hpa = s->baro_std ? 1013.25f : s->qnh_hpa;
     b->written_std = s->baro_std;
@@ -319,6 +320,18 @@ static int efis_command_handler(XPLMCommandRef command, XPLMCommandPhase phase, 
     efis_sync_side(c->side);
     if (efis_copy_changes(c->side, &before)) efis_sync_side(!c->side);
     return 1;
+}
+
+/* Mode, range or barometer unit straight to a position (hardware with rotary switches, a380x_hardware.inc). The mode leaves the
+ * range alone: a range switch beside it stays where it is, and the two must go on saying the same. */
+static void efis_set_position(int side, int action, int position)
+{
+    EfisSide *s = &efis[side], before = *s;
+    if (action == EFIS_MODE_UP) s->mode = position;
+    else if (action == EFIS_RANGE_UP) efis_set_range(s, position);
+    else if ((s->baro_inhg != 0) != (position != 0)) { s->baro_inhg = position != 0; efis_flypad.unit_state = EFIS_UNIT_DONE; }
+    efis_sync_side(side);
+    if (efis_copy_changes(side, &before)) efis_sync_side(!side);
 }
 
 static void efis_update(float dt)

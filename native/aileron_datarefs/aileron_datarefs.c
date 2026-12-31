@@ -20,6 +20,8 @@
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
 
+#include "../a380x_version.h"
+#include "../avionics/a380x_live_refs.h"
 #include "a380x_surface_motion.h"
 
 typedef struct {
@@ -199,6 +201,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
     strcpy(name, "A380X Control Surface Visual Datarefs");
     strcpy(signature, "org.a380x.xp12.aileron-visual-datarefs.v1");
     strcpy(description, "Early aircraft OBJ visual datarefs and their native visual driver.");
+    a380x_version_start("A380XAileronDatarefs", description, XPLMDebugString);
     if (started) {
         XPLMDebugString("A380X Aileron Datarefs: duplicate start refused.\n");
         return 0;

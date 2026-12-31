@@ -17,8 +17,10 @@
 /* Plugin                                                                                            */
 /* ------------------------------------------------------------------------------------------------ */
 #define AFS_PLUGIN_NAME "A380X AFS (AP/FD/A-THR)"
-#define AFS_PLUGIN_DESC "A380 auto flight system: AP1/AP2, FD, A/THR, FCU, FMA, LNAV/VNAV along the FMS flight plan"
+#define AFS_PLUGIN_DESC "A380 auto flight system: AP1/AP2, FD, A/THR, FCU, FMA, LNAV/VNAV along the FMS flight plan."
 #define AFS_GAINS_FILE  "gains.ini"
+/* Raise it when a gain changes its meaning or its scale: a gains.ini saved by an older plugin is then left alone. */
+#define AFS_GAINS_VERSION 2
 #define AFS_LOG_PREFIX  "A380X AFS: "
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -46,16 +48,17 @@ enum { AFS_FPLN_AUTO = 0, AFS_FPLN_NATIVE = 1, AFS_FPLN_XPLANE = 2 };
     X("sim/cockpit2/gauges/indicators/mach_pilot",                    DR_MACH)       /* [XP] */ \
     X("sim/flightmodel/position/true_airspeed",                       DR_TAS)        /* [XP] m/s */ \
     X("sim/cockpit2/gauges/indicators/altitude_ft_pilot",             DR_ALT)        /* [XP] ft, pilot baro */ \
-    X("sim/flightmodel/position/vh_ind_fpm",                          DR_VS)         /* [XP] fpm, no instrument lag */ \
     X("sim/cockpit2/gauges/indicators/radio_altimeter_height_ft_pilot", DR_RA)       /* [XP] ft */ \
-    X("sim/flightmodel/position/theta",                               DR_PITCH)      /* [XP] deg */ \
-    X("sim/flightmodel/position/phi",                                 DR_ROLL)       /* [XP] deg */ \
+    X("sim/flightmodel/position/true_theta",                          DR_PITCH)      /* [XP] deg, against the true vertical */ \
+    X("sim/flightmodel/position/true_phi",                            DR_ROLL)       /* [XP] deg, against the true vertical */ \
     X("sim/flightmodel/position/psi",                                 DR_PSI_OGL)    /* [XP] deg, OpenGL frame */ \
     X("sim/flightmodel/position/true_psi",                            DR_TRUE_PSI)   /* [XP] deg true */ \
     X("sim/flightmodel/position/mag_psi",                             DR_MAG_PSI)    /* [XP] deg magnetic */ \
     X("sim/flightmodel/position/local_vx",                            DR_VX)         /* [XP] m/s east */ \
     X("sim/flightmodel/position/local_vy",                            DR_VY)         /* [XP] m/s up */ \
     X("sim/flightmodel/position/local_vz",                            DR_VZ)         /* [XP] m/s south */ \
+    X("sim/flightmodel/position/local_x",                             DR_LX)         /* [XP] m, for the true vertical */ \
+    X("sim/flightmodel/position/local_z",                             DR_LZ)         /* [XP] m */ \
     X("sim/flightmodel/position/local_ax",                            DR_AX)         /* [XP] m/s2 east (inertial speed rate) */ \
     X("sim/flightmodel/position/local_ay",                            DR_AY)         /* [XP] m/s2 up */ \
     X("sim/flightmodel/position/local_az",                            DR_AZ)         /* [XP] m/s2 south */ \
@@ -119,6 +122,9 @@ enum { AFS_FPLN_AUTO = 0, AFS_FPLN_NATIVE = 1, AFS_FPLN_XPLANE = 2 };
 #define AFS_W_YOKE_PITCH        "sim/joystick/yoke_pitch_ratio"                     /* [XP] the virtual sidestick */
 #define AFS_W_YOKE_ROLL         "sim/joystick/yoke_roll_ratio"                      /* [XP] */
 #define AFS_W_YOKE_HEADING      "sim/joystick/yoke_heading_ratio"                   /* [XP] the pedals (roll-out) */
+/* X-Plane's mode numbers, writable under override_autopilot: what the mode lights of autopilot panels are made from. */
+#define AFS_W_XP_HEADING_MODE   "sim/cockpit2/autopilot/heading_mode"               /* [XP] 0 none, 1 heading, 2 NAV */
+#define AFS_W_XP_ALTITUDE_MODE  "sim/cockpit2/autopilot/altitude_mode"              /* [XP] 3 none, 4 V/S, 5 level change, 6 ALT, 8 G/S */
 
 /* Commands: X(name, AfsFcuEvent, amount). The FCU of A380XAvionics [A380]; this plugin adds a "before"
  * handler that never consumes them (A380XAvionics still animates the knobs). */
@@ -141,11 +147,13 @@ enum { AFS_FPLN_AUTO = 0, AFS_FPLN_NATIVE = 1, AFS_FPLN_XPLANE = 2 };
 /* X-Plane autopilot commands taken over (consumed) while this plugin runs: X(name, event, amount). */
 #define AFS_XP_COMMANDS(X) \
     X("sim/autopilot/servos_off_any",        AFS_EV_AP_INSTINCTIVE,   0) /* [XP] the usual joystick AP-disconnect binding */ \
-    X("sim/autopilot/servos_toggle",         AFS_EV_AP1,              0) /* [XP] */ \
+    X("sim/autopilot/servos_toggle",         AFS_EV_AP_BUTTON,        0) /* [XP] a panel's one AP button */ \
     X("sim/autopilot/autothrottle_off",      AFS_EV_ATHR_INSTINCTIVE, 0) /* [XP] the usual A/T-disconnect binding */ \
     X("sim/autopilot/autothrottle_hard_off", AFS_EV_ATHR_INSTINCTIVE, 0) /* [XP] */ \
     X("sim/autopilot/autothrottle_toggle",   AFS_EV_ATHR,             0) /* [XP] */ \
-    X("sim/autopilot/autothrottle_on",       AFS_EV_ATHR,             0) /* [XP] */ \
+    X("sim/autopilot/autothrottle_on",       AFS_EV_ATHR_ON,          0) /* [XP] a switch: never off */ \
+    X("sim/autopilot/autothrottle_arm",      AFS_EV_ATHR_ON,          0) /* [XP] the same: panels send both together */ \
+    X("sim/autopilot/autothrottle_n1epr",    AFS_EV_ATHR_ON,          0) /* [XP] */ \
     X("sim/autopilot/fdir_toggle",           AFS_EV_FD,               0) /* [XP] */
 
 #define AFS_XP_CMD_SERVOS_OFF   "sim/autopilot/servos_off_any"          /* [XP] used to switch X-Plane's AP off */

@@ -7,6 +7,7 @@
 X-Plane writes Output/A380X-XP12_flight_data.bin and the file before it, ..._flight_data.previous.bin. A row is one
 frame, at most 40 a second. Times are X-Plane's simulated flight time. Angles in degrees, + = nose up, right wing
 down, nose right; speeds in kt, vs in fpm, ra in ft; orders -1..1; afs_nz is the load factor the autopilot adds to 1 g.
+sum_p, sum_r, sum_y are X-Plane's own control sums (FC_ptch, FC_roll, FC_hdng), nose_wheel the angle it gave the wheels.
 """
 import argparse
 import array
@@ -76,6 +77,38 @@ def rms(values):
     return math.sqrt(sum((v - m) ** 2 for v in values) / len(values))
 
 
+def taken(pairs):
+    """Share of the wanted corrections that was carried out: 1 all of it, 0 nothing (least squares over the pairs)."""
+    pairs = list(pairs)
+    size = sum(w * w for w, _ in pairs)
+    return (sum(w * g for w, g in pairs) / size, len(pairs)) if len(pairs) > 40 and size > 0 else (None, len(pairs))
+
+
+def orders(rows, c):
+    """Do the orders of the law reach the surfaces, and those of the steering the wheels? X-Plane can ignore both."""
+    share = lambda ias: 1 - 0.55 * min(max((ias - 200) / 50, 0), 1)       # aileron travel at this speed
+    air = [r for r in rows if not r[c["on_ground"]]]
+    checks = [
+        ("elevator", [(r[c["order_p"]] - r[c["stick_p"]], r[c["elevator"]] / 30 - r[c["stick_p"]]) for r in air
+                      if abs(r[c["order_p"]] - r[c["stick_p"]]) > 0.05]),
+        ("ailerons", [(r[c["order_r"]] - r[c["stick_r"]], r[c["aileron_l"]] / (25 * share(r[c["ias"]])) - r[c["stick_r"]]) for r in air
+                      if abs(r[c["order_r"]] - r[c["stick_r"]]) > 0.05]),
+    ]
+    checks.append(("rudder", [(r[c["order_y"]] - r[c["pedals"]], r[c["rudder"]] / 30 - r[c["pedals"]]) for r in air
+                   if abs(r[c["order_y"]] - r[c["pedals"]]) > 0.05]))
+    if "nose_order" in c:
+        checks.append(("nose wheels", [(r[c["nose_order"]], r[c["nose_wheel"]]) for r in rows if r[c["on_ground"]] and abs(r[c["nose_order"]]) > 3]))
+    for name, pairs in checks:
+        k, n = taken(pairs)
+        if k is None:
+            print(f"{name:12s} too few orders to judge ({n} rows)")
+        else:
+            print(f"{name:12s} {100 * k:4.0f} % of the ordered correction reached {'them' if name[-1] == 's' else 'it'} ({n} rows)"
+                  f"{'' if k > 0.6 else '   <-- X-PLANE DOES NOT FOLLOW THE ORDERS'}")
+    if "way" in c and any(r[c["way"]] for r in rows):
+        print("the orders went another way than the artificial stability: see 'FBW:' in Output/A380X-XP12_AFS.log")
+
+
 def report(columns, rows):
     c = {name: i for i, name in enumerate(columns)}
 
@@ -88,6 +121,7 @@ def report(columns, rows):
               f"  trim {seg[0][c['trim']]:+.3f}..{seg[-1][c['trim']]:+.3f}  {frames:3.0f} rows/s")
 
     print(f"{len(rows)} rows, {rows[0][0]:.0f} to {rows[-1][0]:.0f} s")
+    orders(rows, c)
     air = lambda r: not r[c["on_ground"]]
     for seg in runs(rows, lambda r: air(r) and r[c["ap"]] > 0, 20):
         line("autopilot", seg)

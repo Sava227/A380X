@@ -95,6 +95,9 @@ pub struct ClientRequest {
     last: Vec<u8>,
 }
 
+/// Messages kept for a module that does not read them; one that does has a few dozen a frame.
+const QUEUE_LIMIT: usize = 4096;
+
 #[derive(Default)]
 pub struct SimConnect {
     pub open: bool,
@@ -187,6 +190,11 @@ impl SimConnect {
             last_second: f64::NEG_INFINITY,
             last: Vec::new(),
         });
+    }
+
+    /// A module that no longer asks for its messages must not fill the memory for the rest of the flight.
+    pub fn forget_unread(&mut self) {
+        self.queue.drain(..self.queue.len().saturating_sub(QUEUE_LIMIT));
     }
 
     fn event_msg(group: u32, event: u32, data: u32) -> Vec<u8> {
@@ -477,4 +485,21 @@ pub fn decode_value(d: &Datum, bytes: &[u8]) -> Option<f64> {
         0 | 4 => f64::from_le_bytes(bytes.get(..8)?.try_into().ok()?),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unread_messages_do_not_pile_up() {
+        let mut c = SimConnect::default();
+        c.queue.extend((0..QUEUE_LIMIT as u32 + 10).map(|i| i.to_le_bytes().to_vec()));
+        c.forget_unread();
+        assert_eq!(c.queue.len(), QUEUE_LIMIT);
+        assert_eq!(c.queue[0], 10u32.to_le_bytes()); // the oldest go
+        c.queue.truncate(3);
+        c.forget_unread();
+        assert_eq!(c.queue.len(), 3);
+    }
 }

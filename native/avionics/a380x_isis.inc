@@ -1322,13 +1322,15 @@ static void isis_build(IsisList *l, const IsisState *s, const IsisInputs *in)
 
 static uint64_t isis_list_hash(const IsisList *l)
 {
-    uint64_t h = 1469598103934665603ULL;
-    size_t i, n = (size_t)l->vertex_count * (sizeof(IsisVertex) / sizeof(uint32_t));
-    for (i = 0; i < n; ++i) { /* FNV-1a over 32-bit words of the vertex array */
-        uint32_t word;
-        memcpy(&word, (const unsigned char *)l->vertex + i * sizeof(word), sizeof(word));
-        h = (h ^ word) * 1099511628211ULL;
+    enum { WORDS = sizeof(IsisVertex) / sizeof(uint64_t) };
+    uint64_t h = 1469598103934665603ULL, lane[WORDS], word[WORDS];
+    int i, k;
+    for (k = 0; k < WORDS; ++k) lane[k] = h;
+    for (i = 0; i < l->vertex_count; ++i) { /* FNV-1a over 64-bit words, one row for each word of the vertex: the processor does them side by side */
+        memcpy(word, &l->vertex[i], sizeof(word));
+        for (k = 0; k < WORDS; ++k) lane[k] = (lane[k] ^ word[k]) * 1099511628211ULL;
     }
-    for (i = 0; i < (size_t)l->batch_count; ++i) h = (h ^ (uint64_t)(l->batch[i].count * 2 + l->batch[i].textured)) * 1099511628211ULL;
+    for (k = 0; k < WORDS; ++k) h = (h ^ lane[k]) * 1099511628211ULL;
+    for (i = 0; i < l->batch_count; ++i) h = (h ^ (uint64_t)(l->batch[i].count * 2 + l->batch[i].textured)) * 1099511628211ULL;
     return h;
 }

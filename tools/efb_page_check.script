@@ -1,8 +1,19 @@
 # Every page of the flyPad on both tablets opens, shows the aircraft's values and logs no error.
 # native/avionics/build.py runs it; by hand: tools/efb_session.m.
-wait 800
+# A Thrustmaster quadrant whose levers X-Plane calls Throttle 2 and 1: nothing moves engines 3 and 4. The aircraft finds that
+# out while both tablets are still dark; the pilot hears of it when he has switched one on.
+adapter set sim/joystick/joystick_axis_assignments 1 21
+adapter set sim/joystick/joystick_axis_assignments 2 20
+adapter set sim/joystick/joystick_axis_values 1 0.2545
+adapter set sim/joystick/joystick_axis_values 2 0.2545
+wait 5600
 tap 700 500
 wait 5000
+expect Engines 3 and 4 have no lever: Settings > Sim Options > Throttle Detents
+shot throttle-hint
+clicksel .Toastify__close-button
+wait 1200
+absent Engines 3 and 4 have no lever
 shot dashboard
 expect Your Flight
 expect ADIRS
@@ -18,6 +29,85 @@ adapter press a380x/xp12/efb/page/ground
 wait 900
 shot ground
 expect Services
+adapter stand 2 2 1
+adapter tick 20
+wait 900
+expect parked
+expect Upper deck bridge
+expect M2L is wrong in openSAM. Correct it
+click Jet Bridge
+wait 300
+adapter tick 4
+wait 900
+expect coming
+adapter tick 70
+wait 1400
+expect docked
+absent coming
+shot ground-jet-bridges
+click Jet Bridge
+wait 300
+adapter tick 100
+wait 900
+expect parked
+absent docked
+adapter stand 2 0 1
+adapter tick 20
+wait 900
+click Jet Bridge
+wait 300
+adapter tick 12
+wait 900
+expect called
+absent No bridge came?
+adapter tick 60
+wait 900
+click No bridge came?
+wait 300
+adapter tick 2
+wait 900
+expect Press again within 10 s
+click No bridge came?
+wait 300
+adapter tick 2
+wait 900
+expect Corrected: the bridges count as away
+absent No bridge came?
+adapter stand 0 0 -1
+adapter tick 20
+wait 900
+expect No jet bridge at this stand
+absent parked
+# Turnaround: the button, the plugin's list, Stop. With the beacon on it only waits, so nothing drives up
+click Turnaround
+wait 900
+shot ground-turnaround
+expect One press for all the work at the stand
+# the three speeds in the languages with the longest words (Polish, Russian): they go below their title, none leaves the panel
+adapter setting EFB_LANGUAGE pl
+wait 900
+check [...document.querySelectorAll('span.text-xl + div')].filter((g) => g.children.length === 3 && g.scrollWidth <= g.clientWidth).length === 2
+adapter setting EFB_LANGUAGE ru
+wait 900
+shot ground-turnaround-russian
+check [...document.querySelectorAll('span.text-xl + div')].filter((g) => g.children.length === 3 && g.scrollWidth <= g.clientWidth).length === 2
+adapter setting EFB_LANGUAGE en
+wait 900
+adapter set sim/cockpit2/switches/beacon_on -1 1
+clickn 1 Arrival
+wait 900
+expect Waiting for the beacon: switch it off
+expect Bridges or stairs
+shot ground-turnaround-waits
+clickn 1 Stop
+wait 900
+expect Aircraft parked
+absent Waiting until the aircraft stands
+adapter set sim/cockpit2/switches/beacon_on -1 0
+clicksel .Toastify__close-button
+wait 1200
+clicksel .Toastify__close-button
+wait 1200
 click Fuel
 wait 900
 shot ground-fuel
@@ -62,6 +152,138 @@ click Aircraft States
 wait 900
 shot presets-states
 expect Cold & Dark
+# ---- Presets > Situations: the list, every button, the questions before a load and a deletion, names; the files are real
+actions
+click Situations
+wait 900
+shot situations
+expect AUTOSAVE 2
+expect 3400 FT
+expect EGLL - OMDB FL330,
+check [...document.querySelectorAll('span')].filter((e) => ['Load', 'Cockpit Only'].includes(e.textContent)).every((e) => getComputedStyle(e.parentElement).pointerEvents === 'none')
+click EGLL-OMDB FL330 23DEC 2135
+wait 400
+expect Only for a file saved on the ground
+check [...document.querySelectorAll('span')].filter((e) => ['Load', 'Cockpit Only'].includes(e.textContent)).map((e) => getComputedStyle(e.parentElement).pointerEvents).join() === 'auto,none'
+click Load
+wait 500
+shot situations-question
+expect The present flight is saved first as BEFORE LOADING, if it has a flight plan or has been in the air. Your own throttle does not move by itself: afterwards put it where the message says.
+click Cancel
+wait 400
+unsent sit load
+click Load
+wait 500
+clickn 1 Load
+wait 400
+sent sit load 67f8a735
+expect Loading EGLL-OMDB FL330 23DEC 2135: waiting for the scenery
+check [...document.querySelectorAll('span')].filter((e) => ['Load', 'Cockpit Only', 'Continue the Last Flight'].includes(e.textContent)).every((e) => getComputedStyle(e.parentElement).pointerEvents === 'none')
+shot situations-loading
+wait 2200
+expect Loaded: EGLL-OMDB FL330 23DEC 2135
+clicksel .Toastify__close-button
+wait 1200
+click LAST FLIGHT
+wait 400
+click Load
+wait 500
+absent Your own throttle
+click Cancel
+wait 400
+click Cockpit Only
+wait 500
+expect The aircraft stays where it is, with its fuel and time. It must stand on the ground.
+clickn 1 Cockpit Only
+wait 400
+sent sit cockpit 10ce6f62
+wait 2200
+expect Cockpit loaded: LAST FLIGHT
+clicksel .Toastify__close-button
+wait 1200
+click EGLL-OMDB FL330 23DEC 2135
+wait 400
+click Delete
+wait 500
+expect This file will be deleted.
+absent It is an automatic one
+clickn 1 Delete
+wait 900
+sent sit delete 67f8a735
+expect Deleted: EGLL-OMDB FL330 23DEC 2135
+expect Select a file
+check ![...document.querySelectorAll('h2')].some((e) => e.textContent === 'EGLL-OMDB FL330 23DEC 2135')
+click AUTOSAVE 1
+wait 400
+click Delete
+wait 500
+expect It is an automatic one and will be written again.
+click Cancel
+wait 400
+clicksel input
+wait 300
+type Before 30R
+wait 300
+click Save
+wait 900
+sent sit save Before+30R
+expect Saved: Before 30R
+check [...document.querySelectorAll('h2')].find((e) => e.className.includes('font-bold')).textContent === 'Before 30R' && document.querySelector('input').value === ''
+# a refused name stays in the field; a name that is there already is asked about; a long one is cut, not the page
+clicksel input
+type 30R/12L
+click Save
+wait 900
+expect A name has letters, digits, spaces, - and _ only
+check document.querySelector('input').value === '30R/12L'
+clicksel .Toastify__close-button
+wait 1200
+clicksel input
+type before 30r
+wait 300
+click Save
+wait 500
+expect You have a file with this name. The present flight takes its place.
+click Replace
+wait 900
+sent sit save before+30r
+check document.querySelector('input').value === ''
+clicksel input
+type WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
+click Save
+wait 900
+check [...document.querySelectorAll('h2')].some((e) => e.textContent.startsWith('WWWW') && e.scrollWidth > e.clientWidth)
+check [...document.querySelectorAll('a, div')].filter((e) => ['?', 'Save', '20 min'].includes(e.textContent)).every((e) => e.getBoundingClientRect().right < innerWidth)
+shot situations-names
+click Save
+wait 900
+expect Saved: EGLL-OMDB FL330 24DEC
+click 10 min
+wait 600
+sent sit every 10
+expect The flight is saved every 10 minutes
+adapter setting CONFIG_XP_SITUATION_MINUTES => 10
+adapter setting CONFIG_XP_SITUATION_MINUTES 7
+wait 600
+expect 7 min
+click Off
+wait 600
+expect Automatic saving is off
+absent 7 min
+click 5 min
+wait 600
+adapter setting CONFIG_XP_SITUATION_MINUTES => 5
+click Continue the Last Flight
+wait 500
+expect Load: AUTOSAVE 2
+clickn 1 Load
+wait 400
+sent sit continue
+wait 2200
+expect Loaded: AUTOSAVE 2
+clicksel .Toastify__close-button
+wait 1200
+shot situations-loaded
 clicksel a[href$=doors]
 wait 900
 shot doors
@@ -77,6 +299,52 @@ adapter press a380x/xp12/efb/page/settings
 wait 900
 shot settings
 expect Aircraft Options / Pin Programs
+# ---- Settings > X-Plane Options > Head Shake: the row, the plugin and its key agree; Auto names the plugin it stands back for
+click X-Plane Options
+wait 700
+value Head Shake = Auto
+expect Auto is Normal
+shot settings-xplane
+click High
+wait 500
+adapter setting CONFIG_HEAD_SHAKE => HIGH
+adapter press a380x/xp12/headshake/toggle
+wait 900
+value Head Shake = Off
+expect Head shake: off
+clicksel .Toastify__close-button
+adapter setting CONFIG_HEAD_SHAKE => OFF
+adapter text mock/plugin com.simcoders.headshake
+click Auto
+wait 700
+value Head Shake = Auto
+expect Auto is Off now: the plugin HeadShake is running.
+adapter text mock/plugin none
+wait 2600
+expect Auto is Normal
+# ---- the cabin: the plugin has what the page shows; the aircraft without a cabin has nothing to choose
+value Passenger Cabin = Automatic
+expect Looks the same as Always
+click Only Inside
+wait 500
+value Passenger Cabin = Only Inside
+expect From outside the windows show a flat picture
+adapter setting XP_CABIN => INSIDE
+click Always
+wait 500
+adapter setting XP_CABIN => ALWAYS
+click Automatic
+wait 500
+adapter setting XP_CABIN => AUTO
+adapter text mock/aircraft A380X-XP12_NoCabin.acf
+wait 2600
+expect This aircraft has no cabin
+absent Only Inside
+adapter text mock/aircraft A380X-XP12.acf
+wait 2600
+value Passenger Cabin = Automatic
+click Settings - X-Plane Options
+wait 500
 click Aircraft Options / Pin Programs
 wait 700
 shot settings-aircraft
@@ -86,6 +354,234 @@ click Realism
 wait 700
 shot settings-realism
 expect Autofill Checklists
+# the co-pilot's callouts: off until the pilot wants them; the plugin has what the page shows
+expect The computer's own voice speaks them, so X-Plane's text-to-speech must be on.
+value Co-Pilot Callouts = off
+switch Co-Pilot Callouts
+wait 500
+value Co-Pilot Callouts = on
+adapter setting CONFIG_COPILOT_CALLOUTS => 1
+switch Co-Pilot Callouts
+wait 500
+value Co-Pilot Callouts = off
+adapter setting CONFIG_COPILOT_CALLOUTS => 0
+# ---- Settings > X-Plane Options > Cockpit Screens: how many pictures a second; the plugin has what the page shows ----
+click Settings - Realism
+wait 500
+click X-Plane Options
+wait 700
+shot settings-screens
+value Cockpit Screens (pictures per second) = Full
+click 20
+wait 400
+value Cockpit Screens (pictures per second) = 20
+adapter setting CONFIG_A380X_DISPLAY_RATE => 20
+click Full
+wait 400
+value Cockpit Screens (pictures per second) = Full
+adapter setting CONFIG_A380X_DISPLAY_RATE => MAX
+# ---- Settings > Sim Options > Throttle Detents ----
+click Settings - X-Plane Options
+wait 500
+click Sim Options
+wait 900
+expect X-Plane's Joystick Settings
+expect Throttle Detents
+unsent thr
+shot throttle-options
+click Calibrate
+wait 1200
+sent thr show 1
+expect This calibration is not in use yet: press Save and Apply.
+expect Axis 1 for Throttle 1 + 2
+expect Axis 2 for Throttle 3 + 4
+expect Throttle 1: IDLE
+expect Throttle 2: IDLE
+expect -0.49
+absent MSFS
+shot throttle-two
+# the lever moves, the bar and the detent follow
+adapter set sim/joystick/joystick_axis_values 2 0.5
+wait 500
+expect Throttle 1: CLB
+expect 0.00
+adapter set sim/joystick/joystick_axis_values 2 0
+wait 500
+expect Throttle 1: REV FULL
+adapter set sim/joystick/joystick_axis_values 2 0.2545
+wait 500
+# the two switches in the top row: reverse by button (the whole way is forward thrust then), no TOGA on the axis
+tap 778 97
+wait 500
+sent thr rev 0
+unsent thr rev 1
+expect -0.96
+tap 778 97
+wait 500
+sent thr rev 1
+expect -0.45
+tap 481 97
+wait 500
+sent thr toga 0
+tap 481 97
+wait 500
+sent thr toga 1
+# X-Plane has them the wrong way round: one Detect with the left lever puts both right. The lever is not at idle at first:
+# the way back to idle is not taken for the way forward
+adapter set sim/joystick/joystick_axis_values 1 1
+wait 300
+actions
+click Detect Axis 1
+wait 300
+expect Set it to idle, then press again
+unsent thr find 1
+adapter set sim/joystick/joystick_axis_values 1 0.2545
+wait 500
+expect Set it to idle, then press again
+click Detect Axis 1
+wait 500
+sent thr find 1
+expect Now push it fully forward
+absent then press again
+shot throttle-detect
+adapter set sim/joystick/joystick_axis_values 1 0.9
+wait 500
+absent Now push it fully forward
+expect 0.80
+check document.body.innerText.indexOf('Throttle 2:') < document.body.innerText.indexOf('Throttle 1:')
+# CLB where this lever has it
+click CLB
+wait 300
+adapter set sim/joystick/joystick_axis_values 1 0.47
+wait 500
+clickn 1 Set from Throttle
+wait 500
+sent thr lo 1 3 -110
+sent thr hi 1 3 -10
+unsent thr lo 2
+expect Throttle 2: CLB
+shot throttle-set
+# FLX at the same place: the reason is on the page, the buttons stay, Save does nothing
+click FLX
+wait 300
+clickn 1 Set from Throttle
+wait 500
+expect Axis 1: CLB and FLX/MCT are too close together
+expect Detect Axis 1
+shot throttle-error
+click Save and Apply
+wait 400
+unsent thr save
+adapter set sim/joystick/joystick_axis_values 1 0.77
+wait 500
+clickn 1 Set from Throttle
+wait 500
+absent too close together
+# FLX below CLB and right again: the two buttons follow, also with a lever that stands still
+adapter set sim/joystick/joystick_axis_values 1 0.35
+wait 500
+clickn 1 Set from Throttle
+wait 500
+expect Axis 1: FLX/MCT is below CLB; set it again or invert the axis
+check [...document.querySelectorAll('button')].slice(-2).every((b) => b.className.includes('opacity-30')) && [...document.querySelectorAll('button')].pop().disabled
+adapter set sim/joystick/joystick_axis_values 1 0.77
+wait 500
+clickn 1 Set from Throttle
+wait 500
+absent is below CLB
+check [...document.querySelectorAll('button')].slice(-2).every((b) => !b.className.includes('opacity-30')) && ![...document.querySelectorAll('button')].pop().disabled
+# four levers and one lever: nothing gets lost on the way; a lever that is not there has no position
+click 4
+wait 700
+expect Axis 4 for Throttle 4
+expect No lever: press Detect
+shot throttle-four
+clickn 3 Set from Throttle
+wait 700
+expect Axis 3 has no lever: press Detect Axis 3
+shot throttle-no-lever
+clicksel .Toastify__close-button
+wait 1200
+click 1
+wait 700
+expect Axis 1 for Throttle 1 + 2 + 3 + 4
+shot throttle-one
+click 2
+wait 700
+expect Throttle 2: FLX/MCT
+# applied, not saved: there is a way back to X-Plane's own settings
+click Apply
+wait 500
+sent thr apply
+unsent thr save
+click Back
+wait 700
+expect Your Calibration
+switch Throttle Detents
+wait 500
+sent thr off
+expect X-Plane's Joystick Settings
+click Calibrate
+wait 1200
+expect This calibration is not in use yet: press Save and Apply.
+click Save and Apply
+wait 700
+sent thr save
+sent thr apply
+expect The throttle calibration is saved and in use
+absent is not in use yet
+shot throttle-saved
+click Back
+wait 700
+sent thr show 0
+expect Your Calibration
+# back to X-Plane's own settings and on again without calibrating
+actions
+switch Throttle Detents
+wait 500
+sent thr off
+expect X-Plane's Joystick Settings
+switch Throttle Detents
+wait 500
+sent thr on
+expect Your Calibration
+# four levers in the languages with the longest texts (Russian downwards, Finnish sideways): no button leaves the screen
+adapter setting EFB_LANGUAGE ru
+wait 900
+clicksel button.bg-theme-highlight.px-5
+wait 700
+click 4
+wait 400
+shot throttle-russian
+check [...document.querySelectorAll('button')].every((b) => b.getBoundingClientRect().bottom <= 1000 && b.getBoundingClientRect().right <= 1440)
+adapter setting EFB_LANGUAGE fi
+wait 900
+clicksel button.bg-theme-highlight.px-5
+wait 700
+check [...document.querySelectorAll('button')].every((b) => b.getBoundingClientRect().bottom <= 1000 && b.getBoundingClientRect().right <= 1440)
+adapter setting EFB_LANGUAGE en
+wait 900
+# the on-screen keyboard lifts the page; a hardware button opens another page meanwhile: that one stands where it should
+click Calibrate
+wait 900
+clicksel input
+wait 600
+check !!document.querySelector('.hg-button') && [...document.querySelectorAll('div')].some((d) => /translateY\(-[1-9]/.test(d.style.transform))
+adapter press a380x/xp12/efb/page/settings
+wait 900
+check ![...document.querySelectorAll('div')].some((d) => /translateY\(-[1-9]/.test(d.style.transform))
+# the same with FlyByWire's own fields: the lowest one of the landing calculator
+adapter press a380x/xp12/efb/page/performance
+wait 900
+click Landing
+wait 900
+check (() => { const e = [...document.querySelectorAll('input')].filter((x) => x.getBoundingClientRect().bottom > 620 && !x.disabled).pop(); if (e) e.id = 'low'; return !!e; })()
+clicksel #low
+wait 600
+check !!document.querySelector('.hg-button') && [...document.querySelectorAll('div')].some((d) => /translateY\(-[1-9]/.test(d.style.transform))
+adapter press a380x/xp12/efb/page/settings
+wait 900
+check ![...document.querySelectorAll('div')].some((d) => /translateY\(-[1-9]/.test(d.style.transform))
 clicksel .bi-gear
 wait 900
 shot quick-controls
@@ -100,7 +596,255 @@ shot second-tablet
 adapter press a380x/xp12/efb/page/ground
 wait 900
 expect Services
+adapter press a380x/xp12/efb/page/presets
+wait 900
+click Situations
+wait 900
+expect Continue the Last Flight
+expect AUTOSAVE 2
 clicksel a[href$=doors]
 wait 900
 expect Arm All
+clean
+# ---- Flight Report: nothing before the first flight; a flight up to its landing, then parked; the logbook with its pages, a
+# flight of it, and deleting, which asks first. The other tablet has its own page of the logbook and sees what was deleted.
+adapter flight new
+clicksel a[href$=report]
+wait 900
+expect No flight yet. The report begins when the aircraft moves with the parking brake released.
+absent Open Logbook
+check document.querySelector('a[href$=settings]').getBoundingClientRect().bottom <= 1000
+shot report-empty
+adapter flight out
+adapter tick 1
+wait 700
+expect XP380
+expect The landing is shown here after the touchdown.
+adapter flight landed
+adapter tick 1
+wait 700
+expect Smooth
+expect -142 ft/min
+expect 413 m behind the threshold
+expect 2.1 m right of the centre line
+expect 4 kt from right
+absent Have the aircraft inspected.
+click Logbook
+wait 900
+expect No flights yet. A flight is written here when the aircraft is parked after the landing.
+click This Flight
+wait 500
+adapter flight in
+adapter tick 1
+wait 700
+expect 14:19Z
+shot report-landing
+clicksel a[href$=dashboard]
+wait 900
+expect OMDB 30R, -142 ft/min, 1.18 g
+shot report-dashboard
+clicksel a[href$="report/this-flight"]
+wait 900
+expect Take-off Roll
+adapter flight in -655 2.12 1310 -7.5 1
+adapter tick 1
+wait 700
+expect Have the aircraft inspected.
+expect 1,311 m behind the threshold
+shot report-hard
+adapter flight in -165 1.22 -210 -1.5 0 1
+adapter tick 1
+wait 700
+expect 209 m before the threshold
+expect Tailwind
+shot report-displaced
+adapter flight fill 40
+click Logbook
+wait 900
+expect Page 1 of 4
+check document.querySelectorAll('a[href*="logbook/"]').length === 12
+check document.querySelector('h2').innerText === '41'
+check ![...document.querySelectorAll('.h-content-section-reduced :is(p, h1, h2, h3)')].some((e) => e.scrollWidth > e.clientWidth + 1)
+shot report-logbook
+clicksel p + div > .bi-chevron-right
+wait 500
+expect Page 2 of 4
+sent report page 2
+clicksel a[href*="logbook/"]
+wait 700
+expect Flight Report - Logbook
+expect Delete Flight
+check ![...document.querySelectorAll('.h-content-section-reduced :is(p, h1, h2, h3)')].some((e) => e.scrollWidth > e.clientWidth + 1)
+# (a runway of 23 m: its markings are on it and not beside it)
+check ((above) => ((runway) => [...above.querySelectorAll('g[fill=white] rect')].map((m) => m.getBoundingClientRect()).every((m) => m.top >= runway.top && m.bottom <= runway.bottom))(above.querySelector('rect').getBoundingClientRect()))(document.querySelector('svg[width="1242"]'))
+shot report-flight
+click Flight Report - Logbook
+wait 500
+expect Page 2 of 4
+click Delete Last Flight
+wait 500
+expect It cannot be brought back.
+click Cancel
+wait 500
+unsent report delete
+click Delete Last Flight
+wait 500
+shot report-delete
+click Delete
+wait 700
+sent report delete
+check document.querySelector('h2').innerText === '40'
+tablet 0
+wait 500
+# (a touch beside the quick controls, which are still open there, closes them)
+tap 700 800
+wait 500
+clicksel a[href$=report]
+wait 700
+click Logbook
+wait 900
+expect Page 1 of 4
+check document.querySelector('h2').innerText === '40'
+clicksel a[href*="logbook/"]
+wait 700
+click Delete Flight
+wait 500
+click Delete
+wait 700
+check document.querySelector('h2').innerText === '39'
+# (the fourth one began in the air: some of its values are missing, and the page says why)
+eval document.querySelectorAll('a[href*="logbook/"]')[3].click()
+wait 700
+expect This flight was interrupted, for example by moving the aircraft. Some values may be missing.
+expect ---
+check ![...document.querySelectorAll('.h-content-section-reduced :is(p, h1, h2, h3)')].some((e) => e.scrollWidth > e.clientWidth + 1)
+clean
+tablet 1
+wait 700
+expect Page 2 of 4
+check document.querySelector('h2').innerText === '39'
+adapter flight new
+wait 500
+click This Flight
+wait 500
+expect No flight yet
+click Open Logbook
+wait 700
+expect Page 2 of 4
+clicksel a[href$=dashboard]
+wait 700
+sent report page 0
+check !document.querySelector('a[href$="report/this-flight"]')
+clean
+# ---- Settings > X-Plane Options > Taxi Camera: on until the pilot switches it off; the plugin has what the page shows
+adapter press a380x/xp12/efb/page/settings
+wait 900
+click X-Plane Options
+wait 700
+expect The second view costs frames only while it is shown.
+value Taxi Camera = on
+switch Taxi Camera
+wait 500
+value Taxi Camera = off
+adapter setting CONFIG_TAXI_CAMERA => 0
+switch Taxi Camera
+wait 500
+adapter setting CONFIG_TAXI_CAMERA => 1
+clean
+# ---- Settings > X-Plane Options > Window Glass: the glass of the cockpit windows, on until the pilot switches it off
+expect Window Glass
+expect If the glass ever spoils your view, switch it off here.
+value Window Glass = on
+switch Window Glass
+wait 500
+value Window Glass = off
+adapter setting CONFIG_WINDOW_GLASS => 0
+switch Window Glass
+wait 500
+value Window Glass = on
+adapter setting CONFIG_WINDOW_GLASS => 1
+# ---- Settings > X-Plane Options > Frame Rate Test: the plugin's own test in a simulator whose frame times are known (docs/FRAME_RATE_TEST.md);
+# the rows above show the pilot's settings all the time
+expect Measures in less than a minute what the two settings above give on your computer.
+adapter set mock/fps/times -1 0.01
+click Start
+wait 500
+sent fps start
+expect Look where you want it measured and keep the view still. It begins in 5 s.
+adapter set mock/fps/times -1 1
+adapter tick 12
+adapter set mock/fps/times -1 0.01
+wait 500
+expect Measuring with the cabin on Automatic. 3
+value Passenger Cabin = Automatic
+adapter set mock/fps/times -1 8
+adapter tick 6
+wait 500
+expect 22 % more frames (34.5 a second instead of 28.2)
+expect 2 % more frames
+expect The graphics card needs about 94 % of each frame, so it is the limit here.
+value Passenger Cabin = Automatic
+value Cockpit Screens (pictures per second) = Full
+shot frametest
+adapter set sim/time/paused -1 1
+click Start
+wait 500
+expect Not while X-Plane is paused.
+adapter set sim/time/paused -1 0
+click Start
+wait 300
+click Stop
+wait 500
+sent fps stop
+expect You have stopped the test.
+clean
+# ---- Settings > About > Aircraft Check: the rows come while the page is open, the report is a real file (docs/REPORTING.md)
+adapter press a380x/xp12/efb/page/settings
+wait 900
+click About
+wait 900
+expect Aircraft Version
+click Aircraft Check
+wait 1800
+sent check open
+expect All parts run and belong together.
+expect AIRAC 9912 from X-Plane
+expect Your own calibration is in use.
+shot check
+click Write Report
+wait 1200
+sent check report
+expect in X-Plane's folder: Output/A380X-XP12_report.txt
+expect Send it together with Log.txt
+adapter set mock/check/trouble -1 1
+wait 8000
+expect 3 of 13 need a look.
+expect Another add-on holds them
+expect Look here
+shot check-trouble
+# files of different versions: the status bar says so on every page and leads there; a touch in the Quick Controls does not
+adapter press a380x/xp12/efb/page/dashboard
+wait 1200
+clicksel .bi-gear
+wait 800
+tap 1050 90
+wait 700
+expect Finish Boarding
+tap 300 20
+wait 900
+absent Finish Boarding
+absent From another version
+click Different versions: touch here
+wait 1500
+expect From another version: ground equipment.
+adapter set mock/check/trouble -1 0
+wait 1500
+absent Look here
+absent Different versions
+# a page that was left asks no more
+adapter press a380x/xp12/efb/page/dashboard
+wait 1500
+actions
+wait 2600
+unsent check open
 clean

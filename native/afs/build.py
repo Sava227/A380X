@@ -9,22 +9,34 @@
                           model of the aircraft: by hand, take-off, cruise modes, automatic landings
   3. A380XAFS/mac_x64/A380XAFS.xpl (arm64 + x86_64, ad-hoc signed) and, with MinGW, win_x64/A380XAFS.xpl
   4. build-report.json    test output, binaries, SHA-256 of every source
+
+First afs_situation_table.h is made again from the sources (tools/build_situation_table.py, docs/SITUATIONS.md): a new variable that
+nobody has decided about ends the build, with its name, its place and what to do.
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "tools"))
+import aircraft_version
+
 CORE = ["afs_geo.c", "afs_plan.c", "afs_lnav.c", "afs_vnav.c", "afs_laws.c", "afs_fg.c"]
-HEADERS = ["afs_core.h", "afs_config.h", "a380x_afs_wire.h", "a380x_motion.h"]
+HEADERS = ["afs_core.h", "afs_config.h", "a380x_afs_wire.h", "a380x_motion.h", "a380x_spool.h"]
 AVIONICS = HERE.parent / "avionics"
+SITUATION = ["afs_situation.inc", "a380x_situation_fmt.h", "afs_situation_table.h", "situation_autopilot.txt"]   # docs/SITUATIONS.md
 LAW = ["a380x_fctl.h", "a380x_law.h"]   # A380XAvionics' flight law: only the flight bench compiles it here
 FLAGS = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations"]
-XPLM = [f"-DXPLM{v}=1" for v in (200, 210, 300, 301, 302, 303, 400, 410)]
+XPLM = [*(f"-DXPLM{v}=1" for v in (200, 210, 300, 301, 302, 303, 400, 410)), *aircraft_version.flags()]
+
+PORTABLE = ["a380x_portable.h", "a380x_portable_win.h"]   # in front of every C file: docs/PORTABLE_FILES_AND_NUMBERS.md
+PLAIN, FLAGS = FLAGS, [*FLAGS, "-include", AVIONICS / PORTABLE[0]]
 
 
 def sha(path):
@@ -41,6 +53,10 @@ def main():
     out, sdk = a.output.resolve(), a.sdk.resolve()
     if out.exists():
         p.error("choose a fresh staging directory")
+    tables = subprocess.run([sys.executable, "-I", str(HERE.parent.parent / "tools/build_situation_table.py"), "--sdk", str(sdk), "--only", "afs", "--write"],
+                            capture_output=True, text=True)
+    if tables.returncode:
+        raise SystemExit(tables.stderr + tables.stdout)
     out.mkdir(parents=True)
     evidence = []
 
@@ -58,9 +74,11 @@ def main():
     work.mkdir()
 
     run(["clang", *FLAGS, "-I", HERE, *core, HERE / "test" / "afs_sim.c", "-o", work / "afs_sim", "-lm"])
-    sim = run([work / "afs_sim"])
     run(["clang", *FLAGS, "-I", HERE, "-I", AVIONICS, *core, HERE / "test" / "flight_bench.c", "-o", work / "flight_bench", "-lm"])
-    flights = run([work / "flight_bench"])
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:      # independent of each other, a few seconds each
+        sim, *flights = pool.map(run, [[work / "afs_sim"], [work / "flight_bench"], [work / "flight_bench", "-measured"],
+                                       [work / "flight_bench", "-measured", "-engines"]])
+    flights = "\n".join(flights)
     plug_dir = work / "fake-plugin"
     plug_dir.mkdir()
     run(["clang", *FLAGS, "-DAPL=1", *XPLM, "-I", headers, "-I", HERE, *core, HERE / "test" / "test_plugin.c",
@@ -74,6 +92,8 @@ def main():
          "-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=11.0", "-dynamiclib",
          *core, HERE / "afs_plugin.c", "-F", sdk / "Libraries" / "Mac", "-framework", "XPLM",
          "-Wl,-install_name,A380XAFS.xpl", "-o", mac])
+    # for the warnings only: clang says "this field is too small" of the library's own snprintf and sscanf alone, not with the header
+    run(["clang", *PLAIN, "-DAPL=1", *XPLM, "-I", headers, "-I", HERE, "-fsyntax-only", *core, HERE / "afs_plugin.c"])
     run(["codesign", "--force", "--sign", "-", mac])
     run(["codesign", "--verify", "--strict", mac])
     archs = run(["lipo", "-archs", mac]).split()
@@ -86,8 +106,9 @@ def main():
     if a.mingw and Path(a.mingw).exists():
         (stage / "win_x64").mkdir()
         win = stage / "win_x64" / "A380XAFS.xpl"
-        run([a.mingw, *FLAGS, "-DIBM=1", *XPLM, "-I", headers, "-I", HERE, "-shared", *core, HERE / "afs_plugin.c",
-             sdk / "Libraries" / "Win" / "XPLM_64.lib", "-static-libgcc", "-lm", "-Wl,--exclude-all-symbols", "-o", win])
+        for flags in (PLAIN, FLAGS):   # first for the warnings only: gcc says "this text may not fit" of the library's own snprintf alone, not with the header
+            run([a.mingw, *flags, "-DIBM=1", *XPLM, "-I", headers, "-I", HERE, "-shared", *core, HERE / "afs_plugin.c",
+                 sdk / "Libraries" / "Win" / "XPLM_64.lib", "-static-libgcc", "-lm", "-Wl,--exclude-all-symbols", "-o", win])
         objdump = Path(a.mingw).with_name(Path(a.mingw).name.replace("gcc", "objdump"))
         pe = run([objdump, "-p", win]) if objdump.exists() else ""
         if pe:
@@ -102,18 +123,20 @@ def main():
         print("MinGW not found: Windows binary skipped")
 
     shutil.copy2(HERE / "README.md", stage / "README.md")
-    sources = [*CORE, *HEADERS, "afs_plugin.c", "test/afs_sim.c", "test/test_plugin.c", "test/flight_bench.c", "test/bench_airframe.h",
+    sources = [*CORE, *HEADERS, "../a380x_version.h", "afs_plugin.c", "test/afs_notes.h", "test/afs_sim.c", "test/test_plugin.c", "test/flight_bench.c", "test/bench_airframe.h",
                "build.py", "README.md"]
-    report = dict(format=1, plugin="A380XAFS", signature="a380x.afs", staged_only=True, simulator_tested=False,
+    report = dict(format=1, plugin="A380XAFS", version=aircraft_version.version(), signature="a380x.afs", staged_only=True, simulator_tested=False,
                   minimum_xplane="11.50 (XPLM 3.0 flight-loop API)", sim_test=sim.splitlines()[-1] if sim else "",
                   boundary_test=boundary, flight_bench=flights, binaries=binaries,
+                  situation_table=tables.stdout.strip(), situation_hashes={n: sha(HERE / n) for n in SITUATION},
                   source_hashes={n: sha(HERE / n) for n in sources},
                   flight_law_hashes={n: sha(AVIONICS / n) for n in LAW},
+                  portable_hashes={n: sha(AVIONICS / n) for n in PORTABLE},
                   sdk_inputs={str(Path(x).relative_to(sdk)): sha(x) for x in
                               [sdk / "Libraries" / "Mac" / "XPLM.framework" / "XPLM", sdk / "Libraries" / "Win" / "XPLM_64.lib"]
                               if Path(x).exists()},
                   commands=evidence)
-    (out / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
+    (out / "build-report.json").write_text(json.dumps(report, indent=2).replace(str(Path.home()), "~") + "\n")   # it travels with the aircraft
     shutil.rmtree(work)
     print(sim.splitlines()[-1] if sim else "")
     print(boundary)

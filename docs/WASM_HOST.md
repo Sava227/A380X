@@ -61,7 +61,9 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
   set plus the A380X work list.
 - **Who flies** (since 2026-12-20): A380XAvionics' own law moves the surfaces and trims (docs/FLIGHT_CONTROLS.md);
   FlyByWire's modules keep the hydraulics and the other systems. `config.json "owns"` therefore has no
-  `flight_controls`, `pitch_trim`, `spoilers` and `brakes` (the own braking law and BTV brake). The spoilers belong
+  `flight_controls`, `pitch_trim`, `spoilers` and `brakes` (the own braking law and BTV brake), no `engines` and
+  `autopilot` (A380XAFS), and since 2026-12-23 no `steering`: FlyByWire's pedals turn the nose wheel by the full
+  angle whatever the speed, which X-Plane's tyres follow, about 24° at 60 kt. The spoilers belong
   to the surfaces: FlyByWire's PRIMs see a sidestick at rest while our autopilot banks, answer with roll spoilers,
   and their mean would reach X-Plane as speed brake. Adding `flight_controls` gives
   the surfaces to FlyByWire's laws again, which works as follows. A plugin built before 2026-12-20 takes the
@@ -92,7 +94,8 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
     and stops writing X-Plane, while its cockpit controls keep working. A380XTrim does the same for pitch trim.
   - `systems.lua` (editable, no rebuild) is the glue per system: the cockpit's switches into FlyByWire's L:vars
     and events before the modules run, FlyByWire's outputs to X-Plane after them, and X-Plane's reaction to the
-    sim events the modules fire.
+    sim events the modules fire. Since 2026-12-24 also the temperature, X BLEED and cabin pressure knobs, the FIRE
+    pushbuttons and the pilot's fuel transfers (docs/SWITCH_EFFECTS.md, with what FlyByWire's modules make of them).
   - A380XAvionics sends what it holds internally through the link: the thrust levers' TLA, the flap and speed
     brake levers, AUTO BRK, the tiller, the gear lever, the FCU (FlyByWire v2024.1's FCU is JavaScript, so the
     C FCU stays the FCU and sends fcu.js's targets and mode events) and its FMS's guidance (`A32NX_FG_*`).
@@ -107,7 +110,8 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
   valves, 25 pumps, 46 triggers) runs on the store with its events and simvars; the flight file sets its
   state. The engines' collector tanks are kept full by the feed pumps through the LP valves; FlyByWire's FADEC
   burns from them. X-Plane's 8 tanks map to FlyByWire's 11; a jump in X-Plane's fuel (loading) reads to the
-  FADEC as a flyPad refuel. FlyByWire's fuel management (FQMS) is JavaScript: a stand-in keeps the feed tanks
+  FADEC as a flyPad refuel, with what was loaded as `A32NX_FUEL_DESIRED`: FlyByWire's own refuelling starts at the
+  same word and fills up to it. FlyByWire's fuel management (FQMS) is JavaScript: a stand-in keeps the feed tanks
   topped up from inner, mid, trim and outer tanks.
 - **Events:** a module's own SimConnect event no longer comes back to it (the msfs-rs priority rule), so
   systems.wasm's re-fired brake axes aren't taken for pedal input.
@@ -124,11 +128,32 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
 - **Every FBW L:var is a dataref** `a380x/fbw/L/<NAME>` (double, read/write).
 - **Turn rates** reach FlyByWire as `STRUCT BODY ROTATION VELOCITY / ACCELERATION` (three doubles); the host fills
   them from the `BODY X / Y / Z` simvars. Until 2026-12-20 they were zero, so the laws flew without rate damping.
-- **A gauge call may take 5 s** (`CALL_BUDGET`). It was 250 ms, and `fbw.wasm` writes a flight recorder
+- **A module that has stopped gets no more messages.** Before 2026-12-31 the simulator's data went on into its queue, which
+  nobody read any more: about half a gigabyte an hour. `SimConnect::forget_unread` also limits the queue of a module that runs
+  but does not ask for its messages.
+- **No path of the builder's computer is in the plugin**: `build.sh` maps them away and refuses a file that still holds one.
+- **A gauge call may take 5 s** (`CALL_BUDGET`). It was 250 ms; in truth about 60 ms, because each of the four modules
+  had its own ticker for the clock they share (measured on the test bench on 2026-12-24: with the program held for 90 ms
+  modules ended, with 40 ms they did not). `fbw.wasm` writes a flight recorder
   (`work/<date>.fdr`, compressed) on every flight: one slow disk write while X-Plane loaded scenery ended the
   module for the rest of both flights of 18 and 19 December, with its last orders frozen. The recorder's files now
   go to the null device. With a plugin built before that, take the write permission from the `work` folder
   (`AircraftStates` inside stays writable): the module then runs without its recorder.
+- **The first seconds after loading** (found on the test bench on 2026-12-24):
+  - FlyByWire's network has no power in its first moments. With running engines the inertial references lost their alignment
+    in them, for eight minutes on the ground and for the whole flight in the air. Until its main buses have had power, for 10 s
+    at most, what our own network feeds stays on (`a380x_elec_adapter.inc`).
+  - Its gear lever starts DOWN. For 5 s X-Plane's handle is the lever (`a380x_center_right.inc`); before, the gear came out when
+    the aircraft was loaded in the air.
+- **Gross weight and centre of gravity:** its fuel computer waits for the ZFW of FlyByWire's FMS and shows "--" all flight long, so
+  the display pages take ours (`a380x_wasm_display.inc`).
+- **Height of the destination:** its cabin pressure descends the cabin to `A32NX_FM1_LANDING_ELEVATION`. Nobody wrote it until
+  2026-12-24, so the cabin went to sea level: after a landing at Johannesburg (5,558 ft) it stood at 3,450 ft with 1.0 psi too much.
+  `a380x_wasm_feed.inc` sends the height from our FMS, or "no value" without a destination (`test_part_wasm_feed.c`).
+- **Outside pressure after a jump** (a saved flight, another place on the map): its cabin needs minutes to follow, so
+  `systems.lua` (`air_outside`) gives the modules what a cabin has at that height and lets it fall to the real pressure
+  within three minutes; put from the air onto the ground they get the last 500 feet of an approach
+  (`tools/bench/scripts/cabin.txt`).
 - **Status datarefs:** `a380x/wasm/running` (gauges running), `a380x/wasm/ms_per_frame`, `a380x/wasm/lvars`,
   `a380x/wasm/flight_controls` (1 while FBW flies).
 
@@ -142,10 +167,13 @@ Undo: `a380x-wasm-tool uninstall` removes `plugins/A380XWasm`, only if `import.j
   X-Plane's `elevator_trim`.
 - **`xplane/test_plugin_host.c`.** Loads the real `A380XWasm.xpl` with the XPLM functions it imports, a dataref
   store (the same airborne state, an in-flight cockpit) and a stand-in for the C law. FBW takes over (C law off,
-  override owned). The takeover: the ownership mask is the configured one (0x3fff), X-Plane's 147 t fuel load
+  override owned). The takeover: the ownership mask is the one of the plugin's `config.json`, X-Plane's 147 t fuel load
   stays (146.7 t after the burn), the throttle override is held and TOGA opens the throttle through FlyByWire's
   N1 loop, trim and brakes are written, the link answers (L:var get, a 2,400-L:var delta), no Lua errors.
   Half right stick gives an X-Plane roll order (yoke + artstab) of +0.65, half aft stick a pitch order of +0.89.
+  The cockpit's switches: CKPT temperature and X BLEED arrive, ENG 1 FIRE takes generator 1 and its bleed air away
+  and gives them back, the cabin descends with the V/S asked for in MAN, OUTR TK XFR moves fuel out of the outer tank.
+  Fuel loaded later stays, at once and in the steps of a refuelling in real time.
   The toggle command hands back and takes over again, and disabling the plugin hands everything back. It passes
   on the plugin installed in Latest.
 - **Pause:** nothing runs while X-Plane is paused.

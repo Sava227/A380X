@@ -12,9 +12,19 @@ static void ewd_font_draw(float x, float y, const char *text, float size,
                           Color color, float tracking, int anchor);
 static void ewd_font_clip_y(float y0, float y1);
 #include "a380x_terrain_render.inc"   /* TERRAIN on ND image, TERR box, pointer elevation readout */
+#include "a380x_gpws.h"
+static unsigned aurals_gpws_word(void);   /* a380x_aurals.inc */
 
 typedef struct { int mach_visible, excessive_attitude; } PfdDisplayState;
 static PfdDisplayState pfd_display_state[2];
+
+/* The amber GPWS alert in FlyByWire's order (a380x_gpws.h sets one bit at a time). */
+static const char *pfd_gpws_text(unsigned word)
+{
+    return word & GPWS_LOW_TERRAIN ? "TOO LOW TERRAIN" : word & GPWS_LOW_GEAR ? "TOO LOW GEAR" :
+           word & GPWS_LOW_FLAPS ? "TOO LOW FLAPS" : word & GPWS_SINK_RATE ? "SINK RATE" :
+           word & GPWS_DONT_SINK ? "DONT SINK" : word & GPWS_GLIDE_SLOPE ? "GLIDE SLOPE" : NULL;
+}
 
 static int pfd_excessive_attitude(const Side *side)
 {
@@ -1128,11 +1138,13 @@ static void draw_pfd(const Side *side, float x, float y, const char *side_name)
     if (pfd_guidance.stall_warning && !pfd_guidance.on_ground)
         pfd_text_sized(&p,68.906f,100.0f,"STALL",RED,7.0f,1);
     /* TAWS / GPWS (FBW AttitudeIndicatorWarningsA380, same place): PULL UP (TAWS warning, GPWS modes
-     * 1/2), else TERRAIN (TAWS caution); the stall warning has priority. */
+     * 1/2), else TERRAIN (TAWS caution), else the amber GPWS alert; the stall warning has priority. */
     else if (nd_data.taws_warning || nd_data.gpws_pull_up)
         pfd_text_sized(&p,68.906f,100.0f,"PULL UP",RED,7.0f,1);
     else if (nd_data.taws_caution)
         pfd_text_sized(&p,68.906f,100.0f,"TERRAIN",AMBER,7.0f,1);
+    else if (pfd_gpws_text(aurals_gpws_word()))
+        pfd_text_sized(&p,68.906f,100.0f,pfd_gpws_text(aurals_gpws_word()),AMBER,7.0f,1);
     if (pfd_excessive_attitude(side)) {
         /* FBW attitude declutter hides radio height until the recovery bounds. */
     } else if (!side->radio_altitude_valid || !isfinite(side->radio_altitude_value)) {
@@ -1150,8 +1162,6 @@ static void draw_pfd(const Side *side, float x, float y, const char *side_name)
     }
     draw_fma(&p,side);
     draw_lower_area(&p);
-    if (efis[side == &refs.side[1]].taxi_requested)
-        pfd_text_center(&p,78.0f,166.0f,"ETACS NOT AVAILABLE",AMBER);
     if (pfd_glare.autoland_warning && fmodf(pfd_glare.flash_time,1.0f)<0.5f)
         pfd_text_center(&p,113.0f,192.0f,"AUTOLAND",RED);
     glLineWidth(1.0f);
@@ -1628,7 +1638,7 @@ static void draw_nd(const Side *side, float x, float y, const char *side_name)
         line(sx-hx*5,sy-hy*5,sx+hx*8,sy+hy*8,YELLOW);
         line(sx-rx*6,sy-ry*6,sx+rx*6,sy+ry*6,YELLOW);
         if(side->heading_valid&&ground_speed_knots>1) {
-            float a=(ground_track_degrees-map.heading)*(float)M_PI/180;
+            float a=(ground_track_degrees+nd_data.magnetic_variation-map.heading)*(float)M_PI/180;   /* the map's heading is true */
             nd_map_segment(&map,own_x,own_y,own_x+sinf(a)*map.radius*.6f,
                            own_y+cosf(a)*map.radius*.6f,GREEN);
         }

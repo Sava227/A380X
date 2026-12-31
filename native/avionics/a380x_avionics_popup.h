@@ -17,6 +17,7 @@
 #ifndef A380X_AVIONICS_POPUP_H
 #define A380X_AVIONICS_POPUP_H
 
+#include "a380x_monitor.h"
 #include "XPLMDisplay.h"
 #include "XPLMGraphics.h"
 
@@ -42,6 +43,7 @@ static inline void a380x_fit_popup(XPLMAvionicsID id, int side, A380XPopupGetGeo
     if (!id || !get || !set) return;
     get(id, &l, &t, &r, &b);
     XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
+    if (r - l < 100 || l < sl || r > sr || t > st || b < sb) a380x_monitor_bounds(&sl, &st, &sr, &sb);   /* it has no place yet */
     max_h = (int)((float)(st - sb) * 0.8f);
     h = t - b;
     if (h < 200 || h > max_h) h = max_h;

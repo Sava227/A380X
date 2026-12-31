@@ -210,7 +210,7 @@ FMOD_CHANNEL *XPLMPlayPCMOnBus(void *data, uint32_t size, FMOD_SOUND_FORMAT form
 {
     static int channel;
     assert(data && size > 1000 && format == FMOD_SOUND_FORMAT_PCM16 && rate == 44100 && channels == 1);
-    assert(!loop && bus == xplm_AudioInterior && !callback && !refcon);
+    assert(!loop && bus == xplm_AudioInterior && callback && refcon);
     ++plays;
     return (FMOD_CHANNEL *)&channel;
 }
@@ -220,6 +220,7 @@ FMOD_RESULT XPLMSetAudioPosition(FMOD_CHANNEL *c, FMOD_VECTOR *position, FMOD_VE
 }
 FMOD_RESULT XPLMSetAudioFadeDistance(FMOD_CHANNEL *c, float min, float max) { (void)c; (void)min; (void)max; return FMOD_OK; }
 FMOD_RESULT XPLMSetAudioVolume(FMOD_CHANNEL *c, float volume) { (void)c; (void)volume; return FMOD_OK; }
+FMOD_RESULT XPLMStopAudio(FMOD_CHANNEL *channel) { (void)channel; return FMOD_OK; }
 
 /* Unity-build environment of a380x_avionics.c: plugin_enabled, flaps_feed and speedbrake_feed
  * (a380x_pfd_inputs.inc) and the A.FLOOR latch of the guidance. */
@@ -500,8 +501,9 @@ static void test_pause_replay_disable_reload(void)
     assert(pub_i(S("lever_position")) == A380X_SB_POS_FULL && spb.adoptions == 2 && near(xp_handle()->value, spb.xp_ratio));
     /* Disabled: X-Plane's commands are its own again, its auto speedbrake restored; re-enabled, the
      * foreign handle value is adopted. */
-    speedbrake_release_controls();
+    speedbrake_disable();
     plugin_enabled = 0;
+    assert(near(xp_handle()->value, 1.0) && !near(spb.xp_ratio, 1.0));                  /* the lever, not our panels */
     assert(ref("sim/aircraft/specialcontrols/acf_autosbrkEQ")->value == 1);
     xp_handle()->value = 0.0;
     XPLMCommandOnce(down);
@@ -515,6 +517,12 @@ static void test_pause_replay_disable_reload(void)
     xp_handle()->value = -0.5;
     frame(0.05f);
     assert(pub_i(S("ground_spoilers_armed")) == 1 && xp_handle()->value == 0.0 && spb.adoptions == 0);
+    /* The aircraft goes and comes again: still armed */
+    speedbrake_disable();
+    assert(xp_handle()->value == -0.5);
+    speedbrake_plane_loaded();
+    frame(0.05f);
+    assert(pub_i(S("ground_spoilers_armed")) == 1);
 }
 
 static void test_shutdown(void)
