@@ -6,7 +6,8 @@
  * Frames (protocol v9, a380x_xpkit_shared.h): on macOS the helper writes each captured page into
  * IOSurfaces created here and the cockpit devices sample them directly (zero-copy, after a one-time
  * GL probe); otherwise frames are uploaded with glTexSubImage2D, at most XPKIT_UPLOADS_PER_FRAME
- * PFD/ND uploads per simulator frame, oldest pending first.
+ * PFD/ND uploads per simulator frame, oldest pending first (macOS). On Windows the PFD/ND devices are redrawn every
+ * frame and take the newest picture then: the host hands over one per frame (a380x_xpkit_pace.hpp), after the grants.
  * PFD/ND state is published at up to 75 Hz, the MFD/SD/EFB publishers keep their 45 ms cadence, and
  * every presentation poll (health, device redraw requests, ND cursor sampling) runs every frame.
  * The helper is supervised (policy and its reasons: a380x_xpkit_supervisor.h): an exited or unresponsive helper
@@ -914,7 +915,9 @@ static void xpkit_acquire(int view) {
 #endif
         return;   /* a surface frame this session cannot sample: the helper re-captures into the pixel arrays */
     }
+#if !IBM   /* Windows: the picture for this frame arrives after the grants were given; waiting for one lost half of them */
     if(view<4 && (xpkit_grant[view]!=xpkit_frame_no || xpkit_grant_used[view])) return;
+#endif
     memcpy(xpkit_staging,xpkit_view_pixels(xpkit_shared,view),xpkit_view_bytes(view));
     atomic_thread_fence(memory_order_acquire);
 #if APL

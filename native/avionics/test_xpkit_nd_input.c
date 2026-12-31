@@ -117,7 +117,11 @@ int main(void) {
     assert(atomic_load(&memory.nd_profile[0].draw_count)==1);
     assert(d->presented_frame==2);
     d->draw_live=d->draw_powered=1;
+#if IBM
+    assert(xpkit_nd_frame_pending(d,2,1,1)); /* Windows draws every frame while live */
+#else
     assert(!xpkit_nd_frame_pending(d,2,1,1));
+#endif
     xpkit_uploaded[2]=4; /* Legacy atlas uploaded a new texture first. */
     assert(xpkit_nd_frame_pending(d,4,1,1));
     assert(xpkit_nd_frame_pending(d,2,0,1));
@@ -180,6 +184,15 @@ int main(void) {
     atomic_store(&memory.frame_seq[0],2);xpkit_pfd_poll();assert(redraws==count+1);
     xpkit_health[4]=1;xpkit_uploaded[0]=2;f->presented_frame=2;count=redraws;
     xpkit_pfd_poll();xpkit_pfd_poll();assert(redraws==count);
+    /* Live and nothing new: quiet on macOS; Windows draws every frame, for a picture that arrives after the check. */
+    xpkit_health[0]=xpkit_health[1]=1;xpkit_pfd_poll();count=redraws;
+    xpkit_pfd_poll();xpkit_pfd_poll();
+#if IBM
+    assert(redraws==count+2);
+#else
+    assert(redraws==count);
+#endif
+    xpkit_health[0]=xpkit_health[1]=0;xpkit_pfd_poll();
     /* No web renderer can run: native PFD, redrawn every frame. */
     web_possible=0;count=redraws;xpkit_pfd_poll();xpkit_pfd_poll();xpkit_pfd_poll();assert(redraws==count+6);
     views=0;xpkit_pfd_draw_device(f);assert(pfd_natives==1&&views==0);

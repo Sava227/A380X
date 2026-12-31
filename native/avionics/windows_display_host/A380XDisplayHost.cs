@@ -296,7 +296,12 @@ sealed unsafe class View
     volatile bool loaded; bool busy; bool pngMode;
     /* what the page shows (applied) and what is on its way to it */
     uint shownSequence, sentSequence; bool shownValid, sentValid, applied; double sentAt, lastIdle, captureSince; int appliedCount;
-    Capture capture; readonly byte* converted; readonly object publishing = new object();
+    Capture capture; byte* converted; readonly object publishing = new object(), handing = new object();
+    /* PFD and ND: finished pictures wait here, and one is handed over at the start of every simulator frame (Pace). */
+    struct Ready { public IntPtr picture; public double began; }
+    const int MaxWaiting = 3, Watched = 40;
+    readonly Queue<Ready> waiting = new Queue<Ready>(); readonly Stack<IntPtr> spare = new Stack<IntPtr>();
+    IntPtr held; int leastLeft = int.MaxValue, frames, skipped, empty;   /* held: handed over, but still the newest (converted) */
     /* watching: is the page working, and is the captured picture the one the page shows? */
     string address; int failures, reloads, restarts; double failedSince, checkedAt; bool checking;
     double lastFrame; volatile int published;
@@ -599,8 +604,15 @@ sealed unsafe class View
     /* BGRA rows (the GPU's order) -> RGBA in the shared memory. Runs on the capture's own thread. */
     public void Publish(byte* source, int pitch, double began)
     {
+        bool paced = Side < 4 && !pngMode;
         lock (publishing)
         {
+            if (paced)
+            {
+                while (waiting.Count >= MaxWaiting) { spare.Push(waiting.Dequeue().picture); ++skipped; }
+                converted = spare.Count > 0 ? (byte*)spare.Pop() : (byte*)Marshal.AllocHGlobal(bytes);
+                if (held != IntPtr.Zero) { spare.Push(held); held = IntPtr.Zero; }
+            }
             int pairs = width / 2; ulong* o = (ulong*)converted;
             for (int y = 0; y < height; ++y)
             {
@@ -614,16 +626,58 @@ sealed unsafe class View
             /* The number changes only when the picture is complete, and it is never odd ("being written"): at 60 pictures a
              * second the plugin would meet that moment, or its end, again and again and show nothing new. A copy taken in
              * the middle still has the old number, so the plugin fetches the complete picture in its next frame. */
+            lastFrame = Native.Now(); ++published;
+            if (paced) { waiting.Enqueue(new Ready { picture = (IntPtr)converted, began = began }); return; }
+        }
+        HandOver(converted, began);
+    }
+    void HandOver(byte* picture, double began)
+    {
+        lock (handing)
+        {
             int at = Shm.FrameSeq + 4 * Side; uint sequence = (uint)Shm.Load(at) & ~1u;
-            Native.memcpy(Shm.Frame(Side), converted, (UIntPtr)bytes);
+            Native.memcpy(Shm.Frame(Side), picture, (UIntPtr)bytes);
             Shm.Store(Shm.SurfaceFront + 4 * Side, Shm.SurfacePixels);
-            Alive(); lastFrame = Native.Now(); ++published;
+            Alive();
             Shm.Store(at, (int)(sequence + 2));
             if (Side >= 2 && Side < 4)
             {
                 long* profile = (long*)(Shm.P + Shm.NdProfile + 64 * (Side - 2));
                 Interlocked.Increment(ref profile[0]); Interlocked.Add(ref profile[1], (long)((Native.Now() - began) * 1e9));
             }
+        }
+    }
+
+    /* The capture follows the monitor's 60 Hz, not the simulator: some simulator frames got two pictures (one was lost) and
+     * others none, so a moving map stood still and jumped. The plugin publishes a state at the start of each simulator
+     * frame and fetches the pictures about 10 ms later; exactly one waiting picture is handed over in between. */
+    public void Pace()
+    {
+        uint seen = 0; double tick = Native.Now();
+        while (true)
+        {
+            Thread.Sleep(1);
+            uint now = (uint)Shm.Load(Shm.StateSeq); if (now == 0xffffffff) return;
+            bool frame = (now & 1) == 0 && now != seen, late = !frame && Native.Now() - tick > .1;   /* no simulator frames: do not wait */
+            if (!frame && !late) continue;
+            if (frame) { seen = now; tick = Native.Now(); }
+            Ready next = new Ready();
+            lock (publishing)
+            {
+                if (waiting.Count == 0) { if (frame) { ++empty; leastLeft = 0; } }
+                else
+                {
+                    next = waiting.Dequeue();
+                    /* one that was waiting at every one of the last frames is only delay */
+                    leastLeft = Math.Min(leastLeft, waiting.Count);
+                    bool drop = frames >= Watched && leastLeft > 0;
+                    while (waiting.Count > 0 && (late || drop)) { spare.Push(next.picture); next = waiting.Dequeue(); ++skipped; drop = false; }
+                }
+                if (++frames > Watched) { frames = 0; leastLeft = int.MaxValue; }
+            }
+            if (next.picture == IntPtr.Zero) continue;
+            try { HandOver((byte*)next.picture, next.began); }
+            finally { lock (publishing) if ((byte*)next.picture != converted) spare.Push(next.picture); else held = next.picture; }
         }
     }
 
@@ -723,7 +777,7 @@ sealed unsafe class View
     {
         int lit = 0; lock (publishing) for (int i = 0; i < bytes; i += 4 * 97) if (converted[i] + converted[i + 1] + converted[i + 2] > 60) ++lit;
         string s = new[] { "PFD-L", "PFD-R", "ND-L", "ND-R", "MFD-L", "MFD-R", "SD", "EFB-L", "EFB-R" }[Side] + (loaded ? "" : " NOT LOADED") + (pngMode ? " png" : "") +
-                   " " + published + " pictures, " + (lit * 97L * 400 / bytes) + " % lit";
+                   " " + published + " pictures" + (Side < 4 ? " (" + skipped + " skipped, " + empty + " frames without)" : "") + ", " + (lit * 97L * 400 / bytes) + " % lit";
         if (Side >= 2 && Side < 4)
         {
             long* profile = (long*)(Shm.P + Shm.NdProfile + 64 * (Side - 2));
@@ -926,7 +980,7 @@ static unsafe class Host
             {
                 if (!Okay(hr, "WebView2 initialization (install Microsoft Evergreen Runtime)")) { status = 9; quit = true; return; }
                 Environment = environment; Marshal.AddRef(environment);
-                for (int i = 0; i < Shm.Views; ++i) { View v = new View(i); views.Add(v); v.Create(environment); }
+                for (int i = 0; i < Shm.Views; ++i) { View v = new View(i); views.Add(v); v.Create(environment); if (i < 4) new Thread(v.Pace) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start(); }
             });
         }));
         Com.FCreate create = (Com.FCreate)Marshal.GetDelegateForFunctionPointer(entry, typeof(Com.FCreate));
