@@ -29,7 +29,7 @@ FRAME = Path('objects/interior/cockpit/cockpit_a380_cockpit_windshield_frame_4k.
 GLASS = Path('objects/exterior/fuselage/a380x_cockpit_glass.obj')
 PICTURES = Path('textures/exterior/fuselage')
 COLOUR, WIPED, HEAT = ('a380x_cockpit_glass.png', 'a380x_cockpit_glass_wiper.png', 'a380x_cockpit_glass_heat.png')
-SHOWN, HIDDEN = 'a380x/xp12/windows/glass_shown', 'a380x/xp12/windows/glass_hidden'
+SHOWN = 'a380x/xp12/windows/glass_shown'
 SWEEP = {1: 'a380x/xp12/wipers/captain_sweep', -1: 'a380x/xp12/wipers/first_officer_sweep'}       # by side: 1 left, -1 right
 SLIDES = {1: 'a380x/xp12/cockpit/captain_sliding_window', -1: 'a380x/xp12/cockpit/first_officer_sliding_window'}
 VERSION = 1                             # part of the mark in the object: raise it when the tool makes something else
@@ -484,7 +484,9 @@ def patch_acf(text: str) -> tuple[str, list[str]]:
     notes, end = [], '\r\n' if '\r\n' in text else '\n'
     rows = attached(text)
     model, there = rows[row_of(rows, FRAME)], row_of(rows, GLASS)
-    want = {'_obj_flags': '8194', '_obj_hide_dataref': HIDDEN,
+    # No _obj_hide_dataref: X-Plane does not allow one on glass with rain outside. It ignores the line and stops at a warning whenever
+    # the aircraft is loaded. The object switches itself (ANIM_hide in write_object). A line of an older version is taken out.
+    want = {'_obj_flags': '8194',
             **{key: value for key, value in model.items() if key.startswith('_v10_att_')},
             '_v10_att_file_stl': GLASS.relative_to('objects').as_posix(), '_v10_is_internal': '0', '_v10_steers_with_gear': '0'}
     n = len(rows) if there is None else there

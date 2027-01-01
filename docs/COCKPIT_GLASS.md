@@ -57,7 +57,8 @@ remembers what it was made from.
    that holds them, the other four in the middle of their frames. The normals come from the formula, not from the triangles, so a
    reflection has no kinks. 3,549 triangles, all with the front outside, 1,917 points.
 3. **Row in the aircraft file.** The last object, attached like the window frames, `_obj_flags 8194` (glass, outside, with rain: the
-   value of X-Plane's own aircraft), `_obj_hide_dataref a380x/xp12/windows/glass_hidden`. In Plane Maker's electrical system only the
+   value of X-Plane's own aircraft). No `_obj_hide_dataref`: X-Plane does not allow one on glass with rain outside, ignores it and
+   stops at a warning whenever the aircraft is loaded. The object hides itself. In Plane Maker's electrical system only the
    first of the four windows had a supply (X-Plane's A330 gives one to all four); the others get the same 4 A from the same bus. A
    value that somebody has set stays.
 4. **Pushbutton.** Its cap and lamp follow `a380x/xp12/ovhd/pb/probes_window_heat` in three cockpit objects.

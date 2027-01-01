@@ -917,6 +917,9 @@ def validate(root: Path, datarefs: Path | None = None, commands: Path | None = N
             errors.append(f'{relative}: unclosed animation blocks')
         if rain and flags.get(attachment_index) not in (8194, 8195):
             errors.append(f'{relative}: rain glass must be attached as X-Plane attaches its own (_obj_flags 8194 outside, 8195 inside)')
+        if rain and flags.get(attachment_index) == 8194 and re.search(rf'^P _obja/{attachment_index}/_obj_hide_dataref ', text, re.M):
+            errors.append(f'{relative}: X-Plane allows no _obj_hide_dataref on glass with rain outside and stops at a warning; '
+                          'run tools/build_cockpit_glass.py --in-place')
         if key_table is not None:
             errors.append(f'{relative}: unclosed animation key table')
         winding = {'clockwise': 0, 'counterclockwise': 0, 'degenerate_or_unsampled': 0}

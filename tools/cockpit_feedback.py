@@ -854,9 +854,8 @@ def screen_quad(source: Source, node: str, lift=SCREEN_LIFT):
     angle = 0.5 * math.atan2(2 * sxy, sxx - syy)             # long axis
     long_axis = tuple(math.cos(angle) * a + math.sin(angle) * b for a, b in zip(side0, up0))
     right = long_axis if _dot(long_axis, (-1.0, 0.0, 0.0)) >= 0 else tuple(-a for a in long_axis)   # crew right is -x
-    up = _unit(_cross(normal, right))
-    if _dot(up, up0) < 0:
-        up = tuple(-a for a in up)
+    # Not the one of the two directions that points forward: the top of a picture on the overhead points aft, and RMP 3 was mirrored.
+    up = _unit(_cross(normal, right))                        # right, up, towards the crew: never a mirrored picture
     us = [_dot(_sub(p, centre), right) for p in points]
     vs = [_dot(_sub(p, centre), up) for p in points]
     u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
@@ -865,11 +864,30 @@ def screen_quad(source: Source, node: str, lift=SCREEN_LIFT):
     return [corner(u0, v0), corner(u0, v1), corner(u1, v1), corner(u1, v0)], normal, right, up
 
 
+def unmirror_screens(text: str) -> str:
+    """Turns an RMP picture that an older version put on its screen upside down and mirrored (RMP 3 on the overhead)."""
+    lines = text.split("\n")
+    rows = [i for i, line in enumerate(lines) if line.startswith("VT\t")]
+    indices = [int(k) for line in lines if line.startswith("IDX") for k in line.split()[1:]]
+    for i, line in enumerate(lines):
+        if not line.startswith("ATTR_cockpit_device\ta380x.xp12.rmp."):
+            continue
+        start, count = map(int, next(q for q in lines[i:] if q.startswith("TRIS")).split()[1:])
+        corners = {rows[k]: lines[rows[k]].split()[1:] for k in set(indices[start:start + count])}
+        at = {(round(float(q[6])), round(float(q[7]))): tuple(map(float, q[:6])) for q in corners.values()}
+        right, up = _sub(at[1, 0][:3], at[0, 0][:3]), _sub(at[0, 1][:3], at[0, 0][:3])
+        if _dot(_cross(right, up), at[0, 0][3:]) < 0:
+            for row in corners:
+                head, v, end = re.fullmatch(r"(.*\s)([01](?:\.0+)?)(\s*)", lines[row]).groups()
+                lines[row] = head + ("0" if float(v) else "1") + v[1:] + end
+    return "\n".join(lines)
+
+
 def append_screens(text: str, source: Source):
     """One full-UV device quad per RMP in the visible screen object (no manipulators there)."""
     from cockpit_feedback_contract import RMP_CHANNELS, RMP_DEVICES, RMP_SCREEN_NODES
     if RMP_MARKER in text:
-        return text, []
+        return unmirror_screens(text), []
     lines = text.splitlines()
     row = next(i for i, line in enumerate(lines) if line.startswith("POINT_COUNTS"))
     counts = list(map(int, lines[row].split()[1:]))
