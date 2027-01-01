@@ -146,7 +146,9 @@ static void cpda_latlon(char *o, size_t n, double lat, double lon)
 }
 static void cpda_level(char *o, size_t n, double ft)        /* a flight level once STD is set, feet before */
 {
-    if (ft < 5000.0 || fabs(fmsa_in.pressure_alt_ft - fmsa_in.baro_alt_ft) > 60.0) snprintf(o, n, "%dFT", (int)lround(ft / 100.0) * 100);
+    long f = lround(ft / 100.0) * 100;
+    f = f > 99900 ? 99900 : f < -99900 ? -99900 : f;         /* GCC 16 -Wformat-truncation: it cannot see the text fits otherwise */
+    if (ft < 5000.0 || fabs(fmsa_in.pressure_alt_ft - fmsa_in.baro_alt_ft) > 60.0) snprintf(o, n, "%ldFT", f);
     else snprintf(o, n, "FL%03d", (int)lround(ft / 100.0));
 }
 static void cpda_zulu(char *o, size_t n, double seconds)

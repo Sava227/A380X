@@ -231,7 +231,8 @@ static void test_plan(void)
     efis[0].mode = 3; efis[0].range_nm = 40; efis[0].range_index = 3; efis[0].powered = 1; efis[0].cstr = 1; efis[0].arpt = 1;
     efis[1].mode = 2; efis[1].range_nm = 80; efis[1].range_index = 4; efis[1].powered = 1; efis[1].wpt = 1;
     run(2.0, 1);
-    for (i = 0; i < 30; ++i) publish(i == 29 ? "climb" : NULL);
+    n = XPKIT_VD_COLUMNS / XPKIT_VD_STEP + 6;   /* one complete VD sweep and a few more */
+    for (i = 0; i < n; ++i) publish(i == n - 1 ? "climb" : NULL);
     CHECK(num(a380x_json_item(&nav, at(0, "controls"), 0), "option") == 17 && num(a380x_json_item(&nav, at(0, "controls"), 1), "option") == 4);
     i = a380x_json_item(&nav, at(0, "opt"), 0);
     CHECK(option_count(i, "ED", 16) == 3 && option_count(i, "EDXC", 16) == 0 && option_count(i, "", 16) == a380x_json_items(&nav, i));
@@ -314,14 +315,14 @@ static void test_vd_terrain(void)
     publish(NULL);
     CHECK(starts("[{\"on\":0}"));               /* a new range: not before the first sweep is complete */
     for (n = 1; !starts("[{\"on\":1,\"range\":80,") && n < 100; ++n) publish(NULL);
-    CHECK(n == 96 / 4 && strstr(vd.data, "},{\"on\":1,\"range\":40,"));       /* ROSE: half of the range */
+    CHECK(n == XPKIT_VD_COLUMNS / XPKIT_VD_STEP && strstr(vd.data, "},{\"on\":1,\"range\":40,"));       /* ROSE: half of the range */
     CHECK(fabs(elevation(0, 0, &k) - 800.0) < 40.0);
     for (i = 1; i < 60; ++i) CHECK(elevation(0, i, &k) >= elevation(0, i - 1, &k) - 1.0 || k == 'w');
     CHECK(elevation(0, 50, &k) > 1800.0 && k == '0');           /* to the north, as the plan, not east */
     elevation(0, 66, &k); CHECK(k == 'w');                      /* 51 N */
     elevation(0, 95, &k); CHECK(k == 'n');
     guidance.lateral_mode = A380X_C1_HDG;
-    for (i = 0; i < 2 * 96 / 4; ++i) publish(NULL);
+    for (i = 0; i < 2 * XPKIT_VD_COLUMNS / XPKIT_VD_STEP; ++i) publish(NULL);
     CHECK(fabs(elevation(0, 95, &k) - 800.0) < 80.0 && k == '0');       /* straight on to the east */
     guidance.lateral_mode = A380X_C1_NAV;
     efis[0].mode = 4;

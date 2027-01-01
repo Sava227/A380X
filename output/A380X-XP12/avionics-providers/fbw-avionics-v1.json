@@ -2328,7 +2328,7 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "01d24748a25439edffcb0af78737f6a5f733a5e8ac1d0ff6cf7d1da994024a4f"
+      "sha256": "913209559da2cbe66a7109264da194e435b910580f48f0c9c9a23b19113f7bb7"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
@@ -2504,7 +2504,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "bc7c8565ca79d0aeff5b9cf5aa16c6b40a8f4b326a2004075c3c5d1fdb913c26"
+      "sha256": "831e8445296c4a8b548d4c4fec4d6ddc37b1463b85722b6a2458368a6610c2a9"
     }
   ],
   "runtime_tested": false,

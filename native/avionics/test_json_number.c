@@ -3,7 +3,9 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__GNUC__) && !defined(__clang__)   /* GCC/MinGW only: Apple clang rejects the unknown warning under -Werror */
 #pragma GCC diagnostic ignored "-Wformat-truncation"
+#endif
 #include "a380x_json_number.h"
 static long n;
 static void same(double v, int d)

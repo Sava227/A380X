@@ -95,7 +95,7 @@ class Debug:
         found = []
         def walk(d, fn):
             for c in d['c']:
-                if c['tag'] == 'DW_TAG_variable' and 'DW_OP_addrx' in c['a'].get('DW_AT_location', '') and name(c): found.append((c, fn))
+                if c['tag'] == 'DW_TAG_variable' and 'DW_OP_addr' in c['a'].get('DW_AT_location', '') and name(c): found.append((c, fn))   # DW_OP_addrx (DWARF 5) or DW_OP_addr (Apple clang 15)
                 if c['tag'] in ('DW_TAG_subprogram', 'DW_TAG_lexical_block'): walk(c, name(c) if c['tag'] == 'DW_TAG_subprogram' else fn)
         for unit in self.root: walk(unit, None)
         return [(v, fn) for v, fn in found if not self.is_const(self.ref(v)) and not self.only_handles(v)], {name(v): v for v, fn in found if fn is None}
