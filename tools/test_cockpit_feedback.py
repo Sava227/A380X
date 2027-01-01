@@ -214,6 +214,10 @@ class InstalledAircraft(unittest.TestCase):
         for device in contract.RMP_DEVICES:
             self.assertEqual(text.count(f'ATTR_cockpit_device\t{device}\t'), 1)
 
+    def test_rmp_pictures_are_not_mirrored(self):
+        text = (AIRCRAFT / cf.SCREENS_OBJ).read_bytes().decode('latin-1')
+        self.assertEqual(cf.unmirror_screens(text), text)
+
     def test_manifest_section(self):
         import json
         doc = json.loads((AIRCRAFT / cf.PROVIDER_MANIFEST).read_text())
@@ -221,6 +225,26 @@ class InstalledAircraft(unittest.TestCase):
         self.assertEqual(doc['cockpit_feedback']['datarefs'], list(contract.DATAREFS))
         self.assertEqual(doc['cockpit_feedback']['rmp_commands'], list(contract.RMP_COMMANDS))
         self.assertEqual(doc['cockpit_feedback']['cockpit_devices'], list(contract.RMP_DEVICES))
+
+
+
+class RmpScreenTests(unittest.TestCase):
+    """Needs no aircraft: a screen on the pedestal and one on the overhead, whose picture has its top aft"""
+    def text(self, top, normal):
+        """crew right is -x; top: the z to which the top of the picture points"""
+        rows = [f'VT\t{-.05 * (1 if u else -1)}\t0\t{.03 * top * (1 if v else -1)}\t0\t{normal}\t0\t{u}\t{v}' for u, v in ((0, 0), (0, 1), (1, 1), (1, 0))]
+        return '\n'.join([*rows, *(f'IDX\t{i}' for i in (0, 1, 2, 0, 2, 3)), 'ATTR_cockpit_device\ta380x.xp12.rmp.3\t1\t30\t1', 'TRIS\t0\t6', ''])
+
+    def test_pedestal_top_is_forward_and_overhead_top_is_aft(self):
+        for top, normal in ((1, 1), (-1, -1)):
+            right = self.text(top, normal)
+            self.assertEqual(cf.unmirror_screens(right), right)
+            wrong = self.text(-top, normal)
+            fixed = cf.unmirror_screens(wrong)
+            self.assertNotEqual(fixed, wrong)
+            self.assertEqual(cf.unmirror_screens(fixed), fixed)
+            places = lambda t: {tuple(map(float, q.split()[1:])) for q in t.splitlines() if q.startswith('VT')}
+            self.assertEqual(places(fixed), places(right))
 
 
 if __name__ == '__main__':
