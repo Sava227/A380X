@@ -3,6 +3,7 @@
  * The mapping lives for the whole plugin enable; a supervised restart (a380x_xpkit_adapter.inc)
  * only starts a new helper process on it. PFD and ND pictures on the graphics card: a380x_xpkit_slots.inc.
  */
+#include "a380x_xpkit_card.h"
 static wchar_t xpkit_windows_exe[2304],xpkit_windows_root[2304],xpkit_windows_xp[2048];
 /* A path from X-Plane: UTF-8, or else the system's code page (a folder named "Jürgen" may come in either). With backslashes:
  * the helper loads WebView2Loader.dll by it, and LoadLibrary takes no other. */
@@ -32,20 +33,28 @@ static void xpkit_windows_stop(void) {
     if(xpkit_mapping)CloseHandle(xpkit_mapping);
     xpkit_mapping=NULL;xpkit_shared_name[0]=0;
 }
+/* The helper that runs was told X-Plane's graphics card (or the user has chosen one). */
+static int xpkit_windows_told;
+static int xpkit_slots_card(uint32_t card[2]);   /* a380x_xpkit_slots.inc */
 /* Start one helper process on the existing mapping. png: it is told to take PNG snapshots, by an environment variable that only it
- * gets. One that the user has set himself (with any value) stays and does the same. */
+ * gets. One that the user has set himself (with any value) stays and does the same. X-Plane's graphics card in the same way. */
 static int xpkit_windows_spawn(int png) {
     static const wchar_t way[]=L"A380X_XPKIT_PNG_CAPTURE";
-    wchar_t command[8192];
-    int started;
+    wchar_t command[8192],text[XPKIT_CARD_TEXT];
+    uint32_t card[2];
+    int started,tell;
     STARTUPINFOW startup;PROCESS_INFORMATION child;
     if(!xpkit_mapping||!xpkit_shared_name[0])return 0;
     if(swprintf(command,8192,L"\"%ls\" \"%ls\" \"%ls\" \"%ls\" %lu",xpkit_windows_exe,xpkit_shared_name,xpkit_windows_root,
         xpkit_windows_xp,(unsigned long)GetCurrentProcessId())<0)return 0;
     memset(&startup,0,sizeof(startup));startup.cb=sizeof(startup);memset(&child,0,sizeof(child));
     png=png&&!GetEnvironmentVariableW(way,NULL,0)&&SetEnvironmentVariableW(way,L"1");
+    xpkit_windows_told=GetEnvironmentVariableW(XPKIT_CARD_ENV,NULL,0)!=0;
+    tell=!xpkit_windows_told&&xpkit_slots_card(card)&&xpkit_card_write(card,text)&&SetEnvironmentVariableW(XPKIT_CARD_ENV,text);
+    if(tell)xpkit_windows_told=1;
     started=CreateProcessW(xpkit_windows_exe,command,NULL,NULL,FALSE,CREATE_NO_WINDOW|CREATE_SUSPENDED,NULL,NULL,&startup,&child);
     if(png)SetEnvironmentVariableW(way,NULL);
+    if(tell)SetEnvironmentVariableW(XPKIT_CARD_ENV,NULL);
     if(!started)return 0;
     /* Own only this helper tree. Closing the job also cleans up WebView2 and
      * airport-reader children if the renderer crashes or is forcibly stopped. */
