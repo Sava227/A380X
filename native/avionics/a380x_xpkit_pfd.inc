@@ -13,6 +13,7 @@
  * Unity-build include of a380x_xpkit_adapter.inc (needs xpkit_draw_view,
  * xpkit_uploaded, xpkit_health, mfda_av, refs, du_channels, draw_pfd).
  */
+#include "a380x_gl_state.h"
 #include "a380x_du_scale.h"
 #include "a380x_avionics_popup.h"
 /* The taxi camera over a PFD (a380x_etacs.inc defines both before this include). */
@@ -44,7 +45,7 @@ static int xpkit_pfd_reported;
 
 static void xpkit_pfd_draw_device(void *refcon) {
     XpKitPfd *d = refcon;
-    GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean cull = a380x_cull_save();
     xpkit_device_draw_begin();
     glDisable(GL_CULL_FACE);
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
@@ -60,7 +61,7 @@ static void xpkit_pfd_draw_device(void *refcon) {
         d->presented_frame = 0; d->draws++;
         glPopMatrix();
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        if (cull) glEnable(GL_CULL_FACE);
+        a380x_cull_restore(cull);
         return;
     }
     int on = xpkit_pfd_on(d), web = xpkit_pfd_nd_web();
@@ -85,7 +86,7 @@ static void xpkit_pfd_draw_device(void *refcon) {
     d->draws++; if (rendered) d->rendered_draws++;
     glColor4f(1, 1, 1, 1);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    if (cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
 }
 
 static float xpkit_pfd_brightness(float rheo, float ambient, float bus, void *refcon) {

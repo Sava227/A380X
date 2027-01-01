@@ -17,7 +17,7 @@ class TransportTests(unittest.TestCase):
         previous_end = 0
         for view in range(9):
             width, height = view_dimensions(view)
-            self.assertEqual((width, height), (W, H) if view < 2 else (ND_W, ND_H) if view < 4 else
+            self.assertEqual((width, height), (W, H) if view < 2 else (ND_W, ND_H) if view < 4 else (768, 1024) if view < 6 else
                              (MFD_W, MFD_H) if view < 7 else (EFB_W, EFB_H))
             start, length = view_buffer(view)
             self.assertEqual(length, width * height * 4)

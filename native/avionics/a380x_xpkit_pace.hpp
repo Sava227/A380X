@@ -27,6 +27,15 @@ public:
         if(spare.empty())return Picture(new unsigned char[size]);
         Picture p=std::move(spare.back());spare.pop_back();return p;
     }
+    /* A fixed number of pictures, all given back once at the start: a free one, else the oldest that waits, else none. */
+    Picture reuse() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if(spare.empty()&&!waiting.empty())drop();
+        Picture p;if(!spare.empty()){p=std::move(spare.front());spare.erase(spare.begin());}   /* the one that is free longest: the others may still be on the screen */
+        return p;
+    }
+    /* Free the memory of the buffers that are not in use. */
+    void trim(){std::lock_guard<std::mutex> lock(mutex);spare.clear();spare.shrink_to_fit();}
     void give_back(Picture p){std::lock_guard<std::mutex> lock(mutex);spare.push_back(std::move(p));}
     void add(Picture p,double began) {
         std::lock_guard<std::mutex> lock(mutex);

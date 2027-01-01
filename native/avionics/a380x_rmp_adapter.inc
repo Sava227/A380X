@@ -16,6 +16,7 @@
  * Power: RMP 1 / 2 on DC ESS, RMP 3 on DC 1 (FBW RmpStateController).
  * Unity-build include of a380x_avionics.c after the MFD adapter (renderer, device API).
  */
+#include "a380x_gl_state.h"
 #include "a380x_rmp.h"
 
 #define RMP_PREFIX "a380x/xp12/rmp/"
@@ -250,7 +251,7 @@ static int rmpa_build(int n)
 static void rmpa_draw(void *refcon)
 {
     int n = (int)(intptr_t)refcon;
-    GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean cull = a380x_cull_save();
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
     glDisable(GL_CULL_FACE);
     glClearColor(0, 0, 0, 1);
@@ -263,7 +264,7 @@ static void rmpa_draw(void *refcon)
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
     glColor4f(1, 1, 1, 1);
-    if (cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
 }
 
 static float rmpa_brightness(float rheo, float ambient, float bus, void *refcon)

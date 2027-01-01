@@ -17,6 +17,7 @@
  * Devices are created from XPluginStart, before the aircraft OBJs load, or X-Plane drops their
  * click manipulators.
  */
+#include "a380x_gl_state.h"
 #include "a380x_du_scale.h"
 
 #include "a380x_avionics_popup.h"
@@ -99,7 +100,7 @@ static void native_display_draw(void *refcon)
 {
     NativeDisplay *d = refcon;
     const char *name = d->side ? "F/O" : "CAPT";
-    GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean cull = a380x_cull_save();
     glDisable(GL_CULL_FACE);
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
     glClearColor(0, 0, 0, 1);
@@ -109,7 +110,7 @@ static void native_display_draw(void *refcon)
     glScalef(native_display_scale(d), native_display_scale(d), 1);
     if (plugin_enabled && cds_overlay(native_display_du(d), 0, 0, NATIVE_DU_W, NATIVE_DU_H)) {
         glPopMatrix();
-        if (cull) glEnable(GL_CULL_FACE);
+        a380x_cull_restore(cull);
         return;
     }
     if (native_display_on(d)) {
@@ -135,7 +136,7 @@ static void native_display_draw(void *refcon)
     glPopMatrix();
     glLineWidth(1.0f);
     glColor4f(1, 1, 1, 1);
-    if (cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
 }
 
 /* Same law as the xp-kit PFD devices: the DU knob, while the DU is powered (or self-testing). */

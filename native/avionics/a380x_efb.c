@@ -18,7 +18,9 @@
 #include <windows.h>
 #include <GL/gl.h>
 #else
+#define GL_GLEXT_PROTOTYPES 1   /* glBindBuffer and the like are functions of libGL */
 #include <GL/gl.h>
+#include <GL/glext.h>
 #endif
 
 /* The window host needs the XPLM301 window decoration; the cockpit devices need XPLM410
@@ -1218,6 +1220,7 @@ void a380x_efb_draw(void)
 #include "a380x_efb_flypad.inc"     /* FlyByWire's flyPad page: cabin and boarding, saved settings, pushback, text for the page */
 #include "a380x_jetway.inc"         /* jet bridges to both decks */
 #include "a380x_turnaround.inc"     /* the turnaround at one press */
+#include "a380x_gl_state.h"
 #include "a380x_efb_device.inc"
 
 int a380x_efb_turnaround(void) { return turn_running(); }

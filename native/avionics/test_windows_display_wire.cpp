@@ -7,7 +7,7 @@
 #include "a380x_mfd_draw.h"
 /* Protocol v9: the zero-copy fields follow every v8 field (the v8 offsets are unchanged); Windows
  * frames always publish surface_front = XPKIT_SURFACE_PIXELS. */
-static_assert(XPKIT_VERSION==11u,"shared-memory protocol v11");
+static_assert(XPKIT_VERSION==12u,"shared-memory protocol v12");
 static_assert(offsetof(A380XXpKitShared,surface_id)>=offsetof(A380XXpKitShared,efb)+2*sizeof(A380XXpKitEfb),"v9 fields appended");
 static_assert(offsetof(A380XXpKitShared,surface_mode)==offsetof(A380XXpKitShared,surface_id)+XPKIT_VIEWS*XPKIT_SURFACES*4,"v9 surface_mode");
 static_assert(offsetof(A380XXpKitShared,surface_front)==offsetof(A380XXpKitShared,surface_mode)+XPKIT_VIEWS*4,"v9 surface_front");

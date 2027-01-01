@@ -8,6 +8,7 @@
  * GL probe); otherwise frames are uploaded with glTexSubImage2D, at most XPKIT_UPLOADS_PER_FRAME
  * PFD/ND uploads per simulator frame, oldest pending first (macOS). On Windows the PFD/ND devices are redrawn every
  * frame and take the newest picture then: the host hands over one per frame (a380x_xpkit_pace.hpp), after the grants.
+ * Where OpenGL can sample the host's Direct3D textures, PFD and ND pictures never leave the graphics card (a380x_xpkit_slots.inc).
  * PFD/ND state is published at up to 75 Hz, the MFD/SD/EFB publishers keep their 45 ms cadence, and
  * every presentation poll (health, device redraw requests, ND cursor sampling) runs every frame.
  * The helper is supervised (policy and its reasons: a380x_xpkit_supervisor.h): an exited or unresponsive helper
@@ -91,7 +92,8 @@ static double xpkit_last_state, xpkit_last_slow, xpkit_loop_time;
 static double xpkit_restart_at;
 static A380XXpKitSupervisor xpkit_sup;
 static int xpkit_logged;
-/* What xpkit_uploaded[] names per view: 0 nothing, 1 the uploaded 2D texture, 2 surface xpkit_front[]. */
+/* What xpkit_uploaded[] names per view: 0 nothing, 1 the uploaded 2D texture, 2 surface xpkit_front[],
+ * 3 a texture shared with the Windows host, xpkit_slot_front[]. */
 static unsigned char xpkit_kind[XPKIT_VIEWS];
 static unsigned xpkit_requested[XPKIT_VIEWS];      /* MFD/SD/EFB: frame a redraw was requested for */
 static double xpkit_requested_at[XPKIT_VIEWS];
@@ -117,6 +119,8 @@ static double xpkit_now(void) {
 }
 #if IBM
 #include "a380x_xpkit_windows.inc"
+#include "a380x_xpkit_slots.inc"
+static unsigned xpkit_slot_front[XPKIT_SLOT_VIEWS];   /* xpkit_kind 3: the shared texture of each view */
 #endif
 static int xpkit_get_health(void *refcon) { return *(int *)refcon; }
 #if APL
@@ -387,19 +391,39 @@ static void xpkit_shutdown(void) {
     for(i=0;i<ARRAY_LEN(xpkit_health_refs);++i) if(xpkit_health_refs[i]) {
         XPLMUnregisterDataAccessor(xpkit_health_refs[i]); xpkit_health_refs[i]=NULL;
     }
+#if IBM
+    xpkit_slots_shutdown(); gb_ring_close();
+#endif
     for(i=0;i<XPKIT_VIEWS;++i) if(xpkit_texture[i]) { glDeleteTextures(1,&xpkit_texture[i]); xpkit_texture[i]=0; }
 }
 typedef struct { char data[XPKIT_JSON_CAP]; size_t size; int failed; } XpKitJson;
+/* Text and numbers without printf: most of what is sent every frame. */
+static char *xpkit_room(XpKitJson *j,size_t n) {
+    if(j->failed || n>=sizeof(j->data)-j->size) { j->failed=1; return NULL; }
+    return j->data+j->size;
+}
+static void xpkit_text(XpKitJson *j,const char *text,size_t n) {
+    char *to=xpkit_room(j,n);
+    if(to) { memcpy(to,text,n); to[n]=0; j->size+=n; }
+}
+static void xpkit_digits(XpKitJson *j,double value,int digits) {
+    char *to=xpkit_room(j,40);
+    if(to) j->size+=(size_t)a380x_json_number(to,value,digits);
+}
+/* "name":value, */
+static void xpkit_pair(XpKitJson *j,const char *name,double value,int digits) {
+    xpkit_text(j,"\"",1); xpkit_text(j,name,strlen(name)); xpkit_text(j,"\":",2); xpkit_digits(j,value,digits); xpkit_text(j,",",1);
+}
 static void xpkit_append(XpKitJson *j,const char *format,...) {
     if(j->failed) return;
     va_list args; va_start(args,format);
-    int n=vsnprintf(j->data+j->size,sizeof(j->data)-j->size,format,args); va_end(args);
+    int n=a380x_vformat(j->data+j->size,sizeof(j->data)-j->size,format,args); va_end(args);
     if(n<0 || (size_t)n>=sizeof(j->data)-j->size) j->failed=1; else j->size+=(size_t)n;
 }
 static void xpkit_number(XpKitJson *j,const char *name,double value) {
     double fbw;
     if(wasm_display_value(name,&fbw)) { xpkit_append(j,"\"%s\":%.17g,",name,fbw); return; }   /* owns & DISPLAYS */
-    if(isfinite(value)) xpkit_append(j,"\"%s\":%.10g,",name,value);
+    if(isfinite(value)) xpkit_pair(j,name,value,10);
 }
 /* What FlyByWire's PFD reads (PFDSimvarPublisher.tsx) that nothing else published (2026-12-01 audit of the
  * installed pfd.html): the MSFS A:vars from X-Plane, in the units the page asks for, and the FMS speeds and
@@ -594,8 +618,9 @@ static void xpkit_word(XpKitJson *j,const char *prefix,const char *suffix,double
         snprintf(name,sizeof(name),"%s%s",prefix,suffix);
         if(wasm_display_value(name,&raw)) wasm_display_word(raw,&value,&valid);
     }
-    xpkit_append(j,"\"%s%s\":[%.10g,%s],",prefix,suffix,isfinite(value)?value:0,
-                 valid && isfinite(value)?"true":"false");
+    xpkit_text(j,"\"",1); xpkit_text(j,prefix,strlen(prefix)); xpkit_text(j,suffix,strlen(suffix)); xpkit_text(j,"\":[",3);
+    xpkit_digits(j,isfinite(value)?value:0,10);
+    if(valid && isfinite(value)) xpkit_text(j,",true],",7); else xpkit_text(j,",false],",8);
 }
 #define XPKIT_BIT(n,condition) ((condition)?(UINT32_C(1)<<((n)-1)):0)
 static int ndl_is_rwy_ahead(void);   /* a380x_nd_lines.inc */
@@ -936,11 +961,17 @@ static void xpkit_acquire(int view) {
     unsigned seq=atomic_load_explicit(&xpkit_shared->frame_seq[view],memory_order_acquire);
     if((seq&1) || seq==xpkit_uploaded[view]) return;
     uint32_t front=atomic_load_explicit(&xpkit_shared->surface_front[view],memory_order_acquire);
-    if(front<XPKIT_SURFACES) {
+    if(front!=XPKIT_SURFACE_PIXELS) {
 #if APL
         if(xpkit_zero_copy>0 && atomic_load_explicit(&xpkit_shared->frame_seq[view],memory_order_acquire)==seq) {
             if(!xpkit_surface_texture(view,(int)front)) { xpkit_zero_copy_off("CGLTexImageIOSurface2D failed for a display surface"); return; }
             xpkit_kind[view]=2; xpkit_front[view]=(unsigned char)front; xpkit_presented(view,seq);
+        }
+#endif
+#if IBM
+        if(xpkit_slot_texture(view,front)) {
+            xpkit_kind[view]=3; xpkit_slot_front[view]=front; xpkit_presented(view,seq);
+            if(xpkit_texture[view]) { glDeleteTextures(1,&xpkit_texture[view]); xpkit_texture[view]=0; }   /* made again if pixels come */
         }
 #endif
         return;   /* a surface frame this session cannot sample: the helper re-captures into the pixel arrays */
@@ -984,12 +1015,17 @@ static int xpkit_present(int view,float x,float y,float width,float height) {
         return 1;
     }
 #endif
-    if(xpkit_kind[view]!=1 || !xpkit_texture[view]) return 0;
-    XPLMSetGraphicsState(0,1,0,0,1,0,0); XPLMBindTexture2d((int)xpkit_texture[view],0);
+    GLuint shown=xpkit_kind[view]==1?xpkit_texture[view]:0;
+#if IBM
+    if(xpkit_kind[view]==3 && (shown=xpkit_slot_texture(view,xpkit_slot_front[view]))!=0) (void)xpkit_slot_hold(view,xpkit_slot_front[view]);
+#endif
+    if(!shown) return 0;
+    XPLMSetGraphicsState(0,1,0,0,1,0,0); XPLMBindTexture2d((int)shown,0);
     glColor4f(1,1,1,1); glBegin(GL_QUADS);
     glTexCoord2f(0,1);glVertex2f(x,y);glTexCoord2f(1,1);glVertex2f(x+width,y);
     glTexCoord2f(1,0);glVertex2f(x+width,y+height);glTexCoord2f(0,0);glVertex2f(x,y+height);
-    glEnd(); XPLMSetGraphicsState(0,0,0,0,1,0,0); return 1;
+    glEnd(); XPLMSetGraphicsState(0,0,0,0,1,0,0);
+    return 1;
 }
 /* PFD/ND (views 0..3) present their last frame whatever its age; the MFD/SD/EFB views only a fresh
  * frame of a live helper (their callers then draw the native page). device: a cockpit-device draw
@@ -999,12 +1035,26 @@ static int xpkit_draw_view_from(int view,float x,float y,float width,float heigh
     if(device) xpkit_zero_copy_probe();
 #else
     (void)device;
+    xpkit_slots_check(view);
 #endif
     if(view>=4) {
         int health=view<6?view+9:view<XPKIT_EFB_VIEW0?17:XPKIT_EFB_HEALTH+view-XPKIT_EFB_VIEW0;
         if(!xpkit_shared || !xpkit_health[0] || !xpkit_health[health] ||
            xpkit_now()-xpkit_shared->frame_time[view]>=1.0) return 0;
     }
+#if !APL
+    if(view<XPKIT_SLOT_VIEWS) {
+        if(xpkit_slots_taken!=xpkit_frame_no) {
+            xpkit_slots_taken=xpkit_frame_no; xpkit_slots_release(0);
+            for(int v=0;v<XPKIT_SLOT_VIEWS;++v) if(xpkit_slot_drawn[v]) {   /* the displays of the last frame */
+                xpkit_slot_drawn[v]=0; xpkit_acquire(v);
+                if(xpkit_kind[v]==3) xpkit_slot_hold(v,xpkit_slot_front[v]);
+            }
+        }
+        xpkit_slot_drawn[view]=1; xpkit_slots_idle=0;
+        if(xpkit_kind[view]==3 && xpkit_slot_held[view]) return xpkit_present(view,x,y,width,height);   /* this frame's picture */
+    }
+#endif
     xpkit_acquire(view);
     return xpkit_present(view,x,y,width,height);
 }
@@ -1123,16 +1173,16 @@ static void xpkit_publish_state(double now) {
     for(int i=0;i<ARRAY_LEN(adirs_refs);++i) xpkit_number(&j,adirs_refs[i].name,adirs_get_double(&adirs_refs[i]));
     for(int side=0;side<2;++side) {
         const Side *s=&refs.side[side]; char name[160];
-        snprintf(name,sizeof(name),"a380x/xp12/du/%s_pfd",side?"first_officer":"captain");
+        a380x_format(name,sizeof(name),"a380x/xp12/du/%s_pfd",side?"first_officer":"captain");
         xpkit_number(&j,name,s->display_valid?du_channels[side*DU_CHANNELS_PER_SIDE+DU_PFD].level:0);
-        snprintf(name,sizeof(name),"a380x/xp12/du/%s_nd",side?"first_officer":"captain");
+        a380x_format(name,sizeof(name),"a380x/xp12/du/%s_nd",side?"first_officer":"captain");
         xpkit_number(&j,name,s->nd_valid?du_channels[side*DU_CHANNELS_PER_SIDE+DU_ND].level:0);
-        snprintf(name,sizeof(name),"sim/cockpit2/gauges/indicators/radio_altimeter_height_ft_%s",side?"copilot":"pilot");
+        a380x_format(name,sizeof(name),"sim/cockpit2/gauges/indicators/radio_altimeter_height_ft_%s",side?"copilot":"pilot");
         xpkit_number(&j,name,s->radio_altitude_value);
-        snprintf(name,sizeof(name),"sim/operation/failures/rel_%s_radalt",side?"cop":"pil");
+        a380x_format(name,sizeof(name),"sim/operation/failures/rel_%s_radalt",side?"cop":"pil");
         xpkit_number(&j,name,failed(s->fail_radio_altitude)?6:0);
         /* glareshield CHRONO (start / stop / reset): the ND's chrono follows it (native-bridge.js) */
-        snprintf(name,sizeof(name),"a380x/xp12/glareshield/chrono_%s_mode",side?"right":"left");
+        a380x_format(name,sizeof(name),"a380x/xp12/glareshield/chrono_%s_mode",side?"right":"left");
         xpkit_number(&j,name,glare.chrono_mode[side]);
     }
     xpkit_append(&j,"\"_end\":0},\"words\":{");
@@ -1145,7 +1195,7 @@ static void xpkit_publish_state(double now) {
         static int had; static double until;
         if(wd.active) had=1; else if(had) { had=0; until=now+3.0; }
         if(!wd.active && now<until) for(int k=0;k<ARRAY_LEN(wasm_pfd_fbw_names);++k) {
-            char name[200]; snprintf(name,sizeof(name),"L:%s",wasm_pfd_fbw_names[k]); xpkit_number(&j,name,0);
+            char name[200]; a380x_format(name,sizeof(name),"L:%s",wasm_pfd_fbw_names[k]); xpkit_number(&j,name,0);
         }
     }
     if(flaps_feed.ready) {   /* plain L: vars of the FBW PFD (pitch-trim display, TRUE reference) */
@@ -1249,19 +1299,26 @@ static double xpkit_state_period(void) {
 }
 static void xpkit_update(void) {
     double now=xpkit_now();
+#if IBM
+    if(wglGetCurrentContext()) xpkit_slots_frame(now);
+#endif
     xpkit_supervise(now);
     tcas_refresh(now);
     xpkit_nd_poll();
     xpkit_btv_poll();
-    if(xpkit_shared&&xpkit_pid)wxr_update();
     if(xpkit_shared && xpkit_pid) {
-        if(now-xpkit_last_slow>=XPKIT_SLOW_PERIOD) {
-            xpkit_last_slow=now;
-            xpkit_mfd_publish();
-            xpkit_sd_publish();
-            xpkit_efb_drain();
-            xpkit_efb_publish();
+        /* The SD's values are the largest piece: nothing else of these in the same frame, unless the
+         * simulator is so slow that they fall behind. In a frame that is busy already they all wait. */
+        int large=0; static int waited,put_off;
+        const int busy=frame_load_wait(now,&put_off);
+        /* Each of the three every XPKIT_SLOW_PERIOD, but in turn and not all in the same frame. */
+        static double turns=3; static int turn;
+        turns+=fmax(0,now-xpkit_last_slow)*3/XPKIT_SLOW_PERIOD; xpkit_last_slow=now; if(turns>3) turns=3;
+        const int behind=turns>2.5;
+        for(int done=0;turns>=1&&!busy&&(behind||!(large||(done&&turn==1)));turns-=1,turn=(turn+1)%3,++done) {
+            if(turn==0) xpkit_mfd_publish(); else if(turn==1) { xpkit_sd_publish(); large=1; } else { xpkit_efb_drain(); xpkit_efb_publish(); }
         }
+        if((large||busy)&&waited<FRAME_LOAD_WAITS) ++waited; else { waited=0; wxr_update(); }
         if(screen_due(now,xpkit_last_state,xpkit_state_period())) { xpkit_last_state=now; xpkit_publish_state(now); }
     }
     xpkit_present_poll(now);

@@ -19,6 +19,7 @@
  * Unity-build include of a380x_avionics.c after a380x_mfd_adapter.inc (mfda_av) and
  * a380x_fms_adapter.inc (fmsa_fms). Statics: isis_.
  */
+#include "a380x_gl_state.h"
 #include "a380x_monitor.h"
 #include "a380x_elec_power.h"
 #include "a380x_avionics_popup.h"
@@ -211,7 +212,7 @@ static void isis_gl_draw(const IsisList *l)
 static void isis_device_draw(void *refcon)
 {
     IsisUnit *u = (IsisUnit *)refcon;
-    GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean cull = a380x_cull_save();
     glDisable(GL_CULL_FACE);
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
     glClearColor(0, 0, 0, 1);
@@ -222,7 +223,7 @@ static void isis_device_draw(void *refcon)
     if (plugin_enabled && isis.initialized) { gb_scope_begin(); isis_gl_draw(&isis_lists[u->index]); gb_scope_end(); }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glColor4f(1, 1, 1, 1);
-    if (cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
     ++u->draw_count;
 }
 

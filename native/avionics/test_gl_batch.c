@@ -28,6 +28,8 @@ typedef unsigned char GLubyte;
 #define GL_COLOR_ARRAY 0x8076
 #define GL_TEXTURE_COORD_ARRAY 0x8078
 #define GL_BLEND 0x0BE2
+#define GL_STATIC_DRAW 0x88E4
+typedef long long GLsizeiptr;
 
 /* ---- fake OpenGL: a 2D transform stack and a normalised primitive log ---- */
 typedef struct { int kind; float p[3][2], c[3][4], t[3][2]; float width; int gs, tex; } Prim;
@@ -91,6 +93,10 @@ static void XPLMSetGraphicsState(int f, int t, int l, int a, int b, int d, int w
 static void XPLMBindTexture2d(int t, int unit) { if (unit == 0) tex_ = t; }
 static void XPLMDrawString(float *c, int x, int y, char *s, int *w, int f) { (void)c; (void)s; (void)w; (void)f; float v[1][8] = {{(float)x, (float)y, 9, 9, 9, 9, 0, 0}}; emit(GL_POINTS, v, (int[]){0}, 1); ++draw_calls; }
 static void glBindBuffer(GLenum target, GLuint b) { (void)target; assert(b == 0); }
+/* kept drawings: test_gl_keep.c, on a real graphics card */
+static void glGenBuffers(GLsizei n, GLuint *b) { (void)n; *b = 0; }
+static void glDeleteBuffers(GLsizei n, const GLuint *b) { (void)n; (void)b; }
+static void glBufferData(GLenum t, GLsizeiptr n, const void *p, GLenum use) { (void)t; (void)n; (void)p; (void)use; }
 static void glClientActiveTexture(GLenum t) { (void)t; }
 static void glEnableClientState(GLenum a) { if (a == GL_VERTEX_ARRAY) arrays.on |= 1; if (a == GL_TEXTURE_COORD_ARRAY) arrays.on |= 2; if (a == GL_COLOR_ARRAY) arrays.on |= 4; }
 static void glDisableClientState(GLenum a) { if (a == GL_VERTEX_ARRAY) arrays.on &= ~1; if (a == GL_TEXTURE_COORD_ARRAY) arrays.on &= ~2; if (a == GL_COLOR_ARRAY) arrays.on &= ~4; }
@@ -190,6 +196,7 @@ int main(void)
     assert(batched * 20 < immediate);
     assert(cur_c[0] == 1.f && cur_c[1] == 1.f && cur_c[2] == 1.f);            /* current colour restored after a flush */
     (void)gl_errors;
+    (void)gb_keep_begin; (void)gb_keep_end; (void)gb_keep_close;
     printf("GL BATCH OK %d primitives identical; %d immediate blocks -> %d draws\n", n, immediate, batched);
     return 0;
 }

@@ -16,7 +16,7 @@
 #define WXR_CELL 24
 #define WXR_COLS_MAX (768 / WXR_CELL + 1)
 #define WXR_ROWS_MAX (640 / WXR_CELL + 1)
-#define WXR_BUDGET_S 0.00025
+#define WXR_BUDGET_S 0.0001
 #define WXR_MAX_QUERIES 16
 
 typedef struct {

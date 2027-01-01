@@ -28,7 +28,9 @@
 #include <windows.h>
 #include <GL/gl.h>
 #else
+#define GL_GLEXT_PROTOTYPES 1   /* glBindBuffer and the like are functions of libGL */
 #include <GL/gl.h>
+#include <GL/glext.h>
 #endif
 
 #define XPLM301 1
@@ -41,6 +43,8 @@
 #include "XPLMUtilities.h"
 #include "XPLMNavigation.h"
 #include "XPLMScenery.h"
+#include "a380x_gl_state.h"
+#include "a380x_json_number.h"
 #include "a380x_gl_batch.h"   /* batches the native screens' immediate-mode drawing; routes gl* calls below */
 #include "a380x_magvar.h"    /* magnetic variation, east positive */
 #include "a380x_live_refs.h" /* a name of the last load is free: no "collision" when the aircraft is loaded again */
@@ -382,6 +386,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     (void)counter;
     (void)refcon;
     if (!plugin_enabled) return -1.0f;
+    frame_load_begin(terrain_clock(), dt);
     crash_update(elapsed_since_last_call);
     /* Which systems FlyByWire's WASM runs this frame (a380x_wasm_owns.inc): each gated system below checks it. */
     CM_PART(PART_FAILURES, wasm_owns_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt));
@@ -599,6 +604,45 @@ static void du_dim_display(int side, int unit, float x, float y, float width, fl
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
+/* The FCU and EFIS panel windows change only when something is selected, and the legends are some 4,000 dots: kept on the graphics card
+ * (a380x_gl_batch.h). Each key holds everything its drawing depends on. */
+static void draw_fcu_kept(void)
+{
+    struct { FcuGlass glass; float level; int powered, mach, trk_fpa, font; } key;
+    memset(&key, 0, sizeof key);
+    key.glass = fcu_glass_values(&guidance);
+    key.level = fcu_lcd_level;
+    key.powered = guidance_inputs.powered;
+    key.mach = guidance.mach_mode;
+    key.trk_fpa = guidance.trk_fpa_mode;
+    key.font = fcu_font_texture;
+    if (!gb_keep_begin(0, &key, (int)sizeof key)) {
+        XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
+        draw_fcu();
+        gb_keep_end();
+    }
+    XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
+}
+static void draw_efis_cp_kept(void)
+{
+    struct { float level; int font; struct { int vor1, vor2, powered, std, preset, inhg; float preset_hpa, qnh_hpa; } side[2]; } key;
+    memset(&key, 0, sizeof key);
+    key.level = fcu_lcd_level;
+    key.font = fcu_font_texture;
+    for (int i = 0; i < 2; ++i) {
+        const EfisSide *s = &efis[i];
+        key.side[i].vor1 = s->vor1; key.side[i].vor2 = s->vor2; key.side[i].powered = s->powered;
+        key.side[i].std = s->baro_std; key.side[i].preset = s->baro_preset_visible; key.side[i].inhg = s->baro_inhg;
+        key.side[i].preset_hpa = s->baro_preset_hpa; key.side[i].qnh_hpa = s->qnh_hpa;
+    }
+    if (!gb_keep_begin(1, &key, (int)sizeof key)) {
+        XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
+        draw_efis_cp();
+        gb_keep_end();
+    }
+    XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
+}
+
 static int draw_all(XPLMDrawingPhase phase, int before, void *refcon)
 {
     int side_index;
@@ -611,7 +655,7 @@ static int draw_all(XPLMDrawingPhase phase, int before, void *refcon)
     /* X-Plane enters with clockwise front faces and culling enabled. Our
      * 2D quads/fans use counterclockwise winding. Preserve this unmanaged GL
      * state so filled screens and digit segments survive the panel pass. */
-    cull_was_enabled = glIsEnabled(GL_CULL_FACE);
+    cull_was_enabled = a380x_cull_save();
     glDisable(GL_CULL_FACE);
     pfd_glare.land_mode=glare.land_mode;
     pfd_glare.autoland_warning=glare.autoland_warning;
@@ -653,14 +697,14 @@ static int draw_all(XPLMDrawingPhase phase, int before, void *refcon)
     draw_ewd(&filtered_ewd, 1024.0f, 0.0f);
     cds_overlay(A380X_ELN_DU_EWD, 1024.0f, 0.0f, 768.0f, 1024.0f);
     fcu_lcd_level = lighting[2].value;
-    draw_fcu();
-    draw_efis_cp();
+    draw_fcu_kept();
+    draw_efis_cp_kept();
     draw_clock();
     gb_scope_end();
     a380x_efb_draw();
     glLineWidth(1.0f);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    if (cull_was_enabled) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull_was_enabled);
     return 1;
 }
 
@@ -936,6 +980,9 @@ static void plugin_stop(void)
     terrain_gl_shutdown();
     terrain_shutdown();
     fcu_font_shutdown();
+#if !IBM
+    gb_keep_close();   /* Windows: with the ring, a380x_xpkit_adapter.inc */
+#endif
     etacs_shutdown();
     mfd_gl_shutdown();
     a380x_efb_shutdown();

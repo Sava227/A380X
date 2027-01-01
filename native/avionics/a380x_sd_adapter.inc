@@ -2,6 +2,7 @@
  * ECAM SD boundary. Shares only the SDK symbol table and tested GL renderer
  * with the MFD, not its mouse queue, menus, WebKit transport or page controller.
  */
+#include "a380x_gl_state.h"
 #include "a380x_avionics_popup.h"
 #include "a380x_du_scale.h"
 #include "a380x_sd.h"
@@ -176,7 +177,7 @@ static float sda_apu_avail_s;
 static void sda_screen_draw(void *refcon)
 {
     (void)refcon;
-    GLboolean cull=glIsEnabled(GL_CULL_FACE);
+    GLboolean cull=a380x_cull_save();
     XPLMSetGraphicsState(0,0,0,0,1,0,0);glDisable(GL_CULL_FACE);
     glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_FALSE);
@@ -193,7 +194,7 @@ static void sda_screen_draw(void *refcon)
     }
     glPopMatrix();
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glColor4f(1,1,1,1);
-    if(cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
     ++sda.draw_count;
 }
 

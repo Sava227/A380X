@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Windows process/mapping boundary. No shell, TCP server or aircraft writes.
  * The mapping lives for the whole plugin enable; a supervised restart (a380x_xpkit_adapter.inc)
- * only starts a new helper process on it. Windows never uses the v9 zero-copy surfaces.
+ * only starts a new helper process on it. PFD and ND pictures on the graphics card: a380x_xpkit_slots.inc.
  */
 static wchar_t xpkit_windows_exe[2304],xpkit_windows_root[2304],xpkit_windows_xp[2048];
 /* A path from X-Plane: UTF-8, or else the system's code page (a folder named "Jürgen" may come in either). With backslashes:
