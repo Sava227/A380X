@@ -265,7 +265,8 @@ class Glass:
         text = self.read(G.ACF).decode('latin-1')
         rows = G.attached(text)
         n = G.row_of(rows, G.GLASS)
-        self.assertEqual((rows[n]['_obj_flags'], rows[n]['_obj_hide_dataref'], rows[n]['_v10_is_internal']), ('8194', G.HIDDEN, '0'))
+        self.assertEqual((rows[n]['_obj_flags'], rows[n]['_v10_is_internal']), ('8194', '0'))
+        self.assertNotIn('_obj_hide_dataref', rows[n])                                            # X-Plane warns about it on rain glass
         frame = rows[G.row_of(rows, G.FRAME)]
         for key in ('x_acf_prt_ref', 'y_acf_prt_ref', 'z_acf_prt_ref', 'psi_ref', 'the_ref', 'phi_ref'):
             self.assertEqual(rows[n]['_v10_att_' + key], frame['_v10_att_' + key])
@@ -441,6 +442,16 @@ class Files(unittest.TestCase):
         acf.write_text(text)
         self.assertEqual(run('--check', self.root)[0], 0)                                        # another tool's object after ours
         acf.write_text(text.replace('_obj_flags 8194', '_obj_flags 8'))
+        self.assertIn('object 3 corrected', run('--in-place', self.root)[1])
+        self.assertEqual(acf.read_text(), text)
+
+    def test_the_hide_line_of_an_older_version_goes(self):
+        run('--in-place', self.root)
+        acf = self.root / G.ACF
+        text = acf.read_text()
+        acf.write_text(text.replace('P _obja/3/_obj_flags 8194\n', 'P _obja/3/_obj_flags 8194\nP _obja/3/_obj_hide_dataref a380x/xp12/windows/glass_hidden\n'))
+        self.assertNotEqual(acf.read_text(), text)
+        self.assertEqual(run('--check', self.root)[0], 1)
         self.assertIn('object 3 corrected', run('--in-place', self.root)[1])
         self.assertEqual(acf.read_text(), text)
 

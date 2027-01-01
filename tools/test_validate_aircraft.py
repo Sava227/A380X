@@ -129,8 +129,8 @@ class CockpitAttachmentTests(unittest.TestCase):
             (root / 'datarefs.txt').write_text('sim/cockpit2/ice/ice_window_heat_on_window int[4] y boolean\n')
             for name in ('clear', 'wiped'):
                 (root / f'objects/{name}.png').write_bytes(b'\x89PNG\r\n\x1a\n' + struct.pack('>I4s2I5B', 13, b'IHDR', 256, 256, 8, 6, 0, 0, 0))
-            def errors(flags=8194, wiped='wiped.png', sweep='a380x/xp12/wipers/captain_sweep', heat='sim/cockpit2/ice/ice_window_heat_on_window[1]'):
-                (root / 'A380X-XP12.acf').write_text(f'P _obja/0/_v10_att_file_stl glass.obj\nP _obja/0/_obj_flags {flags}\n')
+            def errors(flags=8194, wiped='wiped.png', sweep='a380x/xp12/wipers/captain_sweep', heat='sim/cockpit2/ice/ice_window_heat_on_window[1]', row=''):
+                (root / 'A380X-XP12.acf').write_text(f'P _obja/0/_v10_att_file_stl glass.obj\nP _obja/0/_obj_flags {flags}\n{row}')
                 (root / 'objects/glass.obj').write_text(
                     f'I\n800\nOBJ\nTEXTURE clear.png\nRAIN_scale 0.5\nWIPER_texture {wiped}\nTHERMAL_source2 1 45 {heat}\n'
                     f'WIPER_param {sweep} 0.0 1.0 0.02\nPOINT_COUNTS 0 0 0 0\n')
@@ -138,6 +138,7 @@ class CockpitAttachmentTests(unittest.TestCase):
             self.assertEqual([e for e in errors() if 'captain_sweep' not in e], [])
             self.assertTrue(any('captain_sweep' in e and 'verified provider' in e for e in errors()))         # nobody in this aircraft moves it
             self.assertTrue(any('8194' in e for e in errors(flags=8)))
+            self.assertTrue(any('_obj_hide_dataref' in e for e in errors(row='P _obja/0/_obj_hide_dataref some/value\n')))   # X-Plane stops at a warning
             self.assertTrue(any('gone.png' in e for e in errors(wiped='gone.png')))
             self.assertTrue(any('ice_window_heat_on_windo' in e for e in errors(heat='sim/cockpit2/ice/ice_window_heat_on_windo[1]')))
 
