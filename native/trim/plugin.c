@@ -20,6 +20,8 @@
 #if defined(IBM) && IBM
 #include <windows.h>
 #include <GL/gl.h>
+#elif defined(LIN) && LIN
+#include <GL/gl.h>
 #else
 #include <OpenGL/gl.h>
 #endif

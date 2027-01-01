@@ -12,6 +12,10 @@
 #define A380X_PORTABLE_H
 #if !defined(__cplusplus) && !defined(__OBJC__)      /* the display helpers are programs of their own: nobody sets their locale */
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1     /* newlocale, strtod_l, M_PI with -std=c11: before the first header of the library */
+#endif
+
 #ifdef _WIN32
 /* The library's functions for files are declared under other names, so that ours have the usual ones. Real functions, not
  * macros: "remove", "access" or "stat" are good names for other things too (a380x_ff.remove), and a pointer to one works. */
@@ -144,6 +148,58 @@ A3P_OWN int closedir(DIR *dir) { return a3p_closedir(dir); }
 #define strtof(text, end) strtof_l((text), (end), LC_C_LOCALE)
 #define atof(text) strtod_l((text), NULL, LC_C_LOCALE)
 #define localeconv() localeconv_l(LC_C_LOCALE)
+#elif defined(__linux__)
+/* glibc has strtod_l, but no snprintf_l: this thread has the "C" locale for the one call. Other threads do not notice. */
+#include <stdarg.h>
+static inline locale_t a3p_c_locale(void)
+{
+    static locale_t shared;
+    locale_t c = __atomic_load_n(&shared, __ATOMIC_ACQUIRE), mine;
+    if (c) return c;
+    mine = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+    if (!mine) return LC_GLOBAL_LOCALE;                                  /* no memory: as without this header */
+    if (__atomic_compare_exchange_n(&shared, &c, mine, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return mine;
+    freelocale(mine);                                                    /* another thread was first */
+    return c;
+}
+#define A3P_IN_C(type, call) locale_t was = uselocale(a3p_c_locale()); type result = call; uselocale(was)
+#define A3P_LIKE(kind, format, first) __attribute__((format(kind, format, first), unused))
+A3P_LIKE(printf, 3, 0) static inline int a3p_vsnprintf(char *out, size_t size, const char *format, va_list list)
+{ A3P_IN_C(int, vsnprintf(out, size, format, list)); return result; }
+A3P_LIKE(printf, 3, 4) static inline int a3p_snprintf(char *out, size_t size, const char *format, ...)
+{ va_list list; va_start(list, format); A3P_IN_C(int, vsnprintf(out, size, format, list)); va_end(list); return result; }
+A3P_LIKE(printf, 2, 0) static inline int a3p_vsprintf(char *out, const char *format, va_list list)
+{ A3P_IN_C(int, vsprintf(out, format, list)); return result; }
+A3P_LIKE(printf, 2, 3) static inline int a3p_sprintf(char *out, const char *format, ...)
+{ va_list list; va_start(list, format); A3P_IN_C(int, vsprintf(out, format, list)); va_end(list); return result; }
+A3P_LIKE(printf, 2, 0) static inline int a3p_vfprintf(FILE *file, const char *format, va_list list)
+{ A3P_IN_C(int, vfprintf(file, format, list)); return result; }
+A3P_LIKE(printf, 2, 3) static inline int a3p_fprintf(FILE *file, const char *format, ...)
+{ va_list list; va_start(list, format); A3P_IN_C(int, vfprintf(file, format, list)); va_end(list); return result; }
+A3P_LIKE(printf, 1, 2) static inline int a3p_printf(const char *format, ...)
+{ va_list list; va_start(list, format); A3P_IN_C(int, vfprintf(stdout, format, list)); va_end(list); return result; }
+A3P_LIKE(scanf, 2, 0) static inline int a3p_vsscanf(const char *text, const char *format, va_list list)
+{ A3P_IN_C(int, vsscanf(text, format, list)); return result; }
+A3P_LIKE(scanf, 2, 3) static inline int a3p_sscanf(const char *text, const char *format, ...)
+{ va_list list; va_start(list, format); A3P_IN_C(int, vsscanf(text, format, list)); va_end(list); return result; }
+A3P_LIKE(scanf, 2, 3) static inline int a3p_fscanf(FILE *file, const char *format, ...)
+{ va_list list; va_start(list, format); A3P_IN_C(int, vfscanf(file, format, list)); va_end(list); return result; }
+__attribute__((unused)) static inline struct lconv *a3p_localeconv(void)
+{ A3P_IN_C(struct lconv *, localeconv()); return result; }
+#define snprintf(...) a3p_snprintf(__VA_ARGS__)
+#define vsnprintf(out, size, format, list) a3p_vsnprintf((out), (size), (format), (list))
+#define sprintf(...) a3p_sprintf(__VA_ARGS__)
+#define vsprintf(out, format, list) a3p_vsprintf((out), (format), (list))
+#define fprintf(...) a3p_fprintf(__VA_ARGS__)
+#define vfprintf(file, format, list) a3p_vfprintf((file), (format), (list))
+#define printf(...) a3p_printf(__VA_ARGS__)
+#define sscanf(...) a3p_sscanf(__VA_ARGS__)
+#define vsscanf(text, format, list) a3p_vsscanf((text), (format), (list))
+#define fscanf(...) a3p_fscanf(__VA_ARGS__)
+#define strtod(text, end) strtod_l((text), (end), a3p_c_locale())
+#define strtof(text, end) strtof_l((text), (end), a3p_c_locale())
+#define atof(text) strtod_l((text), NULL, a3p_c_locale())
+#define localeconv() a3p_localeconv()
 #endif
 
 /* Letters: with a foreign locale isspace takes the second byte of an "à" for a space, and toupper changes others. */

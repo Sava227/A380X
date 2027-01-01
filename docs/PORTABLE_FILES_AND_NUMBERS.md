@@ -100,5 +100,5 @@ fcu-calibration.ini", a setting of the flyPad is still there after a restart, th
   and 11, `sscanf("%lf %d")` 80 and 80, `isspace` with `toupper` 1.7 and 0.8. All the work of the avionics plugin for one
   picture takes 0.2 ms with and without it. On Windows the same library functions do the work as before, they only get the
   locale handed over.
-- **Linux:** nobody builds for it yet. There the header leaves the numbers alone, because glibc has no `snprintf_l`; who
-  starts a Linux build has to add that part.
+- **Linux:** glibc has `strtod_l` but no `snprintf_l`. There the thread gets the "C" locale for the one call (`uselocale`),
+  which no other thread notices. Nobody has flown a Linux build yet: docs/LINUX.md.

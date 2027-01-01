@@ -18,6 +18,9 @@
 #if IBM
 #define CHK_SYSTEM_FOLDER "win_x64"
 #define CHK_HELPER "A380XDisplayHost.exe"
+#elif LIN
+#define CHK_SYSTEM_FOLDER "lin_x64"
+#define CHK_HELPER "A380XDisplayHost"
 #else
 #define CHK_SYSTEM_FOLDER "mac_x64"
 #define CHK_HELPER "A380XDisplayHost"
