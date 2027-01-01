@@ -22,6 +22,7 @@
 #include <d3d11.h>
 #include <d3d10.h>          /* ID3D10Multithread */
 #include <dxgi1_2.h>
+#include "a380x_xpkit_card.h"
 #include <roapi.h>
 #include <winstring.h>
 #include <windows.graphics.capture.h>
@@ -109,6 +110,16 @@ template<class I,class...Args>struct Handler final:I {
     }
 };
 template<class I,class...Args,class F>Com<I> callback(F fn){return Com<I>(new Handler<I,Args...>(fn));}
+/* X-Plane's graphics card, if the plugin could tell (a380x_xpkit_card.h). Pictures on another one cannot be shared with it. */
+static uint32_t wanted_card[2];static std::wstring wanted_text;   /* empty: not known */
+static IDXGIAdapter1 *find_card(){   /* nullptr: the one that Windows chooses */
+    IDXGIFactory1 *cards=nullptr;IDXGIAdapter1 *found=nullptr;
+    if(wanted_text.empty()||FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1),(void**)&cards)))return nullptr;
+    for(UINT i=0;!found&&cards->EnumAdapters1(i,&found)==S_OK;++i){
+        DXGI_ADAPTER_DESC1 d{};static_assert(sizeof(d.AdapterLuid)==sizeof(wanted_card),"LUID");
+        if(FAILED(found->GetDesc1(&d))||memcmp(&d.AdapterLuid,wanted_card,sizeof(wanted_card))){found->Release();found=nullptr;}}
+    cards->Release();return found;
+}
 struct Options final:ICoreWebView2EnvironmentOptions {
     std::atomic<ULONG> refs{1};
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void **out)override{
@@ -125,6 +136,7 @@ struct Options final:ICoreWebView2EnvironmentOptions {
 #ifdef XPKIT_TRY_ARGS
             if(const wchar_t *more=_wgetenv(L"A380X_TRY_ARGS"))a=more;
 #endif
+            if(!wanted_text.empty())a+=L" --use-adapter-luid="+wanted_text;   /* the pages too: they are drawn and captured on one card */
             return a;}();
         return text(all.c_str(),out);}
     HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR)override{return S_OK;}
@@ -173,8 +185,11 @@ static bool capture_setup(){
        FAILED(statics->IsSupported(&supported)))supported=false;
     drop(statics);
     if(!supported){no_direct="this Windows cannot hand over the pictures of a window";own_log("Pictures: snapshots, "+std::string(no_direct)+" ("+pc_text(nullptr)+")",L"ab");return false;}
-    D3D_FEATURE_LEVEL level;
-    if(!okay(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&d3d,&level,&d3d_context),"D3D11CreateDevice"))return false;
+    D3D_FEATURE_LEVEL level;IDXGIAdapter1 *card=find_card();
+    if(card){
+        if(FAILED(D3D11CreateDevice(card,D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&d3d,&level,&d3d_context))){drop(d3d_context);drop(d3d);}
+        card->Release();}
+    if(!d3d&&!okay(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&d3d,&level,&d3d_context),"D3D11CreateDevice"))return false;
     /* The capture works with the same device on threads of its own. */
     ID3D10Multithread *threads=nullptr;if(SUCCEEDED(d3d->QueryInterface(__uuidof(ID3D10Multithread),(void**)&threads))){threads->SetMultithreadProtected(TRUE);threads->Release();}
     IDXGIDevice *dxgi=nullptr;IInspectable *inspectable=nullptr;
@@ -726,6 +741,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     int argc=0;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv||argc!=5)return 2;
     assets=argv[2];simulator=argv[3];plugin=assets.substr(0,assets.find_last_of(L"/\\"));
     own_log_start();
+    if(const wchar_t *card=_wgetenv(XPKIT_CARD_ENV))if(xpkit_card_read(card,wanted_card))wanted_text=card;
     parent_process=OpenProcess(SYNCHRONIZE,FALSE,wcstoul(argv[4],nullptr,10));
     HANDLE mapping=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,argv[1]);mapping_name=argv[1];LocalFree(argv);
     if(!mapping||!parent_process)return 3;

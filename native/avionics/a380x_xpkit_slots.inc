@@ -74,6 +74,18 @@ static int xpkit_slot_gl_ready(void)
     }
     return xpkit_slot_gl.state > 0;
 }
+/* X-Plane's graphics card: low and high half of its LUID. 0: not known (no OpenGL context now, or this OpenGL cannot say). */
+static int xpkit_slots_card(uint32_t card[2])
+{
+    GLubyte luid[8] = {0};
+    card[0] = card[1] = 0;
+    if (!wglGetCurrentContext() || !xpkit_slot_gl_ready()) return 0;
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
+    xpkit_slot_gl.bytes(XPKIT_GL_DEVICE_LUID, luid);
+    if (glGetError() != GL_NO_ERROR) return 0;
+    memcpy(card, luid, 8);
+    return card[0] || card[1];
+}
 static void xpkit_slots_close(XpKitSlots *s)
 {
     for (int i = 0; i < XPKIT_SLOTS; ++i) {
@@ -98,17 +110,18 @@ static const char *xpkit_slots_open(XpKitSlots *s, int view, unsigned set)
 {
     const int width = xpkit_view_width(view), height = xpkit_view_height(view);
     const GLint yes = 1;
-    GLubyte luid[8] = {0};
-    uint32_t card[2];
+    uint32_t card[2], ours[2];
     const char *why = NULL;
     int names[XPKIT_SLOTS];
     const int count = XPKIT_SLOT_COUNT(view);
     if (!xpkit_slot_gl_ready()) return "this graphics driver cannot share pictures between Direct3D and OpenGL";
-    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
-    xpkit_slot_gl.bytes(XPKIT_GL_DEVICE_LUID, luid);
     card[0] = atomic_load(&xpkit_shared->surface_id[view][1]);
     card[1] = atomic_load(&xpkit_shared->surface_id[view][2]);
-    if (glGetError() != GL_NO_ERROR || memcmp(luid, card, 8)) return "the displays are drawn by another graphics card than X-Plane";
+    if (!xpkit_slots_card(ours) || memcmp(ours, card, 8)) {
+        /* Its card was not known when this helper was started: it is now. Once; the supervision starts the next one. */
+        if ((ours[0] || ours[1]) && !xpkit_windows_told) { xpkit_windows_told = 1; xpkit_windows_kill(); }
+        return "the displays are drawn by another graphics card than X-Plane";
+    }
     XPLMGenerateTextureNumbers(names, count);
     for (int i = 0; i < count; ++i) s->texture[i] = (GLuint)names[i];
     xpkit_slot_gl.create(count, s->memory);

@@ -95,7 +95,7 @@ XPKIT_VERSION};
         'helper_sha256':sha(exe),'loader_sha256':sha(output/loader.name),'dependencies':dependencies,
         'ipc_c_cpp_abi_equal':True,'wire_test_result':test_result,'pace_test_result':pace_result,'windows_runtime_tested':False,
         # the version is one of its sources: a packager that keeps an unchanged program has to take the new one for a new version
-        'source_sha256':{p.name:sha(p) for p in (NATIVE/'a380x_xpkit_host_win.cpp',NATIVE/'a380x_xpkit_wire.hpp',NATIVE/'a380x_xpkit_picture.h',NATIVE/'a380x_xpkit_pace.hpp',header,json_header,aircraft_version.PROJECT/'VERSION') if p.is_file()}}
+        'source_sha256':{p.name:sha(p) for p in (NATIVE/'a380x_xpkit_host_win.cpp',NATIVE/'a380x_xpkit_wire.hpp',NATIVE/'a380x_xpkit_picture.h',NATIVE/'a380x_xpkit_pace.hpp',NATIVE/'a380x_xpkit_card.h',header,json_header,aircraft_version.PROJECT/'VERSION') if p.is_file()}}
     (output/'windows-display-build.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return manifest
 

@@ -98,6 +98,23 @@ X-Plane 12.4.4, Ryzen 7 9700X, RTX 5060, EDDF 25L, cockpit view, VSync off. Both
 Every round was faster, by 4.2 to 5.2 ms. The helper still needs about one processor core for the web pages. After the
 helper was killed, and after the aircraft was reloaded, all displays were shared again.
 
+### Computers with two graphics cards
+
+Windows chooses a card for each program. On a laptop with an RTX 3080 and Intel graphics X-Plane ran on the first and the helper on
+the other, so every picture went through main memory: `... (the displays are drawn by another graphics card than X-Plane)`. Now the
+plugin asks OpenGL for its card and starts the helper with its number in `A380X_XPKIT_CARD` (`a380x_xpkit_card.h`). The capture and
+WebView2 (`--use-adapter-luid`) both use it. When OpenGL cannot say at the start, the first refused picture starts the helper again,
+once, on the right card. A card that is not there, or cannot be used, leaves the choice to Windows as before.
+
+Ryzen 7 9700X with its own Radeon graphics and an RTX 5060, parked at EDDF, 12 s of samples of X-Plane's main thread:
+
+| Displays drawn by | Pictures | Avionics plugin |
+|---|---|---|
+| Radeon (asked for with `A380X_XPKIT_CARD`) | Through main memory | 14.0 % |
+| RTX 5060, as the plugin chooses | Shared | 7.3 % |
+
+Not tested: a laptop whose screen is connected to the slower card.
+
 ### The avionics plugin below 11 % of every frame
 
 - A lock or unlock of a picture makes X-Plane's thread wait for the driver's. All displays do it at one moment, the first draw of
@@ -119,7 +136,7 @@ Same computer, every frame measured inside the plugin: all of its callbacks and 
 
 Display program with the airport map: 1.9 GB of memory (2.3 before) and 1.0 GB of graphics memory (1.1).
 
-Not tested: AMD and Intel graphics, laptops with two graphics cards, a restart of the graphics driver, a full flight.
+Not tested: X-Plane on AMD or Intel graphics, a restart of the graphics driver, a full flight.
 
 **macOS** had its pictures on the graphics card already (IOSurface). Of this it has the kept panel windows (in a buffer for each,
 without the ring), `a380x_frame_load.h`, the faster number texts, the MFD at the size of its page and the airport map's hidden
