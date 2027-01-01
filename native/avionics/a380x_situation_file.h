@@ -159,7 +159,10 @@ static inline void sit_where(const SitEntry *e, char *out, size_t size)   /* as 
 {
     if (e->ground) snprintf(out, size, "GND");
     else if (e->std) snprintf(out, size, "FL%03d", e->alt_ft > 0 ? (e->alt_ft + 50) / 100 : 0);
-    else snprintf(out, size, "%d FT", (int)lround(e->alt_ft / 100.0) * 100);
+    else {
+        long f = lround(e->alt_ft / 100.0) * 100;
+        snprintf(out, size, "%ld FT", f > 99900 ? 99900 : f < -99900 ? -99900 : f);   /* GCC 16 -Wformat-truncation */
+    }
 }
 static inline void sit_when(long long saved, char *out, size_t size)   /* "23DEC 2135", by the clock of the computer; main thread */
 {

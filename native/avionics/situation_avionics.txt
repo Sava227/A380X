@@ -362,6 +362,8 @@ N fmsa_nd_pwp*      predictions: made again
 N fmsa_hist_prev_alt  wind history: next level
 N fmsa_time_marker_pulse  edge
 N gb                drawing
+N gb_kept           drawing: kept panel buffers on the graphics card
+N frame_load        a measured value: this frame's time budget
 N glare_*           sounds
 N isis_units        handles, drawing
 N isis_lists        drawing
