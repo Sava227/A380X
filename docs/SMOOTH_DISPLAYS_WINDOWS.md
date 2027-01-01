@@ -75,6 +75,57 @@ and ND only. A snapshot empties it first, and before a comparison the newest pic
 old picture never follows a newer one. `XpkitPace::newest()` and `clear()` do this. The numbers in this section are Astaa16's,
 measured with the helper before it could change to snapshots by itself; the joined helper has not run on a Windows PC.
 
+## All displays stay on the graphics card
+
+Each PFD/ND picture (7 to 10 MB, four for every simulator frame) was read back into main memory, copied twice and sent to
+the graphics card again on X-Plane's main thread. Now the helper copies it into a texture that the plugin's OpenGL samples
+directly (`a380x_xpkit_slots.inc`, `GL_EXT_memory_object_win32`): four textures for the PFD and ND, three for the MFD, SD and
+flyPad. macOS already shares its pictures. The MFD is captured at 768 x 1024, the size of its page (shared memory version 12:
+plugin and helper must be of the same build).
+
+It is used only after the plugin has opened the textures and read a known pattern back from them. Otherwise (other graphics
+card, missing extension, an older helper or plugin) the old way goes on, and Log.txt says why: `PFD-L pictures shared on the
+graphics card` or `... through main memory (reason)`. `A380X_XPKIT_NO_SHARING` in Windows, with any value, turns it off.
+
+X-Plane 12.4.4, Ryzen 7 9700X, RTX 5060, EDDF 25L, cockpit view, VSync off. Both ways in turn in the same roll (about 16 to
+29 kt), six rounds of 4.5 s each:
+
+| | Through main memory | Shared |
+|---|---|---|
+| Frame time, median | 26.2 ms (38 fps) | 21.4 ms (47 fps) |
+| ND pictures a second | 37.8 | 45.9 |
+
+Every round was faster, by 4.2 to 5.2 ms. The helper still needs about one processor core for the web pages. After the
+helper was killed, and after the aircraft was reloaded, all displays were shared again.
+
+### The avionics plugin below 11 % of every frame
+
+- A lock or unlock of a picture makes X-Plane's thread wait for the driver's. All displays do it at one moment, the first draw of
+  a frame, and a picture that did not change stays locked.
+- The FCU and EFIS panel windows (some 4,000 dots) stay in a buffer of the graphics card while their values are the same
+  (`gb_keep_begin()` in `a380x_gl_batch.h`).
+- Terrain probes, the SD's values and the weather image wait or do less in a frame that is busy already
+  (`a380x_frame_load.h`), for two frames at most. What the PFD and ND show is never put off.
+- The helper runs its pages in at most three renderer processes, and FlyByWire's own airport map, which our layer covers, gives
+  its hidden canvases back (`xp-kit-nd/oans-xwb-layer.js`). Turning Skia Graphite off saves another 200 MB, but with the airport map
+  one PFD picture in ten was late: it stays on.
+
+Same computer, every frame measured inside the plugin: all of its callbacks and draws, waits included.
+
+| | Frames | Mean | 99 % below | Worst | Above 11 % |
+|---|---|---|---|---|---|
+| Rolling, airport map | 786 | 5.8 % | 7.5 % | 8.8 % | 0 |
+| In the air, 49 s | 2352 | 6.2 % | 8.9 % | 11.6 % | 1 |
+
+Display program with the airport map: 1.9 GB of memory (2.3 before) and 1.0 GB of graphics memory (1.1).
+
+Not tested: AMD and Intel graphics, laptops with two graphics cards, a restart of the graphics driver, a full flight.
+
+**macOS** had its pictures on the graphics card already (IOSurface). Of this it has the kept panel windows (in a buffer for each,
+without the ring), `a380x_frame_load.h`, the faster number texts, the MFD at the size of its page and the airport map's hidden
+canvases. Written and checked on a Windows PC: the drawing path gives the same pixels there (`test_gl_keep.c` with `-DIBM=0`).
+It has not been built or flown on a Mac. Plugin, helper and `nd.html` need one build, as on Windows. **Linux:** docs/LINUX.md.
+
 ## When direct pictures fail
 
 A display changes back to snapshots by itself. `a380x_xpkit_picture.h` decides, and `display-host.log` gets one line for

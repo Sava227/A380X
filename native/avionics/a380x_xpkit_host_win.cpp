@@ -2,8 +2,9 @@
  * Aircraft-local Windows WebView2 renderer. Native C still owns all avionics,
  * commands, keyboard capture and flight-plan validation. No localhost server.
  *
- * Pictures: each display window has a Windows.Graphics.Capture session (GPU texture -> staging copy ->
- * RGBA in the shared memory), polled from the main loop. CapturePreview PNG snapshots (about 5 pictures a
+ * Pictures: each display window has a Windows.Graphics.Capture session, polled from the main loop: GPU texture ->
+ * texture shared with X-Plane's OpenGL (a380x_xpkit_slots.inc), where the plugin has opened those. Otherwise:
+ * GPU texture -> staging copy -> RGBA in the shared memory. CapturePreview PNG snapshots (about 5 pictures a
  * second, the former only path) are the bridge until its first picture and the way back when it is missing,
  * fails, or gives black, wrong or old pictures: a380x_xpkit_picture.h decides, display-host.log says so.
  * Port of the C# helper in windows_display_host/ (docs/SMOOTH_DISPLAYS_WINDOWS.md).
@@ -20,7 +21,7 @@
 #define ____FIReference_1_BYTE_INTERFACE_DEFINED__
 #include <d3d11.h>
 #include <d3d10.h>          /* ID3D10Multithread */
-#include <dxgi.h>
+#include <dxgi1_2.h>
 #include <roapi.h>
 #include <winstring.h>
 #include <windows.graphics.capture.h>
@@ -47,7 +48,7 @@ static ICoreWebView2Environment *environment;
 static IWICImagingFactory *imaging;
 static HANDLE parent_process;
 static HWND message_window;
-static std::wstring assets,simulator,plugin;
+static std::wstring assets,simulator,plugin,mapping_name;
 static std::atomic<bool> closing{false};
 static std::vector<std::thread> workers;
 static std::mutex airport_mutex;
@@ -117,7 +118,15 @@ struct Options final:ICoreWebView2EnvironmentOptions {
     ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}
     ULONG STDMETHODCALLTYPE Release()override{ULONG n=--refs;if(!n)delete this;return n;}
     HRESULT text(LPCWSTR source,LPWSTR *out){if(!out)return E_POINTER;size_t n=(wcslen(source)+1)*sizeof(wchar_t);*out=(LPWSTR)CoTaskMemAlloc(n);if(!*out)return E_OUTOFMEMORY;memcpy(*out,source,n);return S_OK;}
-    HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR *out)override{return text(L"--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion",out);}
+    HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR *out)override{
+        /* Memory: no empty spare page processes, and the nine pages share three. (Without SkiaGraphite it would be 200 MB less, but the
+         * airport map then costs 0.8 of a processor core more, and PFD and ND miss every tenth frame.) */
+        static const std::wstring all=[]{std::wstring a=L"--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion,SpareRendererForSitePerProcess --renderer-process-limit=3";
+#ifdef XPKIT_TRY_ARGS
+            if(const wchar_t *more=_wgetenv(L"A380X_TRY_ARGS"))a=more;
+#endif
+            return a;}();
+        return text(all.c_str(),out);}
     HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR)override{return S_OK;}
     HRESULT STDMETHODCALLTYPE get_Language(LPWSTR *out)override{return text(L"en-US",out);}
     HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR)override{return S_OK;}
@@ -135,6 +144,7 @@ static const IID iid_dxgi_access={0xa9b3d012,0x3df2,0x4ee3,{0xb8,0xd1,0x86,0x95,
 /* Windows 11 24H2: without it no more than 60 pictures a second. Not in MinGW's headers; a TimeSpan is one 64-bit number of 100 ns. */
 struct ICaptureInterval:IInspectable{virtual HRESULT STDMETHODCALLTYPE get_MinUpdateInterval(INT64 *value)=0;virtual HRESULT STDMETHODCALLTYPE put_MinUpdateInterval(INT64 value)=0;};
 static const IID iid_capture_interval={0x67c0ea62,0x1f85,0x5061,{0x92,0x5a,0x23,0x9b,0xe0,0xac,0x09,0xcb}};
+static bool no_sharing;         /* pictures through main memory */
 static const char *no_direct;   /* why there can be no direct pictures on this PC */
 static ID3D11Device *d3d;static ID3D11DeviceContext *d3d_context;static wdx::Direct3D11::IDirect3DDevice *winrt_device;
 static wgc::IDirect3D11CaptureFramePoolStatics2 *pool_factory;static IGraphicsCaptureItemInterop *item_factory;
@@ -188,6 +198,46 @@ static void close_winrt(IUnknown *object){
     if(SUCCEEDED(object->QueryInterface(__uuidof(ABI::Windows::Foundation::IClosable),(void**)&c))){c->Close();c->Release();}
     object->Release();
 }
+/* The textures of a display that the plugin samples: see a380x_xpkit_slots.inc. Made once, and again only with a new device. */
+struct Slots {
+    int side;unsigned set=0;ID3D11Texture2D *texture[XPKIT_SLOTS]{};IDXGIKeyedMutex *key[XPKIT_SLOTS]{};HANDLE handle[XPKIT_SLOTS]{};
+    explicit Slots(int view):side(view){}
+    ~Slots(){
+        shared->surface_id[side][0].store(0,std::memory_order_release);
+        for(int i=0;i<XPKIT_SLOTS;++i){drop(key[i]);drop(texture[i]);if(handle[i])CloseHandle(handle[i]);}
+    }
+    bool make(){
+        static unsigned number=GetTickCount();   /* another helper of the same simulator never makes the same names */
+        IDXGIDevice *dxgi=nullptr;IDXGIAdapter *adapter=nullptr;DXGI_ADAPTER_DESC card{};
+        bool ok=SUCCEEDED(d3d->QueryInterface(__uuidof(IDXGIDevice),(void**)&dxgi))&&SUCCEEDED(dxgi->GetAdapter(&adapter))&&SUCCEEDED(adapter->GetDesc(&card));
+        drop(adapter);drop(dxgi);if(!ok)return false;
+        const int width=xpkit_view_width(side),height=xpkit_view_height(side);
+        static const unsigned char top[3]=XPKIT_SLOT_TOP,bottom[3]=XPKIT_SLOT_BOTTOM;
+        std::vector<unsigned char> pattern((size_t)width*(size_t)height*4);
+        for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+            const unsigned char *c=y<height/2?top:bottom;unsigned char *p=&pattern[((size_t)y*(size_t)width+(size_t)x)*4];p[0]=c[2];p[1]=c[1];p[2]=c[0];p[3]=255;}
+        if(!++number)++number;
+        D3D11_TEXTURE2D_DESC d{};d.Width=width;d.Height=height;d.MipLevels=1;d.ArraySize=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;
+        d.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;d.MiscFlags=D3D11_RESOURCE_MISC_SHARED_NTHANDLE|D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        for(int i=0;i<XPKIT_SLOT_COUNT(side);++i){
+            wchar_t name[192];if(swprintf(name,192,XPKIT_SLOT_NAME,mapping_name.c_str(),number,side,i)<0)return false;
+            IDXGIResource1 *resource=nullptr;
+            ok=okay(d3d->CreateTexture2D(&d,nullptr,&texture[i]),"Shared display texture")&&
+               okay(texture[i]->QueryInterface(__uuidof(IDXGIKeyedMutex),(void**)&key[i]),"Keyed mutex")&&
+               okay(texture[i]->QueryInterface(__uuidof(IDXGIResource1),(void**)&resource),"Shared resource")&&
+               okay(resource->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ|DXGI_SHARED_RESOURCE_WRITE,name,&handle[i]),"Shared texture name")&&
+               key[i]->AcquireSync(0,1000)==S_OK;
+            drop(resource);if(!ok)return false;
+            d3d_context->UpdateSubresource(texture[i],0,nullptr,pattern.data(),(UINT)width*4,0);key[i]->ReleaseSync(0);
+        }
+        d3d_context->Flush();
+        uint32_t luid[2];static_assert(sizeof(luid)==sizeof(card.AdapterLuid),"LUID");memcpy(luid,&card.AdapterLuid,sizeof(luid));
+        shared->surface_id[side][1].store(luid[0]);shared->surface_id[side][2].store(luid[1]);
+        set=number;shared->surface_id[side][0].store(set,std::memory_order_release);return true;
+    }
+    /* The plugin has opened this set and found the pattern. */
+    bool opened()const{return set&&shared->surface_mode[side].load(std::memory_order_acquire)==set;}
+};
 /* One display window's capture: the newest frame is copied to a staging texture, fetched on a later round. */
 struct Capture {
     int width,height;wgc::IGraphicsCaptureItem *item=nullptr;wgc::IDirect3D11CaptureFramePool *pool=nullptr;
@@ -209,15 +259,27 @@ struct Capture {
         ICaptureInterval *s5=nullptr;if(SUCCEEDED(session->QueryInterface(iid_capture_interval,(void**)&s5))){s5->put_MinUpdateInterval(10000);s5->Release();}
         return okay(session->StartCapture(),"Start display capture session");
     }
-    /* 1: a picture (in <to>, if there is one), 0: nothing new, -1: failed. */
-    int poll(unsigned char *to){
-        int got=0;
+    bool sampling=false;   /* a shared picture is also on its way to the staging texture, for a look at it */
+    /* The staging texture as RGBA. wait: at once, however long the graphics card needs. 1: done, 0: not yet, -1: failed. */
+    int read(unsigned char *to,bool wait){
+        D3D11_MAPPED_SUBRESOURCE m{};HRESULT hr=d3d_context->Map(staging,0,D3D11_MAP_READ,wait?0:D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+        if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return 0;
+        if(!okay(hr,"Read display picture"))return -1;
+        if(to)xpkit_picture_rgba(to,(const unsigned char*)m.pData,m.RowPitch,width,height);
+        d3d_context->Unmap(staging,0);return 1;
+    }
+    /* A shared picture as RGBA, now (for a comparison). */
+    bool fetch(Slots &slots,int slot,unsigned char *to){
+        pending=sampling=false;if(slots.key[slot]->AcquireSync(0,300)!=S_OK)return false;
+        d3d_context->CopyResource(staging,slots.texture[slot]);slots.key[slot]->ReleaseSync(0);return read(to,true)>0;
+    }
+    /* 1: a picture (in <to>, if there is one), 0: nothing new, -1: failed. slots: the newest goes straight into texture <slot>, without
+     * a detour or a wait; sample: and to the staging texture too, for read(). */
+    int poll(unsigned char *to,Slots *slots=nullptr,int slot=0,bool sample=false){
+        int got=0;if(slots)pending=false;
         if(pending){
-            D3D11_MAPPED_SUBRESOURCE m{};HRESULT hr=d3d_context->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
-            if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return 0;
-            if(!okay(hr,"Read display picture"))return -1;
-            if(to)xpkit_picture_rgba(to,(const unsigned char*)m.pData,m.RowPitch,width,height);
-            d3d_context->Unmap(staging,0);pending=false;got=1;
+            int r=read(to,false);if(r<=0)return r;
+            pending=false;got=1;
         }
         wgc::IDirect3D11CaptureFrame *frame=nullptr,*next=nullptr;int waiting=0;HRESULT hr;
         while(SUCCEEDED(hr=pool->TryGetNextFrame(&next))&&next){if(frame)close_winrt(frame);frame=next;next=nullptr;++waiting;}   /* only the newest */
@@ -228,9 +290,17 @@ struct Capture {
         if(size.Width!=width||size.Height!=height){error("Display window changed its size");result=-1;}
         else if(SUCCEEDED(frame->get_Surface(&surface))&&SUCCEEDED(surface->QueryInterface(iid_dxgi_access,(void**)&access))&&
                 SUCCEEDED(access->GetInterface(__uuidof(ID3D11Texture2D),(void**)&texture))){
-            d3d_context->CopyResource(staging,texture);
+            if(slots){
+                HRESULT lock=slots->key[slot]->AcquireSync(0,5);   /* the plugin still draws this old one: seldom, and not for long */
+                if(lock==S_OK){
+                    d3d_context->CopyResource(slots->texture[slot],texture);slots->key[slot]->ReleaseSync(0);result=1;full=waiting>=2;
+                    if(sample&&!sampling){d3d_context->CopyResource(staging,texture);sampling=true;}
+                }
+                else if(lock==(HRESULT)WAIT_TIMEOUT)full=true;   /* this picture is lost: look again soon */
+                else{okay(FAILED(lock)?lock:E_FAIL,"Shared display texture lock");result=-1;}
+            }
+            else{d3d_context->CopyResource(staging,texture);pending=true;sampling=false;full=waiting>=2;}
             d3d_context->Flush();   /* Map never waits, so nothing else would send the copy to the graphics card */
-            pending=true;full=waiting>=2;
         }
         else{error("Display capture frame has no texture");result=-1;}
         if(texture)texture->Release();if(access)access->Release();if(surface)surface->Release();close_winrt(frame);
@@ -264,17 +334,22 @@ struct View {
     XpKitWatch watch{};std::unique_ptr<Capture> grab;
     int pictures=0,seen=0;bool patched=false,doubt=false,dark=false,comparing=false;
     double last_picture=0,dark_looked=0,held=0;                  /* held: the page stands still for a comparison since then */
-    unsigned direct_total=0,snapshot_total=0;
+    unsigned direct_total=0,snapshot_total=0,shared_total=0;
     /* PFD and ND: direct pictures wait here, and the pacer hands one over at each new simulator frame. Whoever writes the picture in
      * the shared memory holds `handing`, from taking it out of the queue to its number: an older one never follows a newer one. */
-    XpkitPace pace;std::mutex handing;std::atomic<bool> ending{false};std::thread pacer;
+    XpkitPace pace;
+    /* The same with pictures on the graphics card: a "picture" is then the number of a texture of <slots>, on_screen the one shown. */
+    std::unique_ptr<Slots> slots;XpkitPace cards{sizeof(int)};XpkitPace::Picture on_screen;
+    static int slot_of(const XpkitPace::Picture &p){int slot;memcpy(&slot,p.get(),sizeof(slot));return slot;}
+    bool sharing()const{return slots&&slots->opened();}
+    std::mutex handing;std::atomic<bool> ending{false};std::thread pacer;
     static double comparing_until;                               /* one display at a time */
     std::string name()const{static const char *names[XPKIT_VIEWS]={"PFD-L","PFD-R","ND-L","ND-R","MFD-L","MFD-R","SD","EFB-L","EFB-R"};return names[side];}
     void alive(){if(direct_total||snapshot_total)shared->frame_time[side]=seconds();}
     /* The number changes only when the picture is complete and is never odd: the Windows plugin keeps the copy it took. */
-    void published(double began){
+    void published(double began,unsigned front=XPKIT_SURFACE_PIXELS){
         auto seq=shared->frame_seq[side].load()&~1u;
-        shared->surface_front[side].store(XPKIT_SURFACE_PIXELS,std::memory_order_release);shared->frame_time[side]=seconds();
+        shared->surface_front[side].store(front,std::memory_order_release);shared->frame_time[side]=seconds();
         shared->frame_seq[side].store(seq+2,std::memory_order_release);
         if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];p.snapshot_count.fetch_add(1);p.snapshot_ns.fetch_add(uint64_t((seconds()-began)*1e9));}
     }
@@ -282,22 +357,26 @@ struct View {
         if(!ready.pixels)return;
         memcpy(xpkit_view_pixels(shared,side),ready.pixels.get(),xpkit_view_bytes(side));published(ready.began);pace.give_back(std::move(ready.pixels));
     }
+    void hand_card(XpkitPace::Ready ready){   /* with `handing` held */
+        if(!ready.pixels)return;
+        published(ready.began,XPKIT_SLOT0+(unsigned)slot_of(ready.pixels));if(on_screen)cards.give_back(std::move(on_screen));on_screen=std::move(ready.pixels);
+    }
     void run_pacer(){
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
         while(!closing&&!ending){
             Sleep(1);unsigned state=shared->state_seq.load(std::memory_order_acquire);if(state==UINT32_MAX)return;
-            if(!pace.due(state,seconds()))continue;
-            std::lock_guard<std::mutex> lock(handing);hand_over(pace.take());
+            bool pixels=pace.due(state,seconds()),card=cards.due(state,seconds());if(!pixels&&!card)continue;
+            std::lock_guard<std::mutex> lock(handing);if(pixels)hand_over(pace.take());if(card)hand_card(cards.take());
         }
     }
     /* The picture in the shared memory is the newest one, and the pacer has nothing left that could change it. */
-    void settle(){if(side<4){std::lock_guard<std::mutex> lock(handing);hand_over(pace.newest());}}
+    void settle(){if(side<4){std::lock_guard<std::mutex> lock(handing);hand_over(pace.newest());hand_card(cards.newest());}}
     void show_snapshot(const std::vector<unsigned char> &rgba,double began){
-        std::lock_guard<std::mutex> lock(handing);pace.clear();
+        std::lock_guard<std::mutex> lock(handing);pace.clear();cards.clear();
         memcpy(xpkit_view_pixels(shared,side),rgba.data(),rgba.size());++snapshot_total;published(began);
     }
     void release_page(){if(held>0){held=0;comparing=false;comparing_until=0;}}
-    void forget_pictures(){grab.reset();pace.clear();pictures=0;patched=doubt=dark=false;}
+    void forget_pictures(){grab.reset();pace.clear();cards.clear();pictures=0;patched=doubt=dark=false;}
     void use_snapshots(){
         forget_pictures();release_page();fresh=true;
         if(watch.lost<=3&&!no_direct)error(name()+": "+watch.why+"; snapshots, about 5 pictures a second, "+(watch.final?"from now on":"until Windows' own pictures work again"));
@@ -305,28 +384,54 @@ struct View {
     void capture_failed(const char *why){if(watch.running){xpkit_watch_lost(&watch,seconds(),why,0);use_snapshots();}}
     void start_capture(){
         forget_pictures();quiet=watch.lost>3;bool ok=false;
-        try{ok=capture_setup();if(ok){grab=std::make_unique<Capture>(xpkit_view_width(side),xpkit_view_height(side));ok=grab->start(window);}}
+        try{ok=capture_setup();if(ok){grab=std::make_unique<Capture>(xpkit_view_width(side),xpkit_view_height(side));ok=grab->start(window);if(ok)share();}}
         catch(const std::exception &e){error(e.what());ok=false;}
         quiet=false;
         if(!ok){xpkit_watch_lost(&watch,seconds(),no_direct?no_direct:"direct pictures did not start",no_direct!=nullptr);use_snapshots();}
     }
+    /* Textures for the plugin to open; for a tablet only once it is in use. Without them everything goes on as before. */
+    void share(){
+        if(slots||no_sharing||(side>=XPKIT_EFB_VIEW0&&pictures<20))return;
+        slots=std::make_unique<Slots>(side);
+        if(!slots->make()){slots.reset();no_sharing=true;own_log("Pictures: through main memory, no shared textures",L"ab");return;}
+        for(int i=0;i<XPKIT_SLOT_COUNT(side);++i){auto p=XpkitPace::Picture(new unsigned char[sizeof(int)]);memcpy(p.get(),&i,sizeof(i));cards.give_back(std::move(p));}
+    }
+    /* The device is dead, and its textures with it. */
+    void unshare(){std::lock_guard<std::mutex> lock(handing);slots.reset();on_screen.reset();cards.clear();while(cards.reuse()){}}
     /* Every round, before the page gets new values: fetch a picture, and is it to be trusted? */
     void watch_capture(){
         if(!taken)return;
         if(grab){
-            bool here=xpkit_watch_shown(&watch,pictures);XpkitPace::Picture picture;if(here&&side<4)picture=pace.buffer();
+            bool here=xpkit_watch_shown(&watch,pictures);XpkitPace::Picture picture;const bool card=here&&sharing();
+            if(card)picture=cards.reuse();else if(here&&side<4)picture=pace.buffer();
+            if(card){pace.clear();pace.trim();}   /* older than any that comes now, and not needed while textures are shared */
+            if(card&&!picture)return;   /* cannot happen: one is shown, one is written here, the others wait or are free */
             unsigned char *to=side<4?picture.get():xpkit_view_pixels(shared,side);
-            double began=seconds();int r=grab->poll(here?to:nullptr);
-            if(r<0){capture_failed("direct pictures failed");return;}
+            double began=seconds();int r;
+            if(card){
+                /* A look at one of them a second: is it black? Nobody else uses the pixels while a texture is shown. */
+                if(grab->sampling&&shared->surface_front[side].load()>=XPKIT_SLOT0){
+                    int looked=grab->read(xpkit_view_pixels(shared,side),false);
+                    if(looked)grab->sampling=false;
+                    if(looked>0)dark=!xpkit_picture_lit(xpkit_view_pixels(shared,side),xpkit_view_bytes(side));
+                }
+                r=grab->poll(nullptr,slots.get(),slot_of(picture),began-dark_looked>1);
+            }
+            else r=grab->poll(here?to:nullptr);
+            auto back=[&]{if(picture)(card?cards:pace).give_back(std::move(picture));};
+            if(r<0){back();capture_failed("direct pictures failed");return;}
             if(r>0){
-                ++pictures;last_picture=seconds();doubt=grab->full;
+                ++pictures;last_picture=seconds();doubt=grab->full;if(side>=XPKIT_EFB_VIEW0&&pictures==20)share();
                 if(here){
                     patched=false;++direct_total;
-                    if(last_picture-dark_looked>1){dark_looked=last_picture;dark=!xpkit_picture_lit(to,xpkit_view_bytes(side));}
-                    if(picture)pace.add(std::move(picture),began);else published(began);
+                    if(last_picture-dark_looked>1){dark_looked=last_picture;if(!card)dark=!xpkit_picture_lit(to,xpkit_view_bytes(side));}
+                    if(card){
+                        ++shared_total;if(side<4)cards.add(std::move(picture),began);
+                        else{std::lock_guard<std::mutex> lock(handing);XpkitPace::Ready now{};now.pixels=std::move(picture);now.began=began;hand_card(std::move(now));}
+                    }else if(picture)pace.add(std::move(picture),began);else published(began);
                 }
             }
-            if(picture)pace.give_back(std::move(picture));
+            back();
         }
         double now=seconds();
         if(held>0){
@@ -342,6 +447,7 @@ struct View {
     }
     void compared(const std::vector<unsigned char> *rgba,double began){
         settle();
+        if(rgba&&grab&&on_screen&&shared->surface_front[side].load()>=XPKIT_SLOT0&&!grab->fetch(*slots,slot_of(on_screen),xpkit_view_pixels(shared,side)))rgba=nullptr;
         XpKitCompared c{};c.known=rgba!=nullptr;c.moved=pictures!=seen;c.patched=patched;
         if(rgba)xpkit_picture_compare(&c,xpkit_view_pixels(shared,side),rgba->data(),xpkit_view_width(side),xpkit_view_height(side));
         release_page();doubt=false;
@@ -353,7 +459,7 @@ struct View {
     /* One entry of the State line in display-host.log. */
     std::string state(){
         int lit=xpkit_picture_lit(xpkit_view_pixels(shared,side),xpkit_view_bytes(side));
-        std::string text=name()+(loaded?"":" page not loaded,")+(watch.direct?" direct":" snapshots")+
+        std::string text=name()+(loaded?"":" page not loaded,")+(watch.direct?(shared_total?" direct, "+std::to_string(shared_total)+" on the graphics card":std::string(" direct")):std::string(" snapshots"))+
             (watch.why&&!watch.direct?std::string(" (")+watch.why+")":std::string())+", "+std::to_string(direct_total)+"+"+std::to_string(snapshot_total)+" pictures, "+
             std::to_string(lit/10)+"."+std::to_string(lit%10)+" % lit";
         if(side>=2&&side<4){auto &p=shared->nd_profile[side-2];text+=" (plugin fetched "+std::to_string(p.upload_count.load())+", drew "+std::to_string(p.draw_count.load())+")";}
@@ -621,7 +727,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     assets=argv[2];simulator=argv[3];plugin=assets.substr(0,assets.find_last_of(L"/\\"));
     own_log_start();
     parent_process=OpenProcess(SYNCHRONIZE,FALSE,wcstoul(argv[4],nullptr,10));
-    HANDLE mapping=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,argv[1]);LocalFree(argv);
+    HANDLE mapping=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,argv[1]);mapping_name=argv[1];LocalFree(argv);
     if(!mapping||!parent_process)return 3;
     shared=(A380XXpKitShared*)MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(*shared));
     if(!shared||shared->magic!=XPKIT_MAGIC||shared->version!=XPKIT_VERSION)return 4;
@@ -650,6 +756,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     Com<ICoreWebView2EnvironmentOptions> options(new Options());
     if(!okay(create(nullptr,cache.c_str(),options.get(),ready.get()),"Locate WebView2 Evergreen Runtime"))return 9;
     if(_wgetenv(L"A380X_XPKIT_PNG_CAPTURE")){no_direct="asked for with A380X_XPKIT_PNG_CAPTURE";own_log("Pictures: snapshots, "+std::string(no_direct)+" ("+pc_text(nullptr)+")",L"ab");}
+    if(_wgetenv(L"A380X_XPKIT_NO_SHARING")){no_sharing=true;own_log("Pictures: through main memory, asked for with A380X_XPKIT_NO_SHARING",L"ab");}
     timeBeginPeriod(1);
     /* Wake for the browser's messages at once and every 2 ms for a new simulator state and new pictures. */
     MSG msg{};bool quit=false;double report_at=seconds()+30;
@@ -660,7 +767,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         if(WaitForSingleObject(parent_process,0)!=WAIT_TIMEOUT||shared->state_seq.load()==UINT32_MAX)break;
         try{read_values();}catch(const std::exception &e){error(e.what());}
         if(d3d&&FAILED(d3d->GetDeviceRemovedReason())){   /* the driver was updated or has crashed: everything made with the device is dead */
-            for(auto &view:views)view->capture_failed("the graphics driver started again");
+            for(auto &view:views){view->capture_failed("the graphics driver started again");view->unshare();}
             capture_close();
         }
         for(auto &view:views){

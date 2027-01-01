@@ -1,4 +1,4 @@
-"""Protocol v11 shared-memory layout, matching a380x_xpkit_shared.h exactly.
+"""Protocol v12 shared-memory layout, matching a380x_xpkit_shared.h exactly.
 
 v7: every display unit is captured at its kind's scale (a380x_du_scale.h defaults: PFD 3/2, ND 3/2,
 MFD and ECAM SD 7/4) times its 768x1024 layout. v8: plus views 7/8, the two EFB tablets (1440x1000).
@@ -7,6 +7,7 @@ surface_mode (plugin: 1 = the helper writes surfaces) and surface_front (helper:
 the published frame, or SURFACE_PIXELS when the frame is in the pixel arrays).
 v10: plus nd_btv[2] at the end, each ND page's OANS brake-to-vacate selection.
 v11: twice the room in a tablet's JSON frame (EFB_CAP).
+v12: the MFD views 4/5 are 768x1024, the size of their canvas, in the same places; the ECAM SD keeps its scale.
 """
 import ctypes as C
 import re
@@ -27,7 +28,7 @@ def _scale(kind, defaults):
 
 PFD_SCALE, ND_SCALE, MFD_SCALE = _scale('PFD', (3, 2)), _scale('ND', (3, 2)), _scale('MFD', (7, 4))
 _px = lambda v, scale: v * scale[0] // scale[1]
-CAP, VERSION = 262144, 11
+CAP, VERSION = 262144, 12
 SURFACES = SURFACE_PIXELS = 3
 W, H = _px(768, PFD_SCALE), _px(1024, PFD_SCALE)
 ND_W, ND_H = _px(768, ND_SCALE), _px(1024, ND_SCALE)
@@ -98,7 +99,7 @@ class Shared(C.Structure):
 
 
 def view_dimensions(view):
-    return (W, H) if view < 2 else (ND_W, ND_H) if view < 4 else (MFD_W, MFD_H) if view < 7 else (EFB_W, EFB_H)
+    return (W, H) if view < 2 else (ND_W, ND_H) if view < 4 else (768, 1024) if view < 6 else (MFD_W, MFD_H) if view < 7 else (EFB_W, EFB_H)
 
 
 def view_buffer(view):
@@ -106,4 +107,5 @@ def view_buffer(view):
     length = width * height * 4
     field, index = (('pixels', view) if view < 2 else ('nd_pixels', view - 2) if view < 4 else
                     ('mfd_pixels', view - 4) if view < 7 else ('efb_pixels', view - 7))
-    return getattr(Shared, field).offset + length * index, length
+    stride = getattr(Shared, field).size // (3 if field == 'mfd_pixels' else 2)
+    return getattr(Shared, field).offset + stride * index, length

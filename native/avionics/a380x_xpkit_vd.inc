@@ -4,10 +4,10 @@
  * the terrain out to the VD range (FlyByWire VerticalDisplay.tsx vdRange: ARC 10..160 NM = the ND range, ROSE half of it)
  * in XPKIT_VD_COLUMNS columns, each the highest of three points across a corridor of +-range/80 (0.25..1 NM). It lies
  * along the flight plan while NAV or LOC flies it, else straight along the track (FlyByWire EfisTawsBridge.ts). The
- * simulator's terrain is probed directly, a few columns per publication, so a new profile comes about three times a
+ * simulator's terrain is probed directly, a few columns per publication, so a new profile comes about once a
  * second, and the page gets complete ones only. Nothing is known where the scenery is not loaded.
  */
-enum { XPKIT_VD_COLUMNS = 96, XPKIT_VD_STEP = 4, XPKIT_VD_POINTS = 32 };
+enum { XPKIT_VD_COLUMNS = 96, XPKIT_VD_STEP = 2, XPKIT_VD_POINTS = 32 };
 typedef struct {
     float range;                                            /* of the running sweep, 0 = none */
     int column,points;

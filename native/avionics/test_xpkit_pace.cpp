@@ -55,6 +55,17 @@ int main() {
         assert(!q.newest().pixels&&q.due(2,1)&&get(q)==-1);
         put(q,4);put(q,5);q.clear();assert(q.due(4,1.02)&&get(q)==-1);put(q,6);assert(q.due(6,1.04)&&get(q)==6);
     }
+    {   /* a fixed number of pictures (shared textures): a free one, else the oldest that waits, never one more */
+        XpkitPace q(sizeof(int));assert(!q.reuse());
+        for(int i=0;i<4;++i){XpkitPace::Picture p(new unsigned char[sizeof(int)]);memcpy(p.get(),&i,sizeof(i));q.give_back(std::move(p));}
+        auto number=[](const XpkitPace::Picture &p){int n;memcpy(&n,p.get(),sizeof(n));return n;};
+        XpkitPace::Picture shown=q.reuse();bool seen[4]{};seen[number(shown)]=true;
+        for(int i=0;i<3;++i){auto p=q.reuse();assert(p&&!seen[number(p)]);seen[number(p)]=true;q.add(std::move(p),i);}
+        auto oldest=q.reuse();assert(oldest&&number(oldest)!=number(shown)&&q.skipped==1);
+        q.add(std::move(oldest),3);assert(q.due(2,1));auto r=q.take();assert(r.pixels&&r.began==1);   /* 0 was dropped, 1 is next */
+        q.give_back(std::move(shown));q.give_back(std::move(r.pixels));
+        q.clear();int left=0;while(q.reuse())++left;assert(left==4);
+    }
     for(double fps:{25.,27.,30.,35.,40.,50.}) {
         int before,after;double a=run(fps,.007,false,&before),b=run(fps,.007,true,&after);
         printf("%.0f fps: one picture per frame %.0f %% without pacing (still for up to %d), %.0f %% with (%d)\n",fps,100*a,before,100*b,after);

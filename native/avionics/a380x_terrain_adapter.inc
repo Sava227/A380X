@@ -26,10 +26,12 @@
 #include "a380x_elec_power.h"
 #include "a380x_terrain.h"
 #include "a380x_taws.h"
+#include "a380x_frame_load.h"
 
 #define TERRAIN_LEVELS 4                 /* two ND ranges, the TAWS 10 NM level, one spare */
 #define TERRAIN_FRAME_LIMIT_S 0.0005     /* target: terrain work per simulator frame */
-#define TERRAIN_BUDGET_S 0.0004          /* probing share of it */
+#define TERRAIN_BUDGET_S 0.0004          /* probing share of it, and in a frame that is busy already: */
+#define TERRAIN_BUDGET_BUSY_S 0.0001
 #define TERRAIN_MAX_NODES 512            /* per frame, whatever the clock says */
 #define TERRAIN_BUILD_CELLS 2048         /* raster cells built per ND per frame */
 
@@ -326,7 +328,7 @@ static void terrain_update(void)
         probes += terrain_pointer_update(side, &ac, now);
     }
     elapsed = terrain_clock() - start;
-    budget = fmin(TERRAIN_BUDGET_S, TERRAIN_FRAME_LIMIT_S - elapsed);
+    budget = fmin(frame_load_room(terrain_clock(), TERRAIN_BUDGET_BUSY_S, TERRAIN_BUDGET_S), TERRAIN_FRAME_LIMIT_S - elapsed);
     memset(&st, 0, sizeof(st));
     if (count && budget > 0.0)
         terr_probe_levels(probe_levels, count, &ac, now, budget, TERRAIN_MAX_NODES, terrain_probe, terrain_clock_cb, NULL, &st);

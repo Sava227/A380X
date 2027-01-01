@@ -1033,6 +1033,21 @@
     covered = on;
     for (const e of document.body.children) if (e !== canvas) e.style.visibility = on ? 'hidden' : '';
   }
+  // Nor do its canvases keep their memory: one pixel per metre of the airport, some 100 MB each at a large one. They get their
+  // size again with every airport that FlyByWire's map loads, hence at every frame while it is covered.
+  const sizes = new Map();
+  function release(map) {
+    for (const ref of map?.layerCanvasRefs || []) {
+      const c = ref.instance;
+      if (c && c.width && c.height) { sizes.set(c, [c.width, c.height]); c.width = c.height = 0; }
+    }
+  }
+  function restore(map) {
+    if (!sizes.size) return;
+    for (const [c, [w, h]] of sizes) if (!c.width) { c.width = w; c.height = h; }
+    sizes.clear();
+    if (map) map.lastLayerDrawnIndex = map.lastFeatureDrawnIndex = 0;   // it paints them again, some features a frame
+  }
   function attach() {
     if (canvas?.isConnected) return true;
     const host = document.getElementById('ND_CONTENT') || document.body;
@@ -1134,7 +1149,9 @@
     const below = waits && (waits !== base.state?.nav?.airport || !failed[waits]) ? owner?.oansRef?.instance : null;
     if (below) { const icao = failed[waits] ? '' : waits; waits = ''; below.loadAirportMap(icao); }
     if (owner?.bus && bus !== owner.bus) { bus = owner.bus; bus.on?.('oans_center_on_acft', () => { V.free = null; V.planAcft = true; revision++; }); }
-    try { frame(base.state || {}); } catch (error) { console.error('OANS XWB', error); }
+    const map = owner?.oansRef?.instance;
+    try { frame(base.state || {}); } catch (error) { console.error('OANS XWB', error); if (!covered) restore(map); }
+    if (covered) release(map);
     return result;
   };
   const needsSnapshot = nd.needsSnapshot;

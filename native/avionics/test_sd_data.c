@@ -23,6 +23,7 @@ static void xpkit_append(XpKitJson *j, const char *format, ...)
     int n = vsnprintf(j->data + j->size, sizeof(j->data) - j->size, format, args); va_end(args);
     if (n < 0 || (size_t)n >= sizeof(j->data) - j->size) j->failed = 1; else j->size += (size_t)n;
 }
+static void xpkit_pair(XpKitJson *j, const char *name, double value, int digits) { xpkit_append(j, "\"%s\":%.*g,", name, digits, value); }
 #include "a380x_brake_temperature.h"
 #include "a380x_sd_data.inc"
 

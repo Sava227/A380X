@@ -5,6 +5,7 @@
  * A late web frame or a helper restart keeps the last ND frame (black before the first); the native
  * ND renderer draws when the native PFD/ND are selected or no web renderer can run (xpkit_pfd_nd_web).
  */
+#include "a380x_gl_state.h"
 #include "a380x_du_scale.h"
 #include "a380x_elec_power.h"
 #include "a380x_avionics_popup.h"
@@ -130,7 +131,7 @@ static void xpkit_nd_draw_cursor(XpKitNd *d) {
 }
 static void xpkit_nd_draw_device(void *refcon) {
     XpKitNd *d=refcon;
-    GLboolean cull=glIsEnabled(GL_CULL_FACE);xpkit_device_draw_begin();glDisable(GL_CULL_FACE);
+    GLboolean cull=a380x_cull_save();xpkit_device_draw_begin();glDisable(GL_CULL_FACE);
     XPLMSetGraphicsState(0,0,0,0,1,0,0);
     glClearColor(0,0,0,1);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glClear(GL_COLOR_BUFFER_BIT);
     /* Keep alpha = 1, as the MFD/SD do: the device is drawn with X-Plane's leftover blend state,
@@ -138,7 +139,7 @@ static void xpkit_nd_draw_device(void *refcon) {
      * (the "blurry ND") and a transparent pop-up. */
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_FALSE);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     glPushMatrix();glScalef(A380X_ND_SCALE,A380X_ND_SCALE,1);  /* 768x1024 logical units */
-    if(XPKIT_ND_OVERLAY(d->side)) { d->presented_frame=0; glPopMatrix(); glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE); if(cull)glEnable(GL_CULL_FACE); return; }
+    if(XPKIT_ND_OVERLAY(d->side)) { d->presented_frame=0; glPopMatrix(); glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE); a380x_cull_restore(cull); return; }
     int web=xpkit_pfd_nd_web();
     /* Web renderer possible: its last frame (black before the first, and while the DU is off with no
      * live helper to capture the page's own unpowered state). */
@@ -152,7 +153,7 @@ static void xpkit_nd_draw_device(void *refcon) {
     glPopMatrix();
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
     if(xpkit_shared)atomic_fetch_add_explicit(&xpkit_shared->nd_profile[d->side].draw_count,1,memory_order_relaxed);
-    if(cull)glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
 }
 static float xpkit_nd_brightness(float rheo,float ambient,float bus,void *refcon) {
     XpKitNd *d=refcon;(void)rheo;(void)ambient;(void)bus;

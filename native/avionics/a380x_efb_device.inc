@@ -11,6 +11,7 @@
  *
  * Included by a380x_efb.c after a380x_efb_web.inc.
  */
+#include "a380x_gl_state.h"
 #define EFB_DEVICE_W 1440
 #define EFB_DEVICE_H 1000
 static const char *const efb_device_ids[2] = {"a380x.xp12.efb.captain", "a380x.xp12.efb.first_officer"};
@@ -132,7 +133,7 @@ static void efb_device_draw(void *refcon)
 {
     EfbTablet *t = refcon;
     int index = (int)(t - tablets);
-    GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean cull = a380x_cull_save();
     glDisable(GL_CULL_FACE);
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
     glClearColor(0, 0, 0, 1);
@@ -148,7 +149,7 @@ static void efb_device_draw(void *refcon)
     }
     ++t->draws;
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
-    if (cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
 }
 
 static int efb_device_touch(int x, int y, XPLMMouseStatus status, void *refcon)

@@ -16,6 +16,7 @@
  * aircraft-systems side lives in a380x_fms_adapter.inc, which fills mfda_inputs' FMS fields
  * and supplies the A380XMfdSystemsHost.
  */
+#include "a380x_gl_state.h"
 #include "a380x_monitor.h"
 #include "a380x_du_scale.h"
 #if !defined(XPLM400) || !defined(XPLM410)
@@ -220,7 +221,7 @@ static int mfda_scissor_ok(MfdaDevice *d)
 static void mfda_screen_draw(void *refcon)
 {
     MfdaDevice *d = (MfdaDevice *)refcon;
-    GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean cull = a380x_cull_save();
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
     glDisable(GL_CULL_FACE);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -239,7 +240,7 @@ static void mfda_screen_draw(void *refcon)
     }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    if (cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
 }
 
 static void mfda_bezel_draw(float r, float g, float b, void *refcon)
@@ -475,7 +476,7 @@ static void mfda_window_draw(XPLMWindowID window, void *refcon)
     (void)window;
     if (!d || !d->window) return;
     XPLMGetWindowGeometry(d->window, &l, &t, &r, &b);
-    cull = glIsEnabled(GL_CULL_FACE);
+    cull = a380x_cull_save();
     glDisable(GL_CULL_FACE);
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
     glColor4f(0.0f, 0.0f, 0.0f, 1.0f);
@@ -488,7 +489,7 @@ static void mfda_window_draw(XPLMWindowID window, void *refcon)
         else mfd_gl_draw(dl,(float)ox,(float)oy,scale,0);
     }
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    if (cull) glEnable(GL_CULL_FACE);
+    a380x_cull_restore(cull);
 }
 
 static int mfda_window_mouse(XPLMWindowID window, int x, int y, XPLMMouseStatus status, void *refcon)

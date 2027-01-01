@@ -17,6 +17,7 @@
  * XPLM data access only (no globals of other modules), so test_sd_data.c can drive it with
  * mocked datarefs. Included by a380x_xpkit_sd.inc; the caller provides XpKitJson/xpkit_append.
  */
+#include "a380x_json_number.h"
 #include "a380x_wasm_stub.h"   /* a380x/wasm/owns: no-ops when built without the plugin (tests) */
 #include "a380x_engine_indications.h"
 #include <math.h>
@@ -114,13 +115,13 @@ static void sdd_num(XpKitJson *j, const char *name, double v)
 {
     double fbw;
     if (wasm_display_value(name, &fbw)) { xpkit_append(j, "\"%s\":%.17g,", name, fbw); return; }   /* owns & DISPLAYS */
-    if (isfinite(v)) xpkit_append(j, "\"%s\":%.6g,", name, v);
+    if (isfinite(v)) xpkit_pair(j, name, v, 6);
 }
 static void sdd_flag(XpKitJson *j, const char *name, int on)
 {
     double fbw;
     if (wasm_display_value(name, &fbw)) on = fbw > 0.5;   /* owns & DISPLAYS */
-    xpkit_append(j, "\"%s\":%d,", name, on ? 1 : 0);
+    xpkit_pair(j, name, on ? 1 : 0, 6);
 }
 static void sdd_uint(XpKitJson *j, const char *name, unsigned v) { xpkit_append(j, "\"%s\":%u,", name, v); }
 /* fbw-sdk Arinc429Word.getRawWord(value, ssm). */
@@ -136,7 +137,7 @@ static void sdd_word(XpKitJson *j, const char *name, double value, int ssm)
     double fbw;
     if (wasm_display_value(name, &fbw)) { xpkit_append(j, "\"%s\":%.0f,", name, fbw); return; }   /* FlyByWire's raw word */
     if (!isfinite(value)) { value = 0.0; if (ssm >= SDD_SSM_FT) ssm = SDD_SSM_NCD; }
-    xpkit_append(j, "\"%s\":%.0f,", name, sdd_raw_word(value, ssm));
+    xpkit_pair(j, name, sdd_raw_word(value, ssm), 15);   /* a whole number below 2^34 */
 }
 static void sdd_ev_num(XpKitJson *j, const char *topic, double v)
 {
@@ -229,7 +230,7 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     int net = sdd_get(SDD_ELEC "network_active", 0, 0.0) != 0.0;
     int bus[SDB_COUNT] = {0};
     for (i = 0; i < SDB_COUNT; ++i) {
-        snprintf(name, sizeof(name), SDD_ELEC "bus/%s_powered", sdd_buses[i][1]);
+        a380x_format(name, sizeof(name), SDD_ELEC "bus/%s_powered", sdd_buses[i][1]);
         bus[i] = sdd_get(name, 0, 0.0) != 0.0;
     }
     int ac_main = sdd_bus(net, bus, SDB_AC1) || sdd_bus(net, bus, SDB_AC2) ||
@@ -287,9 +288,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     for (k = 0; k < 2; ++k) {
         if (hyd_model) {
             char port[80];
-            snprintf(port, sizeof(port), "a380x/xp12/hyd/%s/pressure_psi", hyd_sys[k]); hyd_psi[k] = sdd_get(port, 0, NAN);
-            snprintf(port, sizeof(port), "a380x/xp12/hyd/%s/pressure_switch", hyd_sys[k]); sdd.hyd_switch[k] = sdd_get(port, 0, 0.0) != 0.0;
-            snprintf(port, sizeof(port), "a380x/xp12/hyd/%s/reservoir_level_l", hyd_sys[k]);
+            a380x_format(port, sizeof(port), "a380x/xp12/hyd/%s/pressure_psi", hyd_sys[k]); hyd_psi[k] = sdd_get(port, 0, NAN);
+            a380x_format(port, sizeof(port), "a380x/xp12/hyd/%s/pressure_switch", hyd_sys[k]); sdd.hyd_switch[k] = sdd_get(port, 0, 0.0) != 0.0;
+            a380x_format(port, sizeof(port), "a380x/xp12/hyd/%s/reservoir_level_l", hyd_sys[k]);
             hyd_level_gal[k] = sdd_get(port, 0, NAN) / 3.785411784;
             continue;
         }
@@ -308,39 +309,39 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         for (i = 0; i < SDB_COUNT; ++i) sdd_flag(j, sdd_buses[i][0], bus[i]);
         for (i = 0; i < (int)(sizeof(sdd_contactors) / sizeof(sdd_contactors[0])); ++i) {
             char port[96];
-            snprintf(port, sizeof(port), SDD_ELEC "contactor/%s", sdd_contactors[i][1]);
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_CONTACTOR_%s_IS_CLOSED", sdd_contactors[i][0]);
+            a380x_format(port, sizeof(port), SDD_ELEC "contactor/%s", sdd_contactors[i][1]);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_CONTACTOR_%s_IS_CLOSED", sdd_contactors[i][0]);
             sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
         }
         for (i = 0; i < 4; ++i) {
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_ENG_GEN_%d_POTENTIAL", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_ENG_GEN_%d_POTENTIAL", i + 1);
             sdd_num(j, name, sdd_get(SDD_ELEC "gen/potential", i, NAN));
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_ENG_GEN_%d_LOAD", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_ENG_GEN_%d_LOAD", i + 1);
             sdd_num(j, name, sdd_get(SDD_ELEC "gen/load_pct", i, NAN));
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_BAT_%d_POTENTIAL", i + 1);  /* 1, 2, ESS, APU */
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_BAT_%d_POTENTIAL", i + 1);  /* 1, 2, ESS, APU */
             sdd_num(j, name, sdd_get(SDD_ELEC "bat/potential", i, NAN));
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_BAT_%d_CURRENT", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_BAT_%d_CURRENT", i + 1);
             sdd_num(j, name, sdd_get(SDD_ELEC "bat/current", i, NAN));
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_TR_%d_POTENTIAL", i + 1);   /* TR 1, 2, ESS, APU */
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_TR_%d_POTENTIAL", i + 1);   /* TR 1, 2, ESS, APU */
             sdd_num(j, name, sdd_get(SDD_ELEC "tr/potential", i, NAN));
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_TR_%d_CURRENT", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_TR_%d_CURRENT", i + 1);
             sdd_num(j, name, sdd_get(SDD_ELEC "tr/current", i, NAN));
             char port[64];
-            snprintf(name, sizeof(name), "GENERAL ENG MASTER ALTERNATOR:%d", i + 1);
-            snprintf(port, sizeof(port), SDD_ELEC "pb/gen%d", i + 1);
+            a380x_format(name, sizeof(name), "GENERAL ENG MASTER ALTERNATOR:%d", i + 1);
+            a380x_format(port, sizeof(port), SDD_ELEC "pb/gen%d", i + 1);
             sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
-            snprintf(name, sizeof(name), "L:A32NX_EXT_PWR_AVAIL:%d", i + 1);
-            snprintf(port, sizeof(port), SDD_ELEC "ext/avail%d", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_EXT_PWR_AVAIL:%d", i + 1);
+            a380x_format(port, sizeof(port), SDD_ELEC "ext/avail%d", i + 1);
             sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
         }
         for (i = 0; i < 2; ++i) {
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_APU_GEN_%d_POTENTIAL", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_APU_GEN_%d_POTENTIAL", i + 1);
             sdd_num(j, name, sdd_get(SDD_ELEC "apu_gen/potential", i, NAN));
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_APU_GEN_%d_FREQUENCY", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_APU_GEN_%d_FREQUENCY", i + 1);
             sdd_num(j, name, sdd_get(SDD_ELEC "apu_gen/freq", i, NAN));
-            snprintf(name, sizeof(name), "L:A32NX_ELEC_APU_GEN_%d_LOAD", i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_ELEC_APU_GEN_%d_LOAD", i + 1);
             sdd_num(j, name, sdd_get(SDD_ELEC "apu_gen/load_pct", i, NAN));
-            snprintf(name, sizeof(name), "APU GENERATOR SWITCH:%d", i + 1);
+            a380x_format(name, sizeof(name), "APU GENERATOR SWITCH:%d", i + 1);
             sdd_flag(j, name, sdd_get(i ? SDD_ELEC "pb/apu_gen_b" : SDD_ELEC "pb/apu_gen_a", 0, 0.0) != 0.0);
         }
         sdd_num(j, "L:A32NX_ELEC_EXT_PWR_POTENTIAL", sdd_get(SDD_ELEC "ext/potential", 0, NAN));
@@ -379,9 +380,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         sdd_word(j, "L:A32NX_APU_FUEL_USED", 0.0, SDD_SSM_NCD);
         for (k = 0; k < 2; ++k) {
             int unit = k ? 3 : 1;
-            snprintf(name, sizeof(name), "a380x/xp12/adirs/adr%d_valid", unit);
+            a380x_format(name, sizeof(name), "a380x/xp12/adirs/adr%d_valid", unit);
             int valid = sdd_get(name, 0, 0.0) != 0.0;
-            snprintf(name, sizeof(name), "L:A32NX_ADIRS_ADR_%d_CORRECTED_AVERAGE_STATIC_PRESSURE", unit);
+            a380x_format(name, sizeof(name), "L:A32NX_ADIRS_ADR_%d_CORRECTED_AVERAGE_STATIC_PRESSURE", unit);
             sdd_word(j, name, static_pa / 100.0, valid ? SDD_SSM_NO : SDD_SSM_NCD);   /* hPa */
         }
         int capt_adr = (int)sdd_get("a380x/xp12/adirs/captain_adr_source", 0, 0.0);
@@ -398,44 +399,44 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     if (ctx->idle_n1_valid) sdd_num(j, "L:A32NX_ENGINE_IDLE_N1", ctx->idle_n1);
     for (i = 0; i < 4; ++i) {
         int n = i + 1;
-        snprintf(name, sizeof(name), "L:A32NX_ENGINE_STATE:%d", n); sdd_num(j, name, state[i]);
-        snprintf(name, sizeof(name), "L:A32NX_ENGINE_N1:%d", n); sdd_num(j, name, n1[i]);
-        snprintf(name, sizeof(name), "L:A32NX_ENGINE_N3:%d", n); sdd_num(j, name, n3[i]);
+        a380x_format(name, sizeof(name), "L:A32NX_ENGINE_STATE:%d", n); sdd_num(j, name, state[i]);
+        a380x_format(name, sizeof(name), "L:A32NX_ENGINE_N1:%d", n); sdd_num(j, name, n1[i]);
+        a380x_format(name, sizeof(name), "L:A32NX_ENGINE_N3:%d", n); sdd_num(j, name, n3[i]);
         /* FBW FADEC: N2 = N3 + 0.7 ("arbitrary offset to get N2 from N3"), 0 when stopped. */
-        snprintf(name, sizeof(name), "L:A32NX_ENGINE_N2:%d", n);
+        a380x_format(name, sizeof(name), "L:A32NX_ENGINE_N2:%d", n);
         sdd_num(j, name, isfinite(n3[i]) && n3[i] > 0.0 ? n3[i] + 0.7 : (isfinite(n3[i]) ? 0.0 : NAN));
-        snprintf(name, sizeof(name), "L:A32NX_ENGINE_FF:%d", n); sdd_num(j, name, ff_kgs[i] * 3600.0);
-        snprintf(name, sizeof(name), "a380x/xp12/ovhd/pb/fadec%d", n);
+        a380x_format(name, sizeof(name), "L:A32NX_ENGINE_FF:%d", n); sdd_num(j, name, ff_kgs[i] * 3600.0);
+        a380x_format(name, sizeof(name), "a380x/xp12/ovhd/pb/fadec%d", n);
         int fadec_ground_power = sdd_get(name, 0, 0.0) != 0.0;
-        snprintf(name, sizeof(name), "L:A32NX_OVHD_FADEC_%d", n); sdd_flag(j, name, fadec_ground_power);
-        snprintf(name, sizeof(name), "L:A32NX_FIRE_BUTTON_ENG%d", n); sdd_flag(j, name, fire_pb[i]);
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_STARTER_VALVE_OPEN", n); sdd_flag(j, name, starter[i]);
+        a380x_format(name, sizeof(name), "L:A32NX_OVHD_FADEC_%d", n); sdd_flag(j, name, fadec_ground_power);
+        a380x_format(name, sizeof(name), "L:A32NX_FIRE_BUTTON_ENG%d", n); sdd_flag(j, name, fire_pb[i]);
+        a380x_format(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_STARTER_VALVE_OPEN", n); sdd_flag(j, name, starter[i]);
         /* FBW oil quantity (a380x_engine_indications.h). */
         {
             double thrust_n = sdd_get(SDD_XP "flightmodel/engine/POINT_thrust", i, 0.0);
             double ratio = sdd_get(SDD_XP "cockpit2/engine/indicators/oil_quantity_ratio", i, NAN);
-            snprintf(name, sizeof(name), "L:A32NX_ENGINE_OIL_QTY:%d", n);
+            a380x_format(name, sizeof(name), "L:A32NX_ENGINE_OIL_QTY:%d", n);
             sdd_num(j, name, a380x_eng_oil_quantity_qt(ratio, thrust_n));
         }
         {
             double t = sdd_get(SDD_XP "cockpit2/engine/indicators/oil_temperature_deg_C", i, NAN);
             if (sdd_get(SDD_XP "aircraft/engine/acf_oilT_is_C", 0, 1.0) == 0.0) t = (t - 32.0) * 5.0 / 9.0;
-            snprintf(name, sizeof(name), "GENERAL ENG OIL TEMPERATURE:%d", n);
+            a380x_format(name, sizeof(name), "GENERAL ENG OIL TEMPERATURE:%d", n);
             sdd_num(j, name, sdd_get("a380x/xp12/engine/oil_temperature_c", i, t));
         }
         /* FBW Polynomial_A380X::oilPressure(simN3), with cold oil and four engines in a380x_engine_life.h. */
-        snprintf(name, sizeof(name), "ENG OIL PRESSURE:%d", n);
+        a380x_format(name, sizeof(name), "ENG OIL PRESSURE:%d", n);
         sdd_num(j, name, sdd_get("a380x/xp12/engine/oil_pressure_psi", i,
             isfinite(n3[i]) ? fmax(0.0, -0.88921 + 0.23711 * n3[i] + 0.00682 * n3[i] * n3[i]) : NAN));
         /* X-Plane has neither vibration nor nacelle temperature (a380x_engine_life.h). The page knows one vibration;
          * the last three names are for the patched one (tools/patch_xp_kit_sd.py). */
-        snprintf(name, sizeof(name), "TURB ENG VIBRATION:%d", n);
+        a380x_format(name, sizeof(name), "TURB ENG VIBRATION:%d", n);
         sdd_num(j, name, sdd_get("a380x/xp12/engine/vibration_n1", i, 0.0));
-        snprintf(name, sizeof(name), "L:A380X_ENGINE_VIB_N2:%d", n);
+        a380x_format(name, sizeof(name), "L:A380X_ENGINE_VIB_N2:%d", n);
         sdd_num(j, name, sdd_get("a380x/xp12/engine/vibration_n2", i, 0.0));
-        snprintf(name, sizeof(name), "L:A380X_ENGINE_VIB_N3:%d", n);
+        a380x_format(name, sizeof(name), "L:A380X_ENGINE_VIB_N3:%d", n);
         sdd_num(j, name, sdd_get("a380x/xp12/engine/vibration_n3", i, 0.0));
-        snprintf(name, sizeof(name), "L:A380X_ENGINE_NACELLE_TEMP:%d", n);
+        a380x_format(name, sizeof(name), "L:A380X_ENGINE_NACELLE_TEMP:%d", n);
         sdd_num(j, name, sdd_get("a380x/xp12/engine/nacelle_temperature_c", i, 240.0));
     }
 
@@ -453,24 +454,24 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             pr_open = sdd_get("a380x/xp12/air/prv_open", i, 0.0) > 0.5; hp_open = sdd_get("a380x/xp12/air/hpv_open", i, 0.0) > 0.5;
             psi = sdd_get("a380x/xp12/air/duct_psi", i, NAN); outlet = sdd_get("a380x/xp12/air/precooler_c", i, NAN);
         }
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PR_VALVE_OPEN", n); sdd_flag(j, name, pr_open);
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_HP_VALVE_OPEN", n); sdd_flag(j, name, hp_open);
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_REGULATED_TRANSDUCER_PRESSURE", n); sdd_num(j, name, psi);
-        snprintf(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PRECOOLER_OUTLET_TEMPERATURE", n); sdd_num(j, name, outlet);
+        a380x_format(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PR_VALVE_OPEN", n); sdd_flag(j, name, pr_open);
+        a380x_format(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_HP_VALVE_OPEN", n); sdd_flag(j, name, hp_open);
+        a380x_format(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_REGULATED_TRANSDUCER_PRESSURE", n); sdd_num(j, name, psi);
+        a380x_format(name, sizeof(name), "L:A32NX_PNEU_ENG_%d_PRECOOLER_OUTLET_TEMPERATURE", n); sdd_num(j, name, outlet);
     }
     for (k = 0; k < 2; ++k)
         for (i = 0; i < 2; ++i) {
             int open = air_model ? sdd_get("a380x/xp12/air/pack_valve_open", 2 * k + i, 0.0) > 0.5 : pack_operating[k];
-            snprintf(name, sizeof(name), "L:A32NX_COND_PACK_%d_FLOW_VALVE_%d_IS_OPEN", k + 1, i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_COND_PACK_%d_FLOW_VALVE_%d_IS_OPEN", k + 1, i + 1);
             sdd_flag(j, name, open);
-            snprintf(name, sizeof(name), "L:A32NX_PNEU_PACK_%d_FLOW_VALVE_%d_FLOW_RATE", k + 1, i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_PNEU_PACK_%d_FLOW_VALVE_%d_FLOW_RATE", k + 1, i + 1);
             sdd_num(j, name, air_model ? sdd_get("a380x/xp12/air/pack_flow", 2 * k + i, 0.0) : open ? 0.5 * (k ? avail_r : avail_l) : 0.0);
         }
     for (k = 0; k < 2; ++k) {
-        snprintf(name, sizeof(name), "L:A32NX_COND_PACK_%d_OUTLET_TEMPERATURE", k + 1);
+        a380x_format(name, sizeof(name), "L:A32NX_COND_PACK_%d_OUTLET_TEMPERATURE", k + 1);
         sdd_num(j, name, sdd_get("a380x/xp12/air/pack_outlet_c", k, SDD_CABIN_TARGET_C));
         for (i = 0; i < 2; ++i) {
-            snprintf(name, sizeof(name), "L:A32NX_COND_FDAC_%d_CHANNEL_%d_FAILURE", k + 1, i + 1);
+            a380x_format(name, sizeof(name), "L:A32NX_COND_FDAC_%d_CHANNEL_%d_FAILURE", k + 1, i + 1);
             sdd_flag(j, name, 0);
         }
     }
@@ -487,10 +488,10 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             vcs = (uint32_t)sdd_get("a380x/xp12/air/vcs_word", 0, 0.0);
         }
         for (k = 1; k <= 4; ++k) {
-            snprintf(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_AGS_DISCRETE_WORD", k); sdd_word(j, name, ags, computer_ssm);
-            snprintf(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_TCS_DISCRETE_WORD", k); sdd_word(j, name, tcs, computer_ssm);
-            snprintf(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_VCS_DISCRETE_WORD", k); sdd_word(j, name, vcs, computer_ssm);
-            snprintf(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_CPCS_DISCRETE_WORD", k); sdd_word(j, name, 0, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_AGS_DISCRETE_WORD", k); sdd_word(j, name, ags, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_TCS_DISCRETE_WORD", k); sdd_word(j, name, tcs, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_VCS_DISCRETE_WORD", k); sdd_word(j, name, vcs, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_COND_CPIOM_B%d_CPCS_DISCRETE_WORD", k); sdd_word(j, name, 0, computer_ssm);
         }
         sdd_flag(j, "L:A32NX_COND_TADD_CHANNEL_1_FAILURE", 0);
         sdd_flag(j, "L:A32NX_COND_TADD_CHANNEL_2_FAILURE", 0);
@@ -521,10 +522,10 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         if (sdd.zone_valid) {
             sdd_num(j, "L:A32NX_COND_CKPT_TEMP", sdd.zone_c[0]);
             for (k = 1; k <= 8; ++k) {
-                snprintf(name, sizeof(name), "L:A32NX_COND_MAIN_DECK_%d_TEMP", k); sdd_num(j, name, sdd.zone_c[k]);
+                a380x_format(name, sizeof(name), "L:A32NX_COND_MAIN_DECK_%d_TEMP", k); sdd_num(j, name, sdd.zone_c[k]);
             }
             for (k = 1; k <= 7; ++k) {
-                snprintf(name, sizeof(name), "L:A32NX_COND_UPPER_DECK_%d_TEMP", k); sdd_num(j, name, sdd.zone_c[8 + k]);
+                a380x_format(name, sizeof(name), "L:A32NX_COND_UPPER_DECK_%d_TEMP", k); sdd_num(j, name, sdd.zone_c[8 + k]);
             }
             sdd_num(j, "L:A32NX_COND_CARGO_FWD_TEMP", sdd.zone_c[16]);
             sdd_num(j, "L:A32NX_COND_CARGO_BULK_TEMP", sdd.zone_c[17]);
@@ -545,13 +546,13 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             alt_target = sdd_get("a380x/xp12/air/cabin_alt_target_ft", 0, NAN); vs_target = sdd_get("a380x/xp12/air/cabin_vs_target_fpm", 0, NAN);
         }
         for (k = 1; k <= 4; ++k) {
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_CABIN_ALTITUDE_B%d", k); sdd_word(j, name, cab_alt, computer_ssm);
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B%d", k); sdd_word(j, name, alt_target, computer_ssm);
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_CABIN_VS_B%d", k); sdd_word(j, name, cab_vs, computer_ssm);
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_CABIN_VS_TARGET_B%d", k); sdd_word(j, name, vs_target, computer_ssm);
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B%d", k); sdd_word(j, name, delta_p, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_CABIN_ALTITUDE_B%d", k); sdd_word(j, name, cab_alt, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_CABIN_ALTITUDE_TARGET_B%d", k); sdd_word(j, name, alt_target, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_CABIN_VS_B%d", k); sdd_word(j, name, cab_vs, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_CABIN_VS_TARGET_B%d", k); sdd_word(j, name, vs_target, computer_ssm);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B%d", k); sdd_word(j, name, delta_p, computer_ssm);
             for (i = 1; i <= 4; ++i) {   /* X-Plane has one outflow valve: all four show it */
-                snprintf(name, sizeof(name), "L:A32NX_PRESS_OUTFLOW_VALVE_%d_OPEN_PERCENTAGE_B%d", i, k);
+                a380x_format(name, sizeof(name), "L:A32NX_PRESS_OUTFLOW_VALVE_%d_OPEN_PERCENTAGE_B%d", i, k);
                 sdd_word(j, name, ofv, computer_ssm);
             }
         }
@@ -563,17 +564,17 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         sdd_word(j, "L:A32NX_PRESS_CABIN_VS_TARGET_B0", 0.0, SDD_SSM_FW);
         sdd_word(j, "L:A32NX_PRESS_CABIN_DELTA_PRESSURE_B0", 0.0, SDD_SSM_FW);
         for (i = 1; i <= 4; ++i) {
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_OUTFLOW_VALVE_%d_OPEN_PERCENTAGE_B0", i);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_OUTFLOW_VALVE_%d_OPEN_PERCENTAGE_B0", i);
             sdd_word(j, name, 0.0, SDD_SSM_FW);
         }
         sdd_num(j, "L:A32NX_PRESS_MAN_CABIN_ALTITUDE", cab_alt);
         sdd_num(j, "L:A32NX_PRESS_MAN_CABIN_VS", cab_vs);
         sdd_num(j, "L:A32NX_PRESS_MAN_CABIN_DELTA_PRESSURE", delta_p);   /* psi (FBW asks "feet") */
         for (i = 1; i <= 4; ++i) {
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_MAN_OUTFLOW_VALVE_%d_OPEN_PERCENTAGE", i); sdd_num(j, name, ofv);
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_CHANNEL_1_FAILURE", i); sdd_flag(j, name, 0);
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_CHANNEL_2_FAILURE", i); sdd_flag(j, name, 0);
-            snprintf(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_AUTO_PARTITION_FAILURE", i); sdd_flag(j, name, 0);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_MAN_OUTFLOW_VALVE_%d_OPEN_PERCENTAGE", i); sdd_num(j, name, ofv);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_CHANNEL_1_FAILURE", i); sdd_flag(j, name, 0);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_CHANNEL_2_FAILURE", i); sdd_flag(j, name, 0);
+            a380x_format(name, sizeof(name), "L:A32NX_PRESS_OCSM_%d_AUTO_PARTITION_FAILURE", i); sdd_flag(j, name, 0);
         }
         sdd_flag(j, "L:A32NX_OVHD_PRESS_MAN_ALTITUDE_PB_IS_AUTO", sdd_get("a380x/xp12/ovhd/pb/press_man_alt", 0, 0.0) == 0.0);   /* in = MAN */
         sdd_flag(j, "L:A32NX_OVHD_PRESS_MAN_VS_CTL_PB_IS_AUTO", sdd_get("a380x/xp12/ovhd/pb/press_man_vs", 0, 0.0) == 0.0);
@@ -599,83 +600,83 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             static const char *const pb_emp_off[4] = {"hyd_g_elec_a", "hyd_g_elec_b", "hyd_y_elec_a", "hyd_y_elec_b"};
             char port[80];
             for (k = 0; k < 2; ++k) {
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE", color[k]); sdd_num(j, name, hyd_psi[k]);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE_SWITCH", color[k]);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE", color[k]); sdd_num(j, name, hyd_psi[k]);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE_SWITCH", color[k]);
                 sdd_flag(j, name, sdd.hyd_switch[k]);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL", color[k]); sdd_num(j, name, hyd_level_gal[k]);
-                snprintf(port, sizeof(port), "a380x/xp12/hyd/%s/reservoir_level_low", hyd_sys[k]);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL_IS_LOW", color[k]); sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
-                snprintf(port, sizeof(port), "a380x/xp12/hyd/%s/reservoir_air_low", hyd_sys[k]);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_AIR_PRESSURE_IS_LOW", color[k]); sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
-                snprintf(port, sizeof(port), "a380x/xp12/hyd/%s/overheat", hyd_sys[k]);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_OVHT", color[k]); sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
-                snprintf(port, sizeof(port), "a380x/xp12/hyd/%s/section_switch", hyd_sys[k]);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL", color[k]); sdd_num(j, name, hyd_level_gal[k]);
+                a380x_format(port, sizeof(port), "a380x/xp12/hyd/%s/reservoir_level_low", hyd_sys[k]);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL_IS_LOW", color[k]); sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
+                a380x_format(port, sizeof(port), "a380x/xp12/hyd/%s/reservoir_air_low", hyd_sys[k]);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_AIR_PRESSURE_IS_LOW", color[k]); sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
+                a380x_format(port, sizeof(port), "a380x/xp12/hyd/%s/overheat", hyd_sys[k]);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_OVHT", color[k]); sdd_flag(j, name, sdd_get(port, 0, 0.0) != 0.0);
+                a380x_format(port, sizeof(port), "a380x/xp12/hyd/%s/section_switch", hyd_sys[k]);
                 for (i = 0; i < 4; ++i) {
                     int engine = 2 * k + i / 2, b = i & 1;
-                    snprintf(name, sizeof(name), "L:A32NX_OVHD_HYD_ENG_%d%c_PUMP_PB_IS_AUTO", engine + 1, b ? 'B' : 'A');
+                    a380x_format(name, sizeof(name), "L:A32NX_OVHD_HYD_ENG_%d%c_PUMP_PB_IS_AUTO", engine + 1, b ? 'B' : 'A');
                     {
                         char pb[64];
-                        snprintf(pb, sizeof(pb), "a380x/xp12/ovhd/pb/%s", pb_edp[2 * engine + b]);
+                        a380x_format(pb, sizeof(pb), "a380x/xp12/ovhd/pb/%s", pb_edp[2 * engine + b]);
                         sdd_flag(j, name, sdd_get(pb, 0, 1.0) != 0.0);
                     }
-                    snprintf(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], i + 1);
+                    a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], i + 1);
                     sdd_flag(j, name, sdd_get(port, i, 0.0) != 0.0);
-                    snprintf(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_FIRE_VALVE_OPENED", color[k], i + 1);
+                    a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_FIRE_VALVE_OPENED", color[k], i + 1);
                     sdd_flag(j, name, sdd_get("a380x/xp12/hyd/fire_valve_open", engine, 1.0) != 0.0);
                 }
                 for (i = 0; i < 2; ++i) {
                     char pb[64];
-                    snprintf(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_ACTIVE", epump[k][i]);
+                    a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_ACTIVE", epump[k][i]);
                     sdd_flag(j, name, sdd_get("a380x/xp12/hyd/emp_active", 2 * k + i, 0.0) != 0.0);
-                    snprintf(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_OVHT", epump[k][i]);
+                    a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_OVHT", epump[k][i]);
                     sdd_flag(j, name, sdd_get("a380x/xp12/hyd/emp_ovht", 2 * k + i, 0.0) != 0.0);
-                    snprintf(pb, sizeof(pb), "a380x/xp12/ovhd/pb/%s", pb_emp_off[2 * k + i]);
-                    snprintf(name, sizeof(name), "L:A32NX_OVHD_HYD_EPUMP%s_OFF_PB_IS_AUTO", epump[k][i]);
+                    a380x_format(pb, sizeof(pb), "a380x/xp12/ovhd/pb/%s", pb_emp_off[2 * k + i]);
+                    a380x_format(name, sizeof(name), "L:A32NX_OVHD_HYD_EPUMP%s_OFF_PB_IS_AUTO", epump[k][i]);
                     sdd_flag(j, name, sdd_get(pb, 0, 1.0) != 0.0);
-                    snprintf(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], 5 + i);
+                    a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], 5 + i);
                     sdd_flag(j, name, sdd_get(port, 4 + i, 0.0) != 0.0);
                 }
             }
             for (i = 1; i <= 4; ++i) {
-                snprintf(name, sizeof(name), "L:A32NX_HYD_ENG_%dAB_PUMP_DISC", i);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_ENG_%dAB_PUMP_DISC", i);
                 sdd_flag(j, name, sdd_get("a380x/xp12/hyd/edp_disconnected", i - 1, 0.0) != 0.0);
             }
         }
         else for (k = 0; k < 2; ++k) {
-            snprintf(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE", color[k]); sdd_num(j, name, hyd_psi[k]);
-            snprintf(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE_SWITCH", color[k]);
+            a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE", color[k]); sdd_num(j, name, hyd_psi[k]);
+            a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_SYSTEM_1_SECTION_PRESSURE_SWITCH", color[k]);
             sdd_flag(j, name, sdd.hyd_switch[k]);
-            snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL", color[k]); sdd_num(j, name, hyd_level_gal[k]);
-            snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL_IS_LOW", color[k]);
+            a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL", color[k]); sdd_num(j, name, hyd_level_gal[k]);
+            a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_LEVEL_IS_LOW", color[k]);
             sdd_flag(j, name, isfinite(hyd_level_gal[k]) && hyd_level_gal[k] < 5.0 / 3.785411784);  /* FBW 5 l */
-            snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_AIR_PRESSURE_IS_LOW", color[k]); sdd_flag(j, name, 0);
-            snprintf(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_OVHT", color[k]); sdd_flag(j, name, 0);
+            a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_AIR_PRESSURE_IS_LOW", color[k]); sdd_flag(j, name, 0);
+            a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_RESERVOIR_OVHT", color[k]); sdd_flag(j, name, 0);
             /* Engine-driven pumps: GREEN 1/2 = ENG 1 A/B, 3/4 = ENG 2; YELLOW 1/2 = ENG 3, 3/4 = ENG 4. */
             for (i = 0; i < 4; ++i) {
                 int engine = 2 * k + i / 2, b = i & 1;
                 double generic = sdd_get(SDD_XP "cockpit2/hydraulics/actuators/engine_pump", engine, 0.0);
                 int pb = generic != 0.0 || sdd_get(b ? SDD_XP "cockpit2/hydraulics/actuators/engine_pumpB"
                                                      : SDD_XP "cockpit2/hydraulics/actuators/engine_pumpA", engine, 0.0) != 0.0;
-                snprintf(name, sizeof(name), "L:A32NX_OVHD_HYD_ENG_%d%c_PUMP_PB_IS_AUTO", engine + 1, b ? 'B' : 'A');
+                a380x_format(name, sizeof(name), "L:A32NX_OVHD_HYD_ENG_%d%c_PUMP_PB_IS_AUTO", engine + 1, b ? 'B' : 'A');
                 sdd_flag(j, name, pb);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], i + 1);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], i + 1);
                 sdd_flag(j, name, pb && isfinite(n3[engine]) && n3[engine] > 50.0 && sdd.hyd_switch[k]);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_FIRE_VALVE_OPENED", color[k], i + 1);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_FIRE_VALVE_OPENED", color[k], i + 1);
                 sdd_flag(j, name, !fire_pb[engine]);
             }
             /* Electric pumps A/B (PUMP 5/6): X-Plane electric pump 1 = GREEN A, pump 2 = YELLOW A. */
             for (i = 0; i < 2; ++i) {
                 int active = !i && ac_main && sdd_get(k ? SDD_XP "cockpit2/hydraulics/actuators/electric_hydraulic_pump2_on"
                                                        : SDD_XP "cockpit2/hydraulics/actuators/electric_hydraulic_pump_on", 0, 0.0) != 0.0;
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_ACTIVE", epump[k][i]); sdd_flag(j, name, active);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_OVHT", epump[k][i]); sdd_flag(j, name, 0);
-                snprintf(name, sizeof(name), "L:A32NX_OVHD_HYD_EPUMP%s_OFF_PB_IS_AUTO", epump[k][i]); sdd_flag(j, name, 1);
-                snprintf(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], 5 + i);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_ACTIVE", epump[k][i]); sdd_flag(j, name, active);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_EPUMP_OVHT", epump[k][i]); sdd_flag(j, name, 0);
+                a380x_format(name, sizeof(name), "L:A32NX_OVHD_HYD_EPUMP%s_OFF_PB_IS_AUTO", epump[k][i]); sdd_flag(j, name, 1);
+                a380x_format(name, sizeof(name), "L:A32NX_HYD_%s_PUMP_%d_SECTION_PRESSURE_SWITCH", color[k], 5 + i);
                 sdd_flag(j, name, active && sdd.hyd_switch[k]);
             }
         }
         if (!hyd_model) for (i = 1; i <= 4; ++i) {
-            snprintf(name, sizeof(name), "L:A32NX_HYD_ENG_%dAB_PUMP_DISC", i); sdd_flag(j, name, 0);
+            a380x_format(name, sizeof(name), "L:A32NX_HYD_ENG_%dAB_PUMP_DISC", i); sdd_flag(j, name, 0);
         }
     }
 
@@ -694,9 +695,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             double a = deploy[k], b = k ? deploy[k + 2] : deploy[0];
             double pos = fmin(a, b);
             int transit = (a > 0.01 && a < 0.99) || (b > 0.01 && b < 0.99);
-            snprintf(name, sizeof(name), "L:A32NX_GEAR_%s_POSITION", side[k]); sdd_num(j, name, 100.0 * pos);
+            a380x_format(name, sizeof(name), "L:A32NX_GEAR_%s_POSITION", side[k]); sdd_num(j, name, 100.0 * pos);
             /* Doors move with the gear (one animation): open while that gear is in transit. */
-            if (isfinite(pos)) { snprintf(name, sizeof(name), "L:A32NX_GEAR_DOOR_%s_POSITION", side[k]); sdd_num(j, name, transit ? 100.0 : 0.0); }
+            if (isfinite(pos)) { a380x_format(name, sizeof(name), "L:A32NX_GEAR_DOOR_%s_POSITION", side[k]); sdd_num(j, name, transit ? 100.0 : 0.0); }
         }
         sdd_flag(j, "L:A32NX_LGCIU_1_NOSE_GEAR_COMPRESSED", compressed[0]);
         sdd_flag(j, "L:A32NX_LGCIU_2_NOSE_GEAR_COMPRESSED", compressed[0]);
@@ -704,12 +705,12 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         static const int brake_gear[16] = {1, 1, 2, 2, 1, 1, 2, 2, 3, 3, 4, 4, 3, 3, 4, 4};
         if (isfinite(oat)) {
             for (i = 0; i < 16; ++i) {
-                snprintf(name, sizeof(name), "L:A32NX_REPORTED_BRAKE_TEMPERATURE_%d", i + 1);
+                a380x_format(name, sizeof(name), "L:A32NX_REPORTED_BRAKE_TEMPERATURE_%d", i + 1);
                 sdd_num(j, name, a380x_brake_temperature(oat, rat[brake_gear[i]]));
             }
         }
         /* Read by WheelPage but never written by FBW: MSFS returns 0 for an unset LVar. */
-        for (i = 17; i <= 20; ++i) { snprintf(name, sizeof(name), "L:A32NX_REPORTED_BRAKE_TEMPERATURE_%d", i); sdd_num(j, name, 0.0); }
+        for (i = 17; i <= 20; ++i) { a380x_format(name, sizeof(name), "L:A32NX_REPORTED_BRAKE_TEMPERATURE_%d", i); sdd_num(j, name, 0.0); }
         sdd_num(j, "L:A32NX_REPORTED_BRAKE_TEMPERATURE_null", 0.0);
     }
 
@@ -718,7 +719,7 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     for (k = 0; k < 16; ++k) {
         double v;
         if (!sdd_read(SDD_XP "flightmodel2/misc/door_open_ratio", k, &v)) continue;
-        snprintf(name, sizeof(name), "INTERACTIVE POINT OPEN:%d", k); sdd_num(j, name, 100.0 * v);
+        a380x_format(name, sizeof(name), "INTERACTIVE POINT OPEN:%d", k); sdd_num(j, name, 100.0 * v);
     }
     /* Escape slides: the native per-door state of the EFB (a380x/xp12/efb/slide_armed, same door
      * order). FBW's DoorPage passes "LIGHT BEACON ON" as a TODO proxy to every door; the patched SD
@@ -726,7 +727,7 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
     for (k = 0; k < 16; ++k) {
         double v;
         if (!sdd_read("a380x/xp12/efb/slide_armed", k, &v)) continue;
-        snprintf(name, sizeof(name), "L:A380X_SLIDE_ARMED:%d", k); sdd_flag(j, name, v != 0.0);
+        a380x_format(name, sizeof(name), "L:A380X_SLIDE_ARMED:%d", k); sdd_flag(j, name, v != 0.0);
     }
     {
         double v;
@@ -746,7 +747,7 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             if (state[i] == 2 && !sdd.was_starting[i] && on_ground) sdd.fuel_used_kg[i] = 0.0;
             sdd.was_starting[i] = state[i] == 2;
             if (dt > 0.0 && isfinite(ff_kgs[i]) && ff_kgs[i] > 0.0) sdd.fuel_used_kg[i] += ff_kgs[i] * dt;
-            snprintf(name, sizeof(name), "L:A32NX_FUEL_USED:%d", i + 1); sdd_num(j, name, sdd.fuel_used_kg[i]);
+            a380x_format(name, sizeof(name), "L:A32NX_FUEL_USED:%d", i + 1); sdd_num(j, name, sdd.fuel_used_kg[i]);
         }
         /* ACF tanks: 0 centre wing, 1..4 main 1..4, 5/6 reserve 2/3 (outboard), 7 horizontal stab.
          * A380 FQMS tanks: feed 2/3 hold up to the FBW feed capacity of their X-Plane main tank, the
@@ -765,9 +766,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             static const char *const tank[11] = {"LEFT_OUTER", "FEED_1", "LEFT_MID", "LEFT_INNER", "FEED_2", "FEED_3",
                                                  "RIGHT_INNER", "RIGHT_MID", "FEED_4", "RIGHT_OUTER", "TRIM"};
             for (i = 0; i < 11; ++i) {
-                snprintf(name, sizeof(name), "L:A32NX_FQMS_%s_TANK_QUANTITY", tank[i]); sdd_word(j, name, q[i], computer_ssm);
-                snprintf(name, sizeof(name), "L:A32NX_FQDC_1_%s_TANK_QUANTITY", tank[i]); sdd_word(j, name, q[i], computer_ssm);
-                snprintf(name, sizeof(name), "L:A32NX_FQDC_2_%s_TANK_QUANTITY", tank[i]); sdd_word(j, name, q[i], computer_ssm);
+                a380x_format(name, sizeof(name), "L:A32NX_FQMS_%s_TANK_QUANTITY", tank[i]); sdd_word(j, name, q[i], computer_ssm);
+                a380x_format(name, sizeof(name), "L:A32NX_FQDC_1_%s_TANK_QUANTITY", tank[i]); sdd_word(j, name, q[i], computer_ssm);
+                a380x_format(name, sizeof(name), "L:A32NX_FQDC_2_%s_TANK_QUANTITY", tank[i]); sdd_word(j, name, q[i], computer_ssm);
             }
         }
         /* Pump running words, bits 12..21: feed MAIN and STBY of two engines, outer, mid FWD and AFT, inner FWD and AFT,
@@ -781,7 +782,7 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
                 if (sdd_get("a380x/xp12/fuel/pump_running", pump_of[1][i], 0.0) != 0.0) right |= SDD_BIT(12 + i);
             }
             for (i = 0; i < 20; ++i) {   /* 0: switched off, the page draws the pump amber */
-                snprintf(name, sizeof(name), "CIRCUIT CONNECTION ON:%d", circuit[i]);
+                a380x_format(name, sizeof(name), "CIRCUIT CONNECTION ON:%d", circuit[i]);
                 sdd_flag(j, name, sdd_get("a380x/xp12/fuel/pump_on", i, 1.0) != 0.0);
             }
         } else for (i = 0; i < 4; ++i)
@@ -810,7 +811,7 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
             else if (k >= 46 && k <= 49) open = crossfeed;
             else if (k == 50 || k == 51) open = apu_master;   /* APU isolation / LP valve */
             if (fuel_model) open = sdd_get("a380x/xp12/fuel/valve_open", k, 0.0);
-            snprintf(name, sizeof(name), "FUELSYSTEM VALVE OPEN:%d", k); sdd_num(j, name, open);
+            a380x_format(name, sizeof(name), "FUELSYSTEM VALVE OPEN:%d", k); sdd_num(j, name, open);
         }
         /* The pilot is jettisoning: the page draws open valves white and green instead of amber (tools/patch_xp_kit_sd.py). */
         sdd_num(j, "L:A380X_FUEL_JETTISON", sdd_get("a380x/xp12/fuel/jettison", 0, 0.0));
@@ -829,9 +830,9 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
          * ratio + = TE down, right + = TE up: the FBW normalized convention). Fallback: the
          * A380XAileronDatarefs visual ratios / X-Plane commanded ratios. */
         for (i = 0; i < 6; ++i) {
-            snprintf(name, sizeof(name), "a380x/xp12/hydraulics/%s", aileron_key[i]);
+            a380x_format(name, sizeof(name), "a380x/xp12/hydraulics/%s", aileron_key[i]);
             if (!sdd_read(name, 0, &v)) {
-                snprintf(name, sizeof(name), "a380x/xp12/visual/%s", aileron_key[i]);
+                a380x_format(name, sizeof(name), "a380x/xp12/visual/%s", aileron_key[i]);
                 if (!sdd_read(name, 0, &v)) { valid = 0; continue; }
             }
             sdd_ev_num(j, aileron_topic[i], sdd_clamp(v, -1, 1));
@@ -852,10 +853,10 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         static const int fallback_index[4][2] = {{0, 1}, {0, 1}, {2, 3}, {4, 5}};
         for (k = 0; k < 2; ++k)
             for (i = 0; i < 4; ++i) {
-                snprintf(name, sizeof(name), "a380x/xp12/hydraulics/spoiler_%c_%s_deg", k ? 'r' : 'l', group[i]);
+                a380x_format(name, sizeof(name), "a380x/xp12/hydraulics/spoiler_%c_%s_deg", k ? 'r' : 'l', group[i]);
                 if (!sdd_read(name, 0, &v) && !sdd_read(fallback[i], fallback_index[i][k], &v)) { valid = 0; continue; }
                 for (int p = 0; p < 2; ++p) {
-                    snprintf(name, sizeof(name), "%sSpoiler%dDeflection", k ? "right" : "left", 2 * i + p + 1);
+                    a380x_format(name, sizeof(name), "%sSpoiler%dDeflection", k ? "right" : "left", 2 * i + p + 1);
                     sdd_ev_num(j, name, sdd_clamp(v / 50.0, 0, 1.3));
                 }
             }
@@ -869,12 +870,12 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         /* Computers: healthy unless the port's PRIM/SEC failure input is set; need DC power. */
         int sec_ok[3];
         for (i = 1; i <= 3; ++i) {
-            snprintf(name, sizeof(name), "a380x/xp12/ovhd/fail/prim%d", i);
+            a380x_format(name, sizeof(name), "a380x/xp12/ovhd/fail/prim%d", i);
             int ok = dc_avionics && sdd_get(name, 0, 0.0) == 0.0;
-            snprintf(name, sizeof(name), "prim%dHealthy", i); sdd_ev_bool(j, name, ok);
-            snprintf(name, sizeof(name), "a380x/xp12/ovhd/fail/sec%d", i);
+            a380x_format(name, sizeof(name), "prim%dHealthy", i); sdd_ev_bool(j, name, ok);
+            a380x_format(name, sizeof(name), "a380x/xp12/ovhd/fail/sec%d", i);
             sec_ok[i - 1] = dc_avionics && sdd_get(name, 0, 0.0) == 0.0;
-            snprintf(name, sizeof(name), "sec%dHealthy", i); sdd_ev_bool(j, name, sec_ok[i - 1]);
+            a380x_format(name, sizeof(name), "sec%dHealthy", i); sdd_ev_bool(j, name, sec_ok[i - 1]);
         }
         /* SEC rudder status word: bit 27 trim available, bit 28 trim engaged (SEC 1 first). */
         int engaged1 = sec_ok[0], engaged3 = !sec_ok[0] && sec_ok[2];
@@ -906,11 +907,11 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         sdd_flag(j, "L:A32NX_FWS1_IS_HEALTHY", st->available);
         sdd_flag(j, "L:A32NX_FWS2_IS_HEALTHY", st->available);
         for (k = 0; k < 5; ++k) {
-            snprintf(name, sizeof(name), "L:A32NX_SD_STATUS_INFO_LINE_%d", k + 1); sdd_uint(j, name, st->available ? st->info[k] : 0u);
+            a380x_format(name, sizeof(name), "L:A32NX_SD_STATUS_INFO_LINE_%d", k + 1); sdd_uint(j, name, st->available ? st->info[k] : 0u);
         }
         for (k = 0; k < 10; ++k) {
-            snprintf(name, sizeof(name), "L:A32NX_SD_STATUS_INOP_ALL_LINE_%d", k + 1); sdd_uint(j, name, st->available ? st->inop_all[k] : 0u);
-            snprintf(name, sizeof(name), "L:A32NX_SD_STATUS_INOP_LDG_LINE_%d", k + 1); sdd_uint(j, name, st->available ? st->inop_ldg[k] : 0u);
+            a380x_format(name, sizeof(name), "L:A32NX_SD_STATUS_INOP_ALL_LINE_%d", k + 1); sdd_uint(j, name, st->available ? st->inop_all[k] : 0u);
+            a380x_format(name, sizeof(name), "L:A32NX_SD_STATUS_INOP_LDG_LINE_%d", k + 1); sdd_uint(j, name, st->available ? st->inop_ldg[k] : 0u);
         }
         sdd_uint(j, "L:A32NX_EWD_LIMITATIONS_ALL_LINE_1", st->available ? st->limitation_all : 0u);
         sdd_uint(j, "L:A32NX_EWD_LIMITATIONS_LDG_LINE_1", st->available ? st->limitation_ldg : 0u);
@@ -923,17 +924,17 @@ static void sdd_emit(XpKitJson *j, const SddContext *ctx)
         /* FBW's switching publisher reads the captain-selected ADR under the "_1_" names. */
         int unit = (int)sdd_get("a380x/xp12/adirs/captain_adr_source", 0, 0.0) + 1;
         if (unit < 1 || unit > 3) unit = 1;
-        snprintf(name, sizeof(name), "a380x/xp12/adirs/adr%d_valid", unit);
+        a380x_format(name, sizeof(name), "a380x/xp12/adirs/adr%d_valid", unit);
         int adr_ssm = sdd_get(name, 0, 0.0) != 0.0 ? SDD_SSM_NO : SDD_SSM_FW;
-        snprintf(name, sizeof(name), "a380x/xp12/adirs/adr%d_sat_c", unit);
+        a380x_format(name, sizeof(name), "a380x/xp12/adirs/adr%d_sat_c", unit);
         sdd_word(j, "L:A32NX_ADIRS_ADR_1_STATIC_AIR_TEMPERATURE", sdd_get(name, 0, NAN), adr_ssm);
-        snprintf(name, sizeof(name), "a380x/xp12/adirs/adr%d_tat_c", unit);
+        a380x_format(name, sizeof(name), "a380x/xp12/adirs/adr%d_tat_c", unit);
         sdd_word(j, "L:A32NX_ADIRS_ADR_1_TOTAL_AIR_TEMPERATURE", sdd_get(name, 0, NAN), adr_ssm);
-        snprintf(name, sizeof(name), "a380x/xp12/adirs/adr%d_altitude_ft", unit);
+        a380x_format(name, sizeof(name), "a380x/xp12/adirs/adr%d_altitude_ft", unit);
         sdd_word(j, "L:A32NX_ADIRS_ADR_1_ALTITUDE", sdd_get(name, 0, NAN), adr_ssm);
         unit = (int)sdd_get("a380x/xp12/adirs/captain_ir_source", 0, 0.0) + 1;
         if (unit < 1 || unit > 3) unit = 1;
-        snprintf(name, sizeof(name), "a380x/xp12/adirs/ir%d_attitude_valid", unit);
+        a380x_format(name, sizeof(name), "a380x/xp12/adirs/ir%d_attitude_valid", unit);
         sdd_word(j, "L:A32NX_ADIRS_IR_1_BODY_NORMAL_ACC", sdd_get(SDD_XP "flightmodel/forces/g_nrml", 0, NAN),
                  sdd_get(name, 0, 0.0) != 0.0 ? SDD_SSM_NO : SDD_SSM_FW);
         /* FCU EFIS discrete word 2, bit 11 = baro STD (ISA line). */

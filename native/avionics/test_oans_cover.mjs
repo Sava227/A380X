@@ -56,7 +56,7 @@ function page({ fails = () => false, answers = {} } = {}) {   // answers: ICAO -
     Path2D: class { addPath() {} moveTo() {} lineTo() {} closePath() {} }, console: { error: (...a) => errors.push(a.join(' ')), log() {} }, setTimeout: () => 0 });
   for (const source of sources) vm.runInContext(source, context);
   const nd = window.__a380Nd;
-  return { nd, window, body, errors, texts, asked, below, layer: window.__a380NdOansXwb,
+  return { nd, window, body, errors, flyByWire, texts, asked, below, layer: window.__a380NdOansXwb,
     show(state) { window.__a380xTrial.state = state; texts.length = 0; nd.onUpdate({ send() {} }, flyByWire); },
     posts: (type) => posts.filter((data) => data.type === type),
     displayAirport() { this.layer.C.hit.find(({ r }) => r?.[0] === 90 && r[2] === 212).fn(); },   // the key of the panel
@@ -78,6 +78,23 @@ assert.deepEqual(p.hidden(), [], 'the page is back');
 for (const off of [state(0, { ok: false }), state(0, { values: { 'a380x/xp12/du/captain_nd': 0 } })]) {
   p.show(state(0)); assert.equal(p.hidden().length, 2);
   p.show(off); assert.deepEqual(p.hidden(), [], 'no data or a dark display: the page is back');
+}
+/* the canvases of FlyByWire's map: no memory while they are covered, also those of the next airport; back, and painted again, if
+   the map that covers them cannot be drawn */
+{
+  let broken = false;
+  const q = page({ fails: (key) => broken && key === 'fillRect' });
+  const canvases = [[7000, 4000], [3500, 2000]].map(([width, height]) => ({ width, height })), fbw = q.flyByWire.oansRef.instance;
+  const size = () => canvases.map((c) => [c.width, c.height]);
+  Object.assign(fbw, { layerCanvasRefs: canvases.map((instance) => ({ instance })), lastLayerDrawnIndex: 5, lastFeatureDrawnIndex: 7 });
+  q.show(state(3)); assert.deepEqual(size(), [[7000, 4000], [3500, 2000]], 'not covered');
+  q.show(state(0)); assert.deepEqual(size(), [[0, 0], [0, 0]], 'covered');
+  canvases[0].width = 6000; canvases[0].height = 5000;
+  q.show(state(0)); assert.deepEqual(size(), [[0, 0], [0, 0]], 'the next airport');
+  q.show(state(3)); assert.deepEqual([size(), fbw.lastLayerDrawnIndex], [[[0, 0], [0, 0]], 5], 'no range of the ND shows them');
+  broken = true;
+  q.show(state(0)); assert.deepEqual([size(), fbw.lastLayerDrawnIndex, fbw.lastFeatureDrawnIndex], [[[6000, 5000], [3500, 2000]], 0, 0], 'needed again');
+  assert.deepEqual([q.errors.length, q.hidden().length], [1, 0]);
 }
 /* nothing but the validity of the position changes: a new picture, with the reason (and back) */
 const parked = (positionValid) => { const s = state(0); Object.assign(s.nav, { lat: 50, lon: 8.5, positionValid }); return s; };
